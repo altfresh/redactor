@@ -1,10 +1,12 @@
 #include "test_common.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEngine.hpp"
+#include "TextEngine/Tabs.hpp"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Basics/Utf8.hpp"
+#include "TextEngine/TxtActionLog.hpp"
 #include <cassert>
 #include <string>
 #include <string_view>
@@ -50,6 +52,25 @@ void test_buffer()
 }
 REGISTER_TEST(test_buffer);
 
+// The text before and after a cursor on its line. A cursor outside the buffer is
+// clamped into it first, so one past the last line has the whole last line before it.
+void test_pre_and_post_range()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "abc\nde");
+
+  assert(buf.GetRange(buf.GetPreRange({0, 1})) == "a");
+  assert(buf.GetRange(buf.GetPostRange({0, 1})) == "bc");
+  assert(buf.GetRange(buf.GetPreRange({0, 9})) == "abc");
+  assert(buf.GetRange(buf.GetPreRange({5, 1})) == "de");
+  assert(buf.GetRange(buf.GetPostRange({5, 1})) == "");
+
+  BufferRange pre = buf.GetPreRange({5, 1});
+  assert(pre.from.line == 1 && pre.from.column == 0);
+  assert(pre.to.line == 1 && pre.to.column == 2);
+}
+REGISTER_TEST(test_pre_and_post_range);
+
 void test_word_wrapping()
 {
   Buffer buf;
@@ -94,7 +115,6 @@ void test_word_wrapping()
   ResourcePack res;
   view_wrapped.Draw(gfx, res);
   assert(view_wrapped.Height(res) > 0);
-  dummy_buffer.Destroy();
 }
 REGISTER_TEST(test_word_wrapping);
 
@@ -199,7 +219,7 @@ void test_max_line_width_survives_random_edits()
   };
   auto brute_force = [&]() {
     F32 w = 0;
-    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)l.data.size() * 8.0f);
+    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)TabsExpand(l.data, 0, res.tab_width).size() * 8.0f);
     return w;
   };
 
@@ -251,6 +271,14 @@ void test_utf8_and_buffer_edge_cases()
   Buffer buf;
   buf.Insert({0, 0}, utf8_sample);
   assert(buf.lines.size() == 1);
+  assert(buf.GetRange(buf.GetWholeRange()) == utf8_sample);
+  // Insert gives back the cursor after the text, in code points: past the
+  // rocket, not past its 4 bytes.
+  BufferCurs after = buf.Insert({0, 7}, "x\n\xC3\xA9y");
+  assert(after.line == 1 && after.column == 2);
+  after = buf.Insert({0, 7}, "z");
+  assert(after.line == 0 && after.column == 8);
+  buf.Remove({{0, 7}, {1, 2}});
   assert(buf.GetRange(buf.GetWholeRange()) == utf8_sample);
 
   // 3. Byte offset roundtrip on multi-byte text
@@ -393,3 +421,68 @@ void test_merge_conflict_detection()
   assert(DetectConflictBlocks(stray_base).empty());
 }
 REGISTER_TEST(test_merge_conflict_detection);
+
+// Bytes that aren't UTF-8 (Latin-1 text, cut-off sequences) are one column
+// each, shown as U+FFFD, and every helper agrees on that (#235): no hang on a
+// stray continuation byte, and columns map back to the same bytes.
+void test_utf8_invalid_bytes_are_one_column_each()
+{
+  const char *latin1_copy = "copyright \xA9 2024";       // stray continuation byte
+  assert(Utf8::LengthCStr(latin1_copy) == 16);
+  assert(Utf8::GlyphLength("\xA9x") == 1);
+  assert(Utf8::GlyphLength("\xE9,o") == 1);              // a lead byte without its continuations
+  assert(Utf8::GlyphLength("\xE2\x82") == 1);            // cut off at the end
+  assert(Utf8::GlyphLength("\xFF") == 1);
+  assert(Utf8::GlyphLength("\xC3\xA9") == 2);            // é, valid
+  assert(Utf8::GlyphLength("\xF0\x9F\x98\x80") == 4);    // 😀, valid
+  assert(Utf8::Length(std::string_view("\xE2\x82\xAC", 2)) == 2);  // € cut by the view: 2 bytes, 2 columns
+
+  std::string_view v = "\xA9\xE9,\xC3\xA9";
+  assert(Utf8::Next(v) == 0xFFFD && v.size() == 4);
+  assert(Utf8::Next(v) == 0xFFFD && v.size() == 3);
+  assert(Utf8::Next(v) == ',' && v.size() == 2);
+  assert(Utf8::Next(v) == 0xE9 && v.empty());
+
+  Buffer buf;
+  buf.Insert({0, 0}, latin1_copy);
+  assert(buf.LineLength(0) == 16);
+  assert(buf.GetRange({{0, 10}, {0, 11}}) == "\xA9");
+
+  Buffer csv;
+  csv.Insert({0, 0}, "Caf\xE9,old,z");
+  assert(csv.LineLength(0) == 10);
+  assert(csv.GetRange(csv.GetWholeRange()) == "Caf\xE9,old,z");
+  assert(csv.GetRange({{0, 4}, {0, 5}}) == ",");
+  csv.Remove({{0, 5}, {0, 8}});
+  csv.Insert({0, 5}, "new");
+  assert(csv.GetRange(csv.GetWholeRange()) == "Caf\xE9,new,z");
+  assert(csv.GetChar({0, 3}) == 0xFFFD);
+
+  // Undo and redo walk the text with Utf8::Next too.
+  Buffer undo_buf;
+  TxtActionLog log;
+  auto apply = [&](TxtAction a) {
+    if (a.type == TxtAction::Type::INSERT) undo_buf.Insert(a.range.from, a.txt);
+    else undo_buf.Remove(a.range);
+  };
+  log.Do(apply, TxtAction{.type = TxtAction::Type::INSERT, .range = {{0, 0}, {0, 0}}, .txt = latin1_copy});
+  log.Undo(apply);
+  assert(undo_buf.GetRange(undo_buf.GetWholeRange()) == "");
+}
+REGISTER_TEST(test_utf8_invalid_bytes_are_one_column_each);
+
+// #234: tabs stay tabs. Insert used to turn each into 8 spaces, and files load
+// through Insert, so opening and saving a file rewrote all its tabs.
+void test_buffer_keeps_tabs()
+{
+  Buffer buf;
+  BufferCurs end = buf.Insert({0, 0}, "a\tb");
+  assert(buf.GetRange(buf.GetWholeRange()) == "a\tb");
+  assert(end.line == 0 && end.column == 3);
+  assert(buf.LineLength(0) == 3);
+
+  end = buf.Insert({0, 1}, "\t\n\tx");
+  assert(buf.GetRange(buf.GetWholeRange()) == "a\t\n\tx\tb");
+  assert(end.line == 1 && end.column == 2);
+}
+REGISTER_TEST(test_buffer_keeps_tabs);

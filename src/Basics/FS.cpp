@@ -9,109 +9,219 @@
 namespace FS
 {
 
+struct LocalVFS : public IVFS
+{
+  bool IsDir(std::string_view path) override
+  {
+    std::error_code ec;
+    return std::filesystem::is_directory(path, ec);
+  }
+
+  auto ListDir(std::string_view path) -> std::vector<Entry> override
+  {
+    std::vector<Entry> entries;
+    std::error_code ec;
+
+    for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
+      if (ec) break;
+      std::error_code entry_ec;
+      bool is_sym = entry.is_symlink(entry_ec);
+      std::error_code dir_ec;
+      bool is_dir = entry.is_directory(dir_ec);
+
+      entries.push_back(Entry{
+        .path = entry.path().string(),
+        .is_dir = is_dir,
+        .is_symlink = is_sym
+      });
+    }
+
+    return entries;
+  }
+
+  auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> override
+  {
+    std::string _path{path};
+    std::vector<U8> result;
+    FILE *file = fopen(_path.c_str(), "rb");
+    if (!file) {
+      return std::nullopt;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0) {
+      fclose(file);
+      return std::nullopt;
+    }
+    long file_size = ftell(file);
+    if (file_size < 0) {
+      fclose(file);
+      return std::nullopt;
+    }
+    result.resize((size_t)file_size);
+    fseek(file, 0, SEEK_SET);
+
+    size_t read = fread(result.data(), 1, result.size(), file);
+    fclose(file);
+    result.resize(read);
+
+    return result;
+  }
+
+  auto ReadRawFileString(std::string_view path) -> std::optional<std::string> override
+  {
+    std::string _path{path};
+    std::string result;
+    FILE *file = fopen(_path.c_str(), "rb");
+    if (!file) {
+      return std::nullopt;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0) {
+      fclose(file);
+      return std::nullopt;
+    }
+    long file_size = ftell(file);
+    if (file_size < 0) {
+      fclose(file);
+      return std::nullopt;
+    }
+    result.resize((size_t)file_size);
+    fseek(file, 0, SEEK_SET);
+
+    size_t read = fread(result.data(), 1, result.size(), file);
+    fclose(file);
+    result.resize(read);
+
+    return result;
+  }
+
+  bool WriteRawFile(std::string_view path, std::span<const U8> span) override
+  {
+    std::string _path{path};
+    FILE *file = fopen(_path.c_str(), "wb");
+    if (!file) {
+      return false;
+    }
+
+    size_t written = fwrite(span.data(), 1, span.size(), file);
+    int close_res = fclose(file);
+
+    return (written == span.size()) && (close_res == 0);
+  }
+
+  auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> override
+  {
+    std::error_code ec;
+    auto time = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+      return std::nullopt;
+    }
+    return time;
+  }
+
+  bool SamePath(std::string_view a, std::string_view b) override
+  {
+    if (a == b) return true;
+    if (a.empty() || b.empty()) return false;
+    auto resolve = [](std::string_view path) {
+      std::error_code ec;
+      std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+      if (ec) return std::filesystem::path(path).lexically_normal();
+      std::filesystem::path resolved = std::filesystem::weakly_canonical(absolute, ec);
+      return ec ? absolute.lexically_normal() : resolved;
+    };
+    return resolve(a) == resolve(b);
+  }
+};
+
+static LocalVFS s_local_vfs;
+static IVFS *s_backend = &s_local_vfs;
+
+void SetBackend(IVFS *backend)
+{
+  s_backend = backend ? backend : &s_local_vfs;
+}
+
+IVFS *GetBackend()
+{
+  return s_backend;
+}
+
+void ResetBackend()
+{
+  s_backend = &s_local_vfs;
+}
+
+bool IsBackendLocal()
+{
+  return s_backend == &s_local_vfs;
+}
+
+namespace Local
+{
+  auto GetFileStamp(std::string_view path) -> std::optional<FileStamp>
+  {
+    std::error_code ec;
+    std::filesystem::path p(path);
+    auto time = std::filesystem::last_write_time(p, ec);
+    if (ec) return std::nullopt;
+    auto size = std::filesystem::file_size(p, ec);
+    if (ec) return std::nullopt;
+    return FileStamp{
+      .mtime = (I64)std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count(),
+      .size = (U64)size,
+    };
+  }
+
+  bool IsDir(std::string_view path) { return s_local_vfs.IsDir(path); }
+  auto ListDir(std::string_view path) -> std::vector<Entry> { return s_local_vfs.ListDir(path); }
+  auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> { return s_local_vfs.ReadRawFile(path); }
+  auto ReadRawFileString(std::string_view path) -> std::optional<std::string> { return s_local_vfs.ReadRawFileString(path); }
+  bool WriteRawFile(std::string_view path, std::span<const U8> data) { return s_local_vfs.WriteRawFile(path, data); }
+  auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> { return s_local_vfs.GetFileModTime(path); }
+  bool SamePath(std::string_view a, std::string_view b) { return s_local_vfs.SamePath(a, b); }
+}
+
 auto ResolveVirtualPath(std::filesystem::path path) -> std::string
 {
-  return std::filesystem::canonical(path).string();
+  std::error_code ec;
+  auto resolved = std::filesystem::canonical(path, ec);
+  if (!ec) return resolved.string();
+  auto weakly = std::filesystem::weakly_canonical(path, ec);
+  if (!ec) return weakly.string();
+  auto absolute = std::filesystem::absolute(path, ec);
+  return ec ? path.lexically_normal().string() : absolute.lexically_normal().string();
+}
+
+bool SamePath(std::string_view a, std::string_view b)
+{
+  return GetBackend()->SamePath(a, b);
 }
 
 bool IsDir(std::string_view path)
 {
-  std::error_code ec;
-  return std::filesystem::is_directory(path, ec);
+  return GetBackend()->IsDir(path);
 }
 
 auto ListDir(std::string_view path) -> std::vector<Entry>
 {
-  std::vector<Entry> entries;
-  std::error_code ec;
-
-  for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
-    if (ec) break;
-    std::error_code entry_ec;
-    if (entry.is_symlink(entry_ec)) {
-      continue;
-    }
-
-    entries.push_back(Entry{
-      .path = entry.path().string(),
-      .is_dir = entry.is_directory(entry_ec)
-    });
-  }
-
-  return entries;
+  return GetBackend()->ListDir(path);
 }
 
 auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
 {
-  std::string _path{path};
-  std::vector<U8> result;
-  FILE *file = fopen(_path.c_str(), "rb");
-  if (!file) {
-    return std::nullopt;
-  }
-
-  if (fseek(file, 0, SEEK_END) != 0) {
-    fclose(file);
-    return std::nullopt;
-  }
-  long file_size = ftell(file);
-  if (file_size < 0) {
-    fclose(file);
-    return std::nullopt;
-  }
-  result.resize((size_t)file_size);
-  fseek(file, 0, SEEK_SET);
-
-  size_t read = fread(result.data(), 1, result.size(), file);
-  fclose(file);
-  result.resize(read);
-
-  return std::move(result);
+  return GetBackend()->ReadRawFile(path);
 }
 
 auto ReadRawFileString(std::string_view path) -> std::optional<std::string>
 {
-  std::string _path{path};
-  std::string result;
-  FILE *file = fopen(_path.c_str(), "rb");
-  if (!file) {
-    return std::nullopt;
-  }
-
-  if (fseek(file, 0, SEEK_END) != 0) {
-    fclose(file);
-    return std::nullopt;
-  }
-  long file_size = ftell(file);
-  if (file_size < 0) {
-    fclose(file);
-    return std::nullopt;
-  }
-  result.resize((size_t)file_size);
-  fseek(file, 0, SEEK_SET);
-
-  size_t read = fread(result.data(), 1, result.size(), file);
-  fclose(file);
-  result.resize(read);
-
-  return std::move(result);
+  return GetBackend()->ReadRawFileString(path);
 }
 
-bool WriteRawFile(std::string_view path, std::span<U8> span)
+bool WriteRawFile(std::string_view path, std::span<const U8> span)
 {
-  std::string _path{path};
-  FILE *file = fopen(_path.c_str(), "wb");
-  if (!file) {
-    return false;
-  }
-
-  size_t written = fwrite(span.data(), 1, span.size(), file);
-  int close_res = fclose(file);
-
-  return (written == span.size()) && (close_res == 0);
+  return GetBackend()->WriteRawFile(path, span);
 }
-
-
 
 auto GetFileName(std::string_view path) -> std::string
 {
@@ -121,12 +231,7 @@ auto GetFileName(std::string_view path) -> std::string
 
 auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>
 {
-  std::error_code ec;
-  auto time = std::filesystem::last_write_time(path, ec);
-  if (ec) {
-    return std::nullopt;
-  }
-  return time;
+  return GetBackend()->GetFileModTime(path);
 }
 
 }

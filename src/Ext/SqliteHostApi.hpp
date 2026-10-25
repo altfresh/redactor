@@ -1,0 +1,123 @@
+#pragma once
+
+#include "Basics/RefCnt.hpp"
+#include "Basics/Box.hpp"
+#include "sqlite3.h"
+
+#include <string>
+#include <vector>
+#include <cstdint>
+
+struct UmkaRunner;
+struct LuaRunner;
+
+struct SqliteDbConn {
+  sqlite3 *db = nullptr;
+  std::string path;
+  bool is_open = false;
+
+  SqliteDbConn() = default;
+  explicit SqliteDbConn(sqlite3 *d, std::string p) : db(d), path(std::move(p)), is_open(d != nullptr) {}
+
+  ~SqliteDbConn() {
+    if (db) {
+      sqlite3_close(db);
+      db = nullptr;
+      is_open = false;
+    }
+  }
+
+  SqliteDbConn(const SqliteDbConn &) = delete;
+  SqliteDbConn &operator=(const SqliteDbConn &) = delete;
+
+  SqliteDbConn(SqliteDbConn &&other) noexcept : db(other.db), path(std::move(other.path)), is_open(other.is_open) {
+    other.db = nullptr;
+    other.is_open = false;
+  }
+
+  SqliteDbConn &operator=(SqliteDbConn &&other) noexcept {
+    if (this != &other) {
+      if (db) sqlite3_close(db);
+      db = other.db;
+      path = std::move(other.path);
+      is_open = other.is_open;
+      other.db = nullptr;
+      other.is_open = false;
+    }
+    return *this;
+  }
+};
+
+struct SqliteExecResult {
+  bool success = false;
+  int rows_affected = 0;
+  int64_t last_insert_rowid = 0;
+  std::string error;
+};
+
+struct SqliteColumnDef {
+  std::string name;
+  std::string type;
+  bool not_null = false;
+  std::string default_val;
+  bool is_pk = false;
+};
+
+struct SqliteHostApi {
+  static bool Permitted(const UmkaRunner &runner);
+  static bool Permitted(const LuaRunner &runner);
+
+  // Opens or creates a SQLite database. Relative paths resolve against workspace_root.
+  // Returns handle > 0 on success, or -1 on error.
+  static int Open(void *runner_ptr, const std::string &path, const std::string &workspace_root, std::string &err_out);
+
+  // Closes an open database handle.
+  static bool Close(int handle);
+
+  // Checks whether a handle is valid and connected.
+  static bool IsOpen(int handle);
+
+  // Checks whether any database connections are currently open.
+  static bool HasOpenConnections();
+
+  // Returns the last error message for this handle.
+  static std::string GetLastError(int handle);
+
+  // Executes DDL/DML statements.
+  static SqliteExecResult Execute(int handle, const std::string &sql);
+
+  // Executes a SELECT query and formats the result set as a JSON array string.
+  static std::string QueryJson(int handle, const std::string &sql, std::string &err_out);
+
+  // Executes a query (SELECT, PRAGMA, or DDL/DML) and formats tabular results as RFC-4180 CSV string.
+  // If the query returns columns, returns formatted CSV.
+  // If the query is DDL/DML, executes it, sets rows_out to rows affected, cols_out to 0, and returns "".
+  static std::string QueryCsv(int handle, const std::string &sql, std::string &err_out, int &rows_out, int &cols_out);
+
+  // Retrieves the underlying sqlite3* pointer for handle.
+  static sqlite3 *GetDb(int handle);
+
+  // Returns names of user tables and views.
+  static std::vector<std::string> GetTables(int handle);
+
+  // Returns the DDL SQL string for a table or view.
+  static std::string GetTableSchema(int handle, const std::string &table);
+
+  // Returns column information (PRAGMA table_info).
+  static std::vector<SqliteColumnDef> GetTableColumns(int handle, const std::string &table);
+
+  // Cleans up all connections owned by runner_ptr.
+  static void CleanupRunner(void *runner_ptr);
+
+  // Returns the CSV string of the most recent query across all connections.
+  static std::string GetLastResultCsv();
+
+  // Returns the JSON string of the most recent query across all connections.
+  static std::string GetLastResultJson();
+
+  // Returns names of all user tables and views across all open connections.
+  static std::vector<std::string> GetAllOpenTables();
+
+  // Returns names of all columns across all tables in all open connections.
+  static std::vector<std::string> GetAllOpenColumns();
+};

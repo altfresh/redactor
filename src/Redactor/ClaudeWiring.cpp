@@ -1,6 +1,8 @@
 #include "RedactorApp.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "RedactorWindow.hpp"
 #include "ClaudeBridge.hpp"
+#include "PrService.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Basics/FS.hpp"
 #include "cJSON.h"
@@ -8,10 +10,8 @@
 #include <string>
 
 static std::string _cJSON_PrintUnformatted_And_Free(cJSON *root) {
-    char *str = cJSON_PrintUnformatted(root);
+    std::string res = JsonPrint(root).value_or("");
     cJSON_Delete(root);
-    std::string res = str ? str : "";
-    if (str) free(str);
     return res;
 }
 
@@ -28,7 +28,56 @@ static Editor *_FindReview(RedactorApp &app, const std::string &tab_name) {
     return nullptr;
 }
 
+// What a worker thread reads; the callbacks hold this and never the app.
+struct ClaudePrJob {
+    PrError error;
+    PrRepo repo;
+    std::vector<PrInfo> prs;
+    U64 read_ms = 0;
+};
+
+// Reads the PRs of the workspace on the job pool; `done` runs on the main thread.
+static void _ClaudeReadPrs(RedactorApp &app, std::function<void(const ClaudePrJob &)> done) {
+    RefCnt<ClaudePrJob> job = RefCnt<ClaudePrJob>::Make();
+    PrConfig cfg = app.config.pr;
+    std::string cwd = app.claude_bridge.workspace_dir.empty() ? "." : app.claude_bridge.workspace_dir;
+    app.job_pool.Enqueue([job, cfg, cwd]() {
+        job->error = PrReadWithGh(cfg, cwd, job->repo, job->prs);
+        job->read_ms = PrNowMs();
+    }, [job, done]() { done(*job); });
+}
+
 void WireClaudeBridge(RedactorApp &app) {
+    app.claude_bridge.delegates.getPullRequests = [&app](ClaudeToolReply reply) {
+        _ClaudeReadPrs(app, [reply](const ClaudePrJob &job) {
+            if (job.error) {
+                reply({PrErrorJson(job.error)});
+                return;
+            }
+            reply({PrStacksJson(job.repo, BuildStacks(job.prs, job.repo.default_branch), (PrNowMs() - job.read_ms) / 1000)});
+        });
+    };
+
+    app.claude_bridge.delegates.planPrMerge = [&app](int upto, ClaudeToolReply reply) {
+        PrConfig cfg = app.config.pr;
+        _ClaudeReadPrs(app, [reply, upto, cfg](const ClaudePrJob &job) {
+            if (job.error) {
+                reply({PrErrorJson(job.error)});
+                return;
+            }
+            PrStacks stacks = BuildStacks(job.prs, job.repo.default_branch);
+            for (const PrStack &stack : stacks.stacks) {
+                for (const PrInfo &pr : stack.prs) {
+                    if (pr.number == upto) {
+                        reply({PrPlanJson(PlanMerge(stack, upto, job.repo.name, cfg.merge_method, cfg.gh_path))});
+                        return;
+                    }
+                }
+            }
+            reply({"{\"success\":false,\"message\":\"That pull request is not in a stack\"}"});
+        });
+    };
+
     app.claude_bridge.delegates.getCurrentSelection = [&app]() -> std::string {
         ClaudeSelectionInfo sel;
         if (!app.windows.empty()) sel = GetClaudeSelectionInfo(*app.windows[0]);
@@ -82,13 +131,14 @@ void WireClaudeBridge(RedactorApp &app) {
         if (app.lsp_service) {
             for (const auto &client : app.lsp_service->_clients) {
                 for (const auto &[uri, diags] : client.second->diagnostics_by_uri) {
+                    if (!diags) continue;
                     std::string path = UriToPath(uri);
                     if (!filter_path.empty() && path != filter_path) continue;
 
                     cJSON *file = cJSON_CreateObject();
                     cJSON_AddStringToObject(file, "uri", ("file://" + path).c_str());
                     cJSON *arr = cJSON_CreateArray();
-                    for (const auto &d : diags) {
+                    for (const auto &d : *diags) {
                         cJSON *diag = cJSON_CreateObject();
                         cJSON_AddStringToObject(diag, "message", d.msg.c_str());
                         int sev = (d.severity >= 1 && d.severity <= 4) ? d.severity : 1;
@@ -149,18 +199,18 @@ void WireClaudeBridge(RedactorApp &app) {
 
         RedactorWindow &window = *app.windows[0];
         std::string original = FS::ReadRawFileString(old_path).value_or("");
-        auto ed = std::make_unique<Editor>(*app.lsp_service, app.hl, window.res.pack, app.ext_registry);
+        auto ed = Box<Editor>::Make(*app.lsp_service, app.hl, window.res.pack, app.ext_registry);
         ed->StartReview(new_path, tab_name, app.ext_registry.FindByPath(new_path), original, new_contents);
         ed->review->on_finish = [&app, reply, path = new_path](ReviewOutcome outcome, const std::string &written) {
             if (outcome != ReviewOutcome::SAVED) {
                 reply({"DIFF_REJECTED"});
                 return;
             }
-            // Tabs showing the file pick up the new contents, unless they have
-            // unsaved changes of their own.
+            // Tabs showing the file pick up the new contents, or are flagged
+            // if they have unsaved changes of their own.
             for (auto &other : app.editor_controller.editors) {
-                if (other->file_target.is_file && !other->is_dirty && _SamePath(other->file_target.filename, path)) {
-                    other->ReloadFromFile();
+                if (other->file_target.is_file && _SamePath(other->file_target.filename, path)) {
+                    other->CheckDisk();
                 }
             }
             reply({"FILE_SAVED", written});
@@ -195,7 +245,7 @@ void WireClaudeBridge(RedactorApp &app) {
             for (auto *leaf : app.windows[0]->dock.GetAllLeaves()) {
                 if (leaf->editor_index >= 0) {
                     if (Editor *ed = app.editor_controller.GetEditorAt(leaf->editor_index)) {
-                        if (ed->file_target.is_file && ed->file_target.filename == path) {
+                        if (ed->IsFile(path)) {
                             ed->Save();
                         }
                     }

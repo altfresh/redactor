@@ -5,6 +5,7 @@
 #include "VtWindow.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
+#include "UI/Scrollbar.hpp"
 
 struct TermSearchMatch {
   I64 logical_y = 0;
@@ -22,7 +23,13 @@ struct TerminalUI
 
   std::string title = "Terminal";
   bool is_focused = false;
-  I64 scroll_offset = 0;
+  // is_focused follows the UI's focused element every frame (the terminal
+  // area being clicked), so setting it alone doesn't stick: this makes the
+  // terminal area the focused element on its next frame.
+  bool focus_requested = false;
+  I64 scroll_offset = 0;  // lines up into the scrollback, 0: at the bottom
+  // Over the scrollback, laid out as it's drawn.
+  Scrollbar scrollbar;
   bool selecting = false;
   Vector2i sel_start = {0,0};
   Vector2i sel_end = {0,0};
@@ -40,15 +47,39 @@ struct TerminalUI
   float last_mouse_x = 0;
   float last_mouse_y = 0;
 
+  // Text to type into the shell once it's ready for it (see PasteWhenReady).
+  std::string pending_paste;
+  Uint64 pending_paste_since = 0;
+
+  // Remote Terminal State
+  struct RemoteClient *remote_client = nullptr;
+  std::string remote_session_id;
+  // Directory the shell was started in, and whether anything was typed into it.
+  // Opening a folder moves an untouched terminal there (see OpenTerminalsInFolder).
+  std::string cwd;
+  bool has_input = false;
+
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme, const std::string &cwd = "");
+  TerminalUI(struct RemoteClient *client, const std::string &session_id, TermColorscheme colorscheme, int cols = 80, int rows = 25);
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
   auto Event(SDL_Event &event) -> bool;
+  auto ScrollbarEvent(SDL_Event &event) -> bool;
   auto Write(std::span<U8> bytes) -> void;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
+  void OnRemoteOutput(std::string_view bytes);
+  void OnRemoteExit(int code);
   auto GetSelectedText() -> std::string;
   auto CopyToClipboard() -> void;
   auto PasteFromClipboard() -> void;
+  // Types `text` as a paste: with bracketed paste on (the shell asked for it),
+  // line breaks in it don't run anything.
+  auto Paste(std::string_view text) -> void;
+  // Pastes `text` once the shell has started and turned bracketed paste on,
+  // so it lands at the prompt and isn't run. A shell that never does gets a
+  // one-line text after a moment; anything longer goes to the clipboard,
+  // since its line breaks would run its lines one by one.
+  auto PasteWhenReady(std::string text) -> void;
 
   void UpdateSearchMatches();
   void SearchNextMatch();

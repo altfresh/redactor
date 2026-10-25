@@ -1,7 +1,9 @@
 #include "UmkaRunner.hpp"
+#include "SqliteHostApi.hpp"
 
 UmkaRunner::~UmkaRunner()
 {
+  SqliteHostApi::CleanupRunner(this);
   if (umka) {
     // umkaFree() segfaults if umkaCompile() was never called at all (a
     // failed compile is fine — only *skipping* it is not), so guarantee
@@ -86,7 +88,21 @@ bool UmkaRunner::CallEntry(const std::string &fn_name)
   return true;
 }
 
+bool UmkaRunner::HasEntry(const std::string &fn_name) const
+{
+  if (!umka || !compiled) return false;
+  UmkaFuncContext ctx = {};
+  return umkaGetFunc(umka, nullptr, fn_name.c_str(), &ctx);
+}
+
 bool UmkaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args)
+{
+  std::vector<UmkaArg> converted;
+  for (const std::string &arg : args) converted.push_back(UmkaArg::Str(arg));
+  return CallEntryWithArgs(fn_name, converted);
+}
+
+bool UmkaRunner::CallEntryWithArgs(const std::string &fn_name, const std::vector<UmkaArg> &args)
 {
   if (!umka || !compiled) {
     last_error = "script not compiled";
@@ -115,7 +131,9 @@ bool UmkaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vec
   }
 
   for (size_t i = 0; i < args.size(); i++) {
-    umkaGetParam(ctx.params, (int)i)->ptrVal = umkaMakeStr(umka, args[i].c_str());
+    UmkaStackSlot *slot = umkaGetParam(ctx.params, (int)i);
+    if (args[i].is_int) slot->intVal = args[i].i;
+    else slot->ptrVal = umkaMakeStr(umka, args[i].s.c_str());
   }
 
   int rc = umkaCall(umka, &ctx);

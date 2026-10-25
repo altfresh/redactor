@@ -1,5 +1,4 @@
 #include "StrBuf.cpp"
-#include "StrBuilder.cpp"
 #include "ScratchArena.cpp"
 #include "MsgQue.cpp"
 #include "FS.cpp"
@@ -7,4 +6,7 @@
 #include "Base64.cpp"
 #include "CmdBuf.cpp"
 #include "AsyncJobPool.cpp"
+#include "EditorConfig.cpp"
+#include "JsRegex.cpp"
 #include "StringSearch.cpp"
+#include "FileWatcher.cpp"

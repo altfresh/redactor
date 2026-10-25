@@ -1,10 +1,12 @@
 #pragma once
+#include <functional>
 
 #include "Ext/HighlightScopes.hpp"
 #include "LSP/LspClient.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/DocDetect.hpp"
+#include "TextEngine/DiskSync.hpp"
 #include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/Graphics.hpp"
@@ -13,6 +15,7 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/ImageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
@@ -21,8 +24,30 @@
 #include <chrono>
 #include <set>
 #include <vector>
+#include <stdexcept>
+
+// A request an editor raises for the window or app to carry out. Editors are
+// shared across windows, so they only queue; RedactorApp drains the queues.
+struct EditorEvent {
+  enum class Kind {
+    Close,           // close the tab (":q")
+    SplitHorizontal, // ":sp"
+    SplitVertical,   // ":vsp"
+    OpenFile,        // ":e path"
+    CreatedFile,     // Save() wrote a file that wasn't on disk: file trees are stale
+    SaveConflict,    // ":w" would overwrite someone else's version: ask first
+  };
+  Kind kind;
+  std::string path; // OpenFile
+};
 
 struct MergeView; // TextEngine/MergeView.hpp
+
+// Thrown when opening a file that isn't text (an image, a PDF...).
+struct BinaryFileError : std::runtime_error
+{
+  BinaryFileError() : std::runtime_error("Can't open a binary file") {}
+};
 
 struct EditorFileTarget
 {
@@ -44,16 +69,30 @@ struct Editor
   bool is_hovered;
   bool is_focused;
   EditorFileTarget file_target;
-  TableView *table_view=nullptr;
+  Box<TableView> table_view;
   bool is_table;
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
+  // The rendered markdown, read-only, shown in place of the text.
+  bool is_image=false;
+  ImageView image_view;
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
+  // The text view's scrollbars, laid out as it's drawn. The window hides the
+  // vertical one where the minimap shows; a merge view's sides have none (they
+  // follow the result).
+  Scrollbar vscrollbar;
+  Scrollbar hscrollbar;
+  bool show_vscrollbar=true;
+  bool show_hscrollbar=true;
+  // Where an Alt+Shift drag (box selection) started.
+  BufferCurs box_anchor = {0, 0};
   bool is_selecting=false;
   bool word_wrap=false;
   bool auto_close_pairs=true;
+  bool show_whitespace=false;      // faint marks over spaces and tabs
+  bool show_indent_guides=false;   // a line at the left edge of each indentation level
 
   // Multi-cursor support
   std::vector<CursorPair> extra_cursors;
@@ -65,9 +104,11 @@ struct Editor
   // Vim Mode
   bool vim_mode=false;
   VimState vim_state;
-  bool close_requested = false;
-  int split_requested = 0; // 1 = horizontal, 2 = vertical
-  std::string open_file_requested;
+
+  // What the editor asks of its surroundings (see EditorEvent). Raised here,
+  // drained once per frame by RedactorApp::DrainEditorEvents().
+  std::vector<EditorEvent> events;
+  void Raise(EditorEvent::Kind kind, std::string path = {}) { this->events.push_back({kind, std::move(path)}); }
 
 
   // Code folding
@@ -147,27 +188,63 @@ struct Editor
 
   void RefreshGitBaseline();
   void UpdateGutterDiff();
+  // Takes the file's text from disk as one undoable edit of only the lines
+  // that differ, keeping the cursor and scroll; then the buffer is saved.
   bool ReloadFromFile();
+
+  // Keeping in step with the file when something else writes it (an agent, a
+  // terminal, git). `disk` is what the buffer last matched there: set on
+  // load, save and reload (see DiskSync).
+  DiskRecord disk;
+  enum class DiskNotice { NONE, CHANGED, DELETED };
+  DiskNotice disk_notice = DiskNotice::NONE; // shown above the text until settled
+  // A text editor on a local file (not a diff, review, image or scratch tab).
+  bool TracksDisk() const;
+  // Looks at the file (a stat; the bytes only if that changed): a buffer
+  // without unsaved changes takes a new text, one with them is left as it
+  // is and flagged (disk_notice). Returns what it found.
+  auto CheckDisk() -> DiskAction;
+  // Whether saving now would replace a text someone else wrote that this
+  // buffer never took (not for a deleted file: saving brings it back).
+  bool SaveWouldOverwrite();
+  // "Keep mine": the file as it is now counts as seen, so saving over it
+  // doesn't ask; the buffer stays as it is.
+  void KeepMine();
+  // Puts `text` (the file's bytes) in the file in place of whatever is there.
+  // Without unsaved changes the buffer takes it too (one undoable edit) and
+  // is saved; unsaved changes are never written over: only the file gets
+  // `text`, and the tab sees it as any other outside write (CheckDisk).
+  // Returns false if the file couldn't be written.
+  bool ReplaceFileText(const std::string &text);
 
   // DAP Breakpoints & Stepping
   std::vector<int>            breakpoints;
   int                         execution_line = -1;
   std::function<void(const std::string &, const std::vector<int> &)> on_breakpoints_changed = nullptr;
+  std::function<void(const std::string &)> on_document_changed = nullptr;
+  std::function<void(const std::string &)> on_document_saved = nullptr;
 
   ExtensionAPI *extension = nullptr;
-  std::unique_ptr<ExtensionState> ext_state;
+  Box<ExtensionState> ext_state;
   LspService &lsp_service;
   HighlightScopes &hl;
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   std::vector<TextLine> plain_segments;
+  // The colored segments of every line, as the editor draws them (and the
+  // minimap mirrors): the extension's highlights, the diff's, or plain text.
+  auto GetHighlights() -> const std::vector<TextLine> &;
   bool is_diff=false;
   bool is_home=false;
   bool is_settings=false;
   bool is_keybindings=false;
   bool is_extension_detail=false;
   std::string extension_name="";
-  bool is_sql_scratch=false; // SqliteView's query editor tab, not a real file on disk
+  // A tab its own view draws (Home, Settings, Keybindings, an extension's
+  // page): its Editor only holds the tab, so it's never laid out, edited,
+  // saved, navigated to or reported as the open file.
+  bool IsSpecialTab() const { return is_home || is_settings || is_keybindings || is_extension_detail; }
+  bool is_sql_scratch=false; // SQLite query editor tab, not a real file on disk
   bool is_focus_request;
   TxtActionLog action_log;
   ResourcePack &res;
@@ -182,10 +259,43 @@ struct Editor
   ~Editor();
 
   bool Save();
+  // The user's save (Ctrl+S, :w): when format on save is on for this file
+  // (LspService::FormatOnSave), formats it first, then Save().
+  bool SaveFormatted();
+
+  // What a save from the user (SaveFormatted) does to the text before writing
+  // it; the app sets the hook, so it follows the settings and .editorconfig as
+  // they change. No hook, or a save that is not the user's (an AI edit
+  // applied, an extension's Save), leaves the text as it is.
+  struct SaveOptions
+  {
+    bool trim_trailing_whitespace = false;
+    bool insert_final_newline = false;
+    std::optional<DocLineEndings> line_ending;  // written with these, whatever the file had
+  };
+  static inline std::function<SaveOptions(const Editor &)> save_options_for;
+  // Called with a file's path once its document info (indentation, line
+  // endings) is detected, to change it: the app applies .editorconfig here.
+  static inline std::function<void(std::string_view, DocInfo &)> doc_info_override;
+  // Called on every new editor, to give it the app's settings (word wrap,
+  // auto-close pairs, whitespace marks, indent guides); the app sets it.
+  static inline std::function<void(Editor &)> apply_default_settings;
+  // Trims and ends the text as asked, as one undo step with the cursors where
+  // they were (clamped to what is left of their line).
+  void ApplySaveTransforms(const SaveOptions &options);
+  // How long SaveFormatted waits for the language server's formatting;
+  // past that, the file is saved as it is.
+  static constexpr int FORMAT_ON_SAVE_TIMEOUT_MS = 750;
 
   LspClient *GetLSP();
+  // Whether this editor has the file `path` open, however it's spelled
+  // (FS::SamePath): a language server or the file tree may name it
+  // differently than the tab was opened with.
+  bool IsFile(std::string_view path) const;
 
   void Focus();
+  // Highlights the text again: after the colors change (a theme switch).
+  void Rehighlight();
   void AckFocus();
   void CenterScrollToCursor();
   bool center_on_layout = false; // CenterScrollToCursor asked before the first SetRect
@@ -204,11 +314,18 @@ struct Editor
   // The text position under a point in window pixels, as a click would place it.
   auto CursorAt(ResourcePack &resources, F32 x, F32 y) -> BufferCurs;
   bool Event(SDL_Event &event, ResourcePack &resources);
+  // Scrolls the text by `dy` window pixels (a touch drag), clamped like the wheel.
+  void ScrollByPixels(F32 dy, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
+  // `cursor` moved `lines` lines down (up when negative), keeping the column
+  // it's drawn at: with tabs, its visual column, not its character index.
+  auto MoveVertically(BufferCurs cursor, I32 lines) const -> BufferCurs;
   void SetRect(Rect rect);
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
 
   void ToggleTableView(ResourcePack &resources);
+  // Shows the rendered markdown or the text, keeping the place: the preview
+  // opens at the cursor's block, and the text goes to the preview's top block.
   auto GetCursorRect(ResourcePack &res) -> Rect;
 
   // True if window-space point (x, y) falls on the fold chevron column, i.e.
@@ -224,6 +341,22 @@ struct Editor
   bool show_signature_help = false;
   int signature_help_selected = 0;
 
+  // The language server's answers to this editor's requests, as they come
+  // in (each request a newer one of its kind supersedes; see LspClient).
+  std::vector<LspCompletion> lsp_completions;
+  std::optional<LspHoverInfo> lsp_hover;
+  std::optional<LspSignatureHelp> lsp_signature_help;
+  // For the window to act on, and clear: where to go, references to list,
+  // code actions to offer, a rename's edits.
+  std::optional<LspDefinitionResult> lsp_goto;
+  std::optional<std::vector<LspLocation>> lsp_references;
+  std::optional<std::vector<LspCodeAction>> lsp_code_actions;
+  std::optional<LspWorkspaceEdit> lsp_rename;
+  // The pending go-to: definition, declaration, implementation and type
+  // definition are separate methods but one destination, so each cancels
+  // the one before.
+  UZ lsp_goto_request = 0;
+
   void RequestDefinition();
   void RequestDeclaration();
   void RequestImplementation();
@@ -233,11 +366,97 @@ struct Editor
   void RequestCodeActions();
   void RequestRename(const std::string &new_name);
   void RequestFormatting();
+  // Formats with the language server now, waiting up to `timeout_ms` for
+  // it, as one undo step. False if there was no answer in time (the
+  // request is then cancelled) or no running server to ask.
+  bool FormatNow(int timeout_ms);
   void RequestSignatureHelp(std::string_view trigger_char = "");
+
+  // Other uses of the symbol under the cursor (documentHighlight), drawn
+  // behind the text. Asked for once the cursor has rested on a new spot
+  // for highlight_delay_ms; they stay while it moves within one of them,
+  // and go with any edit or when it leaves.
+  static constexpr U64 highlight_delay_ms = 250;
+  std::vector<LspHighlight> lsp_highlights;
+  // Called every frame the editor is drawn; `now` in milliseconds.
+  void UpdateSymbolHighlights(U64 now);
+  struct
+  {
+    BufferCurs cursor = {-1, -1};
+    U64 revision = 0;
+    U64 since = 0;      // when the cursor or text last changed
+    bool asked = false; // about this cursor and text
+  } highlight_state;
+
+  // LSP Semantic Tokens
+  static constexpr U64 semantic_tokens_delay_ms = 150;
+  std::vector<LspSemanticToken> lsp_semantic_tokens;
+  U64 lsp_semantic_tokens_revision = 0;
+  std::vector<TextLine> semantic_highlight_lines;
+  U64 semantic_highlight_revision = 0;
+  bool semantic_highlight_valid = false;
+  struct
+  {
+    U64 revision = 0;
+    U64 since = 0;
+    bool asked = false;
+  } semantic_tokens_state;
+  void UpdateSemanticTokens(U64 now);
+  void RebuildSemanticHighlights(const std::vector<TextLine> &base_lines);
+
+  // LSP Inlay Hints
+  static constexpr U64 inlay_hints_delay_ms = 200;
+  std::vector<LspInlayHint> lsp_inlay_hints;
+  U64 lsp_inlay_hints_revision = 0;
+  struct
+  {
+    U64 revision = 0;
+    U64 since = 0;
+    bool asked = false;
+    I64 top_line = -1;
+    I64 bot_line = -1;
+  } inlay_hints_state;
+  void UpdateInlayHints(U64 now, I64 visible_top_line, I64 visible_bot_line);
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
+  // Ranged edits (in buffer positions) as one undo step; nothing when read-only.
+  void ApplyEditsAsOneStep(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);
   bool ExecuteExtensionCommand(std::string_view cmd);
 
   void MoveLineUp();
   void MoveLineDown();
+  // The cursor's line, or the lines a selection touches: copied below (the
+  // cursor goes with the copy) or above, deleted, or a new line opened beside
+  // them with the indentation of the cursor's line.
+  void DuplicateLines(bool below);
+  void DeleteLines();
+  void InsertLine(bool below);
+  // Indent or outdent the cursor's line, or every line a selection touches,
+  // a level, wherever the cursor is in them (Tab at the cursor inserts a level
+  // in the text instead).
+  void IndentLines();
+  void OutdentLines();
+  // Moves the cursor to just outside the bracket that matches the one at the
+  // cursor (after a closing one, before an opening one); false if there is none.
+  bool GoToMatchingBracket();
+  // Folding by the cursor: the innermost block around it that isn't folded
+  // yet, the innermost folded one, or every block. A folded block never
+  // keeps the cursor inside it: it moves to the block's first line.
+  void FoldAtCursor();
+  void UnfoldAtCursor();
+  void FoldAll();
+  void UnfoldAll();
+
+  // Diagnostics (LSP and plugin/ext-provided)
+  std::vector<LspDiagnostic> plugin_diagnostics;
+  mutable std::vector<LspDiagnostic> combined_diagnostics;
+  void SetPluginDiagnostics(std::vector<LspDiagnostic> diags);
+  void ClearPluginDiagnostics();
+  const std::vector<LspDiagnostic>* GetDiagnostics() const;
+
+  // Decorations (plugin/ext-provided)
+  std::vector<Decoration> plugin_decorations;
+  void SetPluginDecorations(std::vector<Decoration> decs);
+  void ClearPluginDecorations();
+  const std::vector<Decoration>* GetPluginDecorations() const;
 };

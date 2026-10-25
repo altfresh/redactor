@@ -16,6 +16,7 @@ struct Entry
 {
   std::string path;
   bool is_dir;
+  bool is_symlink = false;
 };
 
 struct EntryList
@@ -24,14 +25,59 @@ struct EntryList
   size_t count;
 };
 
+struct IVFS
+{
+  virtual ~IVFS() = default;
+  virtual bool IsDir(std::string_view path) = 0;
+  virtual auto ListDir(std::string_view path) -> std::vector<Entry> = 0;
+  virtual auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> = 0;
+  virtual auto ReadRawFileString(std::string_view path) -> std::optional<std::string> = 0;
+  virtual bool WriteRawFile(std::string_view path, std::span<const U8> data) = 0;
+  virtual auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> = 0;
+  virtual bool SamePath(std::string_view a, std::string_view b) = 0;
+};
+
+void SetBackend(IVFS *backend);
+IVFS *GetBackend();
+void ResetBackend();
+// Whether files are this machine's (no remote backend set).
+bool IsBackendLocal();
+
+// A file's modification time (file clock nanoseconds) and size: cheap to
+// read, and changed by any write (or a touch).
+struct FileStamp
+{
+  I64 mtime = 0;
+  U64 size = 0;
+
+  bool operator==(const FileStamp &) const = default;
+};
+
+namespace Local
+{
+  // nullopt if there's no such file.
+  auto GetFileStamp(std::string_view path) -> std::optional<FileStamp>;
+  bool IsDir(std::string_view path);
+  auto ListDir(std::string_view path) -> std::vector<Entry>;
+  auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
+  auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
+  bool WriteRawFile(std::string_view path, std::span<const U8> data);
+  auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;
+  bool SamePath(std::string_view a, std::string_view b);
+}
+
 auto ResolveVirtualPath(std::filesystem::path path) -> std::string;
+// Whether `a` and `b` name the same file, however they're spelled: compared
+// absolute, with symlinks and ".." resolved. Works for files that don't
+// exist yet (the parts that do are resolved).
+bool SamePath(std::string_view a, std::string_view b);
 bool IsDir(std::string_view path);
 auto ListDir(std::string_view path) -> std::vector<Entry>;
 void EntryListFree(EntryList *list);
 
 auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
 auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
-bool WriteRawFile(std::string_view path, std::span<U8> data);
+bool WriteRawFile(std::string_view path, std::span<const U8> data);
 
 auto GetFileName(std::string_view path) -> std::string;
 auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;

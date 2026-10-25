@@ -1,0 +1,172 @@
+Third-party software notices for Redactor
+==========================================
+
+Redactor itself is licensed under the MIT License (see LICENSE).
+
+This file lists the third-party components that Redactor includes in source
+form (vendored/), downloads at build time, or links against from the system.
+Binary releases must include this file together with the notices below.
+
+Components with bundled license texts
+-------------------------------------
+
+The full license text for each vendored component is in the path shown,
+under vendored/. Release archives must include these files or the text below.
+
+| Component            | License        | Copyright                                      | License file                              |
+|----------------------|----------------|------------------------------------------------|-------------------------------------------|
+| cJSON                | MIT            | Copyright (c) 2009-2017 Dave Gamble and cJSON contributors | vendored/cJSON/LICENSE          |
+| doctest              | MIT            | Copyright (c) 2016-2023 Viktor Kirilov         | vendored/doctest/LICENSE.txt              |
+| Lua                  | MIT            | Copyright (C) 1994-2024 Lua.org, PUC-Rio       | vendored/lua/lua.h (Copyright Notice)     |
+| md4c                 | MIT            | Copyright (c) 2016-2024 Martin Mitáš           | vendored/md4c/LICENSE.md                  |
+| toml-c               | MIT            | Copyright (c) CK Tan                           | vendored/toml-c/LICENSE                   |
+| wasm3                | MIT            | Copyright (c) 2019 Steven Massey, Volodymyr Shymanskyy | vendored/wasm3/LICENSE            |
+| tree-sitter          | MIT            | Copyright (c) 2018-2024 Max Brunsfeld          | vendored/tree-sitter/LICENSE              |
+| tree-sitter-astro    | MIT            | Copyright (c) 2022 Vir Chaudhury               | vendored/tree-sitter-astro/LICENSE        |
+| tree-sitter-bash     | MIT            | Copyright (c) 2017 Max Brunsfeld               | vendored/tree-sitter-bash/LICENSE         |
+| tree-sitter-cpp      | MIT            | Copyright (c) 2014 Max Brunsfeld               | vendored/tree-sitter-cpp/LICENSE          |
+| tree-sitter-css      | MIT            | Copyright (c) 2018 Max Brunsfeld               | vendored/tree-sitter-css/LICENSE          |
+| tree-sitter-diff     | MIT            | Copyright (c) 2021 Michael Davis               | vendored/tree-sitter-diff/LICENSE         |
+| tree-sitter-go       | MIT            | Copyright (c) 2014 Max Brunsfeld               | vendored/tree-sitter-go/LICENSE           |
+| tree-sitter-html     | MIT            | Copyright (c) 2014 Max Brunsfeld               | vendored/tree-sitter-html/LICENSE         |
+| tree-sitter-json     | MIT            | Copyright (c) 2014 Max Brunsfeld               | vendored/tree-sitter-json/LICENSE         |
+| tree-sitter-md       | MIT            | Copyright (c) 2021 Matthias Deiml              | vendored/tree-sitter-md/LICENSE           |
+| tree-sitter-php      | MIT            | Copyright (c) 2017 Josh Vera, GitHub; Copyright (c) 2019 Max Brunsfeld, Amaan Qureshi, Christian Frøystad, Caleb White | vendored/tree-sitter-php/LICENSE |
+| tree-sitter-python   | MIT            | Copyright (c) 2016 Max Brunsfeld               | vendored/tree-sitter-python/LICENSE       |
+| tree-sitter-rust     | MIT            | Copyright (c) 2017 Maxim Sokolov               | vendored/tree-sitter-rust/LICENSE         |
+| tree-sitter-scss     | MIT            | Copyright (c) 2024 Amaan Qureshi               | vendored/tree-sitter-scss/LICENSE         |
+| tree-sitter-toml     | MIT            | Copyright (c) Ika                              | vendored/tree-sitter-toml/LICENSE         |
+| tree-sitter-typescript | MIT          | Copyright (c) 2017 Max Brunsfeld               | vendored/tree-sitter-typescript/LICENSE   |
+| umka                 | BSD-2-Clause   | Copyright (c) 2020-2026 Vasiliy Tereshkov      | vendored/umka/LICENSE                     |
+
+Components fetched at build time
+-------------------------------
+
+| Component        | License      | Copyright                                  | Source                                                                 |
+|------------------|--------------|--------------------------------------------|------------------------------------------------------------------------|
+| IXWebSocket 11.4.4 | BSD-3-Clause | Copyright (c) 2018 Machine Zone, Inc.    | https://github.com/machinezone/IXWebSocket (v11.4.4)                   |
+| tree-sitter-sql 0.3.11 | MIT    | Copyright (c) 2021 Derek Stride            | https://github.com/DerekStride/tree-sitter-sql (v0.3.11)               |
+| SQLite 3.45.3    | Public domain | (no copyright claimed)                  | https://www.sqlite.org/2024/sqlite-amalgamation-3450300.zip            |
+
+Components used from the system
+-------------------------------
+
+| Component                        | License | Notes                                                     |
+|----------------------------------|---------|-----------------------------------------------------------|
+| SDL3 3.4.8                       | zlib, plus bundled MIT, Apache-2.0 and others (see below) | Copyright (C) 1997-2026 Sam Lantinga. Linked from system packages or built by misc/get_deps.sh. |
+| SDL3_ttf 3.2.2                   | zlib, plus bundled MIT | Copyright (C) 1997-2025 Sam Lantinga. |
+| SDL3_image 3.4.0                 | zlib, plus bundled HPND, MIT, Unlicense and public domain code (see below) | Copyright (C) 1997-2026 Sam Lantinga. |
+| SQLite (system library)          | Public domain | Used instead of the amalgamation when found by find_package. |
+
+License texts
+-------------
+
+### MIT License (applies to every MIT component above)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+### BSD-2-Clause License (umka)
+
+Copyright (c) 2020-2026, Vasiliy Tereshkov
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+### BSD-3-Clause License (IXWebSocket)
+
+Copyright (c) 2018 Machine Zone, Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+### zlib License (SDL3, SDL3_ttf, SDL3_image)
+
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org> (SDL3, SDL3_image)
+Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org> (SDL3_ttf)
+
+The full zlib text is at https://www.zlib.net/zlib_license.html. Binary releases
+must include this notice. Each package's LICENSE.txt is in
+/usr/share/licenses/<package>/ on Fedora.
+
+Code bundled inside SDL3 (compiled into the library, from the upstream 3.4.8 source):
+
+- Khronos `khrplatform.h` (MIT): Copyright (c) 2008-2018 The Khronos Group Inc. Under src/video/khronos/KHR/ and include/SDL3/.
+- `src/video/stb_image.h` (MIT): Copyright (c) 2017 Sean Barrett.
+- `src/video/x11/edid.h` and `edid-parse.c` (MIT): Copyright 2007 Red Hat, Inc.
+- `src/events/imKStoUCS.c` and `.h` (X11-style MIT): Copyright (C) 2003-2006, 2008 Jamey Sharp, Josh Triplett; Copyright (c) 2009 Red Hat, Inc.; Copyright 1990-1992, 1999, 2000, 2004, 2009, 2010 Oracle and/or its affiliates. The full text is in the file header.
+- `src/hidapi/` in the SDL source tree: the upstream HIDAPI library (Copyright (c) 2010 Alan Ott, Signal 11 Software; offered under GPL-3.0, a BSD-style license, or the original HIDAPI license) is present in the tree but not compiled on any platform. Its license files are src/hidapi/LICENSE-gpl3.txt, LICENSE-bsd.txt and LICENSE-orig.txt.
+  - The HIDAPI code that SDL builds is SDL's own: the `SDL_hidapi*.c` wrappers in src/hidapi/ and src/joystick/hidapi/. Those are under the zlib license, Copyright (C) 1997-2026 Sam Lantinga.
+  - Platform glue that SDL builds (src/hidapi/android/hid.cpp, src/hidapi/ios/hid.m) is Valve's code, Copyright (C) 2021-2022 Valve Corporation, under the same zlib-style terms as SDL.
+  - Binaries built from SDL therefore carry no code under the three-way HIDAPI license. Source distributions of SDL must still keep the upstream license files that are in the tree.
+- Khronos Vulkan, EGL and GLES headers (Apache-2.0): Copyright 2015-2024 The Khronos Group Inc. (the older headers say 2008-2018). Under src/video/khronos/ (vulkan, vk_video, EGL, GLES2, GLES3, KHR) and some headers in include/SDL3/. These are declaration headers that SDL compiles against, not separate linked code. The Apache-2.0 text is at https://www.apache.org/licenses/LICENSE-2.0.txt. Binary releases must include it along with the Khronos notice.
+
+Code bundled inside SDL3_image (compiled in, from the upstream 3.4.0 source):
+
+- `src/nanosvg.h` and `src/nanosvgrast.h` (zlib-style permissive): Copyright (c) 2013-14 Mikko Mononen.
+- `src/qoi.h` (MIT): Copyright (c) 2021 Dominic Szablewski.
+- `src/stb_image.h` (MIT or Unlicense, at the user's choice): Sean Barrett and contributors.
+- `src/tiny_jpeg.h` (public domain): dedication in the file header.
+- `src/IMG_gif.c` (HPND-Pbmplus and zlib): Copyright (C) 1997-2026 Sam Lantinga, with the HPND-Pbmplus notice in the file.
+
+Binary releases must include these notices. The full text of each license is in the source file headers, in the source tree, and in the installed LICENSE.txt files.
+
+### SQLite
+
+SQLite is in the public domain. See https://www.sqlite.org/copyright.html.

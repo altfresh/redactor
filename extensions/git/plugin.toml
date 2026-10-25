@@ -1,0 +1,72 @@
+[plugin]
+name = "git"
+version = "1.0.0"
+description = "Git source control panel: branch switcher, status, diff, staging, commits, stashes, and remote sync"
+author = "Redactor Core Team"
+main = "main.um"
+permissions = ["git"]
+
+[[panels]]
+id = "git"
+title = "Source Control"
+render = "renderGitPanel"
+
+[[commands]]
+id = "git.refresh"
+title = "Git: Refresh Status"
+category = "Git"
+entry = "refresh"
+
+[[commands]]
+id = "git.stageAll"
+title = "Git: Stage All Changes"
+category = "Git"
+entry = "stageAll"
+
+[[commands]]
+id = "git.unstageAll"
+title = "Git: Unstage All Changes"
+category = "Git"
+entry = "unstageAll"
+
+[[commands]]
+id = "git.commit"
+title = "Git: Commit Changes"
+category = "Git"
+entry = "commitCurrent"
+
+[[commands]]
+id = "git.fetch"
+title = "Git: Fetch Remote"
+category = "Git"
+entry = "fetch"
+
+[[commands]]
+id = "git.pull"
+title = "Git: Pull Remote"
+category = "Git"
+entry = "pull"
+
+[[commands]]
+id = "git.push"
+title = "Git: Push to Remote"
+category = "Git"
+entry = "push"
+
+[[commands]]
+id = "git.stash"
+title = "Git: Stash Working Copy"
+category = "Git"
+entry = "stash"
+
+[[commands]]
+id = "git.stashPop"
+title = "Git: Pop Latest Stash"
+category = "Git"
+entry = "stashPop"
+
+[[commands]]
+id = "git.revertCurrentFile"
+title = "Git: Revert Current File Changes"
+category = "Git"
+entry = "revertCurrentFile"

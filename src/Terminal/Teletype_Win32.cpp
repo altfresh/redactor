@@ -1,15 +1,15 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/Types.hpp"
+#include "Basics/Box.hpp"
 #include <codecvt>
 #include <cstddef>
 #include <locale>
-#include <memory>
 #include <windows.h>
 
 /* https://devblogs.microsoft.com/commandline/windows-command-line-introducing-the-windows-pseudo-console-conpty/ */
 HRESULT _InitStartupInfoEx(
   STARTUPINFOEXW *siex,
-  std::unique_ptr<BYTE[]> &attr_list,
+  ArrayBox<BYTE> &attr_list,
   HPCON conpty
 )
 {
@@ -18,8 +18,8 @@ HRESULT _InitStartupInfoEx(
 
   siex->StartupInfo.cb = sizeof(STARTUPINFOEXW);
   InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-  attr_list = std::make_unique<BYTE[]>(size);
-  siex->lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attr_list.get());
+  attr_list = ArrayBox<BYTE>::Make(size);
+  siex->lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attr_list.ptr);
   bool is_success = InitializeProcThreadAttributeList(siex->lpAttributeList, 1, 0, (PSIZE_T)&size);
 
   if (is_success) {
@@ -52,7 +52,7 @@ struct TeletypeImpl
   HPCON conpty;
   STARTUPINFOEXW siex={};
   
-  std::unique_ptr<BYTE[]> attr_list;
+  ArrayBox<BYTE> attr_list;
 
   TeletypeImpl(const std::vector<std::string> &args, const std::string &cwd, I16 w, I16 h)
   {
@@ -128,8 +128,9 @@ struct TeletypeImpl
   void Resize(I16 x, I16 y)
   {
     Doctor::LogInfo("Resize pty: %d %d", x, y);
+    if (!conpty) return;
     if (FAILED(ResizePseudoConsole(conpty, {x, y}))) {
-      Doctor::Fatal("TeletypeImpl[Win32]: Failed to resize PTY\n");
+      Doctor::LogError("TeletypeImpl[Win32]: Failed to resize PTY\n");
     }
   }
 

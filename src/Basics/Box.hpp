@@ -2,6 +2,7 @@
 #include <utility>
 #include <cstdlib>
 #include <new>
+#include <type_traits>
 
 template <typename T>
 struct Box {
@@ -14,13 +15,18 @@ struct Box {
   Box(Box&& other) noexcept : ptr(other.ptr) {
     other.ptr = nullptr;
   }
-  
+
+  // A Box of a derived type moves into a Box of its base, as long as the base's
+  // destructor is virtual (otherwise destroying it would skip the derived part).
+  template <typename U>
+    requires (!std::is_same_v<U, T> && std::is_convertible_v<U*, T*> && std::has_virtual_destructor_v<T>)
+  Box(Box<U>&& other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+
   Box& operator=(Box&& other) noexcept {
     if (this != &other) {
-      if (ptr) {
-        ptr->~T();
-        free(ptr);
-      }
+      Destroy(ptr);
       ptr = other.ptr;
       other.ptr = nullptr;
     }
@@ -32,10 +38,7 @@ struct Box {
   Box& operator=(const Box&) = delete;
 
   ~Box() {
-    if (ptr) {
-      ptr->~T();
-      free(ptr);
-    }
+    Destroy(ptr);
   }
 
   T* get() const { return ptr; }
@@ -44,13 +47,37 @@ struct Box {
 
   operator bool() const { return ptr != nullptr; }
 
+  // Gives up ownership without destroying the object, e.g. to pass it through a
+  // void * (a thread's userdata); whoever gets it puts it back in a Box(T *).
+  T* Release() {
+    T* p = ptr;
+    ptr = nullptr;
+    return p;
+  }
+
   // Factory function
   template <typename... Args>
   static Box<T> Make(Args&&... args) {
     T* mem = (T*)malloc(sizeof(T));
     if (!mem) return Box<T>(); 
-    new (mem) T(std::forward<Args>(args)...);
+    try {
+      new (mem) T(std::forward<Args>(args)...);
+    } catch (...) {
+      free(mem); // nothing was constructed, so there's nothing to destroy
+      throw;
+    }
     return Box<T>(mem);
+  }
+
+private:
+  // Make allocated the whole object, which, once upcast, `p` may point into the
+  // middle of (a base that isn't the first one); dynamic_cast<void *> finds its start.
+  static void Destroy(T* p) {
+    if (!p) return;
+    void* mem = p;
+    if constexpr (std::is_polymorphic_v<T>) mem = dynamic_cast<void*>(p);
+    p->~T();
+    free(mem);
   }
 };
 

@@ -1,0 +1,196 @@
+// The Agent panel on a real window (test_app.hpp), talking to the offline
+// fake agent in fake_acp_agent.py.
+#include "test_app.hpp"
+#include "Redactor/AgentFeature.hpp"
+#include "Redactor/AgentView.hpp"
+
+#include <cstdlib>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// Starts the fake agent in the panel of `t`'s window, shown in the sidebar,
+// and waits until it's ready for a prompt.
+AgentView &_StartFakeAgent(TestApp &t)
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake agent");
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_acp_agent.py";
+  t.app->config.agent_cmd = {"python3", "-I", script.string()};
+  RedactorWindow &w = t.Window();
+  w.layout.show_sidebar = true;
+  w.layout.show_sidebar_panel = true;
+  w.sidebar_view = SidebarViewKind::AGENT;
+  StartAgent(w, "Custom");
+  AgentView &view = w.ActiveAgentView();
+  bool ready = t.FramesUntil([&] { return view.client && view.client->state == AcpState::READY; }, 3000);
+  if (!ready) printf("agent state %d\n", view.client ? (int)view.client->state : -1);
+  assert(ready);
+  return view;
+}
+
+// Types `text` into the prompt box and presses Enter, as a user would.
+void _Prompt(TestApp &t, AgentView &view, const std::string &text)
+{
+  view.prompt_input.focused = true;
+  t.Type(text);
+  t.Key(SDLK_RETURN);
+}
+
+// Waits for the turn to end; whether it did.
+bool _TurnEnds(TestApp &t, AgentView &view)
+{
+  t.Frames(2);
+  return t.FramesUntil([&] { return view.client->state == AcpState::READY && !view.client->IsBusy(); }, 3000);
+}
+
+// The text of the transcript's entries of `kind`, joined.
+std::string _Said(const AgentView &view, AcpEntryKind kind)
+{
+  std::string all;
+  for (const AcpEntry &entry : view.client->entries) {
+    if (entry.kind == kind) all += entry.text + "\n";
+  }
+  return all;
+}
+
+} // namespace
+
+void test_app_agent_prompt_and_reply()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "hello there");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::USER).find("hello there") != std::string::npos);
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: hello there") != std::string::npos);
+  assert(view.prompt_input.buf.empty());
+}
+REGISTER_TEST(test_app_agent_prompt_and_reply);
+
+// A reply in markdown is drawn as such (headings, lists, code, a table).
+void test_app_agent_markdown_reply_draws()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "markdown please");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("| alpha | 1 |") != std::string::npos);
+  t.Frames(3);
+  assert(!view.markdown.cache.empty());
+}
+REGISTER_TEST(test_app_agent_markdown_reply_draws);
+
+// The agent changes a file the editor has open: the tab shows its change.
+void test_app_agent_edit_reaches_open_tab()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "edit the notes");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "alpha\nbeta, edited\n");
+  assert(t.FramesUntil([&] { return TestApp::Text(*editor) == "alpha\nbeta, edited\n"; }));
+}
+REGISTER_TEST(test_app_agent_edit_reaches_open_tab);
+
+// The agent asks before running a command; the answer gets back to it.
+void test_app_agent_permission_answered()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "perm please");
+  assert(t.FramesUntil([&] { return !view.client->permissions.empty(); }, 3000));
+  t.Frames(3);  // the question is drawn
+  view.client->AnswerPermission(0, "allow");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: allow") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_permission_answered);
+
+// A turn left running (a command, a subagent, a plan) draws, and can be stopped.
+void test_app_agent_running_turn_and_cancel()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "run the tests");
+  assert(t.FramesUntil([&] { return !view.client->plan.empty(); }, 3000));
+  t.Frames(5);
+  assert(view.client->IsBusy());
+  view.client->Cancel();
+  t.Frames(5);
+}
+REGISTER_TEST(test_app_agent_running_turn_and_cancel);
+
+// Every picker of the panel opens on a session with some history, draws, and
+// closes on Escape; and a second tab runs its own session.
+void test_app_agent_pickers_and_tabs()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "markdown please");
+  assert(_TurnEnds(t, view));
+  _Prompt(t, view, "fail now");
+  assert(_TurnEnds(t, view));
+
+  for (int picker : {AgentView::PICKER_AGENT, AgentView::PICKER_SESSIONS, AgentView::PICKER_USAGE,
+                     AgentView::PICKER_RULES, AgentView::PICKER_CONFIG, AgentView::PICKER_TEMPLATES,
+                     AgentView::PICKER_ERRORS, AgentView::PICKER_CONTEXT, AgentView::PICKER_MORE}) {
+    printf("picker %d\n", picker);
+    view.open_picker = picker;
+    assert(t.Frames(3) == SDL_APP_CONTINUE);
+    // Escape goes back a level: to "More" first for the pickers opened from it.
+    for (int presses = 0; presses < 2 && view.open_picker != AgentView::PICKER_NONE; presses++) {
+      t.Key(SDLK_ESCAPE);
+    }
+    assert(view.open_picker == AgentView::PICKER_NONE);
+  }
+
+  assert(t.Command("agent.addFile"));
+  Editor *editor = t.ActiveEditor();
+  assert(editor);
+  editor->cursor_b = {1, 0};  // "beta" selected
+  editor->cursor_a = {1, 4};
+  assert(t.Command("agent.addSelection"));
+  t.Frames(2);
+  assert(t.Command("agent.newSession"));
+  RedactorWindow &w = t.Window();
+  assert(w.agent_views.size() == 2);
+  AgentView &second = w.ActiveAgentView();
+  assert(&second != &view);
+  assert(t.FramesUntil([&] { return second.client && second.client->state == AcpState::READY; }, 3000));
+  _Prompt(t, second, "second tab");
+  assert(_TurnEnds(t, second));
+  assert(_Said(second, AcpEntryKind::AGENT).find("Echo: second tab") != std::string::npos);
+  assert(_Said(view, AcpEntryKind::AGENT).find("second tab") == std::string::npos);
+}
+REGISTER_TEST(test_app_agent_pickers_and_tabs);
+
+// The agent refusing a prompt is reported, and the panel goes on.
+void test_app_agent_prompt_refused()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "fail now");
+  assert(_TurnEnds(t, view));
+  t.Frames(3);
+  assert(_Said(view, AcpEntryKind::NOTICE).find("Overloaded") != std::string::npos);
+  _Prompt(t, view, "and again");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: and again") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_prompt_refused);
+
+// An agent that crashes mid-turn is restarted, with its session reopened.
+void test_app_agent_crash_restarts_and_resumes()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "crash now");
+  assert(t.FramesUntil([&] { return !view.recovery_note.empty(); }, 3000));
+  assert(view.recovery_note.find("Reopened the earlier session") != std::string::npos);
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::AGENT).find("earlier answer") != std::string::npos; }, 3000));
+  assert(t.Frames(3) == SDL_APP_CONTINUE);
+}
+REGISTER_TEST(test_app_agent_crash_restarts_and_resumes);

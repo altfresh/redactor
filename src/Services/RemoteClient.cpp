@@ -1,0 +1,918 @@
+#include "Services/RemoteClient.hpp"
+#include "Services/GitService.hpp"
+#include "Doctor/Doctor.hpp"
+#include "Basics/Base64.hpp"
+#include "LSP/JsonWriter.hpp"
+
+#if !defined(REDACTOR_WEB)
+#include <ixwebsocket/IXWebSocket.h>
+#endif
+
+#include <chrono>
+
+RemoteClient::RemoteClient()
+{
+}
+
+RemoteClient::~RemoteClient()
+{
+  Disconnect();
+}
+
+void RemoteClient::SetState(RemoteConnectionState new_state)
+{
+  state.store(new_state);
+  if (on_state_change) {
+    on_state_change(new_state);
+  }
+}
+
+bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
+{
+  Disconnect();
+
+  this->host = h;
+  this->port = p;
+  this->token = tok;
+
+#if !defined(REDACTOR_WEB)
+  SetState(RemoteConnectionState::Connecting);
+
+  std::string url = "ws://" + host + ":" + std::to_string(port) + "/?token=" + token;
+  ws = Box<ix::WebSocket>::Make();
+  ws->setUrl(url);
+
+  // Enable auto-reconnection for resilience on mobile / dropped connections
+  ws->enableAutomaticReconnection();
+  ws->setMinWaitBetweenReconnectionRetries(1000);
+  ws->setMaxWaitBetweenReconnectionRetries(5000);
+
+  ws->setOnMessageCallback([this](const ix::WebSocketMessagePtr &msg) {
+    if (msg->type == ix::WebSocketMessageType::Open) {
+      Doctor::LogInfo("RemoteClient: Connected to %s:%d", host.c_str(), port);
+      SetState(RemoteConnectionState::Connected);
+      RecoverSessions();
+    } else if (msg->type == ix::WebSocketMessageType::Close) {
+      Doctor::LogInfo("RemoteClient: Connection closed (code=%d, reason=%s)",
+                      msg->closeInfo.code, msg->closeInfo.reason.c_str());
+      if (state.load() == RemoteConnectionState::Connected) {
+        SetState(RemoteConnectionState::Reconnecting);
+      }
+    } else if (msg->type == ix::WebSocketMessageType::Error) {
+      Doctor::LogError("RemoteClient: Error: %s", msg->errorInfo.reason.c_str());
+      if (state.load() == RemoteConnectionState::Connecting) {
+        SetState(RemoteConnectionState::Failed);
+      }
+    } else if (msg->type == ix::WebSocketMessageType::Message) {
+      HandleIncomingMessage(msg->str);
+    }
+  });
+
+  ws->start();
+  return true;
+#else
+  Doctor::LogError("RemoteClient: WebSocket client not built under REDACTOR_WEB");
+  SetState(RemoteConnectionState::Failed);
+  return false;
+#endif
+}
+
+void RemoteClient::SetDirectDispatcher(DirectDispatchFn fn, const std::string &cid, DirectBinaryDispatchFn bfn)
+{
+  Disconnect();
+  this->direct_dispatch = std::move(fn);
+  this->direct_binary_dispatch = std::move(bfn);
+  this->connection_id = cid;
+  SetState(RemoteConnectionState::Connected);
+}
+
+void RemoteClient::Disconnect()
+{
+#if !defined(REDACTOR_WEB)
+  if (ws) {
+    ws->stop();
+    ws = Box<ix::WebSocket>();
+  }
+#endif
+  direct_dispatch = nullptr;
+  direct_binary_dispatch = nullptr;
+  SetState(RemoteConnectionState::Disconnected);
+
+  std::lock_guard<std::mutex> lock(mtx);
+  pending_responses.clear();
+  pending_done.clear();
+  cv_response.notify_all();
+}
+
+std::string RemoteClient::BuildRequestJson(UZ id, const std::string &method, cJSON *params)
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddStringToObject(root, "jsonrpc", "2.0");
+  cJSON_AddNumberToObject(root, "id", (double)id);
+  cJSON_AddStringToObject(root, "method", method.c_str());
+  if (params) {
+    cJSON_AddItemToObject(root, "params", params);
+  }
+
+  std::string result = JsonPrint(root).value_or("");
+  cJSON_Delete(root);
+  return result;
+}
+
+RefCnt<JsonDocument> RemoteClient::Call(const std::string &method, cJSON *params, int timeout_ms)
+{
+  UZ id = next_request_id.fetch_add(1);
+  std::string req = BuildRequestJson(id, method, params);
+
+  if (direct_dispatch) {
+    std::string resp = direct_dispatch(req, connection_id);
+    if (!resp.empty()) {
+      cJSON *doc_root = cJSON_Parse(resp.c_str());
+      if (doc_root) {
+        return RefCnt<JsonDocument>::Make(doc_root);
+      }
+    }
+    return RefCnt<JsonDocument>();
+  }
+
+#if !defined(REDACTOR_WEB)
+  if (!ws || state.load() != RemoteConnectionState::Connected) {
+    Doctor::LogError("RemoteClient: Cannot call '%s', not connected", method.c_str());
+    return RefCnt<JsonDocument>();
+  }
+
+  std::unique_lock<std::mutex> lock(mtx);
+  pending_done[id] = false;
+  pending_responses[id] = RefCnt<JsonDocument>();
+
+  ws->sendText(req);
+
+  bool ok = cv_response.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, id] {
+    return pending_done[id] || state.load() == RemoteConnectionState::Disconnected;
+  });
+
+  RefCnt<JsonDocument> res;
+  if (ok && pending_done[id]) {
+    res = pending_responses[id];
+  } else {
+    Doctor::LogError("RemoteClient: Call '%s' (id=%zu) timed out after %d ms",
+                     method.c_str(), (size_t)id, timeout_ms);
+  }
+
+  pending_responses.erase(id);
+  pending_done.erase(id);
+  return res;
+#else
+  return RefCnt<JsonDocument>();
+#endif
+}
+
+void RemoteClient::HandleIncomingMessage(const std::string &raw_json)
+{
+  cJSON *root = cJSON_Parse(raw_json.c_str());
+  if (!root) {
+    Doctor::LogError("RemoteClient: Failed to parse incoming JSON: %s", raw_json.c_str());
+    return;
+  }
+
+  cJSON *id_item = cJSON_GetObjectItem(root, "id");
+  if (id_item && cJSON_IsNumber(id_item)) {
+    UZ id = (UZ)id_item->valuedouble;
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = pending_done.find(id);
+    if (it != pending_done.end()) {
+      pending_responses[id] = RefCnt<JsonDocument>::Make(root);
+      pending_done[id] = true;
+      cv_response.notify_all();
+      return;
+    }
+  }
+
+  // Check for server push notifications
+  cJSON *method_item = cJSON_GetObjectItem(root, "method");
+  if (method_item && cJSON_IsString(method_item)) {
+    std::string method = method_item->valuestring;
+    cJSON *params = cJSON_GetObjectItem(root, "params");
+
+    if (method == "term.output" && params) {
+      cJSON *sid_item = cJSON_GetObjectItem(params, "sessionId");
+      cJSON *data_item = cJSON_GetObjectItem(params, "dataBase64");
+      if (sid_item && sid_item->valuestring && data_item && data_item->valuestring) {
+        std::string sid = sid_item->valuestring;
+        auto decoded = Base64::Decode(data_item->valuestring);
+        if (decoded && on_term_output) {
+          std::string bytes(decoded->begin(), decoded->end());
+          on_term_output(sid, bytes);
+        }
+      }
+    } else if (method == "term.exit" && params) {
+      cJSON *sid_item = cJSON_GetObjectItem(params, "sessionId");
+      cJSON *code_item = cJSON_GetObjectItem(params, "exitCode");
+      if (sid_item && sid_item->valuestring && code_item) {
+        if (on_term_exit) {
+          on_term_exit(sid_item->valuestring, code_item->valueint);
+        }
+      }
+    } else if (method == "lsp.message" && params) {
+      cJSON *sid_item = cJSON_GetObjectItem(params, "sessionId");
+      cJSON *msg_item = cJSON_GetObjectItem(params, "message");
+      if (cJSON_IsString(sid_item) && cJSON_IsString(msg_item)) {
+        LspMessageFn handler;
+        {
+          std::lock_guard<std::mutex> handlers_lock(lsp_handlers_mtx);
+          auto it = lsp_message_handlers.find(sid_item->valuestring);
+          if (it != lsp_message_handlers.end()) handler = it->second;
+        }
+        if (handler) handler(msg_item->valuestring);
+      }
+    } else if (method == "lsp.diagnostics" && params) {
+      cJSON *sid_item = cJSON_GetObjectItem(params, "sessionId");
+      cJSON *diags_arr = cJSON_GetObjectItem(params, "diagnostics");
+      if (sid_item && sid_item->valuestring && diags_arr && cJSON_IsArray(diags_arr)) {
+        if (on_lsp_diagnostics) {
+          std::vector<LspDiagnostic> diags;
+          int count = cJSON_GetArraySize(diags_arr);
+          for (int i = 0; i < count; i++) {
+            cJSON *item = cJSON_GetArrayItem(diags_arr, i);
+            if (!item) continue;
+            LspDiagnostic d;
+            cJSON *msg = cJSON_GetObjectItem(item, "message");
+            if (msg && msg->valuestring) d.msg = msg->valuestring;
+            cJSON *ls = cJSON_GetObjectItem(item, "lineStart");
+            if (ls) d.line_start = (UZ)ls->valuedouble;
+            cJSON *le = cJSON_GetObjectItem(item, "lineEnd");
+            if (le) d.line_end = (UZ)le->valuedouble;
+            cJSON *cs = cJSON_GetObjectItem(item, "colStart");
+            if (cs) d.col_start = (UZ)cs->valuedouble;
+            cJSON *ce = cJSON_GetObjectItem(item, "colEnd");
+            if (ce) d.col_end = (UZ)ce->valuedouble;
+            cJSON *sev = cJSON_GetObjectItem(item, "severity");
+            if (sev) d.severity = sev->valueint;
+            diags.push_back(std::move(d));
+          }
+          on_lsp_diagnostics(sid_item->valuestring, diags);
+        }
+      }
+    }
+  }
+
+  cJSON_Delete(root);
+}
+
+void RemoteClient::RecoverSessions()
+{
+  // Re-attach any active LSP sessions
+  for (const auto &pair : active_lsp_sessions) {
+    Doctor::LogInfo("RemoteClient: Re-attaching LSP session %s for %s",
+                    pair.second.session_id.c_str(), pair.second.path.c_str());
+    LspAttach(pair.second.session_id);
+  }
+
+  // Re-attach any active terminal sessions
+  for (const auto &pair : active_term_sessions) {
+    Doctor::LogInfo("RemoteClient: Re-attaching terminal session %s",
+                    pair.second.session_id.c_str());
+    TermAttach(pair.second.session_id);
+  }
+}
+
+// --- fs.* helpers ---
+
+auto RemoteClient::FsListDir(const std::string &path) -> std::optional<std::vector<FS::Entry>>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+
+  auto doc = Call("fs.listDir", params);
+  if (!doc || !doc->root) return std::nullopt;
+
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+
+  cJSON *entries = cJSON_GetObjectItem(result, "entries");
+  if (!entries || !cJSON_IsArray(entries)) return std::nullopt;
+
+  std::vector<FS::Entry> list;
+  int count = cJSON_GetArraySize(entries);
+  for (int i = 0; i < count; i++) {
+    cJSON *item = cJSON_GetArrayItem(entries, i);
+    cJSON *p = cJSON_GetObjectItem(item, "path");
+    cJSON *is_dir = cJSON_GetObjectItem(item, "isDir");
+    cJSON *is_sym = cJSON_GetObjectItem(item, "isSymlink");
+    if (p && p->valuestring) {
+      list.push_back(FS::Entry{
+        .path = p->valuestring,
+        .is_dir = is_dir ? (bool)cJSON_IsTrue(is_dir) : false,
+        .is_symlink = is_sym ? (bool)cJSON_IsTrue(is_sym) : false
+      });
+    }
+  }
+  return list;
+}
+
+auto RemoteClient::FsReadFile(const std::string &path) -> std::optional<std::vector<U8>>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+
+  auto doc = Call("fs.readFile", params);
+  if (!doc || !doc->root) return std::nullopt;
+
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+
+  cJSON *content = cJSON_GetObjectItem(result, "content");
+  if (!content || !content->valuestring) return std::nullopt;
+
+  return Base64::Decode(content->valuestring);
+}
+
+auto RemoteClient::FsReadFileString(const std::string &path) -> std::optional<std::string>
+{
+  auto bytes = FsReadFile(path);
+  if (!bytes) return std::nullopt;
+  return std::string(bytes->begin(), bytes->end());
+}
+
+bool RemoteClient::FsWriteFile(const std::string &path, std::span<const U8> bytes)
+{
+  if (direct_binary_dispatch) {
+    if (FsWriteFileBinary(path, bytes)) return true;
+  }
+
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  std::string encoded = Base64::Encode(bytes);
+  cJSON_AddStringToObject(params, "content", encoded.c_str());
+
+  auto doc = Call("fs.writeFile", params);
+  if (!doc || !doc->root) return false;
+
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  return result != nullptr;
+}
+
+bool RemoteClient::FsWriteFile(const std::string &path, std::string_view content)
+{
+  std::span<const U8> bytes((const U8*)content.data(), content.size());
+  return FsWriteFile(path, bytes);
+}
+
+bool RemoteClient::FsWriteFileBinary(const std::string &path, std::span<const U8> bytes)
+{
+  uint32_t path_len = (uint32_t)path.size();
+  std::string frame;
+  frame.reserve(1 + 4 + path.size() + bytes.size());
+  frame.push_back((char)0x02);
+  frame.push_back((char)((path_len >> 24) & 0xFF));
+  frame.push_back((char)((path_len >> 16) & 0xFF));
+  frame.push_back((char)((path_len >> 8) & 0xFF));
+  frame.push_back((char)(path_len & 0xFF));
+  frame.append(path);
+  frame.append((const char*)bytes.data(), bytes.size());
+
+  if (direct_binary_dispatch) {
+    std::string resp = direct_binary_dispatch(frame);
+    return resp.size() >= 2 && (uint8_t)resp[0] == 0x02 && (uint8_t)resp[1] == 0x01;
+  }
+
+#if !defined(REDACTOR_WEB)
+  if (ws && state.load() == RemoteConnectionState::Connected) {
+    ws->sendBinary(frame);
+    return true;
+  }
+#endif
+  return false;
+}
+
+auto RemoteClient::FsStat(const std::string &path) -> std::optional<FS::Entry>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+
+  auto doc = Call("fs.stat", params);
+  if (!doc || !doc->root) return std::nullopt;
+
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+
+  cJSON *exists = cJSON_GetObjectItem(result, "exists");
+  if (!exists || !cJSON_IsTrue(exists)) return std::nullopt;
+
+  cJSON *is_dir = cJSON_GetObjectItem(result, "isDir");
+  cJSON *is_sym = cJSON_GetObjectItem(result, "isSymlink");
+  return FS::Entry{
+    .path = path,
+    .is_dir = is_dir ? (bool)cJSON_IsTrue(is_dir) : false,
+    .is_symlink = is_sym ? (bool)cJSON_IsTrue(is_sym) : false
+  };
+}
+
+// --- git.* helpers ---
+
+auto RemoteClient::GitStatus() -> std::optional<std::string>
+{
+  auto doc = Call("git.status", nullptr);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  return JsonPrint(result);
+}
+
+auto RemoteClient::GitDiff(const std::string &path, bool staged) -> std::optional<std::string>
+{
+  cJSON *params = cJSON_CreateObject();
+  if (!path.empty()) {
+    cJSON_AddStringToObject(params, "path", path.c_str());
+  }
+  if (staged) {
+    cJSON_AddBoolToObject(params, "staged", true);
+  }
+  auto doc = Call("git.diff", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *diff = cJSON_GetObjectItem(result, "diff");
+  if (!diff || !diff->valuestring) return std::nullopt;
+  return std::string(diff->valuestring);
+}
+
+auto RemoteClient::GitCommits(int max_count) -> std::optional<std::vector<GitCommitInfo>>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddNumberToObject(params, "maxCount", max_count);
+  auto doc = Call("git.commits", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *arr = cJSON_GetObjectItem(result, "commits");
+  if (!arr || !cJSON_IsArray(arr)) return std::nullopt;
+
+  std::vector<GitCommitInfo> list;
+  int count = cJSON_GetArraySize(arr);
+  for (int i = 0; i < count; i++) {
+    cJSON *item = cJSON_GetArrayItem(arr, i);
+    cJSON *hash = cJSON_GetObjectItem(item, "hash");
+    cJSON *short_hash = cJSON_GetObjectItem(item, "shortHash");
+    cJSON *author = cJSON_GetObjectItem(item, "author");
+    cJSON *date = cJSON_GetObjectItem(item, "date");
+    cJSON *summary = cJSON_GetObjectItem(item, "summary");
+    list.push_back(GitCommitInfo{
+      .hash = (hash && hash->valuestring) ? hash->valuestring : "",
+      .short_hash = (short_hash && short_hash->valuestring) ? short_hash->valuestring : "",
+      .author = (author && author->valuestring) ? author->valuestring : "",
+      .date = (date && date->valuestring) ? date->valuestring : "",
+      .summary = (summary && summary->valuestring) ? summary->valuestring : ""
+    });
+  }
+  return list;
+}
+
+auto RemoteClient::GitBranches(std::string &current_branch) -> std::optional<std::vector<std::string>>
+{
+  auto doc = Call("git.branches", nullptr);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *cb = cJSON_GetObjectItem(result, "currentBranch");
+  if (cb && cb->valuestring) {
+    current_branch = cb->valuestring;
+  }
+  cJSON *arr = cJSON_GetObjectItem(result, "branches");
+  if (!arr || !cJSON_IsArray(arr)) return std::nullopt;
+
+  std::vector<std::string> list;
+  int count = cJSON_GetArraySize(arr);
+  for (int i = 0; i < count; i++) {
+    cJSON *item = cJSON_GetArrayItem(arr, i);
+    if (item && item->valuestring) list.push_back(item->valuestring);
+  }
+  return list;
+}
+
+bool RemoteClient::GitSwitchBranch(const std::string &branch)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "branch", branch.c_str());
+  auto doc = Call("git.switchBranch", params);
+  if (!doc || !doc->root) return false;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return false;
+  cJSON *succ = cJSON_GetObjectItem(result, "success");
+  return succ ? (bool)cJSON_IsTrue(succ) : false;
+}
+
+bool RemoteClient::GitStage(const std::string &path)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  auto doc = Call("git.stage", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::GitUnstage(const std::string &path)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  auto doc = Call("git.unstage", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::GitStageAll()
+{
+  auto doc = Call("git.stageAll", nullptr);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::GitCommit(const std::string &message)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "message", message.c_str());
+  auto doc = Call("git.commit", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+// --- lsp.* helpers ---
+
+auto RemoteClient::LspOpen(const std::string &path, const std::string &content, const std::string &lang) -> std::optional<std::string>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddStringToObject(params, "content", content.c_str());
+  if (!lang.empty()) {
+    cJSON_AddStringToObject(params, "language", lang.c_str());
+  }
+
+  auto doc = Call("lsp.open", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *sid = cJSON_GetObjectItem(result, "sessionId");
+  if (!sid || !sid->valuestring) return std::nullopt;
+
+  std::string session_id = sid->valuestring;
+  active_lsp_sessions[path] = TrackedLspSession{.session_id = session_id, .path = path};
+  return session_id;
+}
+
+bool RemoteClient::LspChange(const std::string &session_id, const std::string &content)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(params, "content", content.c_str());
+  auto doc = Call("lsp.change", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::LspClose(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("lsp.close", params);
+  for (auto it = active_lsp_sessions.begin(); it != active_lsp_sessions.end(); ++it) {
+    if (it->second.session_id == session_id) {
+      active_lsp_sessions.erase(it);
+      break;
+    }
+  }
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::LspAttach(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("lsp.attach", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+auto RemoteClient::LspComplete(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddNumberToObject(params, "line", line);
+  cJSON_AddNumberToObject(params, "column", column);
+  return Call("lsp.complete", params);
+}
+
+auto RemoteClient::LspOpenRelay(const std::string &path) -> std::optional<LspRelaySession>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddStringToObject(params, "content", "");
+  cJSON_AddBoolToObject(params, "relay", true);
+  auto doc = Call("lsp.open", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  auto text = [&](const char *key) -> std::string {
+    cJSON *item = cJSON_GetObjectItem(result, key);
+    return item && item->valuestring ? item->valuestring : "";
+  };
+  LspRelaySession session{text("sessionId"), text("uri"), text("rootUri")};
+  if (session.session_id.empty()) return std::nullopt;
+  active_lsp_sessions[path] = TrackedLspSession{.session_id = session.session_id, .path = path};
+  return session;
+}
+
+bool RemoteClient::LspSend(const std::string &session_id, const std::string &message)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(params, "message", message.c_str());
+  auto doc = Call("lsp.send", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+auto RemoteClient::LspPoll(const std::string &session_id) -> std::vector<std::string>
+{
+  std::vector<std::string> out;
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("lsp.poll", params);
+  if (!doc || !doc->root) return out;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  cJSON *messages = result ? cJSON_GetObjectItem(result, "messages") : nullptr;
+  if (!cJSON_IsArray(messages)) return out;
+  for (cJSON *m = messages->child; m; m = m->next) {
+    if (m->valuestring) out.push_back(m->valuestring);
+  }
+  return out;
+}
+
+void RemoteClient::SetLspMessageHandler(const std::string &session_id, LspMessageFn fn)
+{
+  std::lock_guard<std::mutex> lock(lsp_handlers_mtx);
+  lsp_message_handlers[session_id] = std::move(fn);
+}
+
+void RemoteClient::ClearLspMessageHandler(const std::string &session_id)
+{
+  std::lock_guard<std::mutex> lock(lsp_handlers_mtx);
+  lsp_message_handlers.erase(session_id);
+}
+
+auto RemoteClient::LspHover(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddNumberToObject(params, "line", line);
+  cJSON_AddNumberToObject(params, "column", column);
+  return Call("lsp.hover", params);
+}
+
+auto RemoteClient::LspDefinition(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddNumberToObject(params, "line", line);
+  cJSON_AddNumberToObject(params, "column", column);
+  return Call("lsp.definition", params);
+}
+
+auto RemoteClient::LspRename(const std::string &session_id, int line, int column, const std::string &new_name) -> RefCnt<JsonDocument>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddNumberToObject(params, "line", line);
+  cJSON_AddNumberToObject(params, "column", column);
+  cJSON_AddStringToObject(params, "newName", new_name.c_str());
+  return Call("lsp.rename", params);
+}
+
+auto RemoteClient::LspDiagnostics(const std::string &session_id) -> std::optional<std::vector<LspDiagnostic>>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("lsp.diagnostics", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *diags_arr = cJSON_GetObjectItem(result, "diagnostics");
+  if (!diags_arr || !cJSON_IsArray(diags_arr)) return std::nullopt;
+
+  std::vector<LspDiagnostic> list;
+  int count = cJSON_GetArraySize(diags_arr);
+  for (int i = 0; i < count; i++) {
+    cJSON *item = cJSON_GetArrayItem(diags_arr, i);
+    if (!item) continue;
+    LspDiagnostic d;
+    cJSON *msg = cJSON_GetObjectItem(item, "message");
+    if (msg && msg->valuestring) d.msg = msg->valuestring;
+    cJSON *ls = cJSON_GetObjectItem(item, "lineStart");
+    if (ls) d.line_start = (UZ)ls->valuedouble;
+    cJSON *le = cJSON_GetObjectItem(item, "lineEnd");
+    if (le) d.line_end = (UZ)le->valuedouble;
+    cJSON *cs = cJSON_GetObjectItem(item, "colStart");
+    if (cs) d.col_start = (UZ)cs->valuedouble;
+    cJSON *ce = cJSON_GetObjectItem(item, "colEnd");
+    if (ce) d.col_end = (UZ)ce->valuedouble;
+    cJSON *sev = cJSON_GetObjectItem(item, "severity");
+    if (sev) d.severity = sev->valueint;
+    list.push_back(std::move(d));
+  }
+  return list;
+}
+
+// --- dap.* helpers ---
+
+auto RemoteClient::DapStart(const std::string &path, const std::string &program,
+                            const std::vector<std::string> &args, const std::string &cwd,
+                            const std::string &cpp_target) -> std::optional<std::string>
+{
+  cJSON *params = cJSON_CreateObject();
+  if (!path.empty()) cJSON_AddStringToObject(params, "path", path.c_str());
+  if (!program.empty()) cJSON_AddStringToObject(params, "program", program.c_str());
+  if (!cwd.empty()) cJSON_AddStringToObject(params, "cwd", cwd.c_str());
+  if (!cpp_target.empty()) cJSON_AddStringToObject(params, "cppDebugTarget", cpp_target.c_str());
+  if (!args.empty()) {
+    cJSON *arr = cJSON_CreateArray();
+    for (const auto &a : args) cJSON_AddItemToArray(arr, cJSON_CreateString(a.c_str()));
+    cJSON_AddItemToObject(params, "programArgs", arr);
+  }
+  auto doc = Call("dap.start", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *sid = cJSON_GetObjectItem(result, "sessionId");
+  if (!sid || !sid->valuestring) return std::nullopt;
+  return sid->valuestring;
+}
+
+auto RemoteClient::DapToggleBreakpoint(const std::string &session_id, const std::string &path, int line) -> std::optional<bool>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddNumberToObject(params, "line", line);
+  auto doc = Call("dap.toggleBreakpoint", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *has = cJSON_GetObjectItem(result, "hasBreakpoint");
+  if (!has) return std::nullopt;
+  return (bool)cJSON_IsTrue(has);
+}
+
+auto RemoteClient::DapBreakpoints(const std::string &session_id, const std::string &path) -> std::optional<std::vector<int>>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  auto doc = Call("dap.breakpoints", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *lines = cJSON_GetObjectItem(result, "lines");
+  if (!lines || !cJSON_IsArray(lines)) return std::nullopt;
+  std::vector<int> res;
+  int sz = cJSON_GetArraySize(lines);
+  for (int i = 0; i < sz; i++) {
+    cJSON *item = cJSON_GetArrayItem(lines, i);
+    if (item && cJSON_IsNumber(item)) res.push_back(item->valueint);
+  }
+  return res;
+}
+
+bool RemoteClient::DapContinue(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.continue", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::DapStepOver(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.stepOver", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::DapStepInto(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.stepInto", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::DapStepOut(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.stepOut", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::DapPause(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.pause", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+auto RemoteClient::DapEvaluate(const std::string &session_id, const std::string &expr) -> std::optional<std::string>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(params, "expression", expr.c_str());
+  auto doc = Call("dap.evaluate", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *r = cJSON_GetObjectItem(result, "result");
+  if (!r || !r->valuestring) return std::nullopt;
+  return r->valuestring;
+}
+
+auto RemoteClient::DapState(const std::string &session_id) -> RefCnt<JsonDocument>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  return Call("dap.state", params);
+}
+
+bool RemoteClient::DapStop(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.stop", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::DapAttach(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("dap.attach", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+// --- term.* helpers ---
+
+auto RemoteClient::TermStart(int cols, int rows) -> std::optional<std::string>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddNumberToObject(params, "cols", cols);
+  cJSON_AddNumberToObject(params, "rows", rows);
+
+  auto doc = Call("term.start", params);
+  if (!doc || !doc->root) return std::nullopt;
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+  cJSON *sid = cJSON_GetObjectItem(result, "sessionId");
+  if (!sid || !sid->valuestring) return std::nullopt;
+
+  std::string session_id = sid->valuestring;
+  active_term_sessions[session_id] = TrackedTermSession{.session_id = session_id, .cols = cols, .rows = rows};
+  return session_id;
+}
+
+bool RemoteClient::TermWrite(const std::string &session_id, const std::string &data)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  std::span<const U8> bytes((const U8*)data.data(), data.size());
+  std::string encoded = Base64::Encode(bytes);
+  cJSON_AddStringToObject(params, "dataBase64", encoded.c_str());
+  auto doc = Call("term.write", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::TermResize(const std::string &session_id, int cols, int rows)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  cJSON_AddNumberToObject(params, "cols", cols);
+  cJSON_AddNumberToObject(params, "rows", rows);
+  auto doc = Call("term.resize", params);
+  if (doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr) {
+    auto it = active_term_sessions.find(session_id);
+    if (it != active_term_sessions.end()) {
+      it->second.cols = cols;
+      it->second.rows = rows;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool RemoteClient::TermStop(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("term.stop", params);
+  active_term_sessions.erase(session_id);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}
+
+bool RemoteClient::TermAttach(const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  auto doc = Call("term.attach", params);
+  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+}

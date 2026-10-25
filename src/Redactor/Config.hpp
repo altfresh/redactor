@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ext/HighlightScopes.hpp"
+#include "Services/LspService.hpp"
 #include "Terminal/TermColor.hpp"
 #include <string>
 #include <string_view>
@@ -23,11 +24,40 @@ struct EditorConfig
 {
   bool word_wrap = false;
   bool auto_close_pairs = true;
+  // Faint marks over spaces and tabs, and a guide at each indentation level.
+  bool show_whitespace = false;
+  bool indent_guides = false;
   bool line_numbers = true;
   bool minimap = true;
   bool font_ligatures = true;
-  int tab_size = 2;
+  // How many columns a tab is drawn as (1-8).
+  int tab_size = 4;
+  // Format with the language server on Ctrl+S / :w. [lsp.<name>]
+  // format_on_save changes it for that server's files.
+  bool format_on_save = false;
+  // What a save does to the text first (a .editorconfig overrides these for
+  // the files it covers): cut trailing spaces and tabs from every line, and
+  // end the file with a line break.
+  bool trim_trailing_whitespace = false;
+  bool insert_final_newline = false;
+  // Files with unsaved changes written without being asked: "off";
+  // "after_delay" (autosave_delay_ms after the last edit); or
+  // "on_focus_change" (when the window loses focus). The text is written as
+  // it is: no format on save and none of the cuts above, which would move
+  // text under the cursor of someone still typing.
+  std::string autosave = "off";
+  int autosave_delay_ms = 1000;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
+};
+
+// GitHub pull requests, through the `gh` command line tool.
+struct PrConfig
+{
+  std::string gh_path = "gh";
+  // How a PR is merged: "squash", "merge" or "rebase".
+  std::string merge_method = "squash";
+  // How long to wait for GitHub to finish one merge.
+  int poll_timeout_s = 300;
 };
 
 struct Config
@@ -39,24 +69,75 @@ struct Config
   std::string theme = "dark";
   std::string keymap_preset = "standard"; // "standard", "vim", "emacs", "sublime"
   std::vector<std::string> terminal_cmd;
+  // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
+  // Agent panel next to the built-in ones (Claude Code, OpenCode).
+  // Whether the Agent panel exists at all: its icon, commands and sessions.
+  // Off on Android: the agent runs as a local process (npx), and the Android
+  // app has no local agent. Enable it in redactor.toml only with a working agent.
+#if defined(__ANDROID__)
+  bool agent_enabled = false;
+#else
+  bool agent_enabled = true;
+#endif
+  std::vector<std::string> agent_cmd;
+  // The npm package (with version) `npx` runs for the built-in Claude Code agent.
+  // Pinned: the adapter's behaviour changes between releases.
+  static constexpr const char *DEFAULT_CLAUDE_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp@0.90.0";
+  std::string claude_acp_package = DEFAULT_CLAUDE_ACP_PACKAGE;
+  // Prompts saved from the Agent panel's Templates picker, oldest first.
+  std::vector<std::string> agent_templates;
   std::vector<std::string> enabled_contexts;
-  std::string font_ui;
-  std::string font_code;
+  // The fonts that come with Redactor.
+  static constexpr const char *BUNDLED_FONT_UI = "assets/uifont.ttf";
+  static constexpr const char *BUNDLED_FONT_CODE = "assets/d2coding.ttf";
+  std::string font_ui = BUNDLED_FONT_UI;
+  std::string font_code = BUNDLED_FONT_CODE;
+  // Bold and italic faces of font_ui, for markdown. Empty: the files next to
+  // font_ui named like it ("-Bold", "Regular" -> "Bold"), else made from it.
+  std::string font_ui_bold;
+  std::string font_ui_italic;
+  // Fonts for characters the fonts above don't have, tried before the
+  // system's own fallbacks (symbols, CJK, emoji).
+  std::vector<std::string> font_fallback;
   bool vim_mode = false;
+  // Which side of the window the sidebar is on: "left" or "right".
+  std::string sidebar_side = "left";
+  // Sidebar views left off the activity bar, by the names session.json uses.
+  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "extensions", "sqlite"};
   LlmConfig llm;
   EditorConfig editor;
+  PrConfig pr;
   std::unordered_map<std::string, std::string> keybindings;
+  // [lsp.<name>] tables: language servers of one's own, or changes to the
+  // built-in ones (see LspLaunches).
+  std::vector<LspServerConfig> lsp;
 
+  // The theme's colors with color_overrides applied (SetTheme).
   std::unordered_map<std::string, Rgba> colorscheme;
+  // [colors]: the colors changed from the theme's, kept across theme changes.
+  std::unordered_map<std::string, Rgba> color_overrides;
 
+  // A config file over Config's own defaults.
   static
   auto Load(std::string_view path) -> std::variant<Config, Error>;
+
+  // A config file's settings over `into`, which keeps whatever the file
+  // doesn't set: how the user's redactor.toml goes over the shipped one.
+  // Lists (terminal_cmd, font_fallback, ...) are replaced; [keybindings],
+  // [colors] and each [lsp.<name>]'s settings go over the ones there.
+  // Doesn't SetTheme. On an error `into` may have been partly changed.
+  static
+  auto LoadOver(Config &into, std::string_view path) -> std::optional<Error>;
 
   static
   auto ParseHex(std::string_view hex) -> std::optional<Rgba>;
 
   auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
   auto GetHighlightScopes() -> HighlightScopes;
+  // Writes the settings that differ from `defaults`, so a change to the
+  // defaults still reaches whoever didn't change that setting themselves.
+  auto Save(std::string_view path, const Config &defaults) const -> bool;
+  // Against Config's own defaults.
   auto Save(std::string_view path) const -> bool;
   void SetTheme(std::string_view name);
   void ApplyKeymapPreset(const std::string &preset);

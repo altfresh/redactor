@@ -19,7 +19,7 @@ struct Lexer
   IZ line=0;
   IZ column=0;
 
-  Lexer(std::string_view src) : src(src)
+  Lexer(std::string_view source) : src(source)
   {}
 
   auto Error(std::string_view msg) -> void
@@ -223,72 +223,238 @@ auto DiffParse(std::string_view diff) -> DiffParsed
   return result;
 }
 
-#include "xdiff.h"
+// Line diff: Myers' O(ND) algorithm (E. Myers, 1986). The common prefix and
+// suffix are trimmed first. If the edit distance of the remaining middle
+// exceeds kMaxEditDistance, the middle is reported as one deletion block and
+// one insertion block. That is still a valid diff, just not minimal.
 
-struct XdiffOutputContext
+namespace {
+
+enum class EditOp : uint8_t { EQUAL, REMOVE, ADD };
+
+struct Edit
 {
-  std::string result;
+  EditOp op;
+  IZ a; // index into the old lines (EQUAL, REMOVE), otherwise -1
+  IZ b; // index into the new lines (EQUAL, ADD), otherwise -1
 };
 
-static int _XdiffOutHunk(void *priv,
-                         long old_begin, long old_nr,
-                         long new_begin, long new_nr,
-                         const char *func, long funclen)
-{
-  auto *ctx = (XdiffOutputContext*)priv;
-  if (!ctx) return 0;
+constexpr IZ kMaxEditDistance = 1000;
 
-  char hdr[256];
-  if (func && funclen > 0) {
-    snprintf(hdr, sizeof(hdr), "@@ -%ld,%ld +%ld,%ld @@ %.*s\n", old_begin, old_nr, new_begin, new_nr, (int)funclen, func);
-  } else {
-    snprintf(hdr, sizeof(hdr), "@@ -%ld,%ld +%ld,%ld @@\n", old_begin, old_nr, new_begin, new_nr);
+auto SplitLines(std::string_view text) -> std::vector<std::string_view>
+{
+  // Each line keeps its trailing '\n'. The last line may lack one.
+  std::vector<std::string_view> lines;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t nl = text.find('\n', pos);
+    size_t end = (nl == std::string_view::npos) ? text.size() : nl + 1;
+    lines.push_back(text.substr(pos, end - pos));
+    pos = end;
   }
-  ctx->result.append(hdr);
-  return 0;
+  return lines;
 }
 
-static int _XdiffOutLine(void *priv, mmbuffer_t *mb, int count)
+// Diffs a[a0 .. a0+n) against b[b0 .. b0+m) and appends absolute indices to
+// out. Returns false if the edit distance exceeds kMaxEditDistance.
+auto MyersDiffRange(const std::vector<std::string_view> &a, IZ a0, IZ n,
+                    const std::vector<std::string_view> &b, IZ b0, IZ m,
+                    std::vector<Edit> &out) -> bool
 {
-  auto *ctx = (XdiffOutputContext*)priv;
-  if (!ctx || !mb) return 0;
-  for (int i = 0; i < count; i++) {
-    ctx->result.append(mb[i].ptr, mb[i].size);
+  const IZ max = n + m;
+  const IZ offset = max + 1;
+  std::vector<IZ> v(2 * max + 3, 0); // furthest x on diagonal k is v[k + offset]
+  auto V = [&](IZ k) -> IZ & { return v[k + offset]; };
+
+  // history[d][k + d] is v[k] as it was after round d.
+  std::vector<std::vector<IZ>> history;
+
+  for (IZ d = 0; d <= max; d++) {
+    for (IZ k = -d; k <= d; k += 2) {
+      IZ x = (k == -d || (k != d && V(k - 1) < V(k + 1))) ? V(k + 1) : V(k - 1) + 1;
+      IZ y = x - k;
+      while (x < n && y < m && a[a0 + x] == b[b0 + y]) {
+        x++;
+        y++;
+      }
+      V(k) = x;
+
+      if (x >= n && y >= m) {
+        // Walk back through the saved rounds to recover the edit script.
+        std::vector<Edit> reversed;
+        IZ cx = n, cy = m;
+        for (IZ r = d; r > 0; r--) {
+          const std::vector<IZ> &prev = history[r - 1];
+          auto P = [&](IZ pk) -> IZ { return prev[pk + r - 1]; };
+          IZ ck = cx - cy;
+          IZ prev_k = (ck == -r || (ck != r && P(ck - 1) < P(ck + 1))) ? ck + 1 : ck - 1;
+          IZ prev_x = P(prev_k);
+          IZ prev_y = prev_x - prev_k;
+          while (cx > prev_x && cy > prev_y) {
+            reversed.push_back({EditOp::EQUAL, a0 + cx - 1, b0 + cy - 1});
+            cx--;
+            cy--;
+          }
+          if (prev_k == ck + 1) {
+            reversed.push_back({EditOp::ADD, -1, b0 + prev_y});
+          } else {
+            reversed.push_back({EditOp::REMOVE, a0 + prev_x, -1});
+          }
+          cx = prev_x;
+          cy = prev_y;
+        }
+        while (cx > 0 && cy > 0) {
+          reversed.push_back({EditOp::EQUAL, a0 + cx - 1, b0 + cy - 1});
+          cx--;
+          cy--;
+        }
+        out.insert(out.end(), reversed.rbegin(), reversed.rend());
+        return true;
+      }
+    }
+
+    if (d >= kMaxEditDistance) {
+      return false;
+    }
+    std::vector<IZ> snapshot(2 * d + 1);
+    for (IZ k = -d; k <= d; k++) {
+      snapshot[k + d] = V(k);
+    }
+    history.push_back(std::move(snapshot));
   }
-  return 0;
+  return false;
 }
+
+auto DiffLines(const std::vector<std::string_view> &a, const std::vector<std::string_view> &b) -> std::vector<Edit>
+{
+  const IZ n = (IZ)a.size();
+  const IZ m = (IZ)b.size();
+
+  IZ prefix = 0;
+  while (prefix < n && prefix < m && a[prefix] == b[prefix]) {
+    prefix++;
+  }
+  IZ suffix = 0;
+  while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] == b[m - 1 - suffix]) {
+    suffix++;
+  }
+
+  std::vector<Edit> edits;
+  for (IZ i = 0; i < prefix; i++) {
+    edits.push_back({EditOp::EQUAL, i, i});
+  }
+
+  const IZ middle_n = n - prefix - suffix;
+  const IZ middle_m = m - prefix - suffix;
+  std::vector<Edit> middle;
+  if (!MyersDiffRange(a, prefix, middle_n, b, prefix, middle_m, middle)) {
+    middle.clear();
+    for (IZ i = 0; i < middle_n; i++) {
+      middle.push_back({EditOp::REMOVE, prefix + i, -1});
+    }
+    for (IZ j = 0; j < middle_m; j++) {
+      middle.push_back({EditOp::ADD, -1, prefix + j});
+    }
+  }
+  edits.insert(edits.end(), middle.begin(), middle.end());
+
+  for (IZ i = 0; i < suffix; i++) {
+    edits.push_back({EditOp::EQUAL, n - suffix + i, m - suffix + i});
+  }
+  return edits;
+}
+
+// Formats the edits as unified-diff hunks with ctxlen lines of context.
+// Hunk headers follow git's convention: an empty side is written with the
+// line number before it, and a count of 0.
+auto FormatHunks(const std::vector<std::string_view> &a, const std::vector<std::string_view> &b,
+                 const std::vector<Edit> &edits, long ctxlen) -> std::string
+{
+  const size_t ctx = ctxlen > 0 ? (size_t)ctxlen : 0;
+
+  std::vector<size_t> changes;
+  for (size_t i = 0; i < edits.size(); i++) {
+    if (edits[i].op != EditOp::EQUAL) {
+      changes.push_back(i);
+    }
+  }
+
+  std::string out;
+  size_t counted = 0; // edits[0 .. counted) are included in the line counts below
+  IZ old_before = 0;
+  IZ new_before = 0;
+
+  size_t ci = 0;
+  while (ci < changes.size()) {
+    // Changes separated by no more than 2 * ctx equal lines share a hunk.
+    size_t first = changes[ci];
+    size_t last = first;
+    size_t cj = ci + 1;
+    while (cj < changes.size() && changes[cj] - last - 1 <= 2 * ctx) {
+      last = changes[cj];
+      cj++;
+    }
+
+    size_t lo = first;
+    while (lo > 0 && first - lo < ctx && edits[lo - 1].op == EditOp::EQUAL) {
+      lo--;
+    }
+    size_t hi = last + 1;
+    while (hi < edits.size() && hi - (last + 1) < ctx && edits[hi].op == EditOp::EQUAL) {
+      hi++;
+    }
+
+    for (; counted < lo; counted++) {
+      if (edits[counted].op != EditOp::ADD) old_before++;
+      if (edits[counted].op != EditOp::REMOVE) new_before++;
+    }
+    IZ old_count = 0;
+    IZ new_count = 0;
+    for (size_t i = lo; i < hi; i++) {
+      if (edits[i].op != EditOp::ADD) old_count++;
+      if (edits[i].op != EditOp::REMOVE) new_count++;
+    }
+    IZ old_start = old_count > 0 ? old_before + 1 : old_before;
+    IZ new_start = new_count > 0 ? new_before + 1 : new_before;
+
+    char hdr[128];
+    snprintf(hdr, sizeof(hdr), "@@ -%ld,%ld +%ld,%ld @@\n", (long)old_start, (long)old_count, (long)new_start, (long)new_count);
+    out += hdr;
+
+    for (size_t i = lo; i < hi; i++) {
+      const Edit &e = edits[i];
+      std::string_view text = e.op == EditOp::ADD ? b[e.b] : a[e.a];
+      switch (e.op) {
+        case EditOp::EQUAL:  out += ' '; break;
+        case EditOp::REMOVE: out += '-'; break;
+        case EditOp::ADD:    out += '+'; break;
+      }
+      out += text;
+      if (text.back() != '\n') {
+        out += "\n\\ No newline at end of file\n";
+      }
+    }
+
+    ci = cj;
+  }
+  return out;
+}
+
+} // namespace
 
 auto DiffComputeUnified(std::string_view text_a, std::string_view text_b, std::string_view file_a, std::string_view file_b, long ctxlen) -> std::string
 {
-  mmfile_t mf1 = { .ptr = (char*)text_a.data(), .size = (long)text_a.size() };
-  mmfile_t mf2 = { .ptr = (char*)text_b.data(), .size = (long)text_b.size() };
-
-  xpparam_t xpp = {};
-  xpp.flags = 0;
-
-  xdemitconf_t xecfg = {};
-  xecfg.ctxlen = ctxlen;
-
-  XdiffOutputContext out_ctx;
-  xdemitcb_t ecb = {};
-  ecb.priv = &out_ctx;
-  ecb.out_hunk = _XdiffOutHunk;
-  ecb.out_line = _XdiffOutLine;
-
-  int status = xdl_diff(&mf1, &mf2, &xpp, &xecfg, &ecb);
-  if (status != 0) {
-    return "";
-  }
-
-  if (out_ctx.result.empty()) {
+  auto a = SplitLines(text_a);
+  auto b = SplitLines(text_b);
+  std::string hunks = FormatHunks(a, b, DiffLines(a, b), ctxlen);
+  if (hunks.empty()) {
     return "";
   }
 
   std::string full_diff;
   full_diff += "--- " + std::string(file_a) + "\n";
   full_diff += "+++ " + std::string(file_b) + "\n";
-  full_diff += out_ctx.result;
-
+  full_diff += hunks;
   return full_diff;
 }
 

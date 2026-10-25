@@ -33,7 +33,7 @@ void test_claude_bridge()
   assert(list_res != nullptr);
   cJSON *tools_arr = cJSON_GetObjectItem(list_res, "tools");
   assert(tools_arr != nullptr && cJSON_IsArray(tools_arr));
-  assert(cJSON_GetArraySize(tools_arr) == 14);
+  assert(cJSON_GetArraySize(tools_arr) == 16);
   cJSON_Delete(list_json);
 
   // 3. Test tools/call: getWorkspaceFolders
@@ -189,3 +189,52 @@ void test_claude_bridge()
   }
 }
 REGISTER_TEST(test_claude_bridge);
+
+// getPullRequests and planPrMerge answer later, and nothing here can merge.
+void test_claude_bridge_pull_request_tools()
+{
+  ClaudeBridge bridge;
+  std::string tools = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+  cJSON *list = cJSON_Parse(tools.c_str());
+  cJSON *arr = cJSON_GetObjectItem(cJSON_GetObjectItem(list, "result"), "tools");
+  bool has_get = false, has_plan = false;
+  cJSON *tool;
+  cJSON_ArrayForEach(tool, arr) {
+    std::string name = cJSON_GetObjectItem(tool, "name")->valuestring;
+    has_get |= name == "getPullRequests";
+    has_plan |= name == "planPrMerge";
+    // the one tool that mentions merging only plans it
+    std::string lower = name;
+    for (char &c : lower) c = (char)tolower((unsigned char)c);
+    if (lower.find("merge") != std::string::npos) assert(name == "planPrMerge");
+  }
+  assert(has_get && has_plan);
+  cJSON_Delete(list);
+
+  std::string call = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"getPullRequests\",\"arguments\":{}}}";
+
+  // no delegate, or no way to answer later: an answer that says so, now
+  std::string now = bridge.HandleJsonRpc(call);
+  assert(now.find("not available") != std::string::npos);
+
+  std::vector<ClaudeToolReply> replies;
+  bridge.delegates.getPullRequests = [&](ClaudeToolReply reply) { replies.push_back(reply); };
+  std::vector<int> planned;
+  bridge.delegates.planPrMerge = [&](int upto, ClaudeToolReply reply) { planned.push_back(upto); replies.push_back(reply); };
+
+  std::vector<std::string> sent;
+  auto send_later = [&](const std::string &msg) { sent.push_back(msg); };
+  // deferred: nothing now, the reply later carries the request's id
+  assert(bridge.HandleJsonRpc(call, send_later).empty());
+  assert(sent.empty() && replies.size() == 1);
+  replies[0]({"{\"success\":true}"});
+  assert(sent.size() == 1 && sent[0].find("\"id\":7") != std::string::npos && sent[0].find("success") != std::string::npos);
+
+  std::string plan_call = "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"planPrMerge\",\"arguments\":{\"pr\":12}}}";
+  assert(bridge.HandleJsonRpc(plan_call, send_later).empty());
+  assert(planned == std::vector<int>{12});
+  // a plan needs the PR it goes up to
+  std::string bad = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"planPrMerge\",\"arguments\":{}}}", send_later);
+  assert(bad.find("required") != std::string::npos && planned.size() == 1);
+}
+REGISTER_TEST(test_claude_bridge_pull_request_tools);

@@ -1,14 +1,20 @@
 #include "Redactor/RedactorApp.hpp"
+#include "Basics/EditorConfig.hpp"
+#include "Services/GitService.hpp"
+#include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
 #include "Redactor/RedactorWindow.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/UmkaExtension.hpp"
 #include "Ext/Extension.hpp"
-#include "Redactor/SqliteView.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Redactor/Redactor_Views.hpp"
+#include "Gfx/FontFallback.hpp"
 #include "SDL3/SDL.h"
 #include "SDL3_ttf/SDL_ttf.h"
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -34,16 +40,31 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // a BMP and quit; used by the visual-regression workflow.
   std::string screenshot_path;
   std::string target_path;
+  std::string connect_url;
   for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
     if (a == "--embed") {
       embed = true;
     } else if (a == "--terminal") {
       terminal_only = true;
+    } else if (a == "--agent") {
+      agent_only = true;
+    } else if (a == "--sqlite") {
+      sqlite_mode = true;
+      if (i + 1 < args.size() && args[i + 1][0] != '-' && !FS::IsDir(args[i + 1])) {
+        sqlite_db_path = args[++i];
+      }
+    } else if (a.rfind("--sqlite=", 0) == 0) {
+      sqlite_mode = true;
+      sqlite_db_path = std::string(a.substr(9));
     } else if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
       smoke_test_frames_remaining = std::atoi(std::string(a.substr(13)).c_str());
+    } else if (a == "--connect" && i + 1 < args.size()) {
+      connect_url = args[++i];
+    } else if (a.rfind("--connect=", 0) == 0) {
+      connect_url = std::string(a.substr(10));
     } else if (a == "--screenshot-and-exit" && i + 1 < args.size()) {
       screenshot_path = args[++i];
     } else if (a.rfind("--screenshot-and-exit=", 0) == 0) {
@@ -58,15 +79,25 @@ RedactorApp::RedactorApp(std::span<char*> args)
   AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
   AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
 
-  // Load config
-  auto config_result = Config::Load(Paths::ConfigFile());
+  // Load config: the shipped defaults, then the user's settings over them.
+  auto config_result = Config::Load(Paths::DefaultConfigFile());
   if (std::holds_alternative<Config::Error>(config_result)) {
     Doctor::LogWarning("Error loading config: %s. Using default config.",
                        std::get<Config::Error>(config_result).c_str());
-    this->config = Config{};
+    this->config_defaults = Config{};
   } else {
-    this->config = std::move(std::get<Config>(config_result));
+    this->config_defaults = std::move(std::get<Config>(config_result));
   }
+  this->config = this->config_defaults;
+  std::string user_config = Paths::UserConfigFile();
+  std::error_code exists_ec;
+  if (!user_config.empty() && std::filesystem::exists(user_config, exists_ec)) {
+    if (std::optional<Config::Error> error = Config::LoadOver(this->config, user_config)) {
+      Doctor::LogWarning("Error loading config: %s. Using the defaults.", error->c_str());
+      this->config = this->config_defaults;
+    }
+  }
+  this->config.SetTheme(this->config.theme);
 
   Doctor::LogInfo("Resources: %s", Paths::ResourceRoot().empty() ? "(working directory)" : Paths::ResourceRoot().c_str());
 
@@ -79,26 +110,166 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
 
   // Initialize LSP service
-  this->lsp_service = new LspService(DefaultLspLaunches());
+  this->lsp_service = Box<LspService>::Make(LspLaunches(this->config.lsp));
+  this->lsp_service->format_on_save = this->config.editor.format_on_save;
+  // What a save from the user does to the text first: the settings, with the
+  // file's .editorconfig over them, read when the file is saved so a change
+  // in either takes effect at once.
+  Editor::save_options_for = [this](const Editor &editor) {
+    Editor::SaveOptions options;
+    options.trim_trailing_whitespace = this->config.editor.trim_trailing_whitespace;
+    options.insert_final_newline = this->config.editor.insert_final_newline;
+    if (editor.file_target.is_file && FS::IsBackendLocal()) {
+      EditorConfigProps props = EditorConfigFor(editor.file_target.filename);
+      if (props.trim_trailing_whitespace) options.trim_trailing_whitespace = *props.trim_trailing_whitespace;
+      if (props.insert_final_newline) options.insert_final_newline = *props.insert_final_newline;
+      if (props.end_of_line) {
+        options.line_ending = *props.end_of_line == "crlf" ? DocLineEndings::CRLF
+                            : *props.end_of_line == "cr" ? DocLineEndings::CR : DocLineEndings::LF;
+      }
+    }
+    return options;
+  };
+  // Every new editor starts with the editor settings: word wrap, auto-closing
+  // pairs, whitespace marks and indent guides. (Settings changes reach the
+  // editors already open; this reaches the ones opened after.)
+  Editor::apply_default_settings = [this](Editor &editor) {
+    editor.word_wrap = this->config.editor.word_wrap;
+    editor.auto_close_pairs = this->config.editor.auto_close_pairs;
+    editor.show_whitespace = this->config.editor.show_whitespace;
+    editor.show_indent_guides = this->config.editor.indent_guides;
+  };
+  // A file's indentation and line endings: what .editorconfig says, over
+  // what was detected in the text.
+  Editor::doc_info_override = [this](std::string_view path, DocInfo &info) {
+    if (!FS::IsBackendLocal()) return;
+    EditorConfigProps props = EditorConfigFor(std::filesystem::path(std::string(path)));
+    if (props.indent_tabs) info.indent_style = *props.indent_tabs ? DocIndentStyle::TABS : DocIndentStyle::SPACES;
+    int columns = props.tab_width ? *props.tab_width : this->config.editor.tab_size;
+    if (props.indent_size) info.indent_size = *props.indent_size == 0 ? columns : *props.indent_size;
+    if (info.indent_style == DocIndentStyle::SPACES && info.indent_size == 0) info.indent_size = columns;
+    if (props.end_of_line) {
+      info.line_ending = *props.end_of_line == "crlf" ? DocLineEndings::CRLF
+                       : *props.end_of_line == "cr" ? DocLineEndings::CR : DocLineEndings::LF;
+    }
+  };
+  // Edits servers make when running a command (a code action's).
+  this->lsp_service->apply_edit = [this](const LspWorkspaceEdit &edit) {
+    bool applied = this->editor_controller.ApplyWorkspaceEdit(edit);
+    this->FilesChanged();
+    return applied;
+  };
+
+  // Plugins' notifyInfo/Warning/Error show as toasts in the window with the
+  // keyboard focus (else the first).
+  ExtNotify::GetHook() = [this](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    if (this->windows.empty()) return;
+    RedactorWindow *target = this->windows[0].get();
+    SDL_Window *focused = SDL_GetKeyboardFocus();
+    for (auto &win : this->windows) {
+      if (win->sdl_window == focused) target = win.get();
+    }
+    Toast::Level toast_level = level == ExtNotify::Level::FAILED ? Toast::Level::FAILED
+                               : level == ExtNotify::Level::WARN ? Toast::Level::WARN : Toast::Level::INFO;
+    target->ShowToast(title.empty() ? message : message.empty() ? title : title + ": " + message, toast_level);
+  };
 
   // Register built-in language extensions
   RegisterTreeSitterExtensions(this->ext_registry);
   this->ext_registry.Register({".um"},
-      std::make_unique<UmkaExtension>());
+      Box<UmkaExtension>::Make());
 
   // Set extension registry on editor controller
   this->editor_controller.SetExtensionRegistry(this->ext_registry);
-  this->editor_controller.ext_host = &this->ext_host;
 
   // Load extensions
   this->ext_host.get_active_editor = [](RedactorWindow *w) { return w ? w->GetEditor() : nullptr; };
   this->ext_host.show_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
-      std::weak_ptr<UmkaRunner> runner, std::string on_result_fn) {
+      WeakRef<UmkaRunner> runner, std::string on_result_fn) {
     if (!w) return;
     w->plugin_modal.open = true;
+    w->plugin_modal.ui_state.Clear();
     w->plugin_modal.widget = std::move(widget);
     w->plugin_modal.dispatch_result = [w, runner, on_result_fn](const std::string &id, const std::string &value) {
       w->app->ext_host.DispatchPluginModalResult(w, runner, on_result_fn, id, value);
+    };
+  };
+  this->ext_host.show_lua_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
+      WeakRef<LuaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    w->plugin_modal.open = true;
+    w->plugin_modal.ui_state.Clear();
+    w->plugin_modal.widget = std::move(widget);
+    w->plugin_modal.dispatch_result = [w, runner, on_result_fn](const std::string &id, const std::string &value) {
+      w->app->ext_host.DispatchLuaPluginModalResult(w, runner, on_result_fn, id, value);
+    };
+  };
+  this->ext_host.show_wasm_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
+      std::string plugin, std::string on_result_fn) {
+    if (!w) return;
+    w->plugin_modal.open = true;
+    w->plugin_modal.ui_state.Clear();
+    w->plugin_modal.widget = std::move(widget);
+    w->plugin_modal.dispatch_result = [w, plugin, on_result_fn](const std::string &id, const std::string &value) {
+      w->app->ext_host.DispatchWasmModalResult(w, plugin, on_result_fn, id, value);
+    };
+  };
+  this->ext_host.show_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+      std::string placeholder, WeakRef<UmkaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
+      w->plugin_quick_pick.on_select(nullptr);
+    }
+    w->plugin_quick_pick.open = true;
+    w->plugin_quick_pick.selected = 0;
+    w->plugin_quick_pick.item_count = (IZ)items.size();
+    w->plugin_quick_pick.execute = false;
+    w->plugin_quick_pick.hovered = false;
+    w->plugin_quick_pick.search.buf.clear();
+    w->plugin_quick_pick.search.cursor = 0;
+    w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.search.focused = true;  // typing filters the list
+    w->plugin_quick_pick.placeholder = std::move(placeholder);
+    w->plugin_quick_pick.items.clear();
+    w->plugin_quick_pick.items.reserve(items.size());
+    for (auto &item : items) {
+      w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
+    }
+    w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
+      UmkaHostApi::QuickPickItem host_item;
+      if (item) {
+        host_item = {item->id, item->label, item->description};
+      }
+      w->app->ext_host.DispatchPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
+    };
+  };
+  this->ext_host.show_lua_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+      std::string placeholder, WeakRef<LuaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
+      w->plugin_quick_pick.on_select(nullptr);
+    }
+    w->plugin_quick_pick.open = true;
+    w->plugin_quick_pick.selected = 0;
+    w->plugin_quick_pick.item_count = (IZ)items.size();
+    w->plugin_quick_pick.execute = false;
+    w->plugin_quick_pick.hovered = false;
+    w->plugin_quick_pick.search.buf.clear();
+    w->plugin_quick_pick.search.cursor = 0;
+    w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.search.focused = true;  // typing filters the list
+    w->plugin_quick_pick.placeholder = std::move(placeholder);
+    w->plugin_quick_pick.items.clear();
+    w->plugin_quick_pick.items.reserve(items.size());
+    for (auto &item : items) {
+      w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
+    }
+    w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
+      UmkaHostApi::QuickPickItem host_item;
+      if (item) {
+        host_item = {item->id, item->label, item->description};
+      }
+      w->app->ext_host.DispatchLuaPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
     };
   };
   this->ext_host.close_plugin_modal = [](RedactorWindow *w) {
@@ -110,13 +281,129 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.new_buffer_fn = [](RedactorWindow *w, std::string content) {
     if (w) TryOpenNewBuffer(*w, content);
   };
-  this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
-
-  // Register built-in commands
+  this->ext_host.open_table_fn = [](RedactorWindow *w, std::string title, std::string csv) -> bool {
+    if (!w || !w->app) return false;
+    auto editor = Box<Editor>::Make(*w->app->lsp_service, w->app->hl, w->res.pack, w->app->ext_registry, title, csv);
+    editor->is_table = true;
+    editor->read_only = true;
+    editor->ToggleTableView(w->res.pack);
+    w->app->editor_controller.LoadTableSettings(*editor);
+    editor->Focus();
+    w->app->editor_controller.editors.push_back(std::move(editor));
+    EnsureEditorInTabs(*w, (int)w->app->editor_controller.editors.size() - 1);
+    return true;
+  };
+  this->ext_host.get_zoom_fn = [](RedactorWindow *w, std::string target) -> double {
+    return w ? (double)w->GetTargetZoom(target) : 1.0;
+  };
+  this->ext_host.set_zoom_fn = [](RedactorWindow *w, std::string target, double factor) -> bool {
+    return w ? w->SetTargetZoom(target, (F32)factor) : false;
+  };
+  this->ext_host.get_project_root_fn = [](RedactorWindow *w) -> std::string {
+    return w ? GetProjectRoot(*w) : "";
+  };
+  this->ext_host.get_open_files_fn = [](RedactorWindow *w) -> std::vector<std::string> {
+    std::vector<std::string> files;
+    if (w && w->app) {
+      for (const auto &ed : w->app->editor_controller.editors) {
+        if (ed && ed->file_target.is_file && !ed->file_target.filename.empty()) {
+          files.push_back(ed->file_target.filename);
+        }
+      }
+    }
+    return files;
+  };
+  this->ext_host.find_files_fn = [](RedactorWindow *w, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> results;
+    if (!w) return results;
+    std::string root = GetProjectRoot(*w);
+    if (root.empty()) return results;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec);
+         it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+      if (ec) break;
+      if (it->is_directory(ec)) {
+        std::string name = it->path().filename().string();
+        if (name == ".git" || name == "node_modules" || name == "build" || name == ".build" || name == "target" || name == ".cache") {
+          it.disable_recursion_pending();
+        }
+        continue;
+      }
+      if (!it->is_regular_file(ec)) continue;
+      std::string rel = std::filesystem::relative(it->path(), root, ec).generic_string();
+      if (pattern.empty() || rel.find(pattern) != std::string::npos) {
+        results.push_back(rel);
+        if (results.size() >= 500) break;
+      }
+    }
+    return results;
+  };
+  this->ext_host.get_window_width_fn = [](RedactorWindow *w) -> int {
+    if (!w || !w->sdl_window) return 0;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(w->sdl_window, &ww, &wh);
+    return ww;
+  };
+  this->ext_host.get_window_height_fn = [](RedactorWindow *w) -> int {
+    if (!w || !w->sdl_window) return 0;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(w->sdl_window, &ww, &wh);
+    return wh;
+  };
+  this->ext_host.is_window_focused_fn = [](RedactorWindow *w) -> bool {
+    if (!w || !w->sdl_window) return false;
+    return SDL_GetKeyboardFocus() == w->sdl_window;
+  };
+  UmkaHostApi::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
+    if (w) OpenDiffFromText(*w, patch, title);
+  });
+  UmkaHostApi::SetModalTextAccessors(
+    [](RedactorWindow *w, const std::string &id) -> std::string {
+      return w ? w->plugin_modal.ui_state.GetText(id) : "";
+    },
+    [](RedactorWindow *w, const std::string &id, const std::string &text) -> bool {
+      if (!w) return false;
+      w->plugin_modal.ui_state.SetText(id, text);
+      return true;
+    }
+  );
+  UmkaHostApi::SetDiagnosticsChangedFn([this](const std::string &file_path) {
+    if (file_path.empty()) {
+      for (auto &ed : this->editor_controller.editors) {
+        if (ed) ed->ClearPluginDiagnostics();
+      }
+    } else {
+      for (auto &ed : this->editor_controller.editors) {
+        if (ed && ed->file_target.is_file && ed->IsFile(file_path)) {
+          ed->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(file_path));
+        }
+      }
+    }
+  });
+  UmkaHostApi::SetDecorationsChangedFn([this](const std::string &file_path) {
+    if (file_path.empty()) {
+      for (auto &ed : this->editor_controller.editors) {
+        if (ed) ed->ClearPluginDecorations();
+      }
+    } else {
+      for (auto &ed : this->editor_controller.editors) {
+        if (ed && ed->file_target.is_file && ed->IsFile(file_path)) {
+          ed->SetPluginDecorations(UmkaHostApi::GetDecorations(file_path));
+        }
+      }
+    }
+  });
+  // Register built-in commands, then the extensions' (a plugin's command can
+  // take a built-in's id over)
   RegisterBuiltinCommands(*this);
+  this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
 
   extern void WireClaudeBridge(RedactorApp &app);
   WireClaudeBridge(*this);
+  extern void WireGithubHost(RedactorApp &app);
+  WireGithubHost(*this);
+  extern void WireGitHost(RedactorApp &app);
+  WireGitHost(*this);
   this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
 
 #ifndef REDACTOR_WEB
@@ -126,8 +413,23 @@ RedactorApp::RedactorApp(std::span<char*> args)
   RegisterWindowCommands(*this);
 #endif
 
-  // Before the window exists: it starts its first terminal as it's created.
-  if (this->terminal_only) this->terminal_dir = target_path;
+  // Before the window exists: it starts its first terminal as it's created, and
+  // that happens before the folder is opened, so the shell's directory comes from
+  // here. A relative path resolves against the launcher's cwd (the binary folder
+  // for a desktop entry), so make it absolute first.
+  if (!target_path.empty()) {
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::absolute(target_path, ec).lexically_normal();
+    if (!std::filesystem::is_directory(dir, ec)) dir = dir.parent_path();
+    this->terminal_dir = dir.string();
+  }
+  if (this->agent_only) {
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::absolute(target_path.empty() ? "." : target_path, ec).lexically_normal();
+    this->agent_dir = dir.string();
+    // ACP wants an absolute path without a trailing separator.
+    while (this->agent_dir.size() > 1 && (this->agent_dir.back() == '/' || this->agent_dir.back() == '\\')) this->agent_dir.pop_back();
+  }
 
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
@@ -139,26 +441,159 @@ RedactorApp::RedactorApp(std::span<char*> args)
     first_window->font_scale = 0.75f;
   }
   
+  if (!connect_url.empty()) {
+    this->ConnectRemote(connect_url);
+  }
+
   if (this->terminal_only) {
     SDL_SetWindowTitle(first_window->sdl_window, "Redactor Terminal");
     first_window->layout.show_term = true;
     first_window->GetActiveTerminal()->is_focused = true;
+  } else if (this->agent_only) {
+    SDL_SetWindowTitle(first_window->sdl_window, "Redactor Agent");
+    StartAgent(*first_window);
+    first_window->ActiveAgentView().prompt_input.focused = true;
+  } else if (this->sqlite_mode) {
+    std::string db_to_open = this->sqlite_db_path;
+    if (!db_to_open.empty() && FS::IsDir(db_to_open)) {
+      if (target_path.empty()) {
+        target_path = db_to_open;
+      }
+      db_to_open.clear();
+    }
+    if (db_to_open.empty() && !target_path.empty() && !FS::IsDir(target_path)) {
+      db_to_open = target_path;
+    }
+    if (!target_path.empty() && FS::IsDir(target_path)) {
+      first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
+    } else {
+      this->session_storage.Init(".");
+    }
+
+    OpenSqliteDatabase(*first_window, db_to_open);
   } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
+  } else {
+    this->session_storage.Init(".");
   }
+}
+
+bool RedactorApp::ConnectRemote(const std::string &url)
+{
+  std::string u = url;
+  // Parse ws://host:port/?token=... or http://... or host:port
+  if (u.rfind("ws://", 0) == 0) {
+    u = u.substr(5);
+  } else if (u.rfind("wss://", 0) == 0) {
+    u = u.substr(6);
+  } else if (u.rfind("http://", 0) == 0) {
+    u = u.substr(7);
+  } else if (u.rfind("https://", 0) == 0) {
+    u = u.substr(8);
+  }
+
+  std::string host_port = u;
+  std::string token;
+  auto qpos = u.find('?');
+  if (qpos != std::string::npos) {
+    host_port = u.substr(0, qpos);
+    std::string query = u.substr(qpos + 1);
+    auto tpos = query.find("token=");
+    if (tpos != std::string::npos) {
+      token = query.substr(tpos + 6);
+      auto amp = token.find('&');
+      if (amp != std::string::npos) {
+        token = token.substr(0, amp);
+      }
+    }
+  }
+
+  // Remove trailing slashes from host_port
+  while (!host_port.empty() && host_port.back() == '/') {
+    host_port.pop_back();
+  }
+
+  std::string host = "127.0.0.1";
+  int port = 8080;
+  auto cpos = host_port.rfind(':');
+  if (cpos != std::string::npos) {
+    host = host_port.substr(0, cpos);
+    port = std::atoi(host_port.substr(cpos + 1).c_str());
+  } else if (!host_port.empty()) {
+    host = host_port;
+  }
+
+  Doctor::LogInfo("Connecting to remote server: %s:%d (token: %s)", host.c_str(), port, token.empty() ? "(none)" : "provided");
+
+  this->remote_client = Box<RemoteClient>::Make();
+  this->remote_vfs = Box<RemoteVfs>::Make(this->remote_client.get());
+
+  this->remote_client->on_term_output = [this](const std::string &session_id, const std::string &bytes) {
+    for (auto &win : this->windows) {
+      for (auto &term : win->terminals) {
+        if (term && term->remote_session_id == session_id) {
+          term->OnRemoteOutput(bytes);
+        }
+      }
+    }
+  };
+
+  this->remote_client->on_term_exit = [this](const std::string &session_id, int exit_code) {
+    for (auto &win : this->windows) {
+      for (auto &term : win->terminals) {
+        if (term && term->remote_session_id == session_id) {
+          term->OnRemoteExit(exit_code);
+        }
+      }
+    }
+  };
+
+  bool ok = this->remote_client->Connect(host, port, token);
+  if (ok) {
+    FS::SetBackend(this->remote_vfs.get());
+    GitService::SetRemoteClient(this->remote_client.get());
+    if (this->lsp_service) this->lsp_service->SetRemoteClient(this->remote_client.get());
+    this->dap.SetRemoteClient(this->remote_client.get());
+    this->FilesChanged();
+  } else {
+    Doctor::LogWarning("Failed to connect to remote server at %s:%d", host.c_str(), port);
+  }
+  return ok;
 }
 
 RedactorApp::~RedactorApp()
 {
+  Editor::save_options_for = nullptr;  // they hold this app
+  Editor::doc_info_override = nullptr;
+  Editor::apply_default_settings = nullptr;
+  this->dap.SetRemoteClient(nullptr);
+  if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
+  GitService::SetRemoteClient(nullptr);
+  FS::ResetBackend();
+  this->remote_vfs = Box<RemoteVfs>();
+  if (this->remote_client) {
+    this->remote_client->Disconnect();
+    this->remote_client = Box<RemoteClient>();
+  }
+
   // Editors hold references to window ResourcePacks and LspService.
   // Destroy them first while those are still alive.
   this->editor_controller.editors.clear();
 
-  // Now destroy windows (frees ResourcePacks, renderers, etc.)
-  this->windows.clear();
+  // Now destroy windows (frees ResourcePacks, renderers, etc.), each taken out
+  // of the list first: a window's destructor looks through app->windows, and
+  // clear() would leave the ones it already freed in there.
+  while (!this->windows.empty()) {
+    Box<RedactorWindow> closing = std::move(this->windows.back());
+    this->windows.pop_back();
+  }
 
   // Clean up LSP service (safe — no editors reference it anymore)
-  delete this->lsp_service;
+  this->lsp_service = Box<LspService>();
+  // And the debugger's adapter, before SDL_Quit: its process and I/O thread
+  // are SDL objects, and once SDL_Quit has invalidated them, waiting for and
+  // freeing them silently does nothing (they leaked).
+  this->dap.StopDebugging();
 
   // Quit SDL subsystems
   TTF_Quit();
@@ -167,10 +602,59 @@ RedactorApp::~RedactorApp()
 
 RedactorWindow* RedactorApp::CreateWindow(const char* title, int w, int h)
 {
-  auto window = std::make_unique<RedactorWindow>(this, title, w, h);
+  auto window = Box<RedactorWindow>::Make(this, title, w, h);
   RedactorWindow *ptr = window.get();
   this->windows.push_back(std::move(window));
   return ptr;
+}
+
+auto RedactorApp::FontFamilies() -> const std::vector<FontFamily> *
+{
+  FontCatalog &catalog = this->font_catalog;
+  if (catalog.state == FontCatalog::State::NOT_SCANNED) {
+    catalog.state = FontCatalog::State::SCANNING;
+    this->job_pool.Enqueue(
+      [&catalog] { catalog.scanned = ScanFontFamilies(SystemFontDirs()); },
+      [&catalog] {
+        catalog.families = std::move(catalog.scanned);
+        catalog.state = FontCatalog::State::SCANNED;
+      });
+  }
+  return catalog.state == FontCatalog::State::SCANNED ? &catalog.families : nullptr;
+}
+
+void RedactorApp::ApplyFonts()
+{
+  for (auto &window : this->windows) {
+    window->ApplyFonts();
+  }
+  // Widths measured in the old fonts. They're kept by font pointer, and a
+  // new font can be opened where an old one was.
+  for (auto &editor : this->editor_controller.editors) {
+    editor->max_line_width_cache.valid = false;
+    for (BufferLine &line : editor->buffer.lines) line.width = -1;
+  }
+}
+
+void RedactorApp::SaveConfig()
+{
+  std::string path = Paths::UserConfigFile();
+  if (path.empty()) {
+    Doctor::LogWarning("Settings not saved: no home folder for the config file.");
+    return;
+  }
+  if (!this->config.Save(path, this->config_defaults)) {
+    Doctor::LogWarning("Couldn't save settings to %s", path.c_str());
+  }
+}
+
+auto RedactorApp::UserConfigForEditing() -> std::string
+{
+  std::string path = Paths::UserConfigFile();
+  if (path.empty()) return Paths::DefaultConfigFile();
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) this->SaveConfig();
+  return path;
 }
 
 void RedactorApp::CloseWindow(SDL_WindowID window_id)
@@ -183,6 +667,44 @@ void RedactorApp::CloseWindow(SDL_WindowID window_id)
 
   if (this->windows.empty()) {
     this->quit = true;
+  }
+}
+
+void RedactorApp::DrainEditorEvents()
+{
+  // Index loops: handling an event can open a tab or window.
+  for (size_t e = 0; e < this->editor_controller.editors.size(); e++) {
+    Editor *editor = this->editor_controller.editors[e].get();
+    if (editor->events.empty()) continue;
+    std::vector<EditorEvent> events = std::move(editor->events);
+    editor->events.clear();
+
+    // The window that acts on it: the focused one showing this editor as its
+    // active tab, else any window with it active. An editor that is no
+    // window's active tab (a background tab) has its window requests dropped.
+    RedactorWindow *target = nullptr;
+    for (auto &win : this->windows) {
+      if (win->GetEditor() != editor) continue;
+      if (!target || SDL_GetKeyboardFocus() == win->sdl_window) target = win.get();
+    }
+
+    for (auto &event : events) {
+      if (event.kind == EditorEvent::Kind::CreatedFile) {
+        this->FilesChanged(); // every window's file tree
+      } else if (target) {
+        target->HandleEditorEvent(event);
+      }
+    }
+  }
+}
+
+void RedactorApp::CheckFilesOnDisk(Uint64 now)
+{
+  if (!this->disk_check_due && now - this->last_disk_check_time < DISK_CHECK_INTERVAL_MS) return;
+  this->disk_check_due = false;
+  this->last_disk_check_time = now;
+  for (auto &editor : this->editor_controller.editors) {
+    editor->CheckDisk();
   }
 }
 

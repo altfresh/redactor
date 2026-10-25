@@ -1,0 +1,12 @@
+[plugin]
+name = "sort-lines-lua"
+version = "1.0.0"
+description = "Sorts the selected lines alphabetically (Lua port of sort-lines)"
+author = "Community"
+main = "main.lua"
+
+[[commands]]
+id = "sortLinesLua.sortSelection"
+title = "Sort Lines (Lua): Sort Selection"
+category = "Sort Lines (Lua)"
+entry = "sortSelection"

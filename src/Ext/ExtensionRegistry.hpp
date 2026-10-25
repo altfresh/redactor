@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Ext/ExtensionAPI.hpp"
-#include <memory>
+#include "Basics/Box.hpp"
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -9,10 +9,10 @@
 
 struct ExtensionRegistry {
   std::unordered_map<std::string, ExtensionAPI *> by_extension;
-  std::vector<std::unique_ptr<ExtensionAPI>> owned;
+  std::vector<Box<ExtensionAPI>> owned;
   ExtensionAPI *fallback = nullptr;
 
-  void Register(std::initializer_list<std::string_view> exts, std::unique_ptr<ExtensionAPI> ext);
-  void Register(const std::vector<std::string_view> &exts, std::unique_ptr<ExtensionAPI> ext);
+  void Register(std::initializer_list<std::string_view> exts, Box<ExtensionAPI> ext);
+  void Register(const std::vector<std::string_view> &exts, Box<ExtensionAPI> ext);
   auto FindByPath(std::string_view filename) -> ExtensionAPI *;
 };

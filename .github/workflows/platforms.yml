@@ -1,6 +1,6 @@
 name: macOS and Windows
 
-# The Linux workflows (build.yml, tests.yml, visual-test.yml) cover Linux;
+# The Linux workflows (build.yml, tests.yml) cover Linux;
 # this builds and tests the other two desktop platforms the README claims
 # to support, so platform-specific code (Teletype_Win32, the _WIN32 branches,
 # the macOS paths) can't rot unnoticed.
@@ -52,6 +52,7 @@ jobs:
     runs-on: windows-latest
     env:
       # Same versions Homebrew ships, so both jobs build against the same SDL.
+      # misc/get_deps.sh (Linux) pins the same ones: bump them together.
       SDL_VERSION: 3.4.16
       SDL_TTF_VERSION: 3.2.2
       SDL_IMAGE_VERSION: 3.4.6
@@ -87,13 +88,6 @@ jobs:
         run: |
           cmake -B build "-DCMAKE_PREFIX_PATH=$env:SDL_PREFIX_PATH"
           cmake --build build --config Release --parallel
-
-      # onnxruntime.dll has to sit next to the executables to load.
-      - name: Copy ONNX Runtime DLL
-        shell: pwsh
-        run: |
-          $dll = Get-ChildItem build/_deps -Recurse -Filter onnxruntime.dll | Select-Object -First 1
-          if ($dll) { Copy-Item $dll.FullName build/Release/ } else { Write-Host 'ONNX Runtime not enabled' }
 
       - name: Run Unit Tests
         shell: pwsh

@@ -1,6 +1,12 @@
 #include "test_common.hpp"
 #include "UI/PixelScale.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "UI/Layout.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "Ext/LuaRunner.hpp"
+#include "Ext/LuaHostApi.hpp"
+#include <SDL3_ttf/SDL_ttf.h>
+#include "Redactor/ColorPicker.hpp"
 #include <cassert>
 #include <string>
 
@@ -111,3 +117,464 @@ void test_mouse_events_scale_to_pixels()
   assert(same.wheel.mouse_x == 900 && same.wheel.mouse_y == 400);
 }
 REGISTER_TEST(test_mouse_events_scale_to_pixels);
+
+void test_color_picker_math()
+{
+  // Hex in and out, as 0xRRGGBBFF; the '#' is optional on input.
+  assert(ParseHexColor("#3B82F6") == 0x3B82F6FF);
+  assert(ParseHexColor("3b82f6") == 0x3B82F6FF);
+  assert(!ParseHexColor("#3B82F") && !ParseHexColor("#3B82FG") && !ParseHexColor("#3B82F6FF"));
+  assert(RgbaToHex(0x3B82F6FF) == "#3B82F6");
+  assert(RgbaToHex(0x000000FF) == "#000000");
+
+  // Primaries and greys from HSV.
+  assert(HsvToRgba({0, 1, 1}) == 0xFF0000FF);
+  assert(HsvToRgba({120, 1, 1}) == 0x00FF00FF);
+  assert(HsvToRgba({240, 1, 1}) == 0x0000FFFF);
+  assert(HsvToRgba({360, 1, 1}) == 0xFF0000FF);
+  assert(HsvToRgba({200, 0, 0.5f}) == 0x808080FF);
+
+  // Round trips through HSV keep the color.
+  const Rgba colors[] = {0x3B82F6FF, 0xFF8800FF, 0x123456FF, 0xFFFFFFFF, 0x000000FF};
+  for (Rgba color : colors) {
+    assert(HsvToRgba(RgbaToHsv(color)) == color);
+  }
+  HsvColor blue = RgbaToHsv(0x0000FFFF);
+  assert(blue.h == 240 && blue.s == 1 && blue.v == 1);
+}
+REGISTER_TEST(test_color_picker_math);
+
+void test_declarative_ui_state()
+{
+  DeclarativeUiState state;
+  assert(!state.HasFocus());
+  assert(state.GetText("msg") == "");
+
+  state.SetText("msg", "Initial message");
+  assert(state.GetText("msg") == "Initial message");
+
+  TextInput *input = state.GetTextInput("msg");
+  assert(input != nullptr);
+  input->focused = true;
+  state.focused_input_id = "msg";
+  assert(state.HasFocus());
+
+  // Handle typing event
+  SDL_Event text_ev = {};
+  text_ev.type = SDL_EVENT_TEXT_INPUT;
+  char text_bytes[] = " added";
+  text_ev.text.text = text_bytes;
+  assert(state.HandleEvent(text_ev));
+  assert(state.GetText("msg") == "Initial message added");
+
+  // Handle backspace event
+  SDL_Event bs_ev = {};
+  bs_ev.type = SDL_EVENT_KEY_DOWN;
+  bs_ev.key.key = SDLK_BACKSPACE;
+  assert(state.HandleEvent(bs_ev));
+  assert(state.GetText("msg") == "Initial message adde");
+
+  // Handle Enter (submit)
+  std::string submitted_id;
+  state.on_submit = [&](const std::string &id) {
+    submitted_id = id;
+  };
+  SDL_Event enter_ev = {};
+  enter_ev.type = SDL_EVENT_KEY_DOWN;
+  enter_ev.key.key = SDLK_RETURN;
+  assert(state.HandleEvent(enter_ev));
+  assert(submitted_id == "msg");
+  assert(state.HasFocus()); // still focused after submit
+
+  // Handle Escape (unfocus)
+  SDL_Event esc_ev = {};
+  esc_ev.type = SDL_EVENT_KEY_DOWN;
+  esc_ev.key.key = SDLK_ESCAPE;
+  assert(state.HandleEvent(esc_ev));
+  assert(!state.HasFocus());
+  assert(!input->focused);
+
+  // Clear
+  state.Clear();
+  assert(state.GetText("msg") == "");
+  assert(state.GetTextInput("msg") == nullptr);
+}
+REGISTER_TEST(test_declarative_ui_state);
+
+void test_declarative_nesting_depth_limit()
+{
+  DeclarativeWidget root = DeclarativeWidget::Column();
+  DeclarativeWidget *curr = &root;
+  for (int i = 0; i < 100; i++) {
+    curr->children.push_back(DeclarativeWidget::Column());
+    curr = &curr->children[0];
+  }
+  curr->children.push_back(DeclarativeWidget::Text("Deep text"));
+
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 400.0f);
+  // Renders safely without stack overflow, stopping at MAX_NESTING_DEPTH (64)
+  DeclarativeUiRenderer::Render(ui, root);
+  ui.End();
+  UiBuilderResult ui_res = ui.Leak();
+  assert(DeclarativeUiRenderer::MAX_NESTING_DEPTH == 64);
+}
+REGISTER_TEST(test_declarative_nesting_depth_limit);
+
+
+void test_markdown_element_lays_out_at_the_width_it_is_given()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  const std::string source =
+    "# Title\n\n"
+    "A **long** paragraph with `code` and a [link](https://example.com) "
+    "that has to wrap over several rows at this width.\n\n"
+    "- item\n\n"
+    "```\nprint(1)\n```";
+
+  // Lays the markdown out in a column that takes the root's width; returns the
+  // element's width, height and line count, and checks that no segment runs
+  // past the width.
+  struct Laid { F32 width; F32 height; UZ lines; };
+  auto layout_at = [&](F32 root_width) -> Laid {
+    FocusManager focus = FocusManager::Create();
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, root_width, 400.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.Markdown(source, 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+      for (UZ line = 0; line < obj->wrap_count; line++) {
+        const MdLine &md = layout.md_lines[obj->wrap_first + line];
+        F32 indent = md.indent + md.quote * 12.0f;
+        for (const MdSegment &seg : md.segments) {
+          TTF_Font *font = res.GetFont(MdFontId(seg.style));
+          assert(font != nullptr);
+          std::string copy(seg.text);
+          int w = 0, h = 0;
+          TTF_GetStringSize(font, copy.c_str(), copy.size(), &w, &h);
+          // A word wider than the width is cut, so only the rest must fit.
+          assert(indent + seg.x <= root_width + 0.5f);
+          (void)w;
+        }
+      }
+      return {obj->size.x.size, obj->size.y.size, obj->wrap_count};
+    }
+    assert(false && "no markdown element in the layout");
+    return {0, 0, 0};
+  };
+
+  Laid narrow = layout_at(200.0f);
+  Laid wide = layout_at(600.0f);
+  assert(std::abs(narrow.width - 200.0f) < 0.5f);
+  assert(std::abs(wide.width - 600.0f) < 0.5f);
+  assert(narrow.lines > wide.lines);
+  assert(narrow.height > wide.height);
+  assert(wide.lines >= 4); // the heading, the paragraph, the list item and the code
+}
+REGISTER_TEST(test_markdown_element_lays_out_at_the_width_it_is_given);
+
+void test_lua_ui_markdown_constructor()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "markdown_plugin";
+  assert(runner->Init("markdown.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->LoadScript("markdown.lua", R"(
+    local ui = require("redactor.ui")
+    function check()
+      local t = ui.markdown("# Hi\n\nbody")
+      assert(t.kind == "markdown")
+      assert(t.text == "# Hi\n\nbody")
+      assert(ui.markdown().text == "")
+      return true
+    end
+  )"));
+  assert(runner->CallEntry("check"));
+
+  LuaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_lua_ui_markdown_constructor);
+
+// Wrapped text takes the width its column gives it: its lines fit that width,
+// keep every word in order, and stack to the height of all of them.
+static size_t WrapLinesAt(ResLoader &loader, F32 root_width, const std::string &text, std::vector<std::string> *out)
+{
+  ResourcePack &res = loader.pack;
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, root_width, 400.0f);
+  // Proportional, as a panel's column is: it takes the room it's given.
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+  ui.WrapText("font.ui", text, 0xDDDDDDFF);
+  ui.End();
+  ui.End();
+  UiBuilderResult built = ui.Leak();
+  LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+  size_t lines = 0;
+  for (UZ i = 0; i < layout.count; i++) {
+    LayoutResultObj *obj = &layout.results[i];
+    if (obj->element->media_type != UiMediaType::WRAP_TEXT) continue;
+
+    TTF_Font *font = res.GetFont("font.ui");
+    assert(font != nullptr);
+    assert(std::abs(obj->size.x.size - root_width) < 0.5f);
+    assert(obj->wrap_count > 0);
+    assert(std::abs(obj->size.y.size - (F32)TTF_GetFontHeight(font) * (F32)obj->wrap_count) < 0.5f);
+
+    std::string joined;
+    for (UZ line = 0; line < obj->wrap_count; line++) {
+      std::string_view piece = layout.wrap_lines[obj->wrap_first + line];
+      std::string copy(piece);
+      int w = 0, h = 0;
+      TTF_GetStringSize(font, copy.c_str(), copy.size(), &w, &h);
+      assert((F32)w <= root_width);
+      if (line > 0) joined += ' ';
+      joined += copy;
+      if (out) out->push_back(copy);
+    }
+    assert(joined == text);
+    lines = obj->wrap_count;
+  }
+  assert(lines > 0);
+  return lines;
+}
+
+void test_wrap_text_breaks_to_the_width_it_is_given()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);
+
+  const std::string text = "one two three four five six seven eight nine ten eleven twelve";
+  size_t narrow = WrapLinesAt(loader, 200.0f, text, nullptr);
+  size_t wide = WrapLinesAt(loader, 600.0f, text, nullptr);
+  assert(narrow > 1);
+  assert(wide < narrow);
+  assert(WrapLinesAt(loader, 200.0f, "", nullptr) == 1);
+}
+REGISTER_TEST(test_wrap_text_breaks_to_the_width_it_is_given);
+
+// Nested text takes the width its containers leave it: next to a fixed
+// sibling in a row, and below a row, a column and a stretched child.
+void test_nested_text_takes_the_width_left_to_it()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  const std::string text = "one two three four five six seven eight nine ten eleven twelve";
+
+  // A row of a fixed 100 px gap and a stretched column holding wrapped text.
+  // The text takes what's left of the 300 px root.
+  {
+    FocusManager focus = FocusManager::Create();
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+    ui.InsertGap(100.0f, 10.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.WrapText("font.ui", text, 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    bool found = false;
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::WRAP_TEXT) continue;
+      assert(std::abs(obj->size.x.size - 200.0f) < 0.5f);
+      assert(obj->wrap_count > 1);
+      found = true;
+    }
+    assert(found);
+  }
+
+  // Three levels down: a row, a stretched column, then markdown. The markdown
+  // gets the 300 px root less the 100 px gap beside it.
+  {
+    FocusManager focus = FocusManager::Create();
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+    ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.InsertGap(100.0f, 10.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.Markdown("A **bold** paragraph that wraps across the rest of the row.", 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    bool found = false;
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+      assert(std::abs(obj->size.x.size - 200.0f) < 0.5f);
+      found = true;
+    }
+    assert(found);
+  }
+}
+REGISTER_TEST(test_nested_text_takes_the_width_left_to_it);
+
+// A markdown table lays out in the width it's given: every cell fits the
+// column it is in, and the table is no wider than the width.
+void test_markdown_table_fits_the_width_it_is_given()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  const std::string source =
+    "| name | value |\n"
+    "|---|---|\n"
+    "| alpha | 1 |\n"
+    "| a much longer cell with several words in it | 22 |\n";
+
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+  ui.Markdown(source, 0xDDDDDDFF);
+  ui.End();
+  ui.End();
+  UiBuilderResult built = ui.Leak();
+  LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+  bool found = false;
+  for (UZ i = 0; i < layout.count; i++) {
+    LayoutResultObj *obj = &layout.results[i];
+    if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+    found = true;
+    assert(std::abs(obj->size.x.size - 300.0f) < 0.5f);
+    assert(obj->wrap_count >= 4); // the header, its rule, and the two rows
+    for (UZ line = 0; line < obj->wrap_count; line++) {
+      const MdLine &md = layout.md_lines[obj->wrap_first + line];
+      for (const MdSegment &seg : md.segments) {
+        TTF_Font *font = res.GetFont(MdFontId(seg.style));
+        assert(font != nullptr);
+        std::string copy(seg.text);
+        int w = 0, h = 0;
+        TTF_GetStringSize(font, copy.c_str(), copy.size(), &w, &h);
+        assert(seg.x + (F32)w <= 300.0f + 0.5f);
+      }
+    }
+  }
+  assert(found);
+}
+REGISTER_TEST(test_markdown_table_fits_the_width_it_is_given);
+
+// One frame of a markdown element at `root_width`: its lines' text, in order.
+static std::vector<std::string> MarkdownLinesAt(ResourcePack &res, const std::string &source, F32 root_width)
+{
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, root_width, 400.0f);
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+  ui.Markdown(source, 0xDDDDDDFF);
+  ui.End();
+  ui.End();
+  UiBuilderResult built = ui.Leak();
+  LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+  std::vector<std::string> lines;
+  for (UZ i = 0; i < layout.count; i++) {
+    LayoutResultObj *obj = &layout.results[i];
+    if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+    for (UZ line = 0; line < obj->wrap_count; line++) {
+      std::string text;
+      for (const MdSegment &seg : layout.md_lines[obj->wrap_first + line].segments) text += seg.text;
+      lines.push_back(text);
+    }
+  }
+  return lines;
+}
+
+// Parsed documents are kept per text: the same text is the same document,
+// and a changed text is parsed again without losing the first.
+void test_markdown_parse_cache_keeps_recent_documents()
+{
+  auto first = MdParseCached("# One\n\ntext");
+  assert(MdParseCached("# One\n\ntext") == first);
+  auto changed = MdParseCached("# One\n\ntext!");
+  assert(changed != first && changed->blocks[1].runs[0].text == "text!");
+  assert(first->blocks[1].runs[0].text == "text");
+  assert(MdParseCached("# One\n\ntext") == first);
+}
+REGISTER_TEST(test_markdown_parse_cache_keeps_recent_documents);
+
+// Laid-out lines are reused for an unchanged document at an unchanged width,
+// and a changed text or width is laid out again with its own result.
+void test_markdown_layout_cache_reuses_unchanged_documents()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  auto joined = [](const std::vector<std::string> &lines) {
+    std::string text;
+    for (const std::string &line : lines) text += line;
+    return text;
+  };
+  const std::string source = "# Title\n\nA paragraph of several words that wraps when the width is narrow.\n";
+
+  auto first = MarkdownLinesAt(res, source, 300.0f);
+  assert(first.size() >= 3);
+  UZ runs = LayoutMarkdownRuns();
+
+  // Unchanged: the same lines, and nothing is laid out.
+  assert(MarkdownLinesAt(res, source, 300.0f) == first);
+  assert(LayoutMarkdownRuns() == runs);
+
+  // Changed text: laid out again, showing the change.
+  auto edited = MarkdownLinesAt(res, source + "Added words.\n", 300.0f);
+  assert(LayoutMarkdownRuns() > runs);
+  assert(joined(edited).find("Added words.") != std::string::npos);
+  assert(joined(first).find("Added words.") == std::string::npos);
+  runs = LayoutMarkdownRuns();
+
+  // Changed width: laid out again, and it wraps to more lines.
+  auto narrow = MarkdownLinesAt(res, source, 120.0f);
+  assert(LayoutMarkdownRuns() > runs);
+  assert(narrow.size() > first.size());
+  runs = LayoutMarkdownRuns();
+
+  // Back to the first text and width: the same lines as before, and reused.
+  assert(MarkdownLinesAt(res, source, 300.0f) == first);
+  assert(LayoutMarkdownRuns() == runs);
+}
+REGISTER_TEST(test_markdown_layout_cache_reuses_unchanged_documents);

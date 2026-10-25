@@ -1,7 +1,7 @@
 #pragma once
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
-#include <memory>
+#include "Basics/Box.hpp"
 #include <vector>
 #include <string>
 
@@ -9,7 +9,7 @@ struct TeletypeImpl;
 
 class Teletype
 {
-  std::unique_ptr<TeletypeImpl> impl;
+  Box<TeletypeImpl> impl; // destroyed in Teletype.cpp, where it's complete
   Vector2i size;
 public:
   Teletype(Teletype &&other) = default;

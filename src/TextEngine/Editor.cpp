@@ -1,5 +1,6 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include "TextEngine/Tabs.hpp"
 #include <algorithm>
 #include <cmath>
 #include "Ext/HighlightScopes.hpp"
@@ -7,9 +8,11 @@
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Clipboard.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_mouse.h"
+#include "SDL3/SDL_timer.h"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include "TextEngine/DocDetect.hpp"
@@ -20,7 +23,7 @@
 #include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MergeView.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include <cctype>
 #include <chrono>
 #include <stdexcept>
@@ -113,37 +116,188 @@ auto _EdMakeDocInfo(Editor &editor) -> DocumentInfo
   };
 }
 
-static
-auto _EdGetHighlights(Editor &editor) -> const std::vector<TextLine> &
+auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg> &overlays) -> std::vector<TextSeg>
 {
-  if (!editor.is_diff && editor.extension && editor.ext_state) {
-    auto doc = _EdMakeDocInfo(editor);
-    return editor.extension->GetHighlights(*editor.ext_state, doc);
-  }
-  if (editor.is_diff) return editor.diff_segments;
+  if (overlays.empty()) return base;
+  if (base.empty()) return overlays;
 
-  // Build plain text segments for files without syntax highlighting
-  Rgba text_color = editor.hl.GetOr(editor.hl.Map("editor.text"), {0xEEEEEEFF}).color;
-  editor.plain_segments.resize(editor.buffer.lines.size());
-  for (I32 i = 0; i < (I32)editor.buffer.lines.size(); i++) {
-    auto &tl = editor.plain_segments[i];
-    tl.style = TextLine::Style::DEFAULT;
-    I32 col_end = (I32)editor.buffer.lines[i].length;
-    if (col_end > 0) {
-      tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+  std::vector<TextSeg> result;
+  result.reserve(base.size() + overlays.size());
+
+  size_t b_idx = 0;
+  std::optional<TextSeg> cur_base;
+  if (b_idx < base.size()) cur_base = base[b_idx++];
+
+  auto emit = [&](TextSeg seg) {
+    if (seg.range.from.column >= seg.range.to.column) return;
+    if (!result.empty() &&
+        result.back().color == seg.color &&
+        result.back().range.to == seg.range.from) {
+      result.back().range.to = seg.range.to;
     } else {
-      tl.segments.clear();
+      result.push_back(seg);
+    }
+  };
+
+  for (const auto &ov : overlays) {
+    if (ov.range.from.column >= ov.range.to.column) continue;
+
+    // Consume all base segments that end before or at ov.range.from.column
+    while (cur_base && cur_base->range.to.column <= ov.range.from.column) {
+      emit(*cur_base);
+      if (b_idx < base.size()) cur_base = base[b_idx++];
+      else cur_base = std::nullopt;
+    }
+
+    // If cur_base partially starts before ov.range.from.column, emit the leading part
+    if (cur_base && cur_base->range.from.column < ov.range.from.column) {
+      TextSeg lead = *cur_base;
+      lead.range.to.column = ov.range.from.column;
+      emit(lead);
+      cur_base->range.from.column = ov.range.from.column;
+    }
+
+    // Emit the overlay segment
+    emit(ov);
+
+    // Skip/trim base segments that fall inside or overlap the overlay segment
+    while (cur_base && cur_base->range.to.column <= ov.range.to.column) {
+      if (b_idx < base.size()) cur_base = base[b_idx++];
+      else cur_base = std::nullopt;
+    }
+
+    // If cur_base extends past the overlay, trim its start to ov.range.to.column
+    if (cur_base && cur_base->range.from.column < ov.range.to.column) {
+      cur_base->range.from.column = ov.range.to.column;
     }
   }
-  return editor.plain_segments;
+
+  // Emit remaining base segments
+  if (cur_base) emit(*cur_base);
+  while (b_idx < base.size()) emit(base[b_idx++]);
+
+  return result;
+}
+
+static Rgba _EdResolveSemanticColor(const Editor &editor, std::string_view token_type)
+{
+  std::string scope_name = "editor.scope." + std::string(token_type);
+  auto id = editor.hl.Map(scope_name);
+  if (id != 0) {
+    if (auto style = editor.hl.Get(id)) return style->color;
+  }
+
+  // Fallback mappings according to standard LSP semantic token types
+  const char *fallback_scope = nullptr;
+  if (token_type == "class" || token_type == "struct" || token_type == "interface" ||
+      token_type == "enum" || token_type == "typeParameter" || token_type == "namespace") {
+    fallback_scope = "editor.scope.type";
+  } else if (token_type == "method") {
+    fallback_scope = "editor.scope.function";
+  } else if (token_type == "property" || token_type == "parameter") {
+    fallback_scope = "editor.scope.variable";
+  } else if (token_type == "enumMember" || token_type == "number") {
+    fallback_scope = "editor.scope.constant";
+  } else if (token_type == "macro") {
+    fallback_scope = "editor.scope.constant";
+  } else if (token_type == "modifier") {
+    fallback_scope = "editor.scope.keyword";
+  } else if (token_type == "regexp") {
+    fallback_scope = "editor.scope.string";
+  }
+
+  if (fallback_scope) {
+    auto fid = editor.hl.Map(fallback_scope);
+    if (fid != 0) {
+      if (auto style = editor.hl.Get(fid)) return style->color;
+    }
+  }
+
+  return editor.hl.GetOr(editor.hl.Map("ui.text"), {0xCCCCCCFF}).color;
+}
+
+void Editor::RebuildSemanticHighlights(const std::vector<TextLine> &base_lines)
+{
+  this->semantic_highlight_lines = base_lines;
+  this->semantic_highlight_revision = this->buffer.revision;
+  this->semantic_highlight_valid = true;
+
+  if (this->lsp_semantic_tokens.empty()) return;
+
+  size_t tok_idx = 0;
+  size_t num_tokens = this->lsp_semantic_tokens.size();
+
+  for (size_t line_idx = 0; line_idx < this->semantic_highlight_lines.size() && tok_idx < num_tokens; line_idx++) {
+    if (this->lsp_semantic_tokens[tok_idx].line < (I64)line_idx) {
+      while (tok_idx < num_tokens && this->lsp_semantic_tokens[tok_idx].line < (I64)line_idx) {
+        tok_idx++;
+      }
+      if (tok_idx >= num_tokens) break;
+    }
+    if (this->lsp_semantic_tokens[tok_idx].line > (I64)line_idx) {
+      continue;
+    }
+
+    std::vector<TextSeg> line_overlays;
+    while (tok_idx < num_tokens && this->lsp_semantic_tokens[tok_idx].line == (I64)line_idx) {
+      const auto &tok = this->lsp_semantic_tokens[tok_idx++];
+      if (tok.start_col >= tok.end_col) continue;
+
+      Rgba color = _EdResolveSemanticColor(*this, tok.token_type);
+      line_overlays.push_back({
+        .range = {
+          .from = { (int)line_idx, (int)tok.start_col },
+          .to   = { (int)line_idx, (int)tok.end_col }
+        },
+        .color = color
+      });
+    }
+
+    if (line_overlays.empty()) continue;
+
+    this->semantic_highlight_lines[line_idx].segments =
+      OverlaySegments(this->semantic_highlight_lines[line_idx].segments, line_overlays);
+  }
+}
+
+auto Editor::GetHighlights() -> const std::vector<TextLine> &
+{
+  const std::vector<TextLine> *base_lines = nullptr;
+  if (!this->is_diff && this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    base_lines = &this->extension->GetHighlights(*this->ext_state, doc);
+  } else if (this->is_diff) {
+    return this->diff_segments;
+  } else {
+    // Build plain text segments for files without syntax highlighting
+    Rgba text_color = this->hl.GetOr(this->hl.Map("editor.text"), {0xEEEEEEFF}).color;
+    this->plain_segments.resize(this->buffer.lines.size());
+    for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
+      auto &tl = this->plain_segments[i];
+      tl.style = TextLine::Style::DEFAULT;
+      I32 col_end = (I32)this->buffer.lines[i].length;
+      if (col_end > 0) {
+        tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+      } else {
+        tl.segments.clear();
+      }
+    }
+    base_lines = &this->plain_segments;
+  }
+
+  if (!this->lsp_semantic_tokens.empty() && this->lsp_semantic_tokens_revision == this->buffer.revision) {
+    if (!this->semantic_highlight_valid || this->semantic_highlight_revision != this->buffer.revision) {
+      this->RebuildSemanticHighlights(*base_lines);
+    }
+    return this->semantic_highlight_lines;
+  }
+  return *base_lines;
 }
 
 static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
-
-  LspClient *lsp = editor.GetLSP();
 
   TextViewInfo view {
     .font_id = "font.code",
@@ -157,7 +311,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .word_wrap = editor.word_wrap,
     .is_markdown = editor.is_markdown,
     .hl = editor.hl,
-    .lines = _EdGetHighlights(editor),
+    .lines = editor.GetHighlights(),
     .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
@@ -171,13 +325,23 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
-    .diagnostics = lsp ? &lsp->diagnostics : nullptr,
+    .diagnostics = editor.GetDiagnostics(),
+    .symbol_highlights = &editor.lsp_highlights,
+    .inlay_hints = &editor.lsp_inlay_hints,
+    .decorations = editor.GetPluginDecorations(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
     .execution_line = editor.execution_line,
     .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
+    .show_whitespace = editor.show_whitespace,
+    .show_indent_guides = editor.show_indent_guides,
+    // A level is a tab stop in a file indented with tabs, else its indent size.
+    .indent_unit = editor.doc_info.indent_style == DocIndentStyle::SPACES && editor.doc_info.indent_size > 0
+                     ? (I32)editor.doc_info.indent_size : editor.res.tab_width,
     .max_line_width_cache = &editor.max_line_width_cache,
+    .vscrollbar = editor.show_vscrollbar ? &editor.vscrollbar : nullptr,
+    .hscrollbar = editor.show_hscrollbar ? &editor.hscrollbar : nullptr,
   };
 
   return view;
@@ -198,6 +362,55 @@ auto _EdFocusCursor(Editor &editor)
   editor.target_scroll_x = text_view.scroll_x;
 }
 
+// Asks for completions at the cursor; the answer replaces the list.
+static
+auto _EdRequestCompletions(Editor &editor, LspClient &lsp_client) -> void
+{
+  lsp_client.SendReqComplete({
+    .text_document_uri = editor.file_target.filename,
+    .cursor_line = editor.cursor_a.line,
+    .cursor_column = editor.cursor_a.column
+  }, &editor, [&editor](std::vector<LspCompletion> completions) {
+    editor.lsp_completions = std::move(completions);
+  });
+}
+
+// The start of a conflict marker line. Only a trigger for _EdRefreshConflicts:
+// a false match costs one scan, a miss leaves hunks stale until the next refresh.
+static
+auto _EdIsMarkerLine(std::string_view line) -> bool
+{
+  return line.starts_with("<<<<<<<") || line.starts_with("|||||||") ||
+         line.starts_with("=======") || line.starts_with(">>>>>>>");
+}
+
+static
+auto _EdIsMarkerLine(const Buffer &buf, I32 line) -> bool
+{
+  return line >= 0 && line < (I32)buf.lines.size() && _EdIsMarkerLine(buf.lines[line].data);
+}
+
+static
+auto _EdTextHasMarkerLine(std::string_view text) -> bool
+{
+  for (size_t start = 0; start <= text.size();) {
+    size_t end = text.find('\n', start);
+    if (end == std::string_view::npos) end = text.size();
+    if (_EdIsMarkerLine(text.substr(start, end - start))) return true;
+    start = end + 1;
+  }
+  return false;
+}
+
+// A review's buffer is Claude's proposal, not a merge result: markers in it
+// are just text.
+static
+auto _EdRefreshConflicts(Editor &editor) -> void
+{
+  editor.conflict_blocks = editor.review ? std::vector<ConflictBlock>{} : DetectConflictBlocks(editor.buffer);
+  editor.conflict_hunks = HunksFromConflictBlocks(editor.conflict_blocks);
+}
+
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
@@ -210,8 +423,8 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   editor.last_edit_time = SDL_GetTicks();
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
+  editor.lsp_completions.clear();
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
-    lsp_client->completions = {};
     lsp_client->SendChangeFile({
       .path = editor.file_target.filename,
       .file = editor.buffer.GetRange(editor.buffer.GetWholeRange())
@@ -229,10 +442,11 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
   editor.folded_lines = std::move(valid_folded);
 
-  // A review's buffer is Claude's proposal, not a merge result: markers in it
-  // are just text.
-  editor.conflict_blocks = editor.review ? std::vector<ConflictBlock>{} : DetectConflictBlocks(editor.buffer);
-  editor.conflict_hunks = HunksFromConflictBlocks(editor.conflict_blocks);
+  if (editor.on_document_changed && editor.file_target.is_file && !editor.file_target.filename.empty()) {
+    editor.on_document_changed(editor.file_target.filename);
+  }
+
+  _EdRefreshConflicts(editor);
 
   if (editor.is_markdown) {
     editor.md_tables = ParseMdTables(editor.buffer);
@@ -245,6 +459,11 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   if (editor.is_diff || editor.read_only) {
     return;
   }
+
+  // Conflict hunks are refreshed only when the edit touches a marker line,
+  // so typing stays free of a full-buffer scan (#436).
+  bool marker_edit = _EdTextHasMarkerLine(edit.txt) || _EdIsMarkerLine(editor.buffer, edit.range.from.line) ||
+                     (edit.type == TxtAction::Type::REMOVE && _EdIsMarkerLine(editor.buffer, edit.range.to.line));
 
   TextEdit ts_edit;
   if (edit.type == TxtAction::Type::INSERT) {
@@ -269,20 +488,23 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   }
 
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
+    // An insert at `from` of the text as the buffer took it (tabs become
+    // spaces, \r goes), or the removed range replaced by nothing. An undone
+    // removal's range is the text it puts back, not one to replace.
+    bool insert = edit.type == TxtAction::Type::INSERT;
+    BufferCurs to = insert ? edit.range.from : edit.range.to;
+    std::string text = insert ? editor.buffer.GetRange({edit.range.from, editor.cursor_a}) : "";
     lsp_client->SendEditFile({
       .path = editor.file_target.filename,
-      .edit = edit.txt,
+      .edit = text,
       .from_line = edit.range.from.line,
       .from_column = edit.range.from.column,
-      .to_line = edit.range.to.line,
-      .to_column = edit.range.to.column,
+      .to_line = to.line,
+      .to_column = to.column,
     });
 
-    lsp_client->SendReqComplete({
-      .text_document_uri = editor.file_target.filename,
-      .cursor_line = editor.cursor_a.line,
-      .cursor_column = editor.cursor_a.column
-    });
+    editor.lsp_completions.clear();
+    _EdRequestCompletions(editor, *lsp_client);
   }
 
   if (editor.extension && editor.ext_state) {
@@ -291,11 +513,33 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
       editor.extension->OnBufferEdit(*editor.ext_state, doc, ts_edit);
     });
   }
+  // The line the edit left the cursor on: typing a marker's last character,
+  // or a newline that ends one, makes the line a marker only now.
+  // An edit that adds or removes lines moves the conflicts below it.
+  bool lines_moved = !editor.conflict_blocks.empty() &&
+                     (edit.type == TxtAction::Type::INSERT ? edit.txt.find('\n') != std::string::npos
+                                                           : edit.range.from.line != edit.range.to.line);
+  if (marker_edit || lines_moved || _EdIsMarkerLine(editor.buffer, edit.range.from.line)) {
+    _EdRefreshConflicts(editor);
+  }
+  // Typing doesn't go through _EdInvalidateSrc: keep the drawn tables in
+  // step with the text (edited cells, rows added or removed, lines above
+  // moving them).
+  if (editor.is_markdown) {
+    editor.md_tables = ParseMdTables(editor.buffer);
+  }
   editor.is_dirty = true;
+  // Every edit is a change for listeners (events.onDidChange, document panels).
+  if (editor.on_document_changed && editor.file_target.is_file && !editor.file_target.filename.empty()) {
+    editor.on_document_changed(editor.file_target.filename);
+  }
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   editor.enable_completions = true;
-  _EdFocusCursor(editor);
+  // The text view is hidden behind a table, and scrolling it to the cursor
+  // rebuilds every line's highlights: per edit, a table action on a large
+  // file took seconds.
+  if (!editor.table_view) _EdFocusCursor(editor);
 }
 
 static
@@ -319,9 +563,9 @@ auto _EdRedo(Editor &editor)
 static
 auto _EdPaste(Editor &editor) -> void
 {
-  char *clipboard = SDL_GetClipboardText();
+  std::string clip_str = Clipboard::GetText();
+  if (clip_str.empty()) return;
   if (!editor.extra_cursors.empty()) {
-    std::string clip_str(clipboard);
     // Split clipboard by newline
     std::vector<std::string> lines;
     size_t start = 0;
@@ -356,12 +600,11 @@ auto _EdPaste(Editor &editor) -> void
       _EdFocusCursor(editor);
     } else {
       // Line count doesn't match cursor count — paste full text at every cursor
-      editor.Insert(clipboard);
+      editor.Insert(clip_str);
     }
   } else {
-    editor.Insert(clipboard);
+    editor.Insert(clip_str);
   }
-  SDL_free(clipboard);
 }
 
 static
@@ -428,11 +671,91 @@ auto _EdWordStart(Editor &editor) -> int
   return col;
 }
 
+// The lines a selection covers, first and last; one that ends at the start
+// of a line doesn't take that line in. Without a selection, the cursor's.
+static
+auto _EdSelectedLines(const Editor &editor) -> std::pair<I32, I32>
+{
+  BufferCurs from = editor.cursor_b, to = editor.cursor_a;
+  if (from > to) std::swap(from, to);
+  I32 last = to.line;
+  if (to.column == 0 && last > from.line) last--;
+  return {from.line, last};
+}
+
+// Replaces lines [first, last] with `lines` (one string each) and selects
+// them whole, so a second Tab or Shift+Tab acts on the same lines.
+static
+auto _EdReplaceSelectedLines(Editor &editor, I32 first, I32 last, const std::vector<std::string> &lines) -> void
+{
+  bool to_end = last + 1 >= (I32)editor.buffer.lines.size();
+  std::string text;
+  for (const std::string &line : lines) text += line + "\n";
+  if (to_end) text.pop_back();  // the last line has no line break to keep
+  editor.ReplaceLines(first, last + 1, text);
+  editor.cursor_b = {first, 0};
+  editor.cursor_a = to_end ? BufferCurs{last, editor.buffer.LineLength(last)} : BufferCurs{last + 1, 0};
+}
+
+static
+auto _EdIndentUnit(const Editor &editor) -> std::string
+{
+  return editor.doc_info.indent_style == DocIndentStyle::SPACES ? std::string(editor.doc_info.indent_size, ' ') : "\t";
+}
+
+// Shift+Tab: one level of indentation off the selected lines (the cursor's,
+// without a selection).
+static
+auto _EdUntab(Editor &editor) -> void
+{
+  if (!editor.extra_cursors.empty()) return;
+  bool had_selection = !editor.buffer.CursorsEqual(editor.cursor_a, editor.cursor_b);
+  auto [first, last] = _EdSelectedLines(editor);
+  std::vector<std::string> lines;
+  int removed_on_cursor_line = 0;
+  for (I32 l = first; l <= last; l++) {
+    std::string line = editor.buffer.lines[l].data;
+    size_t n = 0;
+    if (!line.empty() && line[0] == '\t') {
+      n = 1;
+    } else {
+      while (n < line.size() && n < (size_t)editor.doc_info.indent_size && line[n] == ' ') n++;
+    }
+    if (l == editor.cursor_a.line) removed_on_cursor_line = (int)n;
+    lines.push_back(line.substr(n));
+  }
+  bool changed = false;
+  for (I32 l = first; l <= last; l++) changed |= lines[l - first] != editor.buffer.lines[l].data;
+  if (!changed) return;
+  if (had_selection) {
+    _EdReplaceSelectedLines(editor, first, last, lines);
+  } else {
+    BufferCurs cursor = editor.cursor_a;
+    _EdReplaceSelectedLines(editor, first, last, lines);
+    cursor.column = std::max(0, cursor.column - removed_on_cursor_line);
+    editor.cursor_a = editor.cursor_b = cursor;
+  }
+}
+
+// Tab: indentation at the cursor; over a selection of more than one line, a
+// level more on each of those lines (not the selection replaced).
 static
 auto _EdTab(Editor &editor) -> void
 {
+  if (editor.extra_cursors.empty() && editor.cursor_a.line != editor.cursor_b.line) {
+    auto [first, last] = _EdSelectedLines(editor);
+    std::string unit = _EdIndentUnit(editor);
+    std::vector<std::string> lines;
+    for (I32 l = first; l <= last; l++) {
+      const std::string &line = editor.buffer.lines[l].data;
+      lines.push_back(line.empty() ? line : unit + line);
+    }
+    _EdReplaceSelectedLines(editor, first, last, lines);
+    return;
+  }
   if (editor.doc_info.indent_style == DocIndentStyle::SPACES) {
-    I32 count = editor.doc_info.indent_size - (editor.cursor_a.column % editor.doc_info.indent_size);
+    I32 vcol = TabsVisualColumn(editor.buffer.lines[editor.cursor_a.line].data, editor.cursor_a.column, editor.res.tab_width);
+    I32 count = editor.doc_info.indent_size - (vcol % editor.doc_info.indent_size);
 
     while (count--)
       editor.Insert(" ");
@@ -540,6 +863,73 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
+// --- Keeping in step with the disk (see DiskSync) ---
+
+// A remote backend's files aren't stamped: they're never checked.
+static
+auto _EdDiskStamp(std::string_view path) -> std::optional<FS::FileStamp>
+{
+  if (!FS::IsBackendLocal()) return std::nullopt;
+  return FS::Local::GetFileStamp(path);
+}
+
+static
+void _EdRecordDisk(Editor &editor, std::optional<FS::FileStamp> stamp, std::string_view bytes)
+{
+  editor.disk = {
+    .stamp = stamp,
+    .hash = DiskHash(bytes),
+    .racy = stamp && DiskStampRacy(*stamp, DiskClockNow()),
+  };
+}
+
+static
+void _EdRecordDiskNow(Editor &editor)
+{
+  std::optional<FS::FileStamp> stamp = _EdDiskStamp(editor.file_target.filename);
+  std::optional<std::string> bytes = stamp ? FS::ReadRawFileString(editor.file_target.filename) : std::nullopt;
+  _EdRecordDisk(editor, bytes ? stamp : std::nullopt, bytes.value_or(""));
+}
+
+// The file's bytes the buffer would save.
+static
+auto _EdDiskBytes(Editor &editor) -> std::string
+{
+  return DocConvToStr(editor.buffer.GetRange(editor.buffer.GetWholeRange()), DocConvDir::WRITE, editor.doc_info);
+}
+
+// A version flagged and left alone (see DiskRecord::seen_stamp).
+static
+void _EdMarkSeen(Editor &editor, std::optional<FS::FileStamp> stamp, std::string_view bytes)
+{
+  editor.disk.seen_stamp = stamp;
+  editor.disk.seen_hash = DiskHash(bytes);
+  editor.disk.seen_racy = stamp && DiskStampRacy(*stamp, DiskClockNow());
+}
+
+// What the file is now, as DiskSyncDecide sees it against `record` for a
+// buffer that is `dirty`: the stamp, and the bytes (in `bytes`) if that
+// isn't enough.
+static
+auto _EdProbeDisk(Editor &editor, const DiskRecord &record, bool dirty, DiskNow &now,
+                  std::optional<std::string> &bytes) -> DiskAction
+{
+  const std::string &path = editor.file_target.filename;
+  now = DiskNow{};
+  now.stamp = _EdDiskStamp(path);
+  DiskAction action = DiskSyncDecide(record, now, dirty);
+  if (action != DiskAction::READ) return action;
+  bytes = FS::ReadRawFileString(path);
+  if (!bytes) {
+    now = {}; // gone since the stat
+  } else {
+    now.hash = DiskHash(*bytes);
+    bool known = (record.stamp && record.hash == *now.hash) || (record.seen_stamp && record.seen_hash == *now.hash);
+    if (dirty && !known) now.matches_buffer = _EdDiskBytes(editor) == *bytes;
+  }
+  return DiskSyncDecide(record, now, dirty);
+}
+
 static
 void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
   // Gather ranges and text
@@ -577,8 +967,8 @@ void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
 }
 
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry)
-  : lsp_service(lsp), hl(hl), res(res)
+Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry)
+  : lsp_service(lsp), hl(highlights), res(resources)
 {
   this->completions_debounce = std::chrono::system_clock::now();
   this->cursor_a = {};
@@ -595,15 +985,17 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
   this->file_target.is_file = false;
   this->is_table = false;
   this->is_markdown = false;
+  this->is_image = false;
   this->extension = ext_registry.fallback;
   if (this->extension) {
     auto doc = _EdMakeDocInfo(*this);
     this->ext_state = this->extension->CreateState(doc);
   }
+  if (apply_default_settings) apply_default_settings(*this);
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents)
-  : Editor(lsp, hl, res, ext_registry)
+Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents)
+  : Editor(lsp, highlights, resources, ext_registry)
 {
   this->file_target.is_file = true;
   this->file_target.filename = filename;
@@ -616,7 +1008,22 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
   }
 
   std::string ext = std::filesystem::path(filename).extension().string();
-  if (ext == ".csv") {
+  static auto is_img = [](std::string_view ext_str) -> bool {
+    std::string s(ext_str);
+    for (char &c : s) c = (char)tolower((unsigned char)c);
+    return s == ".png" || s == ".jpg" || s == ".jpeg" || s == ".gif" ||
+           s == ".webp" || s == ".bmp" || s == ".ico" || s == ".tga" ||
+           s == ".tiff" || s == ".tif" || s == ".svg";
+  };
+  if (is_img(ext)) {
+    this->is_image = true;
+    this->is_dirty = false;
+    this->enable_completions = false;
+    this->image_view.Open(*this, resources, filename);
+    return;
+  }
+
+  if (ext == ".csv") {  // not .tsv yet: the buffer turns tabs into spaces (#234)
     this->is_table = true;
   }
   if (ext == ".md" || ext == ".markdown") {
@@ -626,10 +1033,16 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
   std::optional<std::string> file;
   if (contents.has_value()) {
     file = contents;
+    // Given text (restored unsaved work, a save-as): the disk's own version
+    // is what later changes are measured against.
+    _EdRecordDiskNow(*this);
   } else {
+    // Stamped before reading: a write in between shows as a change later.
+    std::optional<FS::FileStamp> stamp = _EdDiskStamp(filename);
     Doctor::Profile("Editor::LoadFile", [&]{
       file = FS::ReadRawFileString(filename);
     });
+    _EdRecordDisk(*this, file ? stamp : std::nullopt, file.value_or(""));
   }
 
   if (!file.has_value()) {
@@ -639,11 +1052,12 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
 
   this->doc_info = DocDetect(*file);
   if (this->doc_info.type == DocType::BINARY) {
-    throw std::runtime_error("Can't open a binary file");
+    throw BinaryFileError();
   }
 
   _EdNormalizeDocInfo(this->doc_info);
   std::string conv_str = DocConvToStr(*file, DocConvDir::READ, this->doc_info);
+  if (doc_info_override) doc_info_override(filename, this->doc_info);  // after reading: it is for editing and saving
   if (ext == ".diff") {
     try {
       auto diff = DiffParse(conv_str);
@@ -656,8 +1070,10 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
     }
   } else {
     this->buffer.Insert({}, conv_str);
-    _EdInvalidateSrc(*this);
 
+    // didOpen before anything else about the file: _EdInvalidateSrc sends a
+    // didChange, which rust-analyzer drops for a file it wasn't told is open
+    // (and then never analyzes it).
     LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
     if (lsp_client) {
       lsp_client->SendOpenFile({
@@ -665,6 +1081,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
         .file = conv_str
       });
     }
+    _EdInvalidateSrc(*this);
     is_dirty = false;
     enable_completions = false;
     this->RefreshGitBaseline();
@@ -677,10 +1094,17 @@ bool Editor::Save()
   if (this->file_target.is_file) {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
     std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
+    bool existed = FS::GetFileModTime(this->file_target.filename).has_value();
     if (!FS::WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()})) {
       return false;
     }
     this->is_dirty = false;
+    _EdRecordDisk(*this, _EdDiskStamp(this->file_target.filename), buf_conv);
+    this->disk_notice = DiskNotice::NONE;
+    if (!existed) this->Raise(EditorEvent::Kind::CreatedFile);
+    if (LspClient *lsp_client = this->GetLSP()) {
+      lsp_client->SendSaveFile({.path = this->file_target.filename, .file = buf});
+    }
     if (this->git_repo_root.empty()) {
       this->git_baseline_text = buf;
       this->has_git_baseline = true;
@@ -692,6 +1116,9 @@ bool Editor::Save()
       auto doc = _EdMakeDocInfo(*this);
       this->extension->OnBufferSave(*this->ext_state, doc);
     }
+    if (this->on_document_saved && this->file_target.is_file && !this->file_target.filename.empty()) {
+      this->on_document_saved(this->file_target.filename);
+    }
     return true;
   }
   return false;
@@ -699,6 +1126,13 @@ bool Editor::Save()
 
 Editor::~Editor()
 {
+  if (this->is_image) {
+    this->image_view.Close(this->res);
+  }
+
+  // Their answers would be written into this editor.
+  this->lsp_service.CancelRequests(this);
+
   if (this->review && !this->review->finished && this->review->on_finish) {
     this->review->finished = true;
     this->review->on_finish(ReviewOutcome::CLOSED, "");
@@ -719,6 +1153,51 @@ Editor::~Editor()
   }
 }
 
+// A press on a scrollbar, and the drag it starts: they scroll at once, not
+// eased like the wheel.
+static
+auto _EdScrollbarEvent(Editor &editor, SDL_Event &event) -> bool
+{
+  Scrollbar *bars[] = {&editor.vscrollbar, &editor.hscrollbar};
+  auto scroll_to = [&](Scrollbar *bar, F32 offset) {
+    if (bar == &editor.vscrollbar) {
+      editor.view.scroll = editor.target_scroll = offset;
+    } else {
+      editor.view.scroll_x = editor.target_scroll_x = offset;
+    }
+  };
+  switch (event.type) {
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    if (event.button.button != SDL_BUTTON_LEFT || !editor.is_hovered) return false;
+    for (Scrollbar *bar : bars) {
+      F32 offset = 0;
+      if (bar->Press(event.button.x, event.button.y, &offset)) {
+        scroll_to(bar, offset);
+        return true;
+      }
+    }
+    return false;
+  case SDL_EVENT_MOUSE_MOTION:
+    for (Scrollbar *bar : bars) {
+      if (bar->Dragging()) {
+        scroll_to(bar, bar->DragTo(event.motion.x, event.motion.y));
+        return true;
+      }
+    }
+    return false;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    for (Scrollbar *bar : bars) {
+      if (bar->Dragging()) {
+        bar->Release();
+        return true;
+      }
+    }
+    return false;
+  default:
+    return false;
+  }
+}
+
 bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 {
   if (this->merge_view) {
@@ -729,6 +1208,17 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     }
     if (input == MergeView::Input::HANDLED) return true;
   }
+
+  if (this->is_image) {
+    return this->image_view.Event(*this, event, resources);
+  }
+
+  // The table handles its own input; keys mustn't edit the hidden text.
+  if (this->table_view) {
+    return this->table_view->Event(*this, event, resources);
+  }
+
+  if (_EdScrollbarEvent(*this, event)) return true;
 
   if (this->vim_mode && this->is_focused) {
     if (VimEngine::Event(*this, event, resources)) {
@@ -853,18 +1343,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       } else if (event.key.key == SDLK_UP && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Up: add cursor on line above
         if (cursor_a.line > 0) {
-          int target_line = cursor_a.line - 1;
-          int col = std::min(cursor_a.column, buffer.LineLength(target_line));
-          extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
+          BufferCurs added = MoveVertically(cursor_a, -1);
+          extra_cursors.push_back({added, added});
           MergeCursors();
         }
         return true;
       } else if (event.key.key == SDLK_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Down: add cursor on line below
         if (cursor_a.line + 1 < (int)buffer.lines.size()) {
-          int target_line = cursor_a.line + 1;
-          int col = std::min(cursor_a.column, buffer.LineLength(target_line));
-          extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
+          BufferCurs added = MoveVertically(cursor_a, 1);
+          extra_cursors.push_back({added, added});
           MergeCursors();
         }
         return true;
@@ -885,6 +1373,28 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
           cursor_b = cursor_a;
         }
         _EdFocusCursor(*this);
+        return true;
+      } else if (event.key.key == SDLK_BACKSPACE || event.key.key == SDLK_DELETE) {
+        // Ctrl+Backspace / Ctrl+Delete: the word before or after each cursor
+        // (or the selection, as it is).
+        I32 dir = event.key.key == SDLK_BACKSPACE ? -1 : 1;
+        auto all = GetAllCursors();
+        for (auto &cp : all) {
+          if (!buffer.CursorsEqual(cp.active, cp.anchor)) continue;
+          _EdSkipWord(buffer, cp.anchor, dir);
+          // At a line's edge the word skip stays put: take the line break.
+          if (buffer.CursorsEqual(cp.active, cp.anchor)) cp.anchor = buffer.MoveCursor(cp.active, dir, 0);
+        }
+        // A cursor with nothing to take (the file's start or end) would make
+        // Remove() fall back to a single-character Backspace: leave it out.
+        all.erase(std::remove_if(all.begin(), all.end(),
+                                 [&](const CursorPair &cp) { return buffer.CursorsEqual(cp.active, cp.anchor); }),
+                  all.end());
+        if (all.empty()) return true;
+        cursor_a = all[0].active;
+        cursor_b = all[0].anchor;
+        extra_cursors.assign(all.begin() + 1, all.end());
+        Remove();
         return true;
       } else if (event.key.key == SDLK_C) {
         Copy();
@@ -1094,49 +1604,46 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         MoveCursor(0, page_lines);
         return true;
       }
-      case SDLK_RETURN:
-        if (GetLSP()) {
-          const char *line_data = buffer.lines[cursor_a.line].data.c_str();
-          int col = cursor_a.column;
+      case SDLK_RETURN: {
+        // The line's indentation up to the cursor carries over, in any file.
+        // Brackets add a level only where the language is known (a server or
+        // an extension), so plain text just keeps what it had.
+        const char *line_data = buffer.lines[cursor_a.line].data.c_str();
+        int col = cursor_a.column;
+        std::string base_indent;
+        for (int i = 0; i < col && (line_data[i] == ' ' || line_data[i] == '\t'); i++)
+          base_indent += line_data[i];
 
-          // Copy baseline indentation from current line
-          std::string base_indent;
-          for (int i = 0; line_data[i] == ' ' || line_data[i] == '\t'; i++)
-            base_indent += line_data[i];
+        char prev = col > 0 ? line_data[col - 1] : 0;
+        bool opens = (GetLSP() || this->extension) && (prev == '{' || prev == '(' || prev == '[');
 
-          // Check if char before cursor is an opener
-          char prev = col > 0 ? line_data[col - 1] : 0;
-          bool opens = (prev == '{' || prev == '(' || prev == '[');
+        // Check if char after cursor is the matching closer
+        char next = line_data[col];
+        bool closes = opens && (
+          (prev == '{' && next == '}') ||
+          (prev == '(' && next == ')') ||
+          (prev == '[' && next == ']'));
 
-          // Check if char after cursor is the matching closer
-          char next = line_data[col];
-          bool closes = opens && (
-            (prev == '{' && next == '}') ||
-            (prev == '(' && next == ')') ||
-            (prev == '[' && next == ']'));
+        std::string one_indent;
+        if (doc_info.indent_style == DocIndentStyle::SPACES)
+          one_indent = std::string(doc_info.indent_size, ' ');
+        else
+          one_indent = "\t";
 
-          std::string one_indent;
-          if (doc_info.indent_style == DocIndentStyle::SPACES)
-            one_indent = std::string(doc_info.indent_size, ' ');
-          else
-            one_indent = "\t";
-
-          if (closes) {
-            // Between matching pair: insert deeper line + baseline line
-            Insert("\n" + base_indent + one_indent + "\n" + base_indent);
-            // Move cursor back to the deeper line
-            MoveCursor(0, -1);
-            cursor_a.column = (int)(base_indent.size() + one_indent.size());
-            cursor_b = cursor_a;
-          } else if (opens) {
-            Insert("\n" + base_indent + one_indent);
-          } else {
-            Insert("\n" + base_indent);
-          }
+        if (closes) {
+          // Between matching pair: insert deeper line + baseline line
+          Insert("\n" + base_indent + one_indent + "\n" + base_indent);
+          // Move cursor back to the deeper line
+          MoveCursor(0, -1);
+          cursor_a.column = (int)(base_indent.size() + one_indent.size());
+          cursor_b = cursor_a;
+        } else if (opens) {
+          Insert("\n" + base_indent + one_indent);
         } else {
-          Insert("\n");
+          Insert("\n" + base_indent);
         }
         return true;
+      }
       case SDLK_BACKSPACE:
         if (this->auto_close_pairs && buffer.CursorsEqual(cursor_a, cursor_b) && cursor_a.column > 0) {
           if (cursor_a.line < (int)buffer.lines.size()) {
@@ -1158,7 +1665,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdStage(*this);
         Remove();
         return true;
-      case SDLK_TAB:       _EdTab(*this); return true;
+      case SDLK_TAB:
+        if (event.key.mod & SDL_KMOD_SHIFT) _EdUntab(*this);
+        else _EdTab(*this);
+        return true;
       }
     }
     break;
@@ -1236,19 +1746,25 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       
       if ((SDL_GetModState() & SDL_KMOD_ALT) && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
         this->extra_cursors.clear();
-        int min_line = std::min(this->ghost_cursor.line, result.cursor.line);
-        int max_line = std::max(this->ghost_cursor.line, result.cursor.line);
-        int anchor_col = this->ghost_cursor.column;
-        int target_col = result.cursor.column;
-        
-        this->cursor_a = { result.cursor.line, std::min(target_col, (int)this->buffer.LineLength(result.cursor.line)) };
-        this->cursor_b = { result.cursor.line, std::min(anchor_col, (int)this->buffer.LineLength(result.cursor.line)) };
-        
+        BufferCurs anchor = this->buffer.SanitizeCursor(this->box_anchor);
+        int min_line = std::min(anchor.line, result.cursor.line);
+        int max_line = std::max(anchor.line, result.cursor.line);
+        // The box's edges are columns as drawn: with tabs, a character index
+        // lands at a different place on each line.
+        I32 tab_width = this->res.tab_width;
+        I32 anchor_vcol = TabsVisualColumn(this->buffer.lines[anchor.line].data, anchor.column, tab_width);
+        I32 target_vcol = TabsVisualColumn(this->buffer.lines[result.cursor.line].data, result.cursor.column, tab_width);
+
         for (int l = min_line; l <= max_line; l++) {
-          if (l == result.cursor.line) continue;
-          int start_col = std::min(anchor_col, (int)this->buffer.LineLength(l));
-          int end_col = std::min(target_col, (int)this->buffer.LineLength(l));
-          this->extra_cursors.push_back({{l, end_col}, {l, start_col}});
+          const std::string &data = this->buffer.lines[l].data;
+          BufferCurs from = {l, TabsColumnAtVisual(data, anchor_vcol, tab_width)};
+          BufferCurs to = {l, TabsColumnAtVisual(data, target_vcol, tab_width)};
+          if (l == result.cursor.line) {
+            this->cursor_a = to;
+            this->cursor_b = from;
+          } else {
+            this->extra_cursors.push_back({to, from});
+          }
         }
       } else {
         this->extra_cursors.clear();
@@ -1260,24 +1776,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     if (!is_hovered)
       return false;
 
-    if (event.motion.state & SDL_BUTTON_LMASK && this->table_view) {
-      this->table_view->Drag({event.motion.xrel, event.motion.yrel});
-    }
     return true;
   case SDL_EVENT_MOUSE_WHEEL:
     if (!is_hovered)
       return false;
-
-    if (this->table_view) {
-      // Same direction as the text view; TableView::Draw keeps the result on screen.
-      F32 dx = event.wheel.x * 100, dy = event.wheel.y * 100;
-      if (event.wheel.y != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
-        dx = event.wheel.y * 100;
-        dy = 0;
-      }
-      this->table_view->Drag({dx, dy});
-      return true;
-    }
 
     {
       F32 hscroll = event.wheel.x;
@@ -1294,13 +1796,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
       if (!(SDL_GetModState() & SDL_KMOD_SHIFT)) {
         target_scroll -= event.wheel.y * 100;
-        if (target_scroll < 0) {
-          target_scroll = 0;
-        }
         auto vi = _EdGetViewInfo(*this);
-        if (target_scroll > vi.Height(resources)-vi.view_box.y) {
-          target_scroll = vi.Height(resources)-vi.view_box.y;
-        }
+        target_scroll = Math::Clamp(target_scroll, 0.0f, vi.MaxScrollY(resources));
       }
     }
     return true;
@@ -1344,13 +1841,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         char last_number[32] = { 0 };
         snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
         TTF_Font *font = resources.GetFont("font.code");
-        int number_w_i = 0;
-        TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
-        F32 number_w = (F32)number_w_i;
+        F32 number_w = GetTextSize(resources, "font.code", last_number).x;  // no font: 8 px per byte
         F32 gutter_right = rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + number_w + LINE_NUMBER_PADDING * 3;
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
-          F32 line_height = TTF_GetFontSize(font) * 1.5f;
+          F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
           I32 clicked_line = (I32)std::floor((event.button.y - rect.y + view.scroll) / line_height);
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.lines.size() - 1);
 
@@ -1411,6 +1906,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         if (!extra_cursors.empty()) CollapseToSingleCursor();
         cursor_a = result.cursor;
         cursor_b = cursor_a;
+        box_anchor = result.cursor;
       } else if (SDL_GetModState() & SDL_KMOD_ALT) {
         // Alt+Click: add extra cursor at click position
         extra_cursors.push_back({result.cursor, result.cursor});
@@ -1435,6 +1931,17 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
   return false;
 }
 
+void Editor::ScrollByPixels(F32 dy, ResourcePack &resources)
+{
+  auto vi = _EdGetViewInfo(*this);
+  target_scroll = Math::Clamp(target_scroll + dy, 0.0f, vi.MaxScrollY(resources));
+}
+
+bool Editor::IsFile(std::string_view path) const
+{
+  return this->file_target.is_file && FS::SamePath(this->file_target.filename, path);
+}
+
 LspClient *Editor::GetLSP()
 {
   if (this->file_target.is_file) {
@@ -1444,13 +1951,26 @@ LspClient *Editor::GetLSP()
   return nullptr;
 }
 
+auto Editor::MoveVertically(BufferCurs cursor, I32 lines) const -> BufferCurs
+{
+  cursor = buffer.SanitizeCursor(cursor);
+  BufferCurs moved = buffer.MoveCursor(cursor, 0, lines);
+  if (moved.line == cursor.line) return moved;
+  I32 vcol = TabsVisualColumn(buffer.lines[cursor.line].data, cursor.column, res.tab_width);
+  moved.column = TabsColumnAtVisual(buffer.lines[moved.line].data, vcol, res.tab_width);
+  return moved;
+}
+
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
   show_hover = false;
+  auto move = [&](BufferCurs c) {
+    return by_x == 0 && by_y != 0 ? MoveVertically(c, by_y) : buffer.MoveCursor(c, by_x, by_y);
+  };
   if (!extra_cursors.empty()) {
     auto all = GetAllCursors();
     for (auto &cp : all) {
-      cp.active = buffer.MoveCursor(cp.active, by_x, by_y);
+      cp.active = move(cp.active);
       if (!this->is_selecting) cp.anchor = cp.active;
     }
     cursor_a = all[0].active;
@@ -1458,7 +1978,7 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
     extra_cursors.assign(all.begin() + 1, all.end());
     MergeCursors();
   } else {
-    cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
+    cursor_a = move(cursor_a);
     if (!this->is_selecting) {
       cursor_b = cursor_a;
     }
@@ -1749,7 +2269,7 @@ void Editor::RefreshGitBaseline()
 
 void Editor::UpdateGutterDiff()
 {
-  if (this->is_diff || this->is_home || this->is_settings || this->is_keybindings) {
+  if (this->is_diff || this->IsSpecialTab()) {
     this->gutter_diffs.clear();
     return;
   }
@@ -1779,34 +2299,187 @@ void Editor::UpdateGutterDiff()
   }
 }
 
+// Makes the buffer the file's text `raw` (stamped `stamp`) as one undoable
+// edit of just the lines that differ, so the cursors and the scroll keep
+// their place. False (nothing changed) if it isn't text.
+static
+bool _EdTakeDiskText(Editor &editor, std::optional<FS::FileStamp> stamp, std::string_view raw)
+{
+  DocInfo info = DocDetect(raw);
+  if (info.type == DocType::BINARY) {
+    return false;
+  }
+  _EdNormalizeDocInfo(info);
+  editor.doc_info = info;
+  std::string text = DocConvToStr(raw, DocConvDir::READ, info);
+
+  std::vector<std::string_view> lines;
+  for (size_t start = 0;;) {
+    size_t nl = text.find('\n', start);
+    lines.push_back(std::string_view(text).substr(start, nl == std::string::npos ? std::string::npos : nl - start));
+    if (nl == std::string::npos) break;
+    start = nl + 1;
+  }
+  Buffer &buf = editor.buffer;
+  I32 old_n = (I32)buf.lines.size();
+  I32 new_n = (I32)lines.size();
+  I32 prefix = 0;
+  while (prefix < old_n && prefix < new_n && buf.lines[prefix].data == lines[prefix]) prefix++;
+  I32 suffix = 0;
+  while (suffix < old_n - prefix && suffix < new_n - prefix &&
+         buf.lines[old_n - 1 - suffix].data == lines[new_n - 1 - suffix]) {
+    suffix++;
+  }
+
+  if (prefix < old_n || prefix < new_n) {
+    // Lines [prefix, old_n - suffix) become [prefix, new_n - suffix). With
+    // no common last lines, the edit runs to the end, which has no '\n'
+    // after it: it then starts at the end of the line before instead.
+    BufferRange range;
+    std::string insert;
+    if (suffix > 0) {
+      range = {{prefix, 0}, {old_n - suffix, 0}};
+      for (I32 i = prefix; i < new_n - suffix; i++) {
+        insert.append(lines[i]);
+        insert.push_back('\n');
+      }
+    } else if (prefix == 0) {
+      range = buf.GetWholeRange();
+      insert = text;
+    } else {
+      range = {{prefix - 1, buf.LineLength(prefix - 1)}, buf.GetEndCursor()};
+      for (I32 i = prefix; i < new_n; i++) {
+        insert.push_back('\n');
+        insert.append(lines[i]);
+      }
+    }
+
+    I32 shift = new_n - old_n;
+    auto keep_place = [&](BufferCurs c) -> BufferCurs {
+      if (c.line >= old_n - suffix && suffix > 0) c.line += shift;
+      return c;
+    };
+    BufferCurs cursor_a = keep_place(editor.cursor_a);
+    BufferCurs cursor_b = keep_place(editor.cursor_b);
+    std::vector<CursorPair> extra = editor.extra_cursors;
+    for (CursorPair &pair : extra) pair = {keep_place(pair.active), keep_place(pair.anchor)};
+    F32 scroll = editor.target_scroll;
+    F32 scroll_x = editor.target_scroll_x;
+
+    _EdStage(editor);
+    if (!Buffer::RangeEmpty(range)) {
+      _EdDo(editor, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buf.GetRange(range)});
+    }
+    if (!insert.empty()) {
+      _EdDo(editor, TxtAction{.type = TxtAction::Type::INSERT, .range = {range.from, range.from}, .txt = insert});
+    }
+    _EdAfterNonTypingEdit(editor);
+
+    editor.cursor_a = buf.SanitizeCursor(cursor_a);
+    editor.cursor_b = buf.SanitizeCursor(cursor_b);
+    for (CursorPair &pair : extra) pair = {buf.SanitizeCursor(pair.active), buf.SanitizeCursor(pair.anchor)};
+    editor.extra_cursors = std::move(extra);
+    editor.target_scroll = scroll;
+    editor.target_scroll_x = scroll_x;
+  }
+
+  // It matches the disk now.
+  editor.is_dirty = false;
+  editor.enable_completions = false;
+  _EdRecordDisk(editor, stamp, raw);
+  editor.disk_notice = Editor::DiskNotice::NONE;
+  editor.RefreshGitBaseline();
+  editor.UpdateGutterDiff();
+  return true;
+}
+
 bool Editor::ReloadFromFile()
 {
   if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff) {
     return false;
   }
+  std::optional<FS::FileStamp> stamp = _EdDiskStamp(this->file_target.filename);
   auto raw = FS::ReadRawFileString(this->file_target.filename);
   if (!raw.has_value()) {
     return false;
   }
-  this->doc_info = DocDetect(*raw);
-  if (this->doc_info.type == DocType::BINARY) {
-    return false;
+  return _EdTakeDiskText(*this, stamp, *raw);
+}
+
+bool Editor::TracksDisk() const
+{
+  return this->file_target.is_file && !this->file_target.filename.empty() && !this->is_diff && !this->review &&
+         !this->read_only && !this->is_image && !this->is_sql_scratch && !this->IsSpecialTab() && FS::IsBackendLocal();
+}
+
+auto Editor::CheckDisk() -> DiskAction
+{
+  if (!this->TracksDisk()) return DiskAction::NONE;
+  DiskNow now;
+  std::optional<std::string> bytes;
+  DiskAction action = _EdProbeDisk(*this, this->disk, this->is_dirty, now, bytes);
+  switch (action) {
+  case DiskAction::NONE:
+  case DiskAction::READ:
+    break;
+  case DiskAction::RECORD:
+    // Back to what the buffer matched (or was told to keep): nothing to settle.
+    _EdRecordDisk(*this, now.stamp, *bytes);
+    this->disk_notice = DiskNotice::NONE;
+    break;
+  case DiskAction::RELOAD:
+    // Not text anymore: flagged, and left for the user.
+    if (!_EdTakeDiskText(*this, now.stamp, *bytes)) {
+      _EdMarkSeen(*this, now.stamp, *bytes);
+      this->disk_notice = DiskNotice::CHANGED;
+    }
+    break;
+  case DiskAction::ADOPT:
+    _EdRecordDisk(*this, now.stamp, *bytes);
+    this->is_dirty = false;
+    this->disk_notice = DiskNotice::NONE;
+    break;
+  case DiskAction::CONFLICT:
+  case DiskAction::SEEN:
+    _EdMarkSeen(*this, now.stamp, *bytes);
+    this->disk_notice = DiskNotice::CHANGED;
+    break;
+  case DiskAction::DELETED:
+    this->disk_notice = DiskNotice::DELETED;
+    break;
   }
-  _EdNormalizeDocInfo(this->doc_info);
-  std::string conv_str = DocConvToStr(*raw, DocConvDir::READ, this->doc_info);
-  this->buffer = Buffer();
-  this->buffer.Insert({}, conv_str);
-  this->cursor_a = {};
-  this->cursor_b = {};
-  // The old history describes edits to the old text; replaying it onto the
-  // reloaded one would corrupt it.
-  this->action_log = TxtActionLog();
-  _EdInvalidateSrc(*this);
-  // After the refresh, which marks the buffer dirty: it matches the disk now.
-  this->is_dirty = false;
-  this->enable_completions = false;
-  this->RefreshGitBaseline();
-  this->UpdateGutterDiff();
+  return action;
+}
+
+bool Editor::SaveWouldOverwrite()
+{
+  if (!this->TracksDisk()) return false;
+  DiskNow now;
+  std::optional<std::string> bytes;
+  // As if there were unsaved changes: a save replaces whatever is there,
+  // including a version already flagged.
+  DiskRecord record = this->disk;
+  record.seen_stamp = std::nullopt;
+  DiskAction action = _EdProbeDisk(*this, record, true, now, bytes);
+  if (action == DiskAction::RECORD) _EdRecordDisk(*this, now.stamp, *bytes);
+  return action == DiskAction::CONFLICT;
+}
+
+void Editor::KeepMine()
+{
+  _EdRecordDiskNow(*this);
+  this->disk_notice = DiskNotice::NONE;
+}
+
+bool Editor::ReplaceFileText(const std::string &text)
+{
+  if (!this->is_dirty) {
+    BufferCurs end = this->buffer.GetEndCursor();
+    this->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, text}});
+    return this->Save();
+  }
+  if (!FS::WriteRawFile(this->file_target.filename, {(U8*)text.data(), text.size()})) return false;
+  this->CheckDisk();
   return true;
 }
 
@@ -1821,10 +2494,21 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
-  if (this->table_view) {
-    this->table_view->Draw(this->rect, gfx, resources);
+  // Bars that aren't drawn mustn't keep their place for the mouse.
+  bool replaces_text = this->table_view || this->is_image;
+  if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
+  if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
+  if (this->is_image) {
+    this->image_view.Draw(*this, this->rect, gfx, resources);
+  } else if (this->table_view) {
+    this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {
     this->UpdateGutterDiff();
+    this->UpdateSymbolHighlights(SDL_GetTicks());
+    this->UpdateSemanticTokens(SDL_GetTicks());
+    I32 top = std::max<I32>(0, (I32)(view.scroll / 16.0f));
+    I32 bot = top + (I32)(rect.h / 16.0f) + 10;
+    this->UpdateInlayHints(SDL_GetTicks(), top, bot);
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
@@ -1840,12 +2524,14 @@ void Editor::ToggleTableView(ResourcePack &resources)
   }
 
   if (this->table_view) {
-    delete this->table_view;
-    this->table_view = nullptr;
+    // Back in the text where the table's active cell is, with any edit kept.
+    this->table_view->CommitEdit(*this);
+    BufferCurs at = this->table_view->ActiveCellCursor(*this);
+    this->table_view = Box<TableView>();
+    this->cursor_a = this->cursor_b = at;
   } else {
-    std::string buf = buffer.GetRange(buffer.GetWholeRange());
-    this->table_view = new TableView();
-    this->table_view->Update(ParseCsv(buf), resources);
+    this->table_view = Box<TableView>::Make();
+    this->table_view->Open(*this, resources);
   }
 }
 
@@ -1869,18 +2555,15 @@ auto Editor::GetCompletions() -> std::vector<std::string>
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
     auto now = std::chrono::system_clock::now();
 
-    if ((now-this->completions_debounce) >= 0.5s) {
+    // Re-asked every half second, but not over one still being answered:
+    // that would cancel it, and a slow server would never get to answer.
+    if ((now-this->completions_debounce) >= 0.5s && !lsp_client->Pending(this, "textDocument/completion")) {
       this->completions_debounce = now;
-
-      lsp_client->SendReqComplete({
-        .text_document_uri = file_target.filename,
-        .cursor_line = cursor_a.line,
-        .cursor_column = cursor_a.column
-      });
+      _EdRequestCompletions(*this, *lsp_client);
     }
 
     int i = 0;
-    for (const auto &completion : lsp_client->completions) {
+    for (const auto &completion : this->lsp_completions) {
       if (i >= 10) {
         break;
       }
@@ -1923,6 +2606,14 @@ auto Editor::GetCompletions() -> std::vector<std::string>
 void Editor::Focus()
 {
   this->is_focus_request = true;
+}
+
+void Editor::Rehighlight()
+{
+  if (this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    this->extension->OnBufferOpen(*this->ext_state, doc);
+  }
 }
 
 void Editor::AckFocus()
@@ -1985,6 +2676,163 @@ void Editor::MoveLineDown() {
   cursor_a.line = cur_line + 1;
   cursor_a.column = cur_col > new_line_len ? new_line_len : cur_col;
   cursor_b = cursor_a;
+}
+
+void Editor::DuplicateLines(bool below)
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  auto [first, last] = _EdSelectedLines(*this);
+  std::vector<std::string> lines;
+  for (I32 i = first; i <= last; i++) lines.push_back(buffer.lines[i].data);
+  I32 count = last - first + 1;
+  BufferCurs a = cursor_a, b = cursor_b;
+
+  std::vector<std::string> doubled = lines;
+  doubled.insert(doubled.end(), lines.begin(), lines.end());
+  _EdReplaceSelectedLines(*this, first, last, doubled);
+
+  // Below, the selection moves onto the copy; above, it stays where it was
+  // (which is now the upper copy).
+  I32 shift = below ? count : 0;
+  cursor_a = {a.line + shift, a.column};
+  cursor_b = {b.line + shift, b.column};
+  _EdFocusCursor(*this);
+}
+
+void Editor::DeleteLines()
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  auto [first, last] = _EdSelectedLines(*this);
+  I32 column = cursor_a.column;
+  I32 line = first;
+  if (last + 1 >= (I32)buffer.lines.size() && first > 0) {
+    // The last lines have no break after them: take the one before.
+    line = first - 1;
+    std::string kept = buffer.lines[first - 1].data;  // a copy: the removal frees the line's own text
+    ReplaceLines(first - 1, last + 1, kept);
+  } else {
+    ReplaceLines(first, last + 1, "");
+  }
+  line = Math::Min(line, (I32)buffer.lines.size() - 1);
+  cursor_a = cursor_b = {line, Math::Min(column, buffer.LineLength(line))};
+  _EdFocusCursor(*this);
+}
+
+void Editor::InsertLine(bool below)
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  I32 line = cursor_a.line;
+  const std::string &text = buffer.lines[line].data;
+  std::string indent = text.substr(0, text.find_first_not_of(" \t") == std::string::npos ? text.size() : text.find_first_not_of(" \t"));
+  _EdStage(*this);
+  if (below) {
+    cursor_a = cursor_b = {line, buffer.LineLength(line)};
+    Insert("\n" + indent);
+  } else {
+    cursor_a = cursor_b = {line, 0};
+    Insert(indent + "\n");
+    cursor_a = cursor_b = {line, (I32)indent.size()};
+  }
+  _EdFocusCursor(*this);
+}
+
+void Editor::IndentLines()
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  bool had_selection = !buffer.CursorsEqual(cursor_a, cursor_b);
+  auto [first, last] = _EdSelectedLines(*this);
+  std::string unit = _EdIndentUnit(*this);
+  std::vector<std::string> lines;
+  bool changed = false;
+  for (I32 l = first; l <= last; l++) {
+    const std::string &line = buffer.lines[l].data;
+    changed |= !line.empty();
+    lines.push_back(line.empty() ? line : unit + line);  // empty lines stay empty
+  }
+  if (!changed) return;
+
+  BufferCurs cursor = cursor_a;
+  bool cursor_line_has_text = !buffer.lines[cursor.line].data.empty();
+  _EdReplaceSelectedLines(*this, first, last, lines);  // selects the lines whole
+  if (!had_selection) {
+    if (cursor_line_has_text) cursor.column += (I32)unit.size();
+    cursor_a = cursor_b = cursor;
+  }
+}
+
+void Editor::OutdentLines()
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  _EdUntab(*this);
+}
+
+bool Editor::GoToMatchingBracket()
+{
+  auto [at, match] = _EdFindMatchingBracket(buffer, cursor_a);
+  if (!at || !match) return false;
+  char found = buffer.lines[match->line].data[match->column];
+  bool closing = found == ')' || found == ']' || found == '}';
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  cursor_a = cursor_b = {match->line, match->column + (closing ? 1 : 0)};
+  _EdFocusCursor(*this);
+  return true;
+}
+
+// Moves the cursor (and the selection's other end) off the lines a fold hides.
+static void _EdKeepCursorOutOfFolds(Editor &editor)
+{
+  for (BufferCurs *cursor : {&editor.cursor_a, &editor.cursor_b}) {
+    const FoldRange *outermost = nullptr;
+    for (const FoldRange &range : editor.fold_ranges) {
+      bool hides = editor.folded_lines.count(range.start_line) && cursor->line > range.start_line && cursor->line <= range.end_line;
+      if (hides && (!outermost || range.start_line < outermost->start_line)) outermost = &range;
+    }
+    if (outermost) {
+      *cursor = {outermost->start_line, std::min(cursor->column, editor.buffer.LineLength(outermost->start_line))};
+    }
+  }
+}
+
+void Editor::FoldAtCursor()
+{
+  const FoldRange *best = nullptr;
+  for (const FoldRange &range : fold_ranges) {
+    if (range.Size() <= 0 || !range.Contains(cursor_a.line) || folded_lines.count(range.start_line)) continue;
+    if (!best || range.start_line > best->start_line) best = &range;  // the innermost starts last
+  }
+  if (!best) return;
+  folded_lines.insert(best->start_line);
+  _EdKeepCursorOutOfFolds(*this);
+  _EdFocusCursor(*this);
+}
+
+void Editor::UnfoldAtCursor()
+{
+  const FoldRange *best = nullptr;
+  for (const FoldRange &range : fold_ranges) {
+    if (!range.Contains(cursor_a.line) || !folded_lines.count(range.start_line)) continue;
+    if (!best || range.start_line > best->start_line) best = &range;
+  }
+  if (best) folded_lines.erase(best->start_line);
+}
+
+void Editor::FoldAll()
+{
+  for (const FoldRange &range : fold_ranges) {
+    if (range.Size() > 0) folded_lines.insert(range.start_line);
+  }
+  _EdKeepCursorOutOfFolds(*this);
+  _EdFocusCursor(*this);
+}
+
+void Editor::UnfoldAll()
+{
+  folded_lines.clear();
 }
 
 void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
@@ -2192,12 +3040,14 @@ bool Editor::FinishReview(bool save)
     _EdAfterNonTypingEdit(*this);
 
     written = DocConvToStr(buffer.GetRange(buffer.GetWholeRange()), DocConvDir::WRITE, this->doc_info);
-    std::error_code ec;
-    std::filesystem::path parent = std::filesystem::path(review->target_path).parent_path();
-    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
-    if (!FS::WriteRawFile(review->target_path, {(U8*)written.data(), written.size()})) {
-      Doctor::LogError("Review: failed to write %s", review->target_path.c_str());
-      return false;
+    if (review->write_file) {
+      std::error_code ec;
+      std::filesystem::path parent = std::filesystem::path(review->target_path).parent_path();
+      if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+      if (!FS::WriteRawFile(review->target_path, {(U8*)written.data(), written.size()})) {
+        Doctor::LogError("Review: failed to write %s", review->target_path.c_str());
+        return false;
+      }
     }
   }
 
@@ -2214,8 +3064,8 @@ void Editor::AcceptCompletion(int index)
   auto comp_list = GetCompletions();
   if (index < 0 || index >= (int)comp_list.size()) return;
 
-  if (GetLSP() && !GetLSP()->completions.empty() && index < (int)GetLSP()->completions.size()) {
-    const auto &comp = GetLSP()->completions[index];
+  if (GetLSP() && index < (int)lsp_completions.size()) {
+    const auto comp = lsp_completions[index]; // a copy: the edits below clear the list
     _EdStage(*this);
 
     if (comp.has_text_edit) {
@@ -2287,66 +3137,58 @@ std::string Editor::GetWordAtCursor() const
   return buffer.GetRange({from, to});
 }
 
+using _EdGotoRequest = UZ (LspClient::*)(const LspClientMsgReqDefinition &, const void *,
+                                         LspOnResult<std::optional<LspDefinitionResult>>);
+
+// Go to definition, declaration, ...: the answer is where the window goes.
+static
+auto _EdRequestGoto(Editor &editor, _EdGotoRequest send) -> void
+{
+  LspClient *lsp_client = editor.GetLSP();
+  if (!lsp_client) return;
+  lsp_client->CancelRequest(editor.lsp_goto_request);
+  editor.lsp_goto = std::nullopt;
+  editor.lsp_goto_request = (lsp_client->*send)({
+    .text_document_uri = editor.file_target.filename,
+    .cursor_line = editor.cursor_a.line,
+    .cursor_column = editor.cursor_a.column
+  }, &editor, [&editor](std::optional<LspDefinitionResult> target) {
+    editor.lsp_goto_request = 0;
+    editor.lsp_goto = std::move(target);
+  });
+}
+
 void Editor::RequestDefinition()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->definition = std::nullopt;
-    lsp_client->declaration = std::nullopt;
-    lsp_client->implementation = std::nullopt;
-    lsp_client->type_definition = std::nullopt;
-    lsp_client->SendReqDefinition({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqDefinition);
 }
 
 void Editor::RequestDeclaration()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->declaration = std::nullopt;
-    lsp_client->SendReqDeclaration({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqDeclaration);
 }
 
 void Editor::RequestImplementation()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->implementation = std::nullopt;
-    lsp_client->SendReqImplementation({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqImplementation);
 }
 
 void Editor::RequestTypeDefinition()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->type_definition = std::nullopt;
-    lsp_client->SendReqTypeDefinition({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqTypeDefinition);
 }
 
 void Editor::RequestHover()
 {
   this->show_hover = true;
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->hover = std::nullopt;
+    this->lsp_hover = std::nullopt;
     lsp_client->SendReqHover({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column
+    }, this, [this](std::optional<LspHoverInfo> hover) {
+      this->lsp_hover = std::move(hover);
     });
   }
 }
@@ -2354,13 +3196,14 @@ void Editor::RequestHover()
 void Editor::RequestReferences()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->references.clear();
-    lsp_client->references_available = false;
+    this->lsp_references = std::nullopt;
     lsp_client->SendReqReferences({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column,
       .include_declaration = true
+    }, this, [this](std::vector<LspLocation> references) {
+      this->lsp_references = std::move(references);
     });
   }
 }
@@ -2368,8 +3211,7 @@ void Editor::RequestReferences()
 void Editor::RequestCodeActions()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->code_actions.clear();
-    lsp_client->code_actions_available = false;
+    this->lsp_code_actions = std::nullopt;
     I64 start_l = std::min(cursor_a.line, cursor_b.line);
     I64 end_l = std::max(cursor_a.line, cursor_b.line);
     I64 start_c = (cursor_a.line <= cursor_b.line) ? cursor_a.column : cursor_b.column;
@@ -2380,6 +3222,8 @@ void Editor::RequestCodeActions()
       .start_column = start_c,
       .end_line = end_l,
       .end_column = end_c
+    }, this, [this](std::vector<LspCodeAction> actions) {
+      this->lsp_code_actions = std::move(actions);
     });
   }
 }
@@ -2387,27 +3231,41 @@ void Editor::RequestCodeActions()
 void Editor::RequestRename(const std::string &new_name)
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->rename_result = std::nullopt;
+    this->lsp_rename = std::nullopt;
     lsp_client->SendReqRename({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column,
       .new_name = new_name
+    }, this, [this](std::optional<LspWorkspaceEdit> edit) {
+      this->lsp_rename = std::move(edit);
     });
   }
+}
+
+// Asks for the whole document formatted, with its indentation; the edits
+// go to on_result.
+static
+auto _EdSendFormatting(Editor &editor, LspClient &lsp_client, LspOnResult<std::vector<LspTextEdit>> on_result) -> UZ
+{
+  bool insert_spaces = (editor.doc_info.indent_style == DocIndentStyle::SPACES);
+  // Tabs are as wide as they're drawn; DocDetect gives a size only to spaces.
+  int tab_size = !insert_spaces ? editor.res.tab_width
+               : (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
+  return lsp_client.SendReqFormatting({
+    .text_document_uri = editor.file_target.filename,
+    .tab_size = tab_size,
+    .insert_spaces = insert_spaces
+  }, &editor, std::move(on_result));
 }
 
 void Editor::RequestFormatting()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->formatting_edits.clear();
-    lsp_client->formatting_available = false;
-    int tab_size = (doc_info.indent_size > 0) ? doc_info.indent_size : 2;
-    bool insert_spaces = (doc_info.indent_style == DocIndentStyle::SPACES);
-    lsp_client->SendReqFormatting({
-      .text_document_uri = file_target.filename,
-      .tab_size = tab_size,
-      .insert_spaces = insert_spaces
+    // Applied as it comes: it's for this document, at the version it was
+    // asked about (LspClient drops it if the text has changed since).
+    _EdSendFormatting(*this, *lsp_client, [this](std::vector<LspTextEdit> edits) {
+      this->ApplyTextEdits(std::move(edits));
     });
   } else if (this->extension && this->ext_state) {
     auto doc = _EdMakeDocInfo(*this);
@@ -2418,16 +3276,101 @@ void Editor::RequestFormatting()
   }
 }
 
-void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
+bool Editor::FormatNow(int timeout_ms)
 {
-  if (edits.empty()) return;
+  LspClient *lsp_client = GetLSP();
+  // A server still starting would only answer after the wait is over.
+  if (!lsp_client || lsp_client->state != LspState::INIT_DONE || lsp_client->json_rpc.HasExited()) {
+    return false;
+  }
 
-  // Sort descending by start position so applying earlier edits doesn't invalidate line/column offsets
+  bool answered = false;
+  UZ id = _EdSendFormatting(*this, *lsp_client, [this, &answered](std::vector<LspTextEdit> edits) {
+    answered = true;
+    this->ApplyTextEdits(std::move(edits));
+  });
+  // Pumps just this server: the answer is all that's waited for, and other
+  // servers' answers keep until the next frame.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (!answered && std::chrono::steady_clock::now() < deadline) {
+    lsp_client->Update();
+    if (!answered) SDL_Delay(1);
+  }
+  if (!answered) {
+    // Too late to be part of this save; and on_result points at this frame.
+    lsp_client->CancelRequest(id);
+  }
+  return answered;
+}
+
+bool Editor::SaveFormatted()
+{
+  if (this->file_target.is_file && this->lsp_service.FormatOnSave(this->file_target.filename)) {
+    if (!this->FormatNow(FORMAT_ON_SAVE_TIMEOUT_MS)) {
+      Doctor::LogInfo("Format on save: no formatting from the language server; saving as is");
+    }
+  }
+  if (this->file_target.is_file && save_options_for) {
+    SaveOptions options = save_options_for(*this);
+    this->ApplySaveTransforms(options);
+    if (options.line_ending) this->doc_info.line_ending = *options.line_ending;
+  }
+  return this->Save();
+}
+
+void Editor::ApplySaveTransforms(const SaveOptions &options)
+{
+  if (this->read_only || this->is_diff) return;
+
+  // The ranges to cut, then the break to add, all worked out from the text as
+  // it is now.
+  std::vector<BufferRange> trims;
+  if (options.trim_trailing_whitespace) {
+    for (I32 line = 0; line < (I32)buffer.lines.size(); line++) {
+      const std::string &text = buffer.lines[line].data;
+      size_t keep = text.find_last_not_of(" \t");
+      keep = keep == std::string::npos ? 0 : keep + 1;
+      if (keep < text.size()) trims.push_back({{line, (I32)keep}, {line, (I32)text.size()}});
+    }
+  }
+  I32 last = (I32)buffer.lines.size() - 1;
+  bool trims_last = !trims.empty() && trims.back().from.line == last;
+  // A last line that is only whitespace trims to nothing, which already is a
+  // final line break; an empty file stays empty.
+  bool last_ends_text = last > 0 || !buffer.lines[last].data.empty();
+  bool last_has_text = trims_last ? trims.back().from.column > 0 : !buffer.lines[last].data.empty();
+  bool add_newline = options.insert_final_newline && last_ends_text && last_has_text;
+  if (trims.empty() && !add_newline) return;
+
+  std::vector<CursorPair> cursors = GetAllCursors();
+  BufferCurs end = {last, trims_last ? trims.back().from.column : (I32)buffer.lines[last].data.size()};
+  _EdStage(*this);
+  // Last to first, so no cut moves the ones before it; the break goes after
+  // the last line's own cut.
+  for (auto it = trims.rbegin(); it != trims.rend(); ++it) {
+    _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = *it, .txt = buffer.GetRange(*it) });
+  }
+  if (add_newline) {
+    _EdDo(*this, TxtAction{ .type = TxtAction::Type::INSERT, .range = { end, end }, .txt = "\n" });
+  }
+
+  // Each edit leaves the cursor at its own place: put them back.
+  for (CursorPair &cp : cursors) {
+    cp.active = buffer.SanitizeCursor(cp.active);
+    cp.anchor = buffer.SanitizeCursor(cp.anchor);
+  }
+  cursor_a = cursors[0].active;
+  cursor_b = cursors[0].anchor;
+  extra_cursors.assign(cursors.begin() + 1, cursors.end());
+}
+
+void Editor::ApplyEditsAsOneStep(std::vector<LspTextEdit> edits)
+{
+  if (edits.empty() || this->read_only) return;
   std::sort(edits.begin(), edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
     if (a.start_line != b.start_line) return a.start_line > b.start_line;
     return a.start_col > b.start_col;
   });
-
   _EdStage(*this);
   for (const auto &edit : edits) {
     BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
@@ -2435,34 +3378,148 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
     if (!buffer.CursorsEqual(from, to)) {
       BufferRange r = {from, to};
       if (r.from > r.to) std::swap(r.from, r.to);
-      _EdDo(*this, TxtAction{
-        .type = TxtAction::Type::REMOVE,
-        .range = r,
-        .txt = buffer.GetRange(r)
-      });
+      _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = r, .txt = buffer.GetRange(r) });
     }
     if (!edit.new_text.empty()) {
-      _EdDo(*this, TxtAction{
-        .type = TxtAction::Type::INSERT,
-        .range = { from, from },
-        .txt = edit.new_text
-      });
+      _EdDo(*this, TxtAction{ .type = TxtAction::Type::INSERT, .range = { from, from }, .txt = edit.new_text });
     }
   }
+}
+
+void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
+{
+  if (edits.empty()) return;
+  this->ApplyEditsAsOneStep(std::move(edits));
+  // Edits from formatting or a rename aren't typing: no completions popup.
+  enable_completions = false;
+  lsp_completions.clear();
   _EdFocusCursor(*this);
+}
+
+void Editor::UpdateSymbolHighlights(U64 now)
+{
+  auto &state = this->highlight_state;
+  LspClient *lsp_client = this->GetLSP();
+  // Only for a plain cursor in a file the server reads.
+  bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_highlight &&
+                this->file_target.is_file && !this->is_diff && Buffer::CursorsEqual(cursor_a, cursor_b) &&
+                this->extra_cursors.empty();
+  if (!wanted) {
+    this->lsp_highlights.clear();
+    state.asked = false;
+    return;
+  }
+
+  if (!Buffer::CursorsEqual(cursor_a, state.cursor) || buffer.revision != state.revision) {
+    bool edited = buffer.revision != state.revision;
+    bool on_one = std::any_of(lsp_highlights.begin(), lsp_highlights.end(), [&](const LspHighlight &h) {
+      BufferCurs from = {(int)h.start_line, (int)h.start_col}, to = {(int)h.end_line, (int)h.end_col};
+      return from <= cursor_a && cursor_a <= to;
+    });
+    if (edited || !on_one) this->lsp_highlights.clear();
+    state.cursor = cursor_a;
+    state.revision = buffer.revision;
+    state.since = now;
+    state.asked = false;
+  }
+
+  if (!state.asked && now - state.since >= highlight_delay_ms) {
+    state.asked = true;
+    // A newer request supersedes this one (same owner), so an answer is
+    // always about where the cursor last rested.
+    lsp_client->SendReqDocumentHighlight({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column,
+    }, this, [this, revision = buffer.revision](std::vector<LspHighlight> highlights) {
+      if (buffer.revision == revision) this->lsp_highlights = std::move(highlights);
+    });
+  }
+}
+
+void Editor::UpdateSemanticTokens(U64 now)
+{
+  auto &state = this->semantic_tokens_state;
+  LspClient *lsp_client = this->GetLSP();
+  bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_semantic_tokens &&
+                this->file_target.is_file && !this->is_diff;
+  if (!wanted) {
+    this->lsp_semantic_tokens.clear();
+    this->semantic_highlight_valid = false;
+    state.asked = false;
+    return;
+  }
+
+  if (buffer.revision != state.revision) {
+    state.revision = buffer.revision;
+    state.since = now;
+    state.asked = false;
+  }
+
+  if (!state.asked && now - state.since >= semantic_tokens_delay_ms) {
+    state.asked = true;
+    lsp_client->SendReqSemanticTokensFull(file_target.filename, this,
+      [this, revision = buffer.revision](std::vector<LspSemanticToken> tokens) {
+        if (buffer.revision == revision) {
+          this->lsp_semantic_tokens = std::move(tokens);
+          this->lsp_semantic_tokens_revision = revision;
+          this->semantic_highlight_valid = false;
+        }
+      });
+  }
+}
+
+void Editor::UpdateInlayHints(U64 now, I64 visible_top_line, I64 visible_bot_line)
+{
+  auto &state = this->inlay_hints_state;
+  LspClient *lsp_client = this->GetLSP();
+  bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_inlay_hints &&
+                this->file_target.is_file && !this->is_diff;
+  if (!wanted) {
+    this->lsp_inlay_hints.clear();
+    state.asked = false;
+    return;
+  }
+
+  if (buffer.revision != state.revision ||
+      visible_top_line != state.top_line ||
+      visible_bot_line != state.bot_line) {
+    state.revision = buffer.revision;
+    state.top_line = visible_top_line;
+    state.bot_line = visible_bot_line;
+    state.since = now;
+    state.asked = false;
+  }
+
+  if (!state.asked && now - state.since >= inlay_hints_delay_ms) {
+    state.asked = true;
+    lsp_client->SendReqInlayHint({
+      .text_document_uri = file_target.filename,
+      .start_line = std::max<I64>(0, visible_top_line - 10),
+      .start_column = 0,
+      .end_line = visible_bot_line + 10,
+      .end_column = 0,
+    }, this, [this, revision = buffer.revision](std::vector<LspInlayHint> hints) {
+      if (buffer.revision == revision) {
+        this->lsp_inlay_hints = std::move(hints);
+        this->lsp_inlay_hints_revision = revision;
+      }
+    });
+  }
 }
 
 void Editor::RequestSignatureHelp(std::string_view trigger_char)
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->signature_help = std::nullopt;
-    lsp_client->signature_help_available = false;
+    this->lsp_signature_help = std::nullopt;
     lsp_client->SendReqSignatureHelp({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column,
       .trigger_char = std::string(trigger_char),
       .is_retrigger = this->show_signature_help
+    }, this, [this](std::optional<LspSignatureHelp> help) {
+      this->lsp_signature_help = std::move(help);
     });
     this->show_signature_help = true;
   }
@@ -2526,4 +3583,48 @@ void Editor::MergeCursors()
 void Editor::CollapseToSingleCursor()
 {
   extra_cursors.clear();
+}
+
+void Editor::SetPluginDiagnostics(std::vector<LspDiagnostic> diags)
+{
+  this->plugin_diagnostics = std::move(diags);
+}
+
+void Editor::ClearPluginDiagnostics()
+{
+  this->plugin_diagnostics.clear();
+  this->combined_diagnostics.clear();
+}
+
+const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
+{
+  LspClient *lsp = const_cast<Editor*>(this)->GetLSP();
+  const std::vector<LspDiagnostic> *lsp_diags = (lsp && !lsp->diagnostics.empty()) ? &lsp->diagnostics : nullptr;
+  const std::vector<LspDiagnostic> *plug_diags = !this->plugin_diagnostics.empty() ? &this->plugin_diagnostics : nullptr;
+
+  if (lsp_diags && plug_diags) {
+    this->combined_diagnostics.clear();
+    this->combined_diagnostics.reserve(lsp_diags->size() + plug_diags->size());
+    this->combined_diagnostics.insert(this->combined_diagnostics.end(), lsp_diags->begin(), lsp_diags->end());
+    this->combined_diagnostics.insert(this->combined_diagnostics.end(), plug_diags->begin(), plug_diags->end());
+    return &this->combined_diagnostics;
+  }
+  if (lsp_diags) return lsp_diags;
+  if (plug_diags) return plug_diags;
+  return nullptr;
+}
+
+void Editor::SetPluginDecorations(std::vector<Decoration> decs)
+{
+  this->plugin_decorations = std::move(decs);
+}
+
+void Editor::ClearPluginDecorations()
+{
+  this->plugin_decorations.clear();
+}
+
+const std::vector<Decoration>* Editor::GetPluginDecorations() const
+{
+  return !this->plugin_decorations.empty() ? &this->plugin_decorations : nullptr;
 }

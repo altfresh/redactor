@@ -1,0 +1,193 @@
+#pragma once
+
+#include "Basics/Box.hpp"
+#include "Basics/RefCnt.hpp"
+#include "Basics/Types.hpp"
+#include "Basics/FS.hpp"
+#include "LSP/JsonRpc.hpp"
+#include "LSP/LspClient.hpp"
+#include "cJSON.h"
+
+#include <string>
+#include <vector>
+#include <optional>
+#include <unordered_map>
+#include <mutex>
+#include <condition_variable>
+#include <functional>
+#include <atomic>
+#include <span>
+
+#if !defined(REDACTOR_WEB)
+namespace ix {
+  class WebSocket;
+}
+#endif
+
+enum class RemoteConnectionState {
+  Disconnected,
+  Connecting,
+  Connected,
+  Reconnecting,
+  Failed
+};
+
+// Client for RedactorServer over WebSocket JSON-RPC 2.0.
+// Handles fs.*, git.*, lsp.*, dap.*, and term.* RPC calls, server push
+// notifications (term.output, term.exit, lsp.diagnostics), and automatic reconnection with
+// session recovery.
+struct RemoteClient
+{
+  using DirectDispatchFn = std::function<std::string(const std::string &raw_json, const std::string &connection_id)>;
+  using DirectBinaryDispatchFn = std::function<std::string(const std::string &raw_binary)>;
+  using TermOutputFn = std::function<void(const std::string &session_id, const std::string &data)>;
+  using TermExitFn = std::function<void(const std::string &session_id, int exit_code)>;
+  using StateChangeFn = std::function<void(RemoteConnectionState state)>;
+  using LspDiagnosticsFn = std::function<void(const std::string &session_id, const std::vector<LspDiagnostic> &diags)>;
+
+  std::string host = "127.0.0.1";
+  int port = 0;
+  std::string token;
+  std::string connection_id;
+  std::atomic<RemoteConnectionState> state{RemoteConnectionState::Disconnected};
+
+  // Tracking active remote sessions for recovery upon reconnect
+  struct TrackedLspSession {
+    std::string session_id;
+    std::string path;
+  };
+  struct TrackedTermSession {
+    std::string session_id;
+    int cols = 80;
+    int rows = 24;
+  };
+
+  std::unordered_map<std::string, TrackedLspSession> active_lsp_sessions; // keyed by path
+  std::unordered_map<std::string, TrackedTermSession> active_term_sessions; // keyed by session_id
+
+  TermOutputFn on_term_output;
+  TermExitFn on_term_exit;
+  StateChangeFn on_state_change;
+  LspDiagnosticsFn on_lsp_diagnostics;
+
+  // Direct dispatch function for in-process testing or direct loopback
+  DirectDispatchFn direct_dispatch;
+  DirectBinaryDispatchFn direct_binary_dispatch;
+
+#if !defined(REDACTOR_WEB)
+  Box<ix::WebSocket> ws;
+#endif
+
+  mutable std::mutex mtx;
+  std::condition_variable cv_response;
+  std::atomic<UZ> next_request_id{1};
+
+  // Pending RPC response slots: id -> parsed doc
+  std::unordered_map<UZ, RefCnt<JsonDocument>> pending_responses;
+  std::unordered_map<UZ, bool> pending_done;
+
+  RemoteClient();
+  ~RemoteClient();
+
+  RemoteClient(const RemoteClient &) = delete;
+  RemoteClient &operator=(const RemoteClient &) = delete;
+
+  // Connect via real WebSocket to ws://<host>:<port>/?token=<token>
+  bool Connect(const std::string &host, int port, const std::string &token);
+
+  // Set direct in-memory dispatcher (bypasses socket, ideal for testing and embed)
+  void SetDirectDispatcher(DirectDispatchFn fn, const std::string &cid = "direct-client", DirectBinaryDispatchFn bfn = nullptr);
+
+  void Disconnect();
+  bool IsConnected() const { return state.load() == RemoteConnectionState::Connected; }
+  RemoteConnectionState GetState() const { return state.load(); }
+
+  // Generic JSON-RPC 2.0 Call with timeout (in milliseconds).
+  // Returns the parsed JsonDocument containing {"result": ...} or {"error": ...}
+  RefCnt<JsonDocument> Call(const std::string &method, cJSON *params = nullptr, int timeout_ms = 5000);
+
+  // Incoming message handler (called from WebSocket thread or direct tests)
+  void HandleIncomingMessage(const std::string &raw_json);
+
+  // Session recovery after reconnect
+  void RecoverSessions();
+
+  // --- Subsystem RPC Helpers ---
+
+  // fs.*
+  auto FsListDir(const std::string &path) -> std::optional<std::vector<FS::Entry>>;
+  auto FsReadFile(const std::string &path) -> std::optional<std::vector<U8>>;
+  auto FsReadFileString(const std::string &path) -> std::optional<std::string>;
+  bool FsWriteFile(const std::string &path, std::span<const U8> bytes);
+  bool FsWriteFile(const std::string &path, std::string_view content);
+  bool FsWriteFileBinary(const std::string &path, std::span<const U8> bytes);
+  auto FsStat(const std::string &path) -> std::optional<FS::Entry>;
+
+  // git.*
+  auto GitStatus() -> std::optional<std::string>;
+  auto GitDiff(const std::string &path = "", bool staged = false) -> std::optional<std::string>;
+  auto GitCommits(int max_count = 20) -> std::optional<std::vector<struct GitCommitInfo>>;
+  auto GitBranches(std::string &current_branch) -> std::optional<std::vector<std::string>>;
+  bool GitSwitchBranch(const std::string &branch);
+  bool GitStage(const std::string &path);
+  bool GitUnstage(const std::string &path);
+  bool GitStageAll();
+  bool GitCommit(const std::string &message);
+
+  // lsp.*
+  auto LspOpen(const std::string &path, const std::string &content, const std::string &lang = "") -> std::optional<std::string>;
+  bool LspChange(const std::string &session_id, const std::string &content);
+  bool LspClose(const std::string &session_id);
+  bool LspAttach(const std::string &session_id);
+  auto LspComplete(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>;
+
+  // Relay mode (see RedactorServer::LspSend): the caller's own LspClient talks
+  // raw LSP; this carries it. LspOpenRelay opens the session without
+  // sending didOpen (the relayed one does that).
+  struct LspRelaySession
+  {
+    std::string session_id;
+    std::string uri;      // the file, as the server's language server names it
+    std::string root_uri; // the workspace root, same form
+  };
+  auto LspOpenRelay(const std::string &path) -> std::optional<LspRelaySession>;
+  bool LspSend(const std::string &session_id, const std::string &message);
+  // Answers the server couldn't push (see RedactorServer::LspPoll).
+  auto LspPoll(const std::string &session_id) -> std::vector<std::string>;
+  // Answers pushed for a session (lsp.message), called on the socket's thread.
+  using LspMessageFn = std::function<void(const std::string &message)>;
+  void SetLspMessageHandler(const std::string &session_id, LspMessageFn fn);
+  void ClearLspMessageHandler(const std::string &session_id);
+  bool IsDirect() const { return (bool)direct_dispatch; }
+  std::mutex lsp_handlers_mtx;
+  std::unordered_map<std::string, LspMessageFn> lsp_message_handlers;
+  auto LspHover(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>;
+  auto LspDefinition(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>;
+  auto LspRename(const std::string &session_id, int line, int column, const std::string &new_name) -> RefCnt<JsonDocument>;
+  auto LspDiagnostics(const std::string &session_id) -> std::optional<std::vector<LspDiagnostic>>;
+
+  // dap.*
+  auto DapStart(const std::string &path, const std::string &program = "", const std::vector<std::string> &args = {}, const std::string &cwd = "", const std::string &cpp_target = "") -> std::optional<std::string>;
+  auto DapToggleBreakpoint(const std::string &session_id, const std::string &path, int line) -> std::optional<bool>;
+  auto DapBreakpoints(const std::string &session_id, const std::string &path) -> std::optional<std::vector<int>>;
+  bool DapContinue(const std::string &session_id);
+  bool DapStepOver(const std::string &session_id);
+  bool DapStepInto(const std::string &session_id);
+  bool DapStepOut(const std::string &session_id);
+  bool DapPause(const std::string &session_id);
+  auto DapEvaluate(const std::string &session_id, const std::string &expr) -> std::optional<std::string>;
+  auto DapState(const std::string &session_id) -> RefCnt<JsonDocument>;
+  bool DapStop(const std::string &session_id);
+  bool DapAttach(const std::string &session_id);
+
+  // term.*
+  auto TermStart(int cols = 80, int rows = 24) -> std::optional<std::string>;
+  bool TermWrite(const std::string &session_id, const std::string &data);
+  bool TermResize(const std::string &session_id, int cols, int rows);
+  bool TermStop(const std::string &session_id);
+  bool TermAttach(const std::string &session_id);
+
+private:
+  void SetState(RemoteConnectionState new_state);
+  std::string BuildRequestJson(UZ id, const std::string &method, cJSON *params);
+};

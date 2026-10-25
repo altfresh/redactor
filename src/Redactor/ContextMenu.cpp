@@ -1,9 +1,13 @@
 #include "ContextMenu.hpp"
 
-ContextMenu::ContextMenu(UiBuilder& ui) : ui(ui)
+ContextMenu::ContextMenu(UiBuilder& builder) : ui(builder)
 {
   ui.BeginColumn();
   ui.SetID("context_menu");
+  hash = ui.current->hash;
+  // A one-item menu is exactly as big as its item, and the hover tie could go
+  // to the menu, so the item never got the click.
+  ui.SetInteractive(false);
   ui.SetDims(ui.DimAuto(), ui.DimAuto());
   ui.SetColor(0x333333FF);
   ui.SetBorder(0, 0x444444FF, 0x444444FF, 0x444444FF);

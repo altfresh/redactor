@@ -11,4 +11,3 @@ struct StringTable {
   auto Get(int col, int row) const -> std::string;
 };
 
-auto ParseCsv(const std::string &source) -> StringTable;

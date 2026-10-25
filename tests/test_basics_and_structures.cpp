@@ -2,15 +2,25 @@
 #include "Basics/Paths.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/TableView.hpp"
+#include "TextEngine/Editor.hpp"
+#include "Services/LspService.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Ext/ExtensionRegistry.hpp"
 #include "Basics/StrBuf.hpp"
+#include "Basics/ScratchArena.hpp"
 #include "Basics/StringSearch.hpp"
+#include "Basics/EditorConfig.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
+#include "Redactor/Toasts.hpp"
+#include "Ext/Notify.hpp"
+#include "Ext/UmkaRunner.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Redactor/FileIcons.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Basics/FileWatcher.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "LSP/JsonReader.hpp"
-#include "Structures/StringTable.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "Basics/CmdBuf.hpp"
 #include "Redactor/ClaudeBridge.hpp"
@@ -22,8 +32,10 @@
 #include "cJSON.h"
 #include "sqlite3.h"
 #include "Ext/SqlExtension.hpp"
-#include "Redactor/WordPieceTokenizer.hpp"
 #include "Redactor/EmbeddingEngine.hpp"
+#include "Redactor/SqliteStmt.hpp"
+#include "Basics/Clipboard.hpp"
+#include "Basics/TomlValue.hpp"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -85,6 +97,26 @@ void test_temp_string_buf()
   } catch (const std::runtime_error& e) {
     // Passed TempStringBuf overflow check
   }
+
+  // Test size, empty, view, Fmt, append, operator+=
+  TempStringBuf empty_buf;
+  assert(empty_buf.empty());
+  assert(empty_buf.size() == 0);
+
+  auto formatted = TempStringBuf::Fmt("Value: %d, Str: %s", 42, "test");
+  assert(!formatted.empty());
+  assert(formatted.size() == 20);
+  assert(formatted == "Value: 42, Str: test");
+  assert(formatted.view() == "Value: 42, Str: test");
+
+  formatted += " [appended]";
+  assert(formatted == "Value: 42, Str: test [appended]");
+  assert(formatted.size() == 31);
+
+  formatted.clear();
+  assert(formatted.empty());
+  assert(formatted.size() == 0);
+  assert(formatted == "");
 }
 REGISTER_TEST(test_temp_string_buf);
 
@@ -120,6 +152,12 @@ void test_parse_hex()
   auto c7 = Config::ParseHex(slice);
   assert(c7.has_value());
   assert(*c7 == 0x123456FF); // parsed "#123456", ignored "7"
+
+  // With alpha
+  auto c8 = Config::ParseHex("#12345680");
+  assert(c8.has_value());
+  assert(*c8 == 0x12345680);
+  assert(!Config::ParseHex("#1234568G").has_value());
 }
 REGISTER_TEST(test_parse_hex);
 
@@ -178,22 +216,23 @@ void test_treeview_drag_and_drop()
   std::string src_file = (temp_dir / "folder_a" / "item.txt").string();
   std::string dst_dir = (temp_dir / "folder_b").string();
 
-  bool moved = tree.MovePath(src_file, dst_dir);
-  assert(moved);
+  FileTree::OpResult moved = FileTree::Move(src_file, dst_dir);
+  assert(moved.error.empty());
+  assert(moved.path == (temp_dir / "folder_b" / "item.txt").string());
   assert(std::filesystem::exists(temp_dir / "folder_b" / "item.txt"));
   assert(!std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
   // Out of a folder to the project root, and back in
   std::string root = temp_dir.string();
-  assert(tree.MovePath((temp_dir / "folder_b" / "item.txt").string(), root));
+  assert(FileTree::Move((temp_dir / "folder_b" / "item.txt").string(), root).error.empty());
   assert(std::filesystem::exists(temp_dir / "item.txt"));
-  assert(tree.MovePath((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()));
+  assert(FileTree::Move((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
   // A folder moves with its contents
   std::filesystem::create_directories(temp_dir / "folder_a" / "sub");
   std::ofstream(temp_dir / "folder_a" / "sub" / "deep.txt") << "deep";
-  assert(tree.MovePath((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()));
+  assert(FileTree::Move((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_b" / "sub" / "deep.txt"));
 
   // Refused: already there, a folder into itself or its own subfolder,
@@ -204,7 +243,7 @@ void test_treeview_drag_and_drop()
   assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b").string()));
   assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b" / "sub").string()));
   std::ofstream(temp_dir / "folder_b" / "item.txt") << "other";
-  assert(!tree.MovePath(item, (temp_dir / "folder_b").string()));
+  assert(!FileTree::Move(item, (temp_dir / "folder_b").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
   assert(FS::ReadRawFileString((temp_dir / "folder_b" / "item.txt").string()) == "other");
   assert(!FileTree::CanMove(item, (temp_dir / "folder_b" / "item.txt").string()));
@@ -215,6 +254,389 @@ void test_treeview_drag_and_drop()
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_treeview_drag_and_drop);
+
+// Create, rename, copy and remove from the tree's context menu: each refuses
+// to replace what's there, and leaves the disk alone when it fails.
+void test_file_tree_file_ops()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor file ops";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "sub" / "deep");
+  std::ofstream(dir / "a.txt") << "keep me";
+  std::ofstream(dir / "sub" / "deep" / "d.txt") << "deep";
+
+  // Where new things go: a folder itself, or a file's folder.
+  assert(FileTree::TargetDir((dir / "sub").string()) == (dir / "sub").string());
+  assert(FileTree::TargetDir((dir / "sub" / "").string()) == (dir / "sub").string());
+  assert(FileTree::TargetDir((dir / "a.txt").string()) == dir.string());
+
+  // New file: made empty, but never over an existing one.
+  FileTree::OpResult made = FileTree::NewFile(dir.string(), "b.txt");
+  assert(made.error.empty() && made.path == (dir / "b.txt").string());
+  assert(FS::ReadRawFileString(made.path) == "");
+  assert(!FileTree::NewFile(dir.string(), "a.txt").error.empty());
+  assert(FS::ReadRawFileString((dir / "a.txt").string()) == "keep me");
+  for (const char *bad : {"", ".", "..", "sub/x.txt"}) {
+    assert(!FileTree::NewFile(dir.string(), bad).error.empty());
+  }
+  assert(!fs::exists(dir / "sub" / "x.txt"));
+
+  // New folder: made, but never over an existing file or folder.
+  FileTree::OpResult folder_made = FileTree::NewFolder(dir.string(), "new_dir");
+  assert(folder_made.error.empty() && folder_made.path == (dir / "new_dir").string());
+  assert(fs::is_directory(folder_made.path));
+  assert(!FileTree::NewFolder(dir.string(), "new_dir").error.empty());
+  assert(!FileTree::NewFolder(dir.string(), "a.txt").error.empty());
+  for (const char *bad : {"", ".", "..", "sub/x"}) {
+    assert(!FileTree::NewFolder(dir.string(), bad).error.empty());
+  }
+  assert(!fs::exists(dir / "sub" / "x"));
+
+  // Rename: unchanged is fine, a taken name or a path isn't.
+  FileTree::OpResult same = FileTree::Rename((dir / "b.txt").string(), "b.txt");
+  assert(same.error.empty() && same.path == (dir / "b.txt").string());
+  assert(!FileTree::Rename((dir / "b.txt").string(), "a.txt").error.empty());
+  assert(FS::ReadRawFileString((dir / "a.txt").string()) == "keep me");
+  assert(!FileTree::Rename((dir / "b.txt").string(), "../b.txt").error.empty());
+  FileTree::OpResult renamed = FileTree::Rename((dir / "b.txt").string(), "c.txt");
+  assert(renamed.error.empty() && renamed.path == (dir / "c.txt").string());
+  assert(fs::exists(dir / "c.txt") && !fs::exists(dir / "b.txt"));
+
+  // Copy: a folder with everything in it, but not into itself, and not over
+  // something of the same name.
+  FileTree::OpResult copied = FileTree::Copy((dir / "sub").string(), (dir / "c_dir").string());
+  assert(!copied.error.empty());  // not a folder yet
+  fs::create_directories(dir / "c_dir");
+  copied = FileTree::Copy((dir / "sub").string(), (dir / "c_dir").string());
+  assert(copied.error.empty() && copied.path == (dir / "c_dir" / "sub").string());
+  assert(FS::ReadRawFileString((dir / "c_dir" / "sub" / "deep" / "d.txt").string()) == "deep");
+  assert(!FileTree::Copy((dir / "sub").string(), (dir / "sub").string()).error.empty());
+  assert(!FileTree::Copy((dir / "sub").string(), (dir / "sub" / "deep").string()).error.empty());
+  assert(!fs::exists(dir / "sub" / "sub") && !fs::exists(dir / "sub" / "deep" / "sub"));
+  assert(!FileTree::Copy((dir / "a.txt").string(), dir.string()).error.empty());
+  assert(!FileTree::Copy((dir / "gone.txt").string(), (dir / "sub").string()).error.empty());
+
+  // Remove: a folder and its contents.
+  assert(FileTree::Remove((dir / "c_dir").string()).error.empty());
+  assert(!fs::exists(dir / "c_dir"));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_tree_file_ops);
+
+// Folders first, then by name ignoring case.
+void test_file_tree_order()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor tree order";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "zeta");
+  fs::create_directories(dir / "Alpha");
+  for (const char *name : {"b.txt", "A.txt", "c.txt", "a.txt"}) {
+    std::ofstream(dir / name) << "";
+  }
+
+  FileTree tree(dir.string());
+  std::vector<std::string> names;
+  for (FileTree::Node *n = tree.GetChild(*tree.GetRoot()); n; n = tree.GetSibling(*n)) {
+    names.push_back(n->path.filename().string());
+  }
+  assert((names == std::vector<std::string>{"Alpha", "zeta", "A.txt", "a.txt", "b.txt", "c.txt"}));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_tree_order);
+
+void test_symlinks_in_fs_and_file_tree()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor_symlink_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "target_dir");
+  
+  std::ofstream(dir / "target_file.txt") << "content from target file\n";
+  std::ofstream(dir / "target_dir" / "nested.txt") << "nested content\n";
+
+  std::error_code ec;
+  // 1. Symlinked file
+  fs::create_symlink(dir / "target_file.txt", dir / "sym_file.txt", ec);
+  assert(!ec);
+
+  // 2. Symlinked directory
+  fs::create_directory_symlink(dir / "target_dir", dir / "sym_dir", ec);
+  assert(!ec);
+
+  // 3. Broken symlink
+  fs::create_symlink(dir / "does_not_exist.txt", dir / "broken_link.txt", ec);
+  assert(!ec);
+
+  // 4. Recursive symlink cycle back to dir root
+  fs::create_directory_symlink(dir, dir / "cycle_to_root", ec);
+  assert(!ec);
+
+  // Test FS::Local::ListDir
+  std::vector<FS::Entry> entries = FS::Local::ListDir(dir.string());
+  std::unordered_map<std::string, FS::Entry> entry_map;
+  for (const auto &e : entries) {
+    entry_map[fs::path(e.path).filename().string()] = e;
+  }
+
+  // target_file.txt: regular file
+  assert(entry_map.contains("target_file.txt"));
+  assert(!entry_map["target_file.txt"].is_dir);
+  assert(!entry_map["target_file.txt"].is_symlink);
+
+  // target_dir: regular directory
+  assert(entry_map.contains("target_dir"));
+  assert(entry_map["target_dir"].is_dir);
+  assert(!entry_map["target_dir"].is_symlink);
+
+  // sym_file.txt: symlinked file
+  assert(entry_map.contains("sym_file.txt"));
+  assert(!entry_map["sym_file.txt"].is_dir);
+  assert(entry_map["sym_file.txt"].is_symlink);
+
+  // sym_dir: symlinked directory
+  assert(entry_map.contains("sym_dir"));
+  assert(entry_map["sym_dir"].is_dir);
+  assert(entry_map["sym_dir"].is_symlink);
+
+  // broken_link.txt: broken symlink
+  assert(entry_map.contains("broken_link.txt"));
+  assert(!entry_map["broken_link.txt"].is_dir);
+  assert(entry_map["broken_link.txt"].is_symlink);
+
+  // cycle_to_root: directory symlink cycle
+  assert(entry_map.contains("cycle_to_root"));
+  assert(entry_map["cycle_to_root"].is_dir);
+  assert(entry_map["cycle_to_root"].is_symlink);
+
+  // Test FileTree
+  FileTree tree(dir.string());
+  assert(tree.GetRoot() != nullptr);
+
+  // Verify FileTree does NOT get stuck in infinite recursion on cycle_to_root
+  FileTree::Node *sym_file_node = nullptr;
+  FileTree::Node *sym_dir_node = nullptr;
+  FileTree::Node *cycle_node = nullptr;
+  FileTree::ID sym_dir_id = 0;
+  FileTree::ID cycle_id = 0;
+
+  for (size_t i = 0; i < tree.nodes.size(); ++i) {
+    auto &n = tree.nodes[i];
+    std::string fname = n.path.filename().string();
+    if (fname == "sym_file.txt") {
+      sym_file_node = &n;
+    } else if (fname == "sym_dir") {
+      sym_dir_node = &n;
+      sym_dir_id = (FileTree::ID)(i + 1);
+    } else if (fname == "cycle_to_root") {
+      cycle_node = &n;
+      cycle_id = (FileTree::ID)(i + 1);
+    }
+  }
+
+  // Symlinked file is in tree, not a directory, marked is_symlink
+  assert(sym_file_node != nullptr);
+  assert(!sym_file_node->is_directory);
+  assert(sym_file_node->is_symlink);
+
+  // Reading the symlinked file through FS returns the target's content
+  auto file_str = FS::ReadRawFileString(sym_file_node->path.string());
+  assert(file_str.has_value());
+  assert(*file_str == "content from target file\n");
+
+  // Symlinked directory is in tree, is a directory, marked is_symlink, children not yet populated
+  assert(sym_dir_node != nullptr);
+  assert(sym_dir_node->is_directory);
+  assert(sym_dir_node->is_symlink);
+  assert(!sym_dir_node->children_populated);
+  assert(sym_dir_node->first_child == 0);
+
+  // Populate children of sym_dir on demand
+  assert(sym_dir_id != 0);
+  tree.PopulateChildren(sym_dir_id);
+  sym_dir_node = tree.GetNode(sym_dir_id);
+  assert(sym_dir_node->children_populated);
+  assert(sym_dir_node->first_child != 0);
+
+  // Check that nested.txt is now a child of sym_dir
+  FileTree::Node *child = tree.GetChild(*sym_dir_node);
+  assert(child != nullptr);
+  assert(child->path.filename().string() == "nested.txt");
+  assert(!child->is_directory);
+
+  // Test cycle avoidance: cycle_to_root points to dir (its ancestor).
+  // Populating sym_dir above may have reallocated tree.nodes, so look the
+  // node up again rather than reuse the pointer from the scan.
+  assert(cycle_node != nullptr);
+  assert(cycle_id != 0);
+  cycle_node = tree.GetNode(cycle_id);
+  assert(!cycle_node->children_populated);
+  tree.PopulateChildren(cycle_id);
+  cycle_node = tree.GetNode(cycle_id);
+  // Cycle was detected: children not added
+  assert(cycle_node->first_child == 0);
+
+  // Test Refresh preserves open populated state
+  sym_dir_node = tree.GetNode(sym_dir_id);
+  sym_dir_node->is_open = true;
+  tree.Refresh();
+  sym_dir_node = nullptr;
+  for (auto &n : tree.nodes) {
+    if (n.path.filename().string() == "sym_dir") {
+      sym_dir_node = &n;
+      break;
+    }
+  }
+  assert(sym_dir_node != nullptr);
+  assert(sym_dir_node->is_open);
+  assert(sym_dir_node->children_populated);
+  assert(sym_dir_node->first_child != 0);
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_symlinks_in_fs_and_file_tree);
+
+// Names coming and going in watched folders are reported, at most once per
+// MIN_INTERVAL_MS; contents changing and unwatched subfolders aren't.
+void test_file_watcher()
+{
+  FileWatcher watcher;
+  if (!watcher.Available()) TestSkip("no file watcher on this platform");
+
+  auto poll_event = [&](U64 t, int timeout_ms = 500) -> bool {
+    auto start = std::chrono::steady_clock::now();
+    for (;;) {
+      if (watcher.Poll(t)) return true;
+      if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() >= timeout_ms) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+  };
+
+  auto check_no_event = [&](U64 t) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    assert(!watcher.Poll(t));
+#else
+    assert(!poll_event(t, 40));
+#endif
+  };
+
+  auto wait_event = [&](U64 t) -> bool {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    return watcher.Poll(t);
+#else
+    return poll_event(t, 1000);
+#endif
+  };
+
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor file watcher";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "sub" / "unwatched");
+  std::ofstream(dir / "a.txt") << "a";
+  watcher.SetDirs({dir.string(), (dir / "sub").string()});
+
+  U64 now = 1000;
+  assert(!watcher.Poll(now));
+
+  std::ofstream(dir / "b.txt") << "b";
+  assert(wait_event(now));
+  assert(!watcher.Poll(now));
+
+  // Another change right away waits out the interval.
+  fs::rename(dir / "b.txt", dir / "sub" / "b.txt");
+  assert(!watcher.Poll(now + 10));
+  assert(wait_event(now + FileWatcher::MIN_INTERVAL_MS));
+  now += FileWatcher::MIN_INTERVAL_MS * 2;
+
+  // Writing to a file that's there isn't a change to the tree.
+  std::ofstream(dir / "a.txt", std::ios::app) << "more";
+  check_no_event(now);
+
+  // SQLite's per-transaction files come and go without a change.
+  std::ofstream(dir / "x.db-journal") << "j";
+  fs::remove(dir / "x.db-journal");
+  check_no_event(now);
+
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  // Only the folders given are watched on inotify.
+  std::ofstream(dir / "sub" / "unwatched" / "x.txt") << "x";
+  assert(!watcher.Poll(now));
+
+  // Removing a folder from the set stops it being watched.
+  watcher.SetDirs({dir.string()});
+  fs::remove(dir / "sub" / "b.txt");
+  assert(!watcher.Poll(now));
+  fs::remove(dir / "a.txt");
+  assert(watcher.Poll(now));
+#else
+  // Recursive backends watch from the root, but skip changes inside excluded folders.
+  fs::create_directories(dir / ".git");
+  fs::create_directories(dir / "build");
+  fs::create_directories(dir / "node_modules");
+  std::ofstream(dir / ".git" / "HEAD") << "ref";
+  check_no_event(now);
+  std::ofstream(dir / "build" / "temp.o") << "o";
+  check_no_event(now);
+  std::ofstream(dir / "node_modules" / "pkg.json") << "{}";
+  check_no_event(now);
+  fs::remove(dir / "a.txt");
+  assert(wait_event(now));
+#endif
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_watcher);
+
+void test_file_watcher_filters()
+{
+  // Transient SQLite files
+  assert(FileWatcher::IsTransient("history.db-journal"));
+  assert(FileWatcher::IsTransient("data.db-wal"));
+  assert(FileWatcher::IsTransient("cache.db-shm"));
+  assert(!FileWatcher::IsTransient("history.db"));
+  assert(!FileWatcher::IsTransient("my-wal-file.txt"));
+  assert(!FileWatcher::IsTransient("journal.md"));
+
+  // Excluded folders
+  assert(FileWatcher::IsPathExcluded(".git"));
+  assert(FileWatcher::IsPathExcluded(".git/HEAD"));
+  assert(FileWatcher::IsPathExcluded(".git/objects/1a/2b"));
+  assert(FileWatcher::IsPathExcluded("node_modules"));
+  assert(FileWatcher::IsPathExcluded("node_modules/lodash/index.js"));
+  assert(FileWatcher::IsPathExcluded("target"));
+  assert(FileWatcher::IsPathExcluded("target/debug/app"));
+  assert(FileWatcher::IsPathExcluded("build"));
+  assert(FileWatcher::IsPathExcluded("build/unit_tests"));
+  assert(FileWatcher::IsPathExcluded("vendor"));
+  assert(FileWatcher::IsPathExcluded("vendor/bundle"));
+  assert(FileWatcher::IsPathExcluded("vendored"));
+  assert(FileWatcher::IsPathExcluded("vendored/lua/lua.h"));
+  assert(FileWatcher::IsPathExcluded(".cache"));
+  assert(FileWatcher::IsPathExcluded(".cache/thumbnails"));
+
+  // Non-excluded folders and files with substrings
+  assert(!FileWatcher::IsPathExcluded("src/main.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/builder.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/target_code.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/vendor_utils.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/git_status.cpp"));
+  assert(!FileWatcher::IsPathExcluded("docs/build_instructions.md"));
+
+  // Relative path excluded check
+  assert(FileWatcher::IsRelativePathExcluded("/workspace/project/.git/HEAD", "/workspace/project"));
+  assert(FileWatcher::IsRelativePathExcluded("/workspace/project/build/app", "/workspace/project"));
+  assert(!FileWatcher::IsRelativePathExcluded("/workspace/project/src/app.cpp", "/workspace/project"));
+  // When project root itself contains an excluded folder name, relative check doesn't falsely exclude files
+  assert(!FileWatcher::IsRelativePathExcluded("/workspace/build/src/app.cpp", "/workspace/build"));
+  assert(FileWatcher::IsRelativePathExcluded("/workspace/build/build/app.o", "/workspace/build"));
+}
+REGISTER_TEST(test_file_watcher_filters);
 
 void test_json_writer_and_reader()
 {
@@ -281,22 +703,6 @@ REGISTER_TEST(test_json_writer_and_reader);
 
 void test_structures_and_fold_detection()
 {
-  // 1. Test CSV Parsing in StringTable
-  std::string csv_data = "Name,Age,Role\nAlice,30,Engineer\nBob,25,Designer\nCharlie,35,Manager";
-  StringTable table = ParseCsv(csv_data);
-  assert(table.rows == 4);
-  assert(table.cols == 3);
-  assert(table.Get(0, 0) == "Name");
-  assert(table.Get(1, 0) == "Age");
-  assert(table.Get(2, 0) == "Role");
-  assert(table.Get(0, 1) == "Alice");
-  assert(table.Get(1, 1) == "30");
-  assert(table.Get(2, 1) == "Engineer");
-  assert(table.Get(0, 3) == "Charlie");
-
-  // Out of bounds safety
-  assert(table.Get(10, 10) == "");
-
   // 2. Test Fold Detection (C++ braces)
   Buffer cpp_buf;
   cpp_buf.Insert({0, 0}, "void testFunction() {\n    int a = 1;\n    int b = 2;\n    return a + b;\n}\n\nvoid second() {\n    int c = 3;\n}\n");
@@ -311,6 +717,41 @@ void test_structures_and_fold_detection()
   md_buf.Insert({0, 0}, "# Header 1\nLine 1\nLine 2\n\n## Header 2\nLine 3\nLine 4\n");
   auto md_folds = DetectFoldRanges(md_buf);
   assert(!md_folds.empty());
+
+  // 4. Test Indentation-based Fold Detection (#331)
+  Buffer py_buf;
+  py_buf.Insert({0, 0},
+    "def outer():\n"
+    "    if True:\n"
+    "        x = 1\n"
+    "        y = 2\n"
+    "\n"
+    "    return x\n"
+    "print('done')\n");
+  auto py_folds = DetectFoldRanges(py_buf);
+  bool found_outer = false, found_inner = false;
+  for (const auto &fr : py_folds) {
+    if (fr.start_line == 0 && fr.end_line == 5) found_outer = true;
+    if (fr.start_line == 1 && fr.end_line == 3) found_inner = true;
+  }
+  assert(found_outer);
+  assert(found_inner);
+
+  // Performance test for #331: single-pass O(N) fold detection on large buffer
+  Buffer large_buf;
+  std::string large_content;
+  for (int i = 0; i < 5000; i++) {
+    large_content += "def func_" + std::to_string(i) + "():\n";
+    large_content += "    x = 1\n";
+    large_content += "    y = 2\n";
+  }
+  large_buf.Insert({0, 0}, large_content);
+  auto t_start = std::chrono::high_resolution_clock::now();
+  auto large_folds = DetectFoldRanges(large_buf);
+  auto t_end = std::chrono::high_resolution_clock::now();
+  double elapsed_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
+  assert(large_folds.size() >= 5000);
+  assert(elapsed_ms < 200.0); // O(N) executes in a few milliseconds
 }
 REGISTER_TEST(test_structures_and_fold_detection);
 
@@ -360,11 +801,12 @@ void test_critical_fixes()
     Rune r4i = Utf8::Next(sv4i);
     assert(r4i == 0xFFFD);
 
-    // Byte classified as cl=0 (invalid lead byte 0x80-0xBF range)
+    // A stray continuation byte (0x80-0xBF) is a glyph of its own, read as
+    // U+FFFD; returning 0 without moving hung callers that loop until empty (#235).
     const char invalid_lead[] = {(char)0x80, 0};
     std::string_view sv_lead(invalid_lead, 1);
     Rune r_lead = Utf8::Next(sv_lead);
-    assert(r_lead == 0); // cl=0 returns 0
+    assert(r_lead == 0xFFFD && sv_lead.empty());
   }
 
   // 3. CmdBuf bounds validation: oversized size field triggers exception
@@ -508,7 +950,7 @@ void test_critical_fixes()
 }
 REGISTER_TEST(test_critical_fixes);
 
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "Basics/AsyncJobPool.hpp"
 #include <atomic>
 #include <thread>
@@ -574,6 +1016,16 @@ void test_command_registry()
   auto matches_fmt = reg.FindMatching("format", dummy_ctx);
   assert(matches_fmt.size() == 1);
   assert(matches_fmt[0]->id == "editor.action.format");
+
+  // Closer matches first, whatever the order they were registered in: the
+  // letters of "sort sel" are in order in both (the first's "l" from its
+  // shortcut), its words only in the second.
+  CommandRegistry ranked;
+  ranked.Register({.id = "git.sidebar", .title = "Open Source Control Sidebar", .category = "Git",
+                   .default_shortcut = "Ctrl+Shift+G"});
+  ranked.Register({.id = "sortLines.sortSelection", .title = "Sort Selection", .category = "Sort Lines"});
+  auto sorted = ranked.FindMatching("sort sel", dummy_ctx);
+  assert(sorted.size() == 2 && sorted[0]->id == "sortLines.sortSelection");
 
   // Test SQLite commands
   bool executed_sqlite_open = false;
@@ -891,71 +1343,23 @@ REGISTER_TEST(test_async_job_pool);
 
 #define REQUIRE(cond) do { if (!(cond)) { throw std::runtime_error(std::string("Assertion failed: ") + #cond + " at " + __FILE__ + ":" + std::to_string(__LINE__)); } } while(0)
 
-void test_wordpiece_tokenizer()
-{
-  WordPieceTokenizer tokenizer;
-  // Nonexistent file should fail gracefully
-  REQUIRE(!tokenizer.LoadVocab("/nonexistent/vocab.txt"));
-  REQUIRE(!tokenizer.IsLoaded());
-  REQUIRE(tokenizer.VocabSize() == 0);
-
-  // Load actual vocab
-  bool ok = tokenizer.LoadVocab("models/all-MiniLM-L6-v2/vocab.txt");
-  if (!ok) {
-    ok = tokenizer.LoadVocab("../models/all-MiniLM-L6-v2/vocab.txt");
-  }
-  REQUIRE(ok);
-  REQUIRE(tokenizer.IsLoaded());
-  REQUIRE(tokenizer.VocabSize() == 30522);
-
-  // Basic tokenization
-  auto tokens = tokenizer.BasicTokenize("Hello, world! Redactor_v2");
-  REQUIRE(tokens.size() == 7);
-  REQUIRE(tokens[0] == "hello");
-  REQUIRE(tokens[1] == ",");
-  REQUIRE(tokens[2] == "world");
-  REQUIRE(tokens[3] == "!");
-  REQUIRE(tokens[4] == "redactor");
-  REQUIRE(tokens[5] == "_");
-  REQUIRE(tokens[6] == "v2");
-
-  // Encode with CLS and SEP
-  auto seq = tokenizer.Encode("Hello, world!", 128);
-  REQUIRE(seq.input_ids.size() >= 4);
-  REQUIRE(seq.input_ids.front() == 101); // [CLS]
-  REQUIRE(seq.input_ids.back() == 102);  // [SEP]
-  REQUIRE(seq.input_ids.size() == seq.attention_mask.size());
-  REQUIRE(seq.input_ids.size() == seq.token_type_ids.size());
-
-  // Attention mask and token type ids invariant
-  for (auto m : seq.attention_mask) REQUIRE(m == 1);
-  for (auto t : seq.token_type_ids) REQUIRE(t == 0);
-
-  // Empty string encoding
-  auto empty_seq = tokenizer.Encode("", 128);
-  REQUIRE(empty_seq.input_ids.size() == 2);
-  REQUIRE(empty_seq.input_ids[0] == 101);
-  REQUIRE(empty_seq.input_ids[1] == 102);
-}
-REGISTER_TEST(test_wordpiece_tokenizer);
-
 void test_embedding_engine()
 {
   EmbeddingEngine engine;
   bool ok = engine.Init();
   REQUIRE(ok);
-  REQUIRE(engine.IsMlActive());
-  REQUIRE(engine.GetDimension() == 384);
-  REQUIRE(engine.GetBackendName().find("ONNX") != std::string::npos);
+  REQUIRE(!engine.IsMlActive());
+  REQUIRE(engine.GetDimension() == 64);
+  REQUIRE(engine.GetBackendName().find("hash") != std::string::npos);
 
   // Compute embedding for semantic queries
   auto emb_vec_calc = engine.Compute("calculate euclidean distance between two vectors");
   auto emb_vec_dist = engine.Compute("compute vector length and geometric distance");
   auto emb_fruit = engine.Compute("fresh banana apple orange strawberry smoothie recipe");
 
-  REQUIRE(emb_vec_calc.size() == 384);
-  REQUIRE(emb_vec_dist.size() == 384);
-  REQUIRE(emb_fruit.size() == 384);
+  REQUIRE(emb_vec_calc.size() == 64);
+  REQUIRE(emb_vec_dist.size() == 64);
+  REQUIRE(emb_fruit.size() == 64);
 
   // L2 unit normalization check
   double sum_sq = 0.0;
@@ -972,10 +1376,9 @@ void test_embedding_engine()
   double sim_related = dot(emb_vec_calc, emb_vec_dist);
   double sim_unrelated = dot(emb_vec_calc, emb_fruit);
   REQUIRE(sim_related > sim_unrelated);
-  REQUIRE(sim_related > 0.5); // High semantic similarity between distance/vector concepts
 
-  // Hash fallback engine test
-  auto hash_emb = EmbeddingEngine::ComputeHashEmbedding("test fallback hash projection", 64);
+  // Hash embedding direct test
+  auto hash_emb = EmbeddingEngine::ComputeHashEmbedding("test hash projection", 64);
   REQUIRE(hash_emb.size() == 64);
   double hash_sum_sq = 0.0;
   for (float v : hash_emb) hash_sum_sq += v * v;
@@ -1030,7 +1433,23 @@ void test_resource_root()
   // 6. In this process (launched from the build directory, or from anywhere
   //    else), the bundled assets are actually reachable.
   assert(fs::exists(Paths::Resource("assets/icons2.png")));
-  assert(fs::exists(Paths::ConfigFile()));
+  assert(fs::exists(Paths::DefaultConfigFile()));
+
+  // 7. The user's settings live in their own config folder, never next to
+  //    the shipped defaults.
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+  std::string old_xdg = getenv("XDG_CONFIG_HOME") ? getenv("XDG_CONFIG_HOME") : "";
+  std::string old_home = getenv("HOME") ? getenv("HOME") : "";
+  setenv("XDG_CONFIG_HOME", "/tmp/xdg", 1);
+  assert(Paths::UserConfigFile() == "/tmp/xdg/redactor/redactor.toml");
+  unsetenv("XDG_CONFIG_HOME");
+  setenv("HOME", "/tmp/home", 1);
+  assert(Paths::UserConfigFile() == "/tmp/home/.config/redactor/redactor.toml");
+  unsetenv("HOME");
+  assert(Paths::UserConfigFile().empty());
+  if (!old_xdg.empty()) setenv("XDG_CONFIG_HOME", old_xdg.c_str(), 1);
+  if (!old_home.empty()) setenv("HOME", old_home.c_str(), 1);
+#endif
 
   fs::remove_all(base);
 }
@@ -1100,7 +1519,7 @@ void test_font_phases_use_separate_handles()
 }
 REGISTER_TEST(test_font_phases_use_separate_handles);
 
-// Cells are drawn with the render font, but TableView::Update is often called while
+// Cells are drawn with the render font, but TableView::Open is often called while
 // the UI is being built (font phase LAYOUT, base size 20). It used to measure with
 // whatever the current phase gave it, so every column came out narrower than its text,
 // by the UI scale (2.5x on a 2x display) with columns printing over each other.
@@ -1113,8 +1532,7 @@ void test_table_view_measures_with_the_render_font()
   ResourcePack &pack = loader.pack;
   pack.SetRenderFontSize("font.ui", 25.0f);
 
-  StringTable table = ParseCsv("id,email\n1,someone@example.com\n2,x\n");
-  const F32 padding = 10;
+  const F32 padding = TableView::PAD;
 
   // The width a cell needs when drawn: measured with the render font, plus padding.
   auto needed = [&](const std::string &text) {
@@ -1132,30 +1550,17 @@ void test_table_view_measures_with_the_render_font()
   const std::string widest = "someone@example.com";
   assert(needed(widest) > layout_measure(widest) + 1.0f);   // the two really differ
 
-  // Called during the layout phase, as the SQL and Table View buttons do.
+  // Opened during the layout phase, as the SQL and Table View buttons do.
   pack.SetFontPhase(FontPhase::LAYOUT);
-  TableView tv;
-  tv.Update(table, pack);
-
-  assert(pack.font_phase == FontPhase::LAYOUT);              // and the caller's phase is put back
-  F32 cell_w = 0;
-  for (const auto &cell : tv.layout) if (cell.value == widest) cell_w = cell.outer_rect.w;
-  assert(cell_w >= needed(widest) - 0.5f);                   // wide enough for the drawn text
-  assert(tv.content_size.x > 0 && tv.content_size.y > 0);
-
-  // Panning can't leave the table: dragged far past every edge it is pulled back.
-  GfxBuffer dummy = {};
-  GfxBuilder gfx = GfxBuilder::Begin(&dummy);
-  Rect viewport = {0, 0, 200, 100};
-  tv.Drag({5000, 5000});
-  tv.Draw(viewport, gfx, pack);
-  assert(tv.panning.x == 0 && tv.panning.y == 0);
-  tv.Drag({-99999, -99999});
-  tv.Draw(viewport, gfx, pack);
-  assert(tv.panning.x == std::min(0.0f, viewport.w - tv.content_size.x));
-  assert(tv.panning.y == std::min(0.0f, viewport.h - tv.content_size.y));
-  dummy.Destroy();
-
+  LspService lsp(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, pack, registry);
+  ed.buffer.Insert({0, 0}, "id,email\n1,someone@example.com\n2,x\n");
+  ed.is_table = true;
+  ed.ToggleTableView(pack);
+  assert(pack.font_phase == FontPhase::LAYOUT);              // the caller's phase is put back
+  assert(ed.table_view->ColWidth(1) >= needed(widest) - 0.5f); // wide enough for the drawn text
   loader.Destroy();
 }
 REGISTER_TEST(test_table_view_measures_with_the_render_font);
@@ -1221,3 +1626,676 @@ void test_find_all_matches()
   }
 }
 REGISTER_TEST(test_find_all_matches);
+
+using Hits = std::vector<std::pair<size_t, size_t>>;
+
+// Whole word: a match counts only between non-word characters (#460).
+void test_search_matcher_whole_word()
+{
+  SearchOptions opts;
+  opts.whole_word = true;
+  SearchMatcher m("foo", opts);
+  assert(m.Ok());
+  assert(m.FindAll("foo foobar barfoo foo_ x.foo") == (Hits{{0, 3}, {25, 3}}));
+  // Case-insensitive unless asked otherwise.
+  assert(m.FindAll("Foo FOO") == (Hits{{0, 3}, {4, 3}}));
+  opts.match_case = true;
+  assert(SearchMatcher("foo", opts).FindAll("Foo foo") == (Hits{{4, 3}}));
+  // At both ends of the text and on their own.
+  assert(SearchMatcher("a", SearchOptions{false, true, false}).FindAll("a") == (Hits{{0, 1}}));
+}
+REGISTER_TEST(test_search_matcher_whole_word);
+
+// Regular expressions: ECMAScript syntax, a match never empty, a bad pattern
+// reported and matching nothing.
+void test_search_matcher_regex()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  SearchMatcher m("[a-z]\\d+", opts);
+  assert(m.Ok());
+  assert(m.FindAll("a1 b22 c333") == (Hits{{0, 2}, {3, 3}, {7, 4}}));
+  assert(m.FindAll("A1") == (Hits{{0, 2}}));  // icase by default
+  opts.match_case = true;
+  assert(SearchMatcher("[a-z]\\d", opts).FindAll("A1 a1") == (Hits{{3, 2}}));
+
+  // With whole word the pattern is bounded on both sides.
+  SearchOptions word;
+  word.regex = true;
+  word.whole_word = true;
+  assert(SearchMatcher("fo.", word).FindAll("foo fox foxy") == (Hits{{0, 3}, {4, 3}}));
+
+  // A pattern that can match nothing doesn't hang or match everywhere.
+  assert(SearchMatcher("x*", opts).FindAll("abc").empty());
+  assert(SearchMatcher("x*", opts).FindAll("axxb") == (Hits{{1, 2}}));
+
+  SearchMatcher bad("(", opts);
+  assert(!bad.Ok() && !bad.Error().empty());
+  assert(bad.FindAll("(") .empty());
+  // Plain text containing regex characters is just text.
+  assert(SearchMatcher("(", SearchOptions{}).FindAll("f(x)") == (Hits{{1, 1}}));
+  assert(SearchMatcher("", opts).FindAll("abc").empty());
+}
+REGISTER_TEST(test_search_matcher_regex);
+
+// Run over a whole text, a regex match may span lines: \n matches a line
+// break, ^ and $ match at every line's edge, and . stops at the end of a line.
+void test_search_matcher_regex_multiline()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  assert(SearchMatcher("a\\nb", opts).FindAll("xa\nby") == (Hits{{1, 3}}));
+  assert(SearchMatcher("^b", opts).FindAll("a\nb\nab") == (Hits{{2, 1}}));
+  assert(SearchMatcher("a$", opts).FindAll("a\nba\na") == (Hits{{0, 1}, {3, 1}, {5, 1}}));
+  assert(SearchMatcher("a.b", opts).FindAll("a\nb").empty());
+  assert(SearchMatcher("a[\\s\\S]b", opts).FindAll("a\nb") == (Hits{{0, 3}}));
+  assert(SearchMatcher("(\\w+)\\n\\1", opts).Expand("go\nGo!", 0, "<$1>") == "<go>");
+  // A plain query is searched across the whole text too.
+  assert(SearchMatcher("a\nb", SearchOptions{}).FindAll("a\nb a b") == (Hits{{0, 3}}));
+}
+REGISTER_TEST(test_search_matcher_regex_multiline);
+
+// What std::regex could not do: a pattern that backtracks without end gives
+// up on time instead of hanging, a huge text doesn't overflow the stack, and
+// the engine still works afterwards.
+void test_search_matcher_regex_survives_hostile_input()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  {
+    SearchMatcher m("(a+)+$", opts);
+    auto start = std::chrono::steady_clock::now();
+    assert(m.FindAll("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!").empty());
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    assert(m.TimedOut());
+    assert(ms < 3000);
+    // Reusable after a timeout, and no longer timed out for a text it can do.
+    assert(m.FindAll("aaa") == (Hits{{0, 3}}));
+    assert(!m.TimedOut());
+  }
+  {
+    // A megabyte and a pattern that spans all of it.
+    std::string big;
+    while (big.size() < 1000000) big += "int value = compute(12345);\n";
+    SearchMatcher m("[\\s\\S]*zzz", opts);
+    m.FindAll(big);  // no match, quadratic: whichever way it ends, it ends
+    SearchMatcher found("compute\\((\\d+)\\);\\nint", opts);
+    assert(!found.FindAll(big).empty());
+  }
+}
+REGISTER_TEST(test_search_matcher_regex_survives_hostile_input);
+
+// Offsets are bytes of the UTF-8 text, whatever the characters; invalid bytes
+// are searched as U+FFFD and counted as one byte each.
+void test_search_matcher_regex_utf8_offsets()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  // h(1) é(2) l l o(3) space w ö(2) r l d  : "w.rld" starts at byte 8, 6 bytes
+  std::string text = "h\xC3\xA9llo w\xC3\xB6rld";
+  assert(SearchMatcher("w.rld", opts).FindAll(text) == (Hits{{7, 6}}));
+  assert(SearchMatcher("\xC3\xA9", opts).FindAll(text) == (Hits{{1, 2}}));
+
+  // An astral character is two UTF-16 units but four bytes.
+  std::string emoji = "a\xF0\x9F\x98\x80" "b c";
+  assert(SearchMatcher("b", opts).FindAll(emoji) == (Hits{{5, 1}}));
+  assert(SearchMatcher("a.b", opts).FindAll(emoji).empty());  // . takes half a pair
+  assert(SearchMatcher("a..b", opts).FindAll(emoji) == (Hits{{0, 6}}));
+
+  // Invalid bytes (a lone continuation, a truncated sequence) shift nothing.
+  std::string bad = "x\x80y\xE2\x82 z";
+  assert(SearchMatcher("z", opts).FindAll(bad) == (Hits{{6, 1}}));
+  assert(SearchMatcher("y", opts).FindAll(bad) == (Hits{{2, 1}}));
+
+  // Replacement text comes back as UTF-8, groups and all.
+  SearchMatcher swap("(\\S+) (\\S+)", opts);
+  assert(swap.Expand("\xC3\xA9t\xC3\xA9 soleil", 0, "$2 \xE2\x86\x92 $1") == "soleil \xE2\x86\x92 \xC3\xA9t\xC3\xA9");
+}
+REGISTER_TEST(test_search_matcher_regex_utf8_offsets);
+
+// JavaScript's own syntax: lookbehind, named groups, lazy quantifiers, and
+// the substitution forms of String.prototype.replace.
+void test_search_matcher_regex_javascript_syntax()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  assert(SearchMatcher("(?<=a)b", opts).FindAll("ab cb ab") == (Hits{{1, 1}, {7, 1}}));
+  assert(SearchMatcher("<.+?>", opts).FindAll("<a><b>") == (Hits{{0, 3}, {3, 3}}));
+  SearchMatcher named("(?<key>\\w+)=(?<val>\\w+)", opts);
+  assert(named.Expand("k=v", 0, "$<val>=$<key>") == "v=k");
+  assert(named.Expand("k=v", 0, "[$<none>]") == "[]");
+  assert(named.Expand("k=v", 0, "$3 $0 $< $") == "$3 $0 $< $");
+  SearchMatcher ctx("b", opts);
+  assert(ctx.Expand("abc", 1, "($`|$'|$&)") == "(a|c|b)");
+  // $10 is group 10 only if there are ten groups; else group 1 and a 0.
+  assert(SearchMatcher("(a)", opts).Expand("a", 0, "$10") == "a0");
+}
+REGISTER_TEST(test_search_matcher_regex_javascript_syntax);
+
+// .editorconfig globs: * stays in a directory, ** crosses them, ? and [..]
+// take one character, {a,b} and {1..3} choose; a glob without a slash means
+// the file name anywhere.
+void test_editorconfig_globs()
+{
+  auto m = [](const char *glob, const char *path) { return EditorConfigGlobMatch(glob, path); };
+  assert(m("*", "main.c") && m("*", "src/main.c"));            // no slash: any file name
+  assert(m("*.c", "main.c") && m("*.c", "a/b/main.c") && !m("*.c", "main.h"));
+  assert(m("Makefile", "Makefile") && m("Makefile", "sub/Makefile") && !m("Makefile", "Makefile.am"));
+  assert(m("/*.c", "main.c") && !m("/*.c", "src/main.c"));       // leading slash: this directory only
+  assert(m("src/*.c", "src/main.c") && !m("src/*.c", "src/a/main.c") && !m("src/*.c", "x/src/main.c"));
+  assert(m("src/**.c", "src/a/b/main.c") && m("src/**.c", "src/main.c"));
+  assert(m("**/gen/*.c", "gen/x.c") && m("**/gen/*.c", "a/b/gen/x.c") && !m("**/gen/*.c", "a/gen/b/x.c"));
+  assert(m("?.c", "a.c") && !m("?.c", "ab.c"));
+  assert(m("[ab].c", "a.c") && m("[ab].c", "b.c") && !m("[ab].c", "c.c"));
+  assert(m("[a-c].c", "b.c") && !m("[a-c].c", "d.c"));
+  assert(m("[!a].c", "b.c") && !m("[!a].c", "a.c"));
+  assert(m("*.{js,py}", "x.py") && m("*.{js,py}", "x.js") && !m("*.{js,py}", "x.rb"));
+  assert(m("*.{c,h,}", "x.") && m("{a,{b,c}}.x", "c.x"));      // empty and nested alternatives
+  assert(m("v{1..3}.txt", "v2.txt") && !m("v{1..3}.txt", "v4.txt"));
+  assert(m("{single}", "{single}"));                           // one choice is no choice: literal
+  assert(m("a\\*b", "a*b") && !m("a\\*b", "axb"));             // an escaped star
+  assert(!m("*.c", "dir.c/file"));                              // the file name is what counts
+}
+REGISTER_TEST(test_editorconfig_globs);
+
+// A file's settings come from every .editorconfig above it up to one that says
+// root = true, the nearest winning and later sections beating earlier ones.
+void test_editorconfig_parse_and_merge()
+{
+  EditorConfigProps props;
+  bool root = false;
+  ApplyEditorConfigText(props, "# top\nroot = TRUE\n\n[*]\nindent_style = Space\nindent_size = 2\nend_of_line = LF\n"
+                               "trim_trailing_whitespace = true\n\n[*.md]\ntrim_trailing_whitespace = false\n"
+                               "\n[Makefile]\nindent_style = tab\n", "main.c", root);
+  assert(root);
+  assert(props.indent_tabs == false && props.indent_size == 2 && props.end_of_line == "lf");
+  assert(props.trim_trailing_whitespace == true && !props.insert_final_newline);
+  assert(!props.tab_width);
+
+  EditorConfigProps md;
+  ApplyEditorConfigText(md, "[*]\ntrim_trailing_whitespace = true\n[*.md]\ntrim_trailing_whitespace = false\n", "notes/a.md", root);
+  assert(md.trim_trailing_whitespace == false);          // the later, narrower section wins
+
+  EditorConfigProps make;
+  ApplyEditorConfigText(make, "[*]\nindent_style = space\n[Makefile]\nindent_style = tab\nindent_size = tab\ntab_width = 8\n", "Makefile", root);
+  assert(make.indent_tabs == true && make.indent_size == 0 && make.tab_width == 8);  // 0: "tab"
+
+  // unset takes a setting back; unknown keys, bad values and junk lines are ignored.
+  EditorConfigProps unset;
+  ApplyEditorConfigText(unset, "[*]\nindent_size = 4\nindent_size = unset\nindent_style = banana\ncharset = utf-8\nnonsense\n"
+                               "tab_width = x\ninsert_final_newline = true\n", "a.c", root);
+  assert(!unset.indent_size && !unset.indent_tabs && !unset.tab_width && unset.insert_final_newline == true);
+
+  // Nothing before the first section but root; keys there are not for any file.
+  EditorConfigProps pre;
+  ApplyEditorConfigText(pre, "indent_size = 8\nroot = false\n[*.x]\nindent_size = 3\n", "a.c", root);
+  assert(!root && !pre.indent_size);
+}
+REGISTER_TEST(test_editorconfig_parse_and_merge);
+
+void test_editorconfig_directory_chain()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "test_editorconfig_chain";
+  fs::remove_all(base);
+  fs::create_directories(base / "a" / "b");
+  auto write = [](const fs::path &p, const char *text) { std::ofstream(p, std::ios::binary) << text; };
+  write(base / ".editorconfig", "[*]\nindent_size = 8\nend_of_line = crlf\ninsert_final_newline = true\n");
+  write(base / "a" / ".editorconfig", "[*.c]\nindent_size = 4\n");
+  write(base / "a" / "b" / ".editorconfig", "[*.c]\nindent_size = 2\n");
+
+  EditorConfigProps deep = EditorConfigFor(base / "a" / "b" / "x.c");
+  assert(deep.indent_size == 2 && deep.end_of_line == "crlf" && deep.insert_final_newline == true);
+  EditorConfigProps mid = EditorConfigFor(base / "a" / "y.c");
+  assert(mid.indent_size == 4);
+  EditorConfigProps other = EditorConfigFor(base / "a" / "z.h");
+  assert(other.indent_size == 8);
+
+  // root = true stops the climb.
+  write(base / "a" / ".editorconfig", "root = true\n[*.c]\nindent_size = 4\n");
+  EditorConfigProps cut = EditorConfigFor(base / "a" / "b" / "x.c");
+  assert(cut.indent_size == 2 && !cut.end_of_line && !cut.insert_final_newline);
+  // A directory that doesn't exist still gets the settings from above it.
+  assert(EditorConfigFor(base / "nowhere" / "x.c").indent_size == 8);
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_editorconfig_directory_chain);
+
+// A regex replacement may use the match's groups; a plain one is literal.
+void test_search_matcher_expand_replacement()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  SearchMatcher m("(\\w+)@(\\w+)", opts);
+  assert(m.Expand("mail me@site now", 5, "$2 at $1") == "site at me");
+  assert(m.Expand("mail me@site now", 5, "[$&]") == "[me@site]");
+  assert(m.Expand("mail me@site now", 5, "$$1") == "$1");
+  SearchMatcher plain("me", SearchOptions{});
+  assert(plain.Expand("mail me@site now", 5, "$1 and $&") == "$1 and $&");
+}
+REGISTER_TEST(test_search_matcher_expand_replacement);
+
+void test_rank_paths()
+{
+  std::vector<std::string_view> paths = {
+    "src/Redactor/AgentView.cpp",
+    "src/Acp/AcpClient.cpp",
+    "docs/agents.md",
+    "src/Redactor/RedactorApp.cpp",
+    "tests/test_acp_client.cpp",
+  };
+  // File name prefix first (shorter first), then name contains, then path, then in-order letters.
+  auto ranked = RankPaths(paths, "ag", 10);
+  assert(ranked.size() == 2 && ranked[0] == 2 && ranked[1] == 0); // agents.md, AgentView.cpp
+  ranked = RankPaths(paths, "client", 10);
+  assert(ranked.size() == 2 && ranked[0] == 1 && ranked[1] == 4);
+  ranked = RankPaths(paths, "redactor/", 10);
+  assert(ranked.size() == 2);
+  ranked = RankPaths(paths, "agvw", 10);
+  assert(ranked.size() == 1 && ranked[0] == 0);
+  assert(RankPaths(paths, "", 3).size() == 3);
+  assert(RankPaths(paths, "zzz", 10).empty());
+}
+void test_toast_queue()
+{
+  ToastQueue queue;
+  int clicks = 0;
+  // 1. Shown until their time is up; errors stay longer.
+  queue.Show(1000, "saved");
+  U64 failed = queue.Show(1000, "boom", Toast::Level::FAILED);
+  queue.Expire(1000 + ToastQueue::DEFAULT_MS - 1);
+  assert(queue.toasts.size() == 2);
+  queue.Expire(1000 + ToastQueue::DEFAULT_MS);
+  assert(queue.toasts.size() == 1 && queue.toasts[0].id == failed);
+  queue.Expire(1000 + ToastQueue::FAILED_MS);
+  assert(queue.toasts.empty());
+
+  // 2. The same text refreshes the toast instead of stacking a copy.
+  U64 first = queue.Show(0, "again", Toast::Level::INFO);
+  assert(queue.Show(4000, "again", Toast::Level::WARN, [&] { clicks++; }) == first);
+  assert(queue.toasts.size() == 1 && queue.toasts[0].level == Toast::Level::WARN);
+  queue.Expire(8000);
+  assert(queue.toasts.size() == 1); // its time restarted at 4000
+  queue.toasts[0].on_click();
+  assert(clicks == 1);
+
+  // 3. A hovered toast doesn't run out.
+  queue.Expire(20000, first);
+  assert(queue.toasts.size() == 1);
+  queue.Expire(20000 + ToastQueue::DEFAULT_MS);
+  assert(queue.toasts.empty());
+
+  // 4. Past the limit the oldest goes; Dismiss removes one by id.
+  for (size_t i = 0; i < ToastQueue::MAX_VISIBLE + 2; i++) queue.Show(0, "t" + std::to_string(i));
+  assert(queue.toasts.size() == ToastQueue::MAX_VISIBLE && queue.toasts[0].text == "t2");
+  queue.Dismiss(queue.toasts[1].id);
+  assert(queue.toasts.size() == ToastQueue::MAX_VISIBLE - 1 && queue.toasts[1].text == "t4");
+}
+
+void test_umka_notifications_reach_the_hook()
+{
+  struct Seen { ExtNotify::Level level; std::string title, message; };
+  std::vector<Seen> seen;
+  ExtNotify::GetHook() = [&](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    seen.push_back({level, title, message});
+  };
+  UmkaRunner runner;
+  std::string script = R"(
+import "commands.um"
+
+fn run*() {
+  commands::notifyInfo("A", "one")
+  commands::notifyWarning("B", "two")
+  commands::notifyError("C", "three")
+}
+)";
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterCommandsModule(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("run"));
+  ExtNotify::GetHook() = {};
+  assert(seen.size() == 3);
+  assert(seen[0].level == ExtNotify::Level::INFO && seen[0].title == "A" && seen[0].message == "one");
+  assert(seen[1].level == ExtNotify::Level::WARN && seen[1].title == "B");
+  assert(seen[2].level == ExtNotify::Level::FAILED && seen[2].message == "three");
+}
+
+REGISTER_TEST(test_umka_notifications_reach_the_hook);
+REGISTER_TEST(test_toast_queue);
+REGISTER_TEST(test_rank_paths);
+
+void test_scratch_arena_dynamic_chunks()
+{
+  // 1. Initial small capacity (64 bytes)
+  ScratchArena arena(64);
+  assert(arena.chunks.size() == 1);
+  assert(arena.size == 64);
+
+  // Allocate 32 bytes and write marker
+  U8 *p1 = arena.Alloc(32);
+  assert(p1 != nullptr);
+  assert(((uintptr_t)p1 % 16) == 0);
+  std::memset(p1, 0xAA, 32);
+
+  // Allocate another 32 bytes (fits in chunk 0)
+  U8 *p2 = arena.Alloc(32);
+  assert(p2 != nullptr);
+  assert(((uintptr_t)p2 % 16) == 0);
+  assert(p2 != p1);
+  std::memset(p2, 0xBB, 32);
+
+  // Now chunk 0 is exhausted. Allocating 32 bytes forces a new chunk (#333)
+  U8 *p3 = arena.Alloc(32);
+  assert(p3 != nullptr);
+  assert(((uintptr_t)p3 % 16) == 0);
+  assert(arena.chunks.size() > 1);
+  std::memset(p3, 0xCC, 32);
+
+  // Verify p1 and p2 contents remained completely intact
+  for (int i = 0; i < 32; i++) {
+    assert(p1[i] == 0xAA);
+    assert(p2[i] == 0xBB);
+    assert(p3[i] == 0xCC);
+  }
+
+  // Large allocation far exceeding normal chunk size (256 KB)
+  U8 *p_large = arena.Alloc(256 * 1024);
+  assert(p_large != nullptr);
+  assert(((uintptr_t)p_large % 16) == 0);
+  std::memset(p_large, 0xDD, 256 * 1024);
+  assert(p1[0] == 0xAA);
+  assert(p_large[256 * 1024 - 1] == 0xDD);
+
+  // Move semantics
+  ScratchArena moved_arena(std::move(arena));
+  assert(moved_arena.chunks.size() >= 2);
+  assert(arena.chunks.empty());
+
+  // Reset retains first chunk capacity
+  moved_arena.Reset();
+  assert(moved_arena.chunks.size() == 1);
+  assert(moved_arena.used == 0);
+  U8 *p_fresh = moved_arena.Alloc(16);
+  assert(p_fresh != nullptr);
+}
+REGISTER_TEST(test_scratch_arena_dynamic_chunks);
+
+void test_sqlite_stmt_raii()
+{
+  sqlite3 *db = nullptr;
+  int rc = sqlite3_open(":memory:", &db);
+  assert(rc == SQLITE_OK && db != nullptr);
+
+  // 1. Test SqliteErrMsg on invalid SQL
+  {
+    SqliteErrMsg err;
+    int err_rc = sqlite3_exec(db, "SELECT * FROM non_existent_table_xyz;", nullptr, nullptr, err.ptr());
+    assert(err_rc != SQLITE_OK);
+    assert(err.get() != nullptr);
+    assert(std::string(err.get()).find("no such table") != std::string::npos);
+    assert((bool)err);
+  }
+
+  // 2. Test SqliteStmt factory Prepare with invalid SQL
+  {
+    SqliteStmt bad_stmt = SqliteStmt::Prepare(db, "SYNTAX ERROR INVALID SQL;");
+    assert(!bad_stmt);
+    assert(bad_stmt.get() == nullptr);
+  }
+
+  // 3. Test SqliteStmt execution, step, reset, bindings
+  {
+    SqliteStmt create_stmt = SqliteStmt::Prepare(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);");
+    assert(create_stmt);
+    assert(create_stmt.Step() == SQLITE_DONE);
+  }
+
+  {
+    SqliteStmt insert_stmt = SqliteStmt::Prepare(db, "INSERT INTO items (id, name) VALUES (?, ?);");
+    assert(insert_stmt);
+
+    sqlite3_bind_int(insert_stmt, 1, 42);
+    sqlite3_bind_text(insert_stmt, 2, "hammer", -1, SQLITE_STATIC);
+    assert(insert_stmt.Step() == SQLITE_DONE);
+
+    assert(insert_stmt.Reset() == SQLITE_OK);
+    assert(insert_stmt.ClearBindings() == SQLITE_OK);
+
+    sqlite3_bind_int(insert_stmt, 1, 99);
+    sqlite3_bind_text(insert_stmt, 2, "drill", -1, SQLITE_STATIC);
+    assert(insert_stmt.Step() == SQLITE_DONE);
+  }
+
+  // 4. Test move semantics
+  {
+    SqliteStmt stmt1 = SqliteStmt::Prepare(db, "SELECT name FROM items ORDER BY id;");
+    assert(stmt1);
+    SqliteStmt stmt2(std::move(stmt1));
+    assert(!stmt1);
+    assert(stmt2);
+    assert(stmt2.Step() == SQLITE_ROW);
+    assert(std::string((const char*)sqlite3_column_text(stmt2, 0)) == "hammer");
+
+    SqliteStmt stmt3;
+    stmt3 = std::move(stmt2);
+    assert(!stmt2);
+    assert(stmt3);
+    assert(stmt3.Step() == SQLITE_ROW);
+    assert(std::string((const char*)sqlite3_column_text(stmt3, 0)) == "drill");
+    assert(stmt3.Step() == SQLITE_DONE);
+  }
+
+  // 5. ptr() method finalizes existing statement
+  {
+    SqliteStmt stmt;
+    sqlite3_prepare_v2(db, "SELECT 1;", -1, stmt.ptr(), nullptr);
+    assert(stmt);
+    assert(stmt.Step() == SQLITE_ROW);
+    // Preparing a new query via ptr() finalizes the old one
+    sqlite3_prepare_v2(db, "SELECT 2;", -1, stmt.ptr(), nullptr);
+    assert(stmt);
+    assert(stmt.Step() == SQLITE_ROW);
+    assert(sqlite3_column_int(stmt, 0) == 2);
+  }
+
+  sqlite3_close(db);
+}
+REGISTER_TEST(test_sqlite_stmt_raii);
+
+void test_clipboard_raii()
+{
+  // Test safe Null / Empty handling
+  std::string original = Clipboard::GetText();
+  bool set_ok = Clipboard::SetText("redactor_test_123");
+  if (set_ok) {
+    assert(Clipboard::HasText());
+    assert(Clipboard::GetText() == "redactor_test_123");
+  }
+  // Restore original if there was any
+  if (!original.empty()) {
+    Clipboard::SetText(original);
+  }
+}
+REGISTER_TEST(test_clipboard_raii);
+
+void test_ui_arena_frame_recycling()
+{
+  FocusManager focus = FocusManager::Create();
+  UiArena arena;
+  assert(arena.chunks.get() == nullptr);
+  assert(arena.element_count == 0);
+
+  // Frame 1: Build a UI that allocates across chunk boundaries (> 1024 elements)
+  UiBuilderChunk *first_chunk_ptr = nullptr;
+  UiBuilderChunk *second_chunk_ptr = nullptr;
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 800.0f, 600.0f, &arena);
+    assert(arena.chunks.get() != nullptr);
+    first_chunk_ptr = arena.chunks.get();
+
+    ui.BeginColumn();
+    // Add 1200 rows to cross the 1024 element chunk boundary
+    for (int i = 0; i < 1200; i++) {
+      ui.BeginRow();
+      ui.SetID("row_" + std::to_string(i));
+      ui.SetDims(ui.DimPx(100.0f), ui.DimPx(20.0f));
+      ui.End();
+    }
+    ui.End();
+    ui.End();
+
+    assert(arena.element_count > 1200);
+    assert(arena.chunks->next.get() != nullptr);
+    second_chunk_ptr = arena.chunks->next.get();
+
+    UiBuilderResult res = ui.Leak();
+    assert(res.element_count == arena.element_count);
+    assert(res.root != nullptr);
+    assert(res.root->child_count > 0);
+  }
+
+  // Chunks remain allocated after Frame 1 completes and ui/res leave scope
+  assert(arena.chunks.get() == first_chunk_ptr);
+  assert(arena.chunks->next.get() == second_chunk_ptr);
+
+  // Frame 2: Re-run with arena - should reuse the existing chunks with 0 new chunk allocations
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 800.0f, 600.0f, &arena);
+    assert(arena.element_count == 1); // just root
+    assert(arena.chunks.get() == first_chunk_ptr);
+    assert(arena.chunks->next.get() == second_chunk_ptr);
+
+    ui.BeginColumn();
+    for (int i = 0; i < 500; i++) {
+      ui.BeginRow();
+      ui.SetID("row_" + std::to_string(i));
+      ui.End();
+    }
+    ui.End();
+    ui.End();
+
+    UiBuilderResult res = ui.Leak();
+    assert(res.element_count > 500 && res.element_count < 1000);
+    // Chunk pointers must be identical (reused from Frame 1)
+    assert(arena.chunks.get() == first_chunk_ptr);
+    assert(arena.chunks->next.get() == second_chunk_ptr);
+  }
+
+  // Frame 3: Standalone UiBuilder (arena == nullptr) should work with owned_arena
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 300.0f);
+    ui.BeginRow();
+    ui.SetID("standalone");
+    ui.End();
+    ui.End();
+    UiBuilderResult res = ui.Leak();
+    assert(res.element_count > 0);
+    assert(res.root != nullptr);
+  }
+
+  // Test manual arena destroy
+  arena.Destroy();
+  assert(arena.chunks.get() == nullptr);
+  assert(arena.element_count == 0);
+}
+REGISTER_TEST(test_ui_arena_frame_recycling);
+
+void test_c_library_raii_wrappers()
+{
+  // 1. ArrayBox Make
+  {
+    auto arr = ArrayBox<uint8_t>::Make(64);
+    assert(arr.get() != nullptr);
+    assert(arr);
+    for (size_t i = 0; i < 64; i++) {
+      assert(arr[i] == 0); // calloc zeroed
+      arr[i] = (uint8_t)(i & 0xFF);
+    }
+    assert(arr[10] == 10);
+    // move semantics
+    ArrayBox<uint8_t> moved = std::move(arr);
+    assert(arr.get() == nullptr);
+    assert(moved.get() != nullptr);
+    assert(moved[10] == 10);
+  }
+
+  // 2. TomlRawString RAII wrapper
+  {
+    char *s = (char *)malloc(32);
+    strcpy(s, "hello_toml");
+    {
+      TomlRawString raw(s);
+      assert(raw);
+      assert(strcmp(raw.c_str(), "hello_toml") == 0);
+      TomlRawString moved = std::move(raw);
+      assert(!raw);
+      assert(moved);
+      assert(strcmp(moved.c_str(), "hello_toml") == 0);
+    } // freed here
+
+    // TomlString conversion
+    toml_value_t val = {};
+    val.ok = 1;
+    val.u.s = (char *)malloc(32);
+    strcpy(val.u.s, "test_val");
+    auto res = TomlString(val);
+    assert(res.has_value());
+    assert(*res == "test_val");
+
+    // Invalid toml_value_t
+    toml_value_t invalid_val = {};
+    invalid_val.ok = 0;
+    invalid_val.u.s = nullptr;
+    auto no_res = TomlString(invalid_val);
+    assert(!no_res.has_value());
+  }
+}
+REGISTER_TEST(test_c_library_raii_wrappers);
+
+void test_lsp_jsonrpc_refcnt_semantics()
+{
+  // 1. RefCnt equality operators
+  {
+    auto rc1 = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"foo", "bar"});
+    auto rc2 = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"foo", "bar"});
+    auto rc3 = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"other"});
+    std::vector<std::string> val{"foo", "bar"};
+
+    assert(rc1 == rc2);
+    assert(rc1 == val);
+    assert(val == rc1);
+    assert(rc1 != rc3);
+    assert(rc3 != val);
+    assert(val != rc3);
+  }
+
+  // 2. JsonRpc constructor with RefCnt args (trivial copy)
+  {
+    auto args = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{});
+    JsonRpc rpc(args);
+    assert(rpc.shared->args == args);
+    assert(rpc.shared->args.get() == args.get()); // shared ownership, no deep copy!
+  }
+
+  // 3. LspClient diagnostics_by_uri with RefCnt
+  {
+    std::unordered_map<std::string, RefCnt<std::vector<LspDiagnostic>>> diags_by_uri;
+    std::vector<LspDiagnostic> diags;
+    LspDiagnostic d;
+    d.msg = "test warning";
+    d.severity = 2;
+    diags.push_back(d);
+
+    auto ref = RefCnt<std::vector<LspDiagnostic>>::Make(diags);
+    diags_by_uri["file:///test.cpp"] = ref;
+
+    assert(diags_by_uri.count("file:///test.cpp") == 1);
+    assert(diags_by_uri["file:///test.cpp"].get() == ref.get());
+    assert(diags_by_uri["file:///test.cpp"]->size() == 1);
+    assert((*diags_by_uri["file:///test.cpp"])[0].msg == "test warning");
+  }
+}
+REGISTER_TEST(test_lsp_jsonrpc_refcnt_semantics);
+
+
+

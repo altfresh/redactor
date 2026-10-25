@@ -1,7 +1,7 @@
 #include "TabView.hpp"
 #include <optional>
 
-TabView::TabView(UiBuilder &ui, const HighlightScopes *hl) : ui(ui), hl(hl)
+TabView::TabView(UiBuilder &builder, const HighlightScopes *highlights) : ui(builder), hl(highlights)
 {
   ui.BeginRow();
   ui.SetID("tab_view");
@@ -9,11 +9,8 @@ TabView::TabView(UiBuilder &ui, const HighlightScopes *hl) : ui(ui), hl(hl)
   ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
   ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
 
-  Rgba bar_bg = hl ? hl->GetOr(hl->Map("ui.background"), {0x333333FF}).color : 0x333333FF;
-  Rgba border_c = hl ? hl->GetOr(hl->Map("editor.gutter.border"), {0x444444FF}).color : 0x444444FF;
-
-  ui.SetColor(bar_bg);
-  ui.SetBorder(0, 0, border_c, border_c);
+  ui.SetColor(0x333333FF);
+  ui.SetBorder(0, 0, 0x444444FF, 0x444444FF);
 }
 
 TabView::~TabView()
@@ -30,10 +27,10 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
 {
   Action action = Action::NONE;
 
-  Rgba text_c = hl ? hl->GetOr(hl->Map("ui.text"), {0xCCCCCCFF}).color : 0xCCCCCCFF;
-  Rgba selected_bg = hl ? hl->GetOr(hl->Map("editor.background"), {0x222222FF}).color : 0x222222FF;
-  Rgba hover_bg = hl ? hl->GetOr(hl->Map("editor.current_line"), {0x444444FF}).color : 0x444444FF;
-  Rgba border_c = hl ? hl->GetOr(hl->Map("editor.gutter.border"), {0x444444FF}).color : 0x444444FF;
+  Rgba text_c = 0xCCCCCCFF;
+  // The selected tab is the color of the editor below it.
+  ExactColor selected_bg{hl ? hl->GetOr(hl->Map("editor.background"), {0x222222FF}).color : Th(0x222222FF)};
+  Rgba hover_bg = 0x333333FF;
 
   ui.BeginRow();
     ui.SetID(i++);
@@ -81,7 +78,7 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
     if (ui.IsPressed() && action == Action::NONE) {
       action = Action::DRAG_BEGIN;
     }
-    ui.SetBorder(0, 0, border_c, 0);
+    ui.SetBorder(0, 0, 0x444444FF, 0);
   ui.End();
 
   return action;

@@ -1,6 +1,6 @@
 #include "Button.hpp"
 
-bool Button(UiBuilder &ui, std::string_view id, bool highlighted)
+bool Button(UiBuilder &ui, std::string_view id, std::string_view label, bool highlighted, std::string_view font)
 {
   bool pressed = false;
 
@@ -14,7 +14,7 @@ bool Button(UiBuilder &ui, std::string_view id, bool highlighted)
     ui.SetPointerCursor();
     pressed = ui.IsClicked();
     ui.SetPadding(10, 2);
-    ui.MediaText("font.ui", id, 0xCCCCCCFF);
+    ui.MediaText(font, label, 0xCCCCCCFF);
   ui.End();
 
   return pressed;

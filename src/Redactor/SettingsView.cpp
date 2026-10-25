@@ -3,6 +3,10 @@
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Button.hpp"
+#include "Basics/FS.hpp"
+#include "Gfx/SystemFonts.hpp"
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 static bool PutToggle(UiBuilder &ui, const char *id, bool value)
@@ -18,7 +22,7 @@ static bool PutToggle(UiBuilder &ui, const char *id, bool value)
     clicked = ui.IsClicked();
     ui.BeginRow();
       ui.SetDims(ui.DimPx(16), ui.DimPx(14));
-      ui.SetColor(0xFFFFFFFF);
+      ui.SetColor(ExactColor{0xFFFFFFFF}); // a white knob, on either track
     ui.End();
   ui.End();
   return clicked;
@@ -34,16 +38,142 @@ static void PutSettingsRow(UiBuilder &ui, const char *label, Rgba color)
     ui.Spring(1);
 }
 
+static auto _Lower(std::string text) -> std::string
+{
+  for (char &c : text) c = (char)std::tolower((unsigned char)c);
+  return text;
+}
+
+auto SettingsView::FontName(const std::string &path) -> const std::string &
+{
+  auto it = font_names.find(path);
+  if (it == font_names.end()) {
+    auto face = ReadFontFace(Paths::Resource(path));
+    it = font_names.emplace(path, face ? face->family : FS::GetFileName(path)).first;
+  }
+  return it->second;
+}
+
+void SettingsView::CloseFontPicker()
+{
+  font_picker = FontPicker::NONE;
+  font_filter.focused = false;
+}
+
+void SettingsView::PutFontRow(RedactorWindow &window, UiBuilder &ui, FontPicker which, const char *label)
+{
+  const Config &config = window.app->config;
+  const std::string &path = which == FontPicker::UI ? config.font_ui : config.font_code;
+
+  PutSettingsRow(ui, label, 0xCCCCCCFF);
+    if (Button(ui, FontName(path), font_picker == which)) {
+      if (font_picker == which) {
+        CloseFontPicker();
+      } else {
+        font_picker = which;
+        font_filter.buf.clear();
+        font_filter.cursor = 0;
+        font_filter.focused = true;
+      }
+    }
+  ui.End();
+  if (font_picker == which) PutFontList(window, ui, which);
+}
+
+// The installed fonts (monospaced ones for code) matching the filter, the
+// bundled one first; choosing one applies it.
+void SettingsView::PutFontList(RedactorWindow &window, UiBuilder &ui, FontPicker which)
+{
+  RedactorApp &app = *window.app;
+  Config &config = app.config;
+  bool code = which == FontPicker::CODE;
+  const char *bundled = code ? Config::BUNDLED_FONT_CODE : Config::BUNDLED_FONT_UI;
+  const std::string &current = code ? config.font_code : config.font_ui;
+
+  // Regular, bold and italic; empty bold and italic: found next to the
+  // regular one, or made from it.
+  auto apply = [&](const std::string &regular, const std::string &bold, const std::string &italic) {
+    if (code) {
+      config.font_code = regular;
+    } else {
+      config.font_ui = regular;
+      config.font_ui_bold = bold;
+      config.font_ui_italic = italic;
+    }
+    app.SaveConfig();
+    app.ApplyFonts();
+    CloseFontPicker();
+  };
+
+  auto put_item = [&](const std::string &id, const std::string &name, bool selected) {
+    bool clicked = false;
+    ui.BeginRow();
+      ui.SetID(id);
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(8, 3);
+      ui.SetPointerCursor();
+      if (selected) ui.SetColor(0x334466FF);
+      else if (ui.IsHovered()) ui.SetColor(0x444444FF);
+      clicked = ui.IsClicked();
+      ui.MediaText("font.ui", name, selected ? 0xFFFFFFFF : 0xCCCCCCFF);
+    ui.End();
+    return clicked;
+  };
+
+  ui.BeginColumn();
+    ui.SetID(code ? "font_list_code" : "font_list_ui");
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetColor(0x2A2A2AFF);
+    ui.SetBorder(0x444444FF);
+    ui.SetPadding(6, 6);
+
+    font_filter.Render(ui, code ? "Filter monospaced fonts..." : "Filter fonts...", true);
+    ui.InsertGap(0, 4);
+
+    ui.BeginColumn();
+      ui.SetID("font_list_items");
+      ui.SetDims(ui.DimProp(1.0f), ui.DimPx(240));
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+
+      std::string filter = _Lower(font_filter.buf);
+      std::string bundled_name = "Default (" + FontName(bundled) + ")";
+      if (filter.empty() || _Lower(bundled_name).find(filter) != std::string::npos) {
+        if (put_item("font_default", bundled_name, current == bundled)) apply(bundled, "", "");
+      }
+
+      const std::vector<FontFamily> *families = app.FontFamilies();
+      if (!families) {
+        ui.MediaText("font.ui", "Looking for installed fonts...", 0x888888FF);
+      } else {
+        int shown = 0;
+        for (const FontFamily &family : *families) {
+          if (code && !family.monospace) continue;
+          if (!filter.empty() && _Lower(family.name).find(filter) == std::string::npos) continue;
+          if (put_item("font_" + family.regular, family.name, current == family.regular)) {
+            apply(family.regular, family.bold, family.italic);
+          }
+          shown++;
+        }
+        if (shown == 0) {
+          ui.MediaText("font.ui", code ? "No monospaced fonts match." : "No fonts match.", 0x888888FF);
+        }
+      }
+    ui.End();
+  ui.End();
+  ui.InsertGap(0, 6);
+}
+
 void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
   auto &config = window.app->config;
-  Rgba heading_color = window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color;
-  Rgba text_color    = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
-  Rgba bright_color  = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
+  ExactColor heading_color{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
+  Rgba text_color    = 0xCCCCCCFF;
+  Rgba bright_color  = 0xFFFFFFFF;
 
   ui.BeginColumn();
     ui.SetID("settings_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.KeepScroll(); // where it was when its tab is shown again
     ui.SetInteractive(false);
     ui.SetPadding(40, 40);
 
@@ -60,17 +190,11 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       ui.MediaText("font.ui", scale_buf, bright_color);
       ui.InsertGap(10, 0);
       if (Button(ui, "-")) {
-        config.ui_scale -= 0.05f;
-        if (config.ui_scale < 0.5f) config.ui_scale = 0.5f;
-        window.scale = config.ui_scale * window.pixel_ratio;
-        config.Save(Paths::ConfigFile());
+        window.SetUiScale(config.ui_scale - 0.05f);
       }
       ui.InsertGap(5, 0);
       if (Button(ui, "+")) {
-        config.ui_scale += 0.05f;
-        if (config.ui_scale > 3.0f) config.ui_scale = 3.0f;
-        window.scale = config.ui_scale * window.pixel_ratio;
-        config.Save(Paths::ConfigFile());
+        window.SetUiScale(config.ui_scale + 0.05f);
       }
     ui.End();
 
@@ -82,15 +206,18 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       auto ApplyTheme = [&](const char *theme) {
         config.SetTheme(theme);
         window.app->hl = HighlightScopes(config.GetHighlightScopes());
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
         auto term_c = config.GetTermColorscheme();
         if (std::holds_alternative<TermColorscheme>(term_c)) {
-          for (auto &term : window.terminals) {
-            term->colorscheme = std::get<TermColorscheme>(term_c);
+          for (auto &other : window.app->windows) {
+            for (auto &term : other->terminals) {
+              term->colorscheme = std::get<TermColorscheme>(term_c);
+            }
           }
         }
+        // Their colors were set when they were highlighted.
         for (auto &ed : window.app->editor_controller.editors) {
-          ed->hl = window.app->hl;
+          ed->Rehighlight();
         }
       };
 
@@ -102,6 +229,9 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         ApplyTheme("dark");
       }
     ui.End();
+
+    PutFontRow(window, ui, FontPicker::UI, "UI Font");
+    PutFontRow(window, ui, FontPicker::CODE, "Code Font");
 
     ui.InsertGap(0, 25);
 
@@ -115,7 +245,27 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         for (auto &ed : window.app->editor_controller.editors) {
           ed->word_wrap = config.editor.word_wrap;
         }
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Show Whitespace", text_color);
+      if (PutToggle(ui, "toggle_show_whitespace", config.editor.show_whitespace)) {
+        config.editor.show_whitespace = !config.editor.show_whitespace;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_whitespace = config.editor.show_whitespace;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Indent Guides", text_color);
+      if (PutToggle(ui, "toggle_indent_guides", config.editor.indent_guides)) {
+        config.editor.indent_guides = !config.editor.indent_guides;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_indent_guides = config.editor.indent_guides;
+        }
+        window.app->SaveConfig();
       }
     ui.End();
 
@@ -125,15 +275,52 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         for (auto &ed : window.app->editor_controller.editors) {
           ed->auto_close_pairs = config.editor.auto_close_pairs;
         }
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
       }
+    ui.End();
+
+    PutSettingsRow(ui, "Format on Save", text_color);
+      if (PutToggle(ui, "toggle_format_on_save", config.editor.format_on_save)) {
+        config.editor.format_on_save = !config.editor.format_on_save;
+        window.app->lsp_service->format_on_save = config.editor.format_on_save;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Trim Trailing Whitespace on Save", text_color);
+      if (PutToggle(ui, "toggle_trim_trailing_whitespace", config.editor.trim_trailing_whitespace)) {
+        config.editor.trim_trailing_whitespace = !config.editor.trim_trailing_whitespace;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Final Newline on Save", text_color);
+      if (PutToggle(ui, "toggle_insert_final_newline", config.editor.insert_final_newline)) {
+        config.editor.insert_final_newline = !config.editor.insert_final_newline;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Autosave", text_color);
+      auto put_autosave = [&](const char *mode, const char *label) {
+        bool active = config.editor.autosave == mode;
+        std::string text = active ? "[" + std::string(label) + "]" : label;
+        if (Button(ui, text.c_str())) {
+          config.editor.autosave = mode;
+          window.app->SaveConfig();
+        }
+        ui.InsertGap(6, 0);
+      };
+      put_autosave("off", "Off");
+      put_autosave("after_delay", "After Delay");
+      put_autosave("on_focus_change", "On Focus Change");
     ui.End();
 
     PutSettingsRow(ui, "Minimap", text_color);
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;
         window.minimap.show = config.editor.minimap;
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
       }
     ui.End();
 
@@ -141,7 +328,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_ligatures", config.editor.font_ligatures)) {
         config.editor.font_ligatures = !config.editor.font_ligatures;
         window.res.pack.SetLigatures(config.editor.font_ligatures);
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
       }
     ui.End();
 
@@ -155,7 +342,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_ai", config.llm.enabled)) {
         config.llm.enabled = !config.llm.enabled;
         window.app->llm_service.Init(config.llm);
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
       }
     ui.End();
 
@@ -170,12 +357,60 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
     PutSettingsRow(ui, "Vim Mode", text_color);
       if (PutToggle(ui, "toggle_vim", config.vim_mode)) {
         config.vim_mode = !config.vim_mode;
-        config.Save(Paths::ConfigFile());
+        window.app->SaveConfig();
         for (auto &ed : window.app->editor_controller.editors) {
           ed->vim_mode = config.vim_mode;
         }
       }
     ui.End();
+
+    ui.InsertGap(0, 25);
+
+    // Sidebar: its side, and which views get an icon on the activity bar
+    ui.MediaText("font.ui", "SIDEBAR", heading_color);
+    ui.InsertGap(0, 10);
+
+    PutSettingsRow(ui, "On the right side", text_color);
+      if (PutToggle(ui, "toggle_sidebar_right", config.sidebar_side == "right")) {
+        config.sidebar_side = config.sidebar_side == "right" ? "left" : "right";
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    struct SidebarToggle { SidebarViewKind kind; const char *label; };
+    static constexpr SidebarToggle sidebar_toggles[] = {
+      {SidebarViewKind::FILE_TREE, "File Tree"},
+      {SidebarViewKind::OUTLINE, "Outline"},
+      {SidebarViewKind::GIT, "Source Control"},
+      {SidebarViewKind::SEARCH, "Search"},
+      {SidebarViewKind::AGENT, "Agent"},
+      {SidebarViewKind::DOCTOR, "Diagnostics"},
+      {SidebarViewKind::EXTENSIONS, "Extensions"},
+      {SidebarViewKind::SQLITE, "SQLite"},
+      {SidebarViewKind::DEBUGGER, "Debugger"},
+      {SidebarViewKind::PULLS, "Pull Requests"},
+    };
+    for (const auto &toggle : sidebar_toggles) {
+      const char *name = SidebarKindToString(toggle.kind);
+      auto &hidden = config.sidebar_hidden;
+      bool is_agent = toggle.kind == SidebarViewKind::AGENT;
+      bool shown = std::find(hidden.begin(), hidden.end(), name) == hidden.end() && (!is_agent || config.agent_enabled);
+      PutSettingsRow(ui, toggle.label, text_color);
+        if (PutToggle(ui, TempStringBuf::Fmt("toggle_sidebar_view_%s", name).data, shown)) {
+          if (is_agent) {
+            // Not just hidden: off stops the agents and removes the panel and its commands.
+            config.agent_enabled = !shown;
+            if (config.agent_enabled) hidden.erase(std::remove(hidden.begin(), hidden.end(), name), hidden.end());
+            AgentApplyEnabled(*window.app);
+          } else if (shown) {
+            hidden.push_back(name);
+          } else {
+            hidden.erase(std::find(hidden.begin(), hidden.end(), name));
+          }
+          window.app->SaveConfig();
+        }
+      ui.End();
+    }
 
     ui.InsertGap(0, 25);
 
@@ -190,7 +425,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         std::string btn_text = active ? ("[" + std::string(label) + "]") : label;
         if (Button(ui, btn_text.c_str())) {
           config.ApplyKeymapPreset(name);
-          config.Save(Paths::ConfigFile());
+          window.app->SaveConfig();
         }
         ui.InsertGap(8, 0);
       };
@@ -213,7 +448,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
       ui.InsertGap(10, 0);
       if (Button(ui, "Edit in redactor.toml")) {
-        TryOpenFile(window, Paths::ConfigFile());
+        TryOpenFile(window, window.app->UserConfigForEditing());
       }
     ui.End();
 

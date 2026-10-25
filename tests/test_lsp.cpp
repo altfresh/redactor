@@ -3,6 +3,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "LSP/JsonReader.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEngine.hpp"
 #include "Redactor/ClaudeBridge.hpp"
 #include "cJSON.h"
 #include <cassert>
@@ -10,8 +11,12 @@
 #include <vector>
 #include <algorithm>
 #include <optional>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <thread>
+#include <unordered_set>
 
 void test_lsp_json_rpc_formatting()
 {
@@ -89,6 +94,114 @@ void test_lsp_json_rpc_formatting()
   cJSON_Delete(diag_json);
 }
 REGISTER_TEST(test_lsp_json_rpc_formatting);
+
+// JsonPrint gives cJSON's text as a std::string, compact unless asked otherwise.
+void test_json_print()
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddNumberToObject(root, "a", 1);
+  cJSON_AddStringToObject(root, "b", "x");
+  assert(JsonPrint(root) == std::optional<std::string>(R"({"a":1,"b":"x"})"));
+  std::optional<std::string> formatted = JsonPrint(root, true);
+  assert(formatted && formatted->find('\n') != std::string::npos);
+  cJSON *parsed = cJSON_Parse(formatted->c_str());
+  assert(cJSON_Compare(parsed, root, true));
+  cJSON_Delete(parsed);
+  cJSON_Delete(root);
+}
+REGISTER_TEST(test_json_print);
+
+// The JsonRpc and its I/O thread share their state (RefCnt) and whichever lets go last
+// frees it: here the JsonRpc goes first, both when the program couldn't be started
+// (the thread returns early) and when it's running (the thread stops and kills it).
+static void _WaitForLastOwner(const RefCnt<JsonRpcShared> &kept)
+{
+  for (int i = 0; i < 500 && kept.cb->count.load() > 1; i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  assert(kept.cb->count.load() == 1);
+}
+
+void test_json_rpc_thread_releases_shared_state()
+{
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"/no/such/program-for-redactor-tests"});
+    kept = rpc.shared;
+    for (int i = 0; i < 500 && !kept->has_exited; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(kept->has_exited);
+  }
+  _WaitForLastOwner(kept);
+
+  {
+    JsonRpc rpc({"sleep", "30"});
+    kept = rpc.shared;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(!kept->has_exited);
+  }
+  _WaitForLastOwner(kept);
+}
+REGISTER_TEST(test_json_rpc_thread_releases_shared_state);
+
+// Stopping a server waits for it to exit, so it doesn't linger as a zombie until
+// Redactor quits.
+void test_json_rpc_reaps_its_process()
+{
+#ifdef __linux__
+  int before = TestZombieChildren("sleep");
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"sleep", "30"});
+    kept = rpc.shared;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  _WaitForLastOwner(kept);
+  assert(TestZombieChildren("sleep") == before);
+#endif
+}
+REGISTER_TEST(test_json_rpc_reaps_its_process);
+
+// Once a JsonRpc is gone its process is too: killed and reaped by then, not
+// whenever the I/O thread next looks (which may be never, if the app quits
+// first: the agent would be left running, and the process objects leaked).
+void test_json_rpc_ends_its_process_when_destroyed()
+{
+#ifdef __linux__
+  int before = TestChildren("sleep");
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"sleep", "30"});
+    kept = rpc.shared;
+    for (int i = 0; i < 500 && TestChildren("sleep") == before; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assert(TestChildren("sleep") == before + 1);
+  }
+  // No waiting: the I/O thread has ended (it let go of the shared state) and
+  // taken the process with it.
+  assert(kept.cb->count.load() == 1);
+  assert(TestChildren("sleep") == before);
+#endif
+}
+REGISTER_TEST(test_json_rpc_ends_its_process_when_destroyed);
+
+// A server that stops reading its stdin can't keep the I/O thread writing to it
+// forever: once the JsonRpc is gone, the thread gives up and ends.
+void test_json_rpc_stops_writing_to_a_stuck_server()
+{
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"sleep", "30"});  // never reads stdin, so the pipe fills up
+    kept = rpc.shared;
+    std::string big(1 << 20, 'x');
+    kept->msg_in.Send({(U8 *)big.data(), big.size()});
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  _WaitForLastOwner(kept);
+}
+REGISTER_TEST(test_json_rpc_stops_writing_to_a_stuck_server);
 
 void test_lsp_navigation_and_hover()
 {
@@ -719,3 +832,1102 @@ void test_lsp_workspace_symbols()
   assert(LspParseWorkspaceSymbols(nullptr).empty());
 }
 REGISTER_TEST(test_lsp_workspace_symbols);
+
+void test_lsp_outline_and_picker_scroll()
+{
+  // 1. Symbol picker scroll calculation logic
+  const float row_h = 38.0f;
+  const float viewport = 200.0f; // fits ~5 rows
+
+  auto calc_scroll = [row_h, viewport](int row, float current_scroll_y) -> float {
+    float scroll_y = current_scroll_y;
+    float target_y = (row == 0) ? 0.0f : (row + 1) * row_h;
+    float row_bottom = (row + 2) * row_h;
+    if (-scroll_y > target_y) {
+      scroll_y = -target_y;
+    } else if (-scroll_y + viewport < row_bottom) {
+      scroll_y = -(row_bottom - viewport);
+    }
+    return scroll_y;
+  };
+
+  // Initially scrolled to top (scroll_y = 0). Row 0 is visible.
+  assert(calc_scroll(0, 0.0f) == 0.0f);
+  // Row 1 starts at 76, ends at 114. Still within viewport [0, 200].
+  assert(calc_scroll(1, 0.0f) == 0.0f);
+  // Row 2 ends at 152. Within viewport [0, 200].
+  assert(calc_scroll(2, 0.0f) == 0.0f);
+  // Row 3 ends at 190. Within viewport [0, 200].
+  assert(calc_scroll(3, 0.0f) == 0.0f);
+  // Row 4 ends at 228 > 200. Must scroll down so row 4 bottom touches 200.
+  // -scroll_y + 200 < 228 -> scroll_y = -(228 - 200) = -28.
+  assert(calc_scroll(4, 0.0f) == -28.0f);
+
+  // Scrolled down at -28. Row 4 stays visible.
+  assert(calc_scroll(4, -28.0f) == -28.0f);
+
+  // Moving down to row 10: target_y = 11*38 = 418, bottom = 12*38 = 456.
+  // -(456 - 200) = -256.
+  float s10 = calc_scroll(10, -28.0f);
+  assert(s10 == -256.0f);
+
+  // Moving up from row 10 to row 5 while at -256:
+  // target_y for row 5 is 6*38 = 228. Since -(-256) = 256 > 228,
+  // it scrolls up to -228.
+  float s5 = calc_scroll(5, s10);
+  assert(s5 == -228.0f);
+
+  // Selecting row 0 resets to 0 (top of picker with search input visible)
+  assert(calc_scroll(0, s5) == 0.0f);
+
+  // 2. Outline collapsing logic
+  const char *hier_json = "["
+    "{\"name\":\"ClassA\",\"kind\":5,"
+     "\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":10,\"character\":1}},"
+     "\"selectionRange\":{\"start\":{\"line\":1,\"character\":6},\"end\":{\"line\":1,\"character\":12}},"
+     "\"children\":["
+       "{\"name\":\"method1\",\"kind\":6,"
+        "\"range\":{\"start\":{\"line\":2,\"character\":2},\"end\":{\"line\":4,\"character\":3}},"
+        "\"selectionRange\":{\"start\":{\"line\":2,\"character\":7},\"end\":{\"line\":2,\"character\":14}}},"
+       "{\"name\":\"method2\",\"kind\":6,"
+        "\"range\":{\"start\":{\"line\":5,\"character\":2},\"end\":{\"line\":7,\"character\":3}},"
+        "\"selectionRange\":{\"start\":{\"line\":5,\"character\":7},\"end\":{\"line\":5,\"character\":14}}}"
+     "]},"
+    "{\"name\":\"funcGlobal\",\"kind\":12,"
+     "\"range\":{\"start\":{\"line\":12,\"character\":0},\"end\":{\"line\":15,\"character\":1}},"
+     "\"selectionRange\":{\"start\":{\"line\":12,\"character\":4},\"end\":{\"line\":12,\"character\":14}}}"
+  "]";
+
+  cJSON *hier = cJSON_Parse(hier_json);
+  assert(hier);
+  auto symbols = LspParseDocumentSymbols(hier, "/test/file.cpp");
+  cJSON_Delete(hier);
+
+  assert(symbols.size() == 4);
+  assert(symbols[0].name == "ClassA" && symbols[0].depth == 0);
+  assert(symbols[1].name == "method1" && symbols[1].depth == 1);
+  assert(symbols[2].name == "method2" && symbols[2].depth == 1);
+  assert(symbols[3].name == "funcGlobal" && symbols[3].depth == 0);
+
+  // Simulate rendering with ClassA collapsed
+  std::unordered_set<std::string> collapsed;
+  std::string key = symbols[0].container + "::" + symbols[0].name + ":" + std::to_string(symbols[0].line);
+  collapsed.insert(key);
+
+  std::vector<std::string> visible;
+  for (size_t i = 0; i < symbols.size(); i++) {
+    visible.push_back(symbols[i].name);
+    std::string k = symbols[i].container + "::" + symbols[i].name + ":" + std::to_string(symbols[i].line);
+    if (collapsed.count(k)) {
+      int parent_depth = symbols[i].depth;
+      while (i + 1 < symbols.size() && symbols[i + 1].depth > parent_depth) {
+        i++;
+      }
+    }
+  }
+
+  // Children method1 and method2 should be skipped
+  assert(visible.size() == 2);
+  assert(visible[0] == "ClassA");
+  assert(visible[1] == "funcGlobal");
+
+  // Expanding ClassA shows all 4 symbols
+  collapsed.erase(key);
+  visible.clear();
+  for (size_t i = 0; i < symbols.size(); i++) {
+    visible.push_back(symbols[i].name);
+    std::string k = symbols[i].container + "::" + symbols[i].name + ":" + std::to_string(symbols[i].line);
+    if (collapsed.count(k)) {
+      int parent_depth = symbols[i].depth;
+      while (i + 1 < symbols.size() && symbols[i + 1].depth > parent_depth) {
+        i++;
+      }
+    }
+  }
+  assert(visible.size() == 4);
+}
+REGISTER_TEST(test_lsp_outline_and_picker_scroll);
+
+// Every form a hover's contents come in, as markdown.
+void test_lsp_hover_markdown()
+{
+  auto convert = [](const char *json) {
+    cJSON *parsed = cJSON_Parse(json);
+    std::string md = LspHoverMarkdown(parsed);
+    cJSON_Delete(parsed);
+    return md;
+  };
+  // MarkupContent: markdown as is; plain text fenced, so it isn't read as markdown.
+  assert(convert(R"({"kind":"markdown","value":"**x**: int"})") == "**x**: int");
+  assert(convert(R"({"kind":"plaintext","value":"a *b*\nc"})") == "```\na *b*\nc\n```");
+  // MarkedString: a string is markdown, {language, value} is code.
+  assert(convert(R"("Docs here")") == "Docs here");
+  assert(convert(R"({"language":"cpp","value":"int foo();"})") == "```cpp\nint foo();\n```");
+  // A fence longer than any backticks inside.
+  assert(convert(R"({"language":"md","value":"a ``` b"})") == "````md\na ``` b\n````");
+  // Arrays: each part, a blank line between.
+  assert(convert(R"(["Sig", {"language":"cpp","value":"int f();"}, ""])") == "Sig\n\n```cpp\nint f();\n```");
+  assert(convert("null").empty());
+  assert(LspHoverMarkdown(nullptr).empty());
+}
+REGISTER_TEST(test_lsp_hover_markdown);
+
+// ---- Answers matched to requests by id (#147). The client's JsonRpc has no
+// process (empty args): what it sends piles up in msg_in, and what the
+// "server" answers is pushed into msg_out.
+
+static std::vector<cJSON *> _LspDrainSent(LspClient &client)
+{
+  std::vector<cJSON *> sent;
+  MsgQue::Packet packet;
+  while (client.json_rpc.shared->msg_in.Peek(packet)) {
+    std::string framed(packet.begin(), packet.end());
+    size_t body = framed.find("\r\n\r\n");
+    assert(body != std::string::npos);
+    cJSON *json = cJSON_Parse(framed.c_str() + body + 4);
+    assert(json != nullptr);
+    sent.push_back(json);
+  }
+  return sent;
+}
+
+static void _LspFree(std::vector<cJSON *> &sent)
+{
+  for (cJSON *json : sent) cJSON_Delete(json);
+  sent.clear();
+}
+
+static void _LspAnswer(LspClient &client, UZ id, const std::string &result)
+{
+  std::string json = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"result\":" + result + "}";
+  client.json_rpc.shared->msg_out.Send({(U8 *)json.data(), json.size()});
+  client.Update();
+}
+
+static std::string _LspLocation(const char *path, int line)
+{
+  return std::string("{\"uri\":\"file://") + path + "\",\"range\":{\"start\":{\"line\":" + std::to_string(line) +
+         ",\"character\":0},\"end\":{\"line\":" + std::to_string(line) + ",\"character\":1}}}";
+}
+
+void test_lsp_answers_matched_by_id()
+{
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    assert(sent.size() == 1);
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(sent[0], "method"))) == "initialize");
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{}");
+  assert(client.state == LspState::INIT_DONE);
+  {
+    auto sent = _LspDrainSent(client); // "initialized"
+    _LspFree(sent);
+  }
+
+  // Real files: NormalizePath resolves them.
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp answers";
+  fs::create_directories(dir);
+  std::string a_path = (dir / "a.cpp").string(), b_path = (dir / "b.cpp").string();
+  std::ofstream(a_path) << "int a;";
+  std::ofstream(b_path) << "int b;";
+  const char *a = a_path.c_str();
+  const char *b = b_path.c_str();
+  client.SendOpenFile({.path = a, .file = "int a;"});
+  client.SendOpenFile({.path = b, .file = "int b;"});
+  assert(client.Version(a) == 1 && client.Version(b) == 1);
+
+  int editor_a = 0, editor_b = 0; // owners
+  auto at = [](const char *path, int line) {
+    return LspClientMsgReqDefinition{.text_document_uri = path, .cursor_line = line, .cursor_column = 0};
+  };
+
+  // 1. A slow answer to a superseded request is dropped, not applied over
+  // the newer one: the older is cancelled ($/cancelRequest).
+  std::vector<int> gone_to;
+  auto record = [&gone_to](std::optional<LspDefinitionResult> target) {
+    gone_to.push_back(target ? (int)target->line : -1);
+  };
+  UZ old_id = client.SendReqDefinition(at(a, 1), &editor_a, record);
+  UZ new_id = client.SendReqDefinition(at(a, 2), &editor_a, record);
+  assert(old_id != new_id);
+  assert(client.Pending(&editor_a, "textDocument/definition") == new_id);
+  {
+    auto sent = _LspDrainSent(client);
+    bool cancelled = false;
+    for (cJSON *msg : sent) {
+      if (std::string(cJSON_GetStringValue(cJSON_GetObjectItem(msg, "method"))) == "$/cancelRequest") {
+        cancelled = (UZ)cJSON_GetObjectItem(cJSON_GetObjectItem(msg, "params"), "id")->valuedouble == old_id;
+      }
+    }
+    assert(cancelled);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, new_id, _LspLocation(a, 20));
+  _LspAnswer(client, old_id, _LspLocation(a, 10)); // arrives late
+  assert(gone_to == std::vector<int>{20});
+
+  // 2. Different owners don't supersede each other, and each answer goes to
+  // the request it answers, whatever order they come in.
+  std::optional<LspHoverInfo> hover_a, hover_b;
+  UZ hover_a_id = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, &editor_a,
+    [&hover_a](std::optional<LspHoverInfo> h) { hover_a = h; });
+  UZ hover_b_id = client.SendReqHover({.text_document_uri = b, .cursor_line = 0, .cursor_column = 0}, &editor_b,
+    [&hover_b](std::optional<LspHoverInfo> h) { hover_b = h; });
+  _LspAnswer(client, hover_b_id, "{\"contents\":\"from b\"}");
+  _LspAnswer(client, hover_a_id, "{\"contents\":\"from a\"}");
+  assert(hover_a && hover_a->text == "from a");
+  assert(hover_b && hover_b->text == "from b");
+
+  // 3. An answer for a document that changed since it was asked is stale:
+  // the callback gets the empty value. Versions are per document, so an
+  // edit to b doesn't make a request about a stale.
+  gone_to.clear();
+  UZ stale_id = client.SendReqDefinition(at(a, 0), &editor_a, record);
+  client.SendChangeFile({.path = a, .file = "int a2;"});
+  assert(client.Version(a) == 2 && client.Version(b) == 1);
+  _LspAnswer(client, stale_id, _LspLocation(a, 30));
+  UZ fresh_id = client.SendReqDefinition(at(a, 0), &editor_a, record);
+  client.SendEditFile({.path = b, .edit = "x", .from_line = 0, .from_column = 0, .to_line = 0, .to_column = 0});
+  _LspAnswer(client, fresh_id, _LspLocation(a, 40));
+  assert((gone_to == std::vector<int>{-1, 40}));
+
+  // 4. An owner going away cancels its requests: their answers go nowhere.
+  bool called = false;
+  UZ orphan_id = client.SendReqReferences({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, &editor_b,
+    [&called](std::vector<LspLocation>) { called = true; });
+  client.CancelRequests(&editor_b);
+  assert(client.Pending(&editor_b, "textDocument/references") == 0);
+  _LspAnswer(client, orphan_id, "[" + _LspLocation(a, 1) + "]");
+  assert(!called);
+
+  // 5. An error answer still ends the request, with the empty value.
+  std::optional<std::vector<LspSymbol>> symbols;
+  UZ symbols_id = client.SendReqWorkspaceSymbol({.query = "x"}, nullptr,
+    [&symbols](std::vector<LspSymbol> s) { symbols = std::move(s); });
+  std::string error = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(symbols_id) +
+                      ",\"error\":{\"code\":-32601,\"message\":\"no\"}}";
+  client.json_rpc.shared->msg_out.Send({(U8 *)error.data(), error.size()});
+  client.Update();
+  assert(symbols && symbols->empty());
+
+  // 6. No owner: never superseded; both answers arrive.
+  int answered = 0;
+  UZ first = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+    [&answered](std::optional<LspHoverInfo>) { answered++; });
+  UZ second = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+    [&answered](std::optional<LspHoverInfo>) { answered++; });
+  _LspAnswer(client, second, "null");
+  _LspAnswer(client, first, "null");
+  assert(answered == 2);
+
+  // 7. Closing forgets the document's version; reopening starts again at 1.
+  client.SendCloseFile({.path = a});
+  assert(client.Version(a) == 0);
+  client.SendOpenFile({.path = a, .file = "int a;"});
+  assert(client.Version(a) == 1);
+  assert(client.requests.empty());
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_answers_matched_by_id);
+
+// ---- Work the server reports ($/progress) and requests it sends us (#157).
+
+static void _LspFeed(LspClient &client, const std::string &json)
+{
+  client.json_rpc.shared->msg_out.Send({(U8 *)json.data(), json.size()});
+  client.Update();
+}
+
+// The answer the client sent to the server's request `id`; nullptr if none.
+static cJSON *_LspReplyTo(std::vector<cJSON *> &sent, int id)
+{
+  for (cJSON *msg : sent) {
+    cJSON *msg_id = cJSON_GetObjectItem(msg, "id");
+    if (msg_id && cJSON_IsNumber(msg_id) && msg_id->valueint == id && !cJSON_HasObjectItem(msg, "method")) {
+      return msg;
+    }
+  }
+  return nullptr;
+}
+
+void test_lsp_progress_and_server_requests()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor lsp progress";
+  fs::create_directories(root);
+  LspClient client({}, root.string());
+  {
+    // initialize says we take progress reports.
+    auto sent = _LspDrainSent(client);
+    cJSON *window = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "window");
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(window, "workDoneProgress")));
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{}");
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+
+  // 1. Requests the server sends get answers.
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"idx\"}}");
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"workspace/configuration\","
+                   "\"params\":{\"items\":[{\"section\":\"a\"},{\"section\":\"b\"}]}}");
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":\"w\",\"method\":\"workspace/workspaceFolders\"}");
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"made/up\"}");
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *create = _LspReplyTo(sent, 7);
+    assert(create && cJSON_IsNull(cJSON_GetObjectItem(create, "result")));
+    cJSON *config = _LspReplyTo(sent, 8);
+    assert(config && cJSON_GetArraySize(cJSON_GetObjectItem(config, "result")) == 2);
+    cJSON *folders = nullptr;
+    for (cJSON *msg : sent) {
+      if (cJSON_IsString(cJSON_GetObjectItem(msg, "id"))) folders = msg; // string ids echo back as is
+    }
+    assert(folders && cJSON_GetArraySize(cJSON_GetObjectItem(folders, "result")) == 1);
+    cJSON *unknown = _LspReplyTo(sent, 9);
+    assert(unknown && cJSON_GetObjectItem(cJSON_GetObjectItem(unknown, "error"), "code")->valueint == -32601);
+    _LspFree(sent);
+  }
+
+  // 2. Progress: begin, report and end; number tokens work as well as strings.
+  auto progress = [&](const std::string &token, const std::string &value) {
+    _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":" + token +
+                     ",\"value\":" + value + "}}");
+  };
+  assert(client.progress.empty() && client.progress_ended == 0);
+  progress("\"idx\"", "{\"kind\":\"begin\",\"title\":\"indexing\",\"percentage\":0}");
+  progress("3", "{\"kind\":\"begin\",\"title\":\"Loading\",\"message\":\"crates\"}");
+  assert(client.progress.size() == 2);
+  assert(LspProgressText(client.progress[0]) == "indexing 0%");
+  assert(LspProgressText(client.progress[1]) == "Loading: crates");
+
+  progress("\"idx\"", "{\"kind\":\"report\",\"message\":\"40/80\",\"percentage\":50}");
+  assert(LspProgressText(client.progress[0]) == "indexing 50%");
+  assert(client.progress[0].message == "40/80");
+
+  progress("\"idx\"", "{\"kind\":\"end\"}");
+  assert(client.progress.size() == 1 && client.progress[0].token == "3");
+  assert(client.progress_ended == 1);
+  progress("\"never-began\"", "{\"kind\":\"end\"}"); // ignored
+  progress("3", "{\"kind\":\"end\"}");
+  assert(client.progress.empty() && client.progress_ended == 2);
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_lsp_progress_and_server_requests);
+
+// ---- Positions in UTF-16 (the server's) and code points (the editor's).
+
+void test_lsp_utf16_columns()
+{
+  // a: 1 byte, é: 2, 😀: 4 (a surrogate pair in UTF-16), b: 1.
+  std::string_view line = "a\xC3\xA9\xF0\x9F\x98\x80" "b";
+  const I64 utf16[] = {0, 1, 2, 4, 5};
+  for (I64 column = 0; column <= 4; column++) {
+    assert(LspUtf16Column(line, column) == utf16[column]);
+    assert(LspCodepointColumn(line, utf16[column]) == column);
+  }
+  assert(LspUtf16Column(line, 6) == 7);     // past the end: the excess kept
+  assert(LspCodepointColumn(line, 7) == 6);
+  assert(LspCodepointColumn(line, 3) == 2); // inside the pair: before the emoji
+  assert(LspUtf16Column("", 3) == 3 && LspCodepointColumn("", 3) == 3);
+}
+REGISTER_TEST(test_lsp_utf16_columns);
+
+static cJSON *_LspSentMethod(std::vector<cJSON *> &sent, std::string_view method)
+{
+  for (cJSON *msg : sent) {
+    const char *m = cJSON_GetStringValue(cJSON_GetObjectItem(msg, "method"));
+    if (m && method == m) return msg;
+  }
+  return nullptr;
+}
+
+static int _LspCharacter(cJSON *position)
+{
+  return cJSON_GetObjectItem(position, "character")->valueint;
+}
+
+// Requests and edits go out in UTF-16, and positions in answers come back
+// as the editor's columns, in the document they're about: an open one as
+// the server has it, any other as it is on disk.
+void test_lsp_utf16_positions()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp utf16";
+  fs::create_directories(dir);
+  dir = fs::canonical(dir);  // as paths read from a server's answers are (macOS's /var is a link)
+  std::string a_path = (dir / "a.cpp").string(), b_path = (dir / "b.cpp").string();
+  const char *a_text = "\xC3\xA9\xF0\x9F\x98\x80x = 1;\nint y;"; // é😀x: x at column 2
+  std::ofstream(b_path, std::ios::binary) << "\xF0\x9F\x98\x80" "bar();\n";
+  std::ofstream(a_path, std::ios::binary) << a_text;
+  const char *a = a_path.c_str();
+  std::string a_uri = NormalizePath(a_path), b_uri = NormalizePath(b_path);
+
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *encodings = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "general"), "positionEncodings");
+    assert(cJSON_GetArraySize(encodings) == 1);
+    assert(std::string(cJSON_GetStringValue(cJSON_GetArrayItem(encodings, 0))) == "utf-16");
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"positionEncoding\":\"utf-16\"}}");
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  client.SendOpenFile({.path = a, .file = a_text});
+
+  // 1. A request's position: x is column 2, UTF-16 3.
+  UZ hover_id = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 2}, nullptr,
+                                    [](std::optional<LspHoverInfo>) {});
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *hover = _LspSentMethod(sent, "textDocument/hover");
+    assert(_LspCharacter(cJSON_GetObjectItem(cJSON_GetObjectItem(hover, "params"), "position")) == 3);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, hover_id, "null");
+
+  // 2. An edit's range is converted with the text before it, and what the
+  // client keeps of the document follows: z before x, then a request after z.
+  client.SendEditFile({.path = a, .edit = "z", .from_line = 0, .from_column = 2, .to_line = 0, .to_column = 2});
+  assert(client.texts[a_uri][0] == "\xC3\xA9\xF0\x9F\x98\x80zx = 1;");
+  client.SendEditFile({.path = a, .edit = "", .from_line = 0, .from_column = 0, .to_line = 0, .to_column = 1}); // é
+  assert(client.texts[a_uri][0] == "\xF0\x9F\x98\x80zx = 1;");
+  client.SendEditFile({.path = a, .edit = "\xC3\xA9", .from_line = 0, .from_column = 0, .to_line = 0, .to_column = 0});
+  client.SendReqDefinition({.text_document_uri = a, .cursor_line = 0, .cursor_column = 3}, nullptr,
+                           [](std::optional<LspDefinitionResult>) {});
+  {
+    auto sent = _LspDrainSent(client);
+    std::vector<int> starts;
+    for (cJSON *msg : sent) {
+      cJSON *changes = cJSON_GetObjectItem(cJSON_GetObjectItem(msg, "params"), "contentChanges");
+      if (changes) {
+        cJSON *range = cJSON_GetObjectItem(cJSON_GetArrayItem(changes, 0), "range");
+        starts.push_back(_LspCharacter(cJSON_GetObjectItem(range, "start")));
+        starts.push_back(_LspCharacter(cJSON_GetObjectItem(range, "end")));
+      }
+    }
+    assert((starts == std::vector<int>{3, 3, 0, 1, 0, 0}));
+    cJSON *definition = _LspSentMethod(sent, "textDocument/definition");
+    assert(_LspCharacter(cJSON_GetObjectItem(cJSON_GetObjectItem(definition, "params"), "position")) == 4);
+    _LspFree(sent);
+  }
+
+  // 3. Answers: in the open document, in a file that isn't open, and a
+  // LocationLink's target rather than its origin.
+  auto location = [](const std::string &uri, int line, int character) {
+    return "{\"uri\":\"" + uri + "\",\"range\":{\"start\":{\"line\":" + std::to_string(line) + ",\"character\":" +
+           std::to_string(character) + "},\"end\":{\"line\":" + std::to_string(line) + ",\"character\":" +
+           std::to_string(character + 1) + "}}}";
+  };
+  std::vector<LspLocation> refs;
+  UZ refs_id = client.SendReqReferences({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+                                        [&refs](std::vector<LspLocation> r) { refs = std::move(r); });
+  _LspAnswer(client, refs_id, "[" + location(a_uri, 0, 4) + "," + location(b_uri, 0, 2) + "," + location(a_uri, 1, 4) + "]");
+  assert(refs.size() == 3);
+  assert(refs[0].column == 3 && refs[0].end_column == 4); // x, after é😀z
+  assert(refs[1].path == b_path && refs[1].column == 1);  // b, after 😀, read from disk
+  assert(refs[2].column == 4);                            // an ASCII line: as it is
+
+  std::optional<LspDefinitionResult> target;
+  UZ link_id = client.SendReqDefinition({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+                                        [&target](std::optional<LspDefinitionResult> t) { target = t; });
+  _LspAnswer(client, link_id, "[{\"originSelectionRange\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},"
+                              "\"targetUri\":\"" + b_uri + "\","
+                              "\"targetRange\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":8}},"
+                              "\"targetSelectionRange\":{\"start\":{\"line\":0,\"character\":2},\"end\":{\"line\":0,\"character\":5}}}]");
+  assert(target && target->path == b_path && target->column == 1);
+
+  // 4. A workspace edit: each file's edits by that file's text.
+  std::optional<LspWorkspaceEdit> rename;
+  UZ rename_id = client.SendReqRename({.text_document_uri = a, .cursor_line = 0, .cursor_column = 3, .new_name = "w"},
+                                      nullptr, [&rename](std::optional<LspWorkspaceEdit> r) { rename = std::move(r); });
+  auto edit = [](int from, int to) {
+    return "{\"range\":{\"start\":{\"line\":0,\"character\":" + std::to_string(from) + "},\"end\":{\"line\":0,\"character\":" +
+           std::to_string(to) + "}},\"newText\":\"w\"}";
+  };
+  _LspAnswer(client, rename_id, "{\"changes\":{\"" + a_uri + "\":[" + edit(4, 5) + "]},"
+                                "\"documentChanges\":[{\"textDocument\":{\"uri\":\"" + b_uri + "\",\"version\":null},"
+                                "\"edits\":[" + edit(2, 5) + "]}]}");
+  assert(rename && rename->changes.size() == 2);
+  assert(rename->changes[0].second[0].start_col == 3 && rename->changes[0].second[0].end_col == 4);
+  assert(rename->changes[1].second[0].start_col == 1 && rename->changes[1].second[0].end_col == 4);
+
+  // 5. Diagnostics.
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + a_uri +
+                   "\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":4}},"
+                   "\"severity\":1,\"message\":\"m\"}]}}");
+  assert(client.diagnostics.size() == 1);
+  assert(client.diagnostics[0].col_start == 1 && client.diagnostics[0].col_end == 3); // 😀z
+
+  // 6. A signature's parameter, by UTF-16 offsets into its label.
+  std::optional<LspSignatureHelp> help;
+  UZ help_id = client.SendReqSignatureHelp({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+                                           [&help](std::optional<LspSignatureHelp> h) { help = std::move(h); });
+  _LspAnswer(client, help_id, "{\"signatures\":[{\"label\":\"f(\xC3\xA9, int x)\",\"parameters\":[{\"label\":[5,10]}]}]}");
+  assert(help && help->signatures[0].parameters[0].label == "int x");
+
+  // 7. Closing forgets the text.
+  client.SendCloseFile({.path = a});
+  assert(!client.texts.contains(a_uri));
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_utf16_positions);
+
+// ---- Code actions: fixes for the diagnostics asked about, commands, and
+// the edits a server applies with workspace/applyEdit.
+
+void test_lsp_code_actions()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp code actions";
+  fs::create_directories(dir);
+  dir = fs::canonical(dir);  // as paths read from a server's answers are (macOS's /var is a link)
+  std::string a_path = (dir / "a.cpp").string();
+  const char *a_text = "\xC3\xA9\xF0\x9F\x98\x80 x\nint y\nint z;\n"; // é😀 x
+  std::ofstream(a_path, std::ios::binary) << a_text;
+  const char *a = a_path.c_str();
+  std::string a_uri = NormalizePath(a_path);
+
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *capabilities = cJSON_GetObjectItem(cJSON_GetObjectItem(sent[0], "params"), "capabilities");
+    cJSON *code_action = cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "textDocument"), "codeAction");
+    assert(cJSON_IsObject(cJSON_GetObjectItem(code_action, "codeActionLiteralSupport")));
+    cJSON *workspace = cJSON_GetObjectItem(capabilities, "workspace");
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(workspace, "applyEdit")));
+    assert(cJSON_IsObject(cJSON_GetObjectItem(workspace, "executeCommand")));
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{}");
+  client.SendOpenFile({.path = a, .file = a_text});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+
+  // 1. A request names the diagnostics on its lines, as the server sent
+  // them: UTF-16 positions and fields the editor doesn't read (code).
+  const std::string on_x = "{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},"
+                           "\"severity\":1,\"code\":\"undeclared\",\"message\":\"x?\"}";
+  const std::string on_y = "{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":5}},"
+                           "\"severity\":1,\"message\":\"';'?\"}";
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + a_uri +
+                   "\",\"diagnostics\":[" + on_x + "," + on_y + "]}}");
+  assert(client.diagnostics.size() == 2 && client.diagnostics[0].col_start == 3);
+
+  std::vector<LspCodeAction> actions;
+  UZ actions_id = client.SendReqCodeAction({.text_document_uri = a, .start_line = 0, .start_column = 3,
+                                            .end_line = 0, .end_column = 3}, nullptr,
+                                           [&actions](std::vector<LspCodeAction> got) { actions = std::move(got); });
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/codeAction");
+    cJSON *context = cJSON_GetObjectItem(cJSON_GetObjectItem(request, "params"), "context");
+    cJSON *diagnostics = cJSON_GetObjectItem(context, "diagnostics");
+    assert(cJSON_GetArraySize(diagnostics) == 1);
+    cJSON *expected = cJSON_Parse(on_x.c_str());
+    assert(cJSON_Compare(cJSON_GetArrayItem(diagnostics, 0), expected, true));
+    cJSON_Delete(expected);
+    _LspFree(sent);
+  }
+
+  // 2. The answer: a fix with an edit, a refactoring that is a command,
+  // a bare Command, and two that can't be used (no edit or command; disabled).
+  _LspAnswer(client, actions_id,
+    "[{\"title\":\"insert ';'\",\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{\"changes\":{\"" + a_uri +
+    "\":[{\"range\":{\"start\":{\"line\":1,\"character\":5},\"end\":{\"line\":1,\"character\":5}},\"newText\":\";\"}]}}},"
+    "{\"title\":\"Extract to function\",\"kind\":\"refactor\",\"command\":{\"title\":\"Extract to function\","
+    "\"command\":\"clangd.applyTweak\",\"arguments\":[{\"tweakID\":\"ExtractFunction\",\"file\":\"" + a_uri + "\"}]}},"
+    "{\"title\":\"Apply fix\",\"command\":\"clangd.applyFix\",\"arguments\":[1,\"two\"]},"
+    "{\"title\":\"Nothing\",\"kind\":\"quickfix\"},"
+    "{\"title\":\"Disabled\",\"disabled\":{\"reason\":\"no\"},\"edit\":{\"changes\":{}}}]");
+  assert(actions.size() == 3);
+  assert(actions[0].title == "insert ';'" && actions[0].is_preferred && actions[0].edit && !actions[0].command);
+  assert(actions[1].command && actions[1].command->command == "clangd.applyTweak" && !actions[1].edit);
+  assert(actions[2].command && actions[2].command->command == "clangd.applyFix");
+  assert(actions[2].command->arguments == "[1,\"two\"]");
+
+  // 3. Running a command sends its arguments as they came.
+  client.SendReqExecuteCommand(*actions[1].command);
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *execute = _LspSentMethod(sent, "workspace/executeCommand");
+    cJSON *params = cJSON_GetObjectItem(execute, "params");
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(params, "command"))) == "clangd.applyTweak");
+    cJSON *arguments = cJSON_GetObjectItem(params, "arguments");
+    assert(cJSON_IsArray(arguments));
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(arguments, 0), "tweakID"))) == "ExtractFunction");
+    _LspFree(sent);
+  }
+
+  // 4. The edit the command makes comes as workspace/applyEdit: applied
+  // through apply_edit, in the editor's columns, and answered.
+  std::vector<LspWorkspaceEdit> applied;
+  client.apply_edit = [&applied](const LspWorkspaceEdit &edit) { applied.push_back(edit); return true; };
+  const std::string apply = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"" +
+                            a_uri + "\":[{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},"
+                            "\"newText\":\"f()\"}]}}}}";
+  _LspFeed(client, apply);
+  assert(applied.size() == 1);
+  const LspTextEdit &text_edit = applied[0].changes[0].second[0];
+  assert(applied[0].changes[0].first == a_path && text_edit.start_col == 3 && text_edit.end_col == 4);
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *reply = _LspReplyTo(sent, 5);
+    assert(reply && cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(reply, "result"), "applied")));
+    _LspFree(sent);
+  }
+  // Nothing to apply it with: refused.
+  client.apply_edit = nullptr;
+  _LspFeed(client, apply);
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *reply = _LspReplyTo(sent, 5);
+    assert(reply && cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(reply, "result"), "applied")));
+    _LspFree(sent);
+  }
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_code_actions);
+
+// The same with clangd, if it's installed: a fix for a missing ';' comes as
+// an edit, and a refactoring's command comes back as workspace/applyEdit.
+void test_lsp_code_actions_with_clangd()
+{
+  if (std::system("clangd --version > /dev/null 2>&1") != 0) TestSkip("clangd not installed");
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp code actions clangd";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "main.cpp";
+  const std::string text = "int main() {\n  int x = 1\n  return x;\n}\n";
+  std::ofstream(file, std::ios::binary) << text;
+
+  LspClient client({"clangd"}, dir.string());
+  std::vector<LspWorkspaceEdit> applied;
+  client.apply_edit = [&applied](const LspWorkspaceEdit &edit) { applied.push_back(edit); return true; };
+  auto pump = [&client](auto done) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+      client.Update();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+  };
+  assert(pump([&] { return client.state == LspState::INIT_DONE; }));
+  client.SendOpenFile({.path = file.string(), .file = text});
+  assert(pump([&] { return !client.diagnostics.empty(); }));
+
+  // clangd reports the missing ';' where the next statement starts.
+  auto code_actions = [&](I64 start_line, I64 start_column, I64 end_line, I64 end_column) {
+    std::optional<std::vector<LspCodeAction>> actions;
+    client.SendReqCodeAction({.text_document_uri = file.string(), .start_line = start_line, .start_column = start_column,
+                              .end_line = end_line, .end_column = end_column}, nullptr,
+                             [&actions](std::vector<LspCodeAction> got) { actions = std::move(got); });
+    assert(pump([&] { return actions.has_value(); }));
+    return *actions;
+  };
+  std::vector<LspCodeAction> at_return = code_actions(2, 2, 2, 2);
+  auto fix = std::find_if(at_return.begin(), at_return.end(),
+                          [](const LspCodeAction &action) { return action.kind == "quickfix" && action.edit; });
+  assert(fix != at_return.end() && fix->edit->changes[0].second[0].new_text == ";");
+
+  std::vector<LspCodeAction> on_declaration = code_actions(1, 2, 1, 11);
+  auto extract = std::find_if(on_declaration.begin(), on_declaration.end(),
+                              [](const LspCodeAction &action) { return action.command && action.title == "Extract to function"; });
+  assert(extract != on_declaration.end());
+
+  client.SendReqExecuteCommand(*extract->command);
+  assert(pump([&] { return !applied.empty(); }));
+  assert(applied[0].changes.size() == 1 && !applied[0].changes[0].second.empty());
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_code_actions_with_clangd);
+
+// ---- didSave: sent when the server's initialize answer asks for it, with
+// the text if it asks for that too.
+
+void test_lsp_did_save()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp did save";
+  fs::create_directories(dir);
+  std::string path = (dir / "a.cpp").string();
+  std::ofstream(path) << "int a;";
+
+  // The didSave sent after a save, or nullptr; and the text it carried.
+  auto saved = [&path](const std::string &initialize_answer, std::string *text) {
+    LspClient client({});
+    {
+      auto initialize = _LspDrainSent(client);
+      _LspFree(initialize);
+    }
+    client.SendSaveFile({.path = path, .file = "int a;"}); // initialize not answered: not yet
+    _LspAnswer(client, 1, initialize_answer);
+    client.SendSaveFile({.path = path, .file = "int a;"});
+    auto sent = _LspDrainSent(client);
+    int count = 0;
+    bool has_text = false;
+    for (cJSON *msg : sent) {
+      const char *method = cJSON_GetStringValue(cJSON_GetObjectItem(msg, "method"));
+      if (!method || std::string_view(method) != "textDocument/didSave") continue;
+      count++;
+      cJSON *params = cJSON_GetObjectItem(msg, "params");
+      assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(params, "textDocument"), "uri"))) ==
+             NormalizePath(path));
+      if (const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(params, "text"))) {
+        has_text = true;
+        if (text) *text = t;
+      }
+    }
+    _LspFree(sent);
+    assert(count <= 1);
+    return count == 1 ? (has_text ? 2 : 1) : 0;
+  };
+
+  std::string text;
+  assert(saved("{\"capabilities\":{}}", nullptr) == 0);
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":2}}", nullptr) == 0);              // a kind: no saves
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":false}}}", nullptr) == 0);
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":true}}}", nullptr) == 1); // clangd's
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":{}}}}", nullptr) == 1);
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":{\"includeText\":true}}}}", &text) == 2);
+  assert(text == "int a;");
+
+  // And the client says it sends them.
+  LspClient client({});
+  auto sent = _LspDrainSent(client);
+  cJSON *sync = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+    cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "synchronization");
+  assert(cJSON_IsTrue(cJSON_GetObjectItem(sync, "didSave")));
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_did_save);
+
+// ---- documentHighlight: asked only of servers that answer it; ranges
+// come back in the editor's columns, with their kind.
+
+void test_lsp_document_highlight()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp document highlight";
+  fs::create_directories(dir);
+  std::string path = (dir / "a.cpp").string();
+  const char *text = "\xF0\x9F\x98\x80 foo = foo;"; // 😀 foo = foo;
+  std::ofstream(path, std::ios::binary) << text;
+
+  {
+    LspClient client({});
+    auto sent = _LspDrainSent(client);
+    cJSON *capability = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "documentHighlight");
+    assert(cJSON_IsObject(capability));
+    _LspFree(sent);
+    _LspAnswer(client, 1, "{\"capabilities\":{}}");
+    assert(!client.can_highlight);
+  }
+
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"documentHighlightProvider\":true}}");
+  assert(client.can_highlight);
+  client.SendOpenFile({.path = path, .file = text});
+
+  std::optional<std::vector<LspHighlight>> highlights;
+  UZ id = client.SendReqDocumentHighlight({.text_document_uri = path, .cursor_line = 0, .cursor_column = 3}, nullptr,
+    [&highlights](std::vector<LspHighlight> got) { highlights = std::move(got); });
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/documentHighlight");
+    assert(request);
+    assert(_LspCharacter(cJSON_GetObjectItem(cJSON_GetObjectItem(request, "params"), "position")) == 4);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, id, "[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"kind\":3},"
+                         "{\"range\":{\"start\":{\"line\":0,\"character\":9},\"end\":{\"line\":0,\"character\":12}},\"kind\":2},"
+                         "{\"range\":{\"start\":{\"line\":0,\"character\":9},\"end\":{\"line\":0,\"character\":12}}},"
+                         "{\"kind\":1}]");
+  assert(highlights && highlights->size() == 3); // the one without a range dropped
+  assert((*highlights)[0].start_col == 2 && (*highlights)[0].end_col == 5); // foo, after 😀
+  assert((*highlights)[0].kind == LspHighlight::Kind::WRITE);
+  assert((*highlights)[1].kind == LspHighlight::Kind::READ && (*highlights)[1].start_col == 8);
+  assert((*highlights)[2].kind == LspHighlight::Kind::TEXT); // no kind: text
+
+  highlights.reset();
+  UZ none = client.SendReqDocumentHighlight({.text_document_uri = path, .cursor_line = 0, .cursor_column = 0}, nullptr,
+    [&highlights](std::vector<LspHighlight> got) { highlights = std::move(got); });
+  _LspAnswer(client, none, "null");
+  assert(highlights && highlights->empty());
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_document_highlight);
+
+// ---- semanticTokens: capabilities, legend parsing, and delta decoding
+
+void test_lsp_semantic_tokens()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp semantic tokens";
+  fs::create_directories(dir);
+  std::string path = (dir / "test.cpp").string();
+  const char *text = "\xF0\x9F\x98\x80 foo = bar;\nint baz = 42;"; // 😀 foo = bar;\nint baz = 42;
+  std::ofstream(path, std::ios::binary) << text;
+
+  // 1. Capability advertisement in initialize
+  {
+    LspClient client({});
+    auto sent = _LspDrainSent(client);
+    cJSON *capability = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "semanticTokens");
+    assert(cJSON_IsObject(capability));
+    cJSON *requests = cJSON_GetObjectItem(capability, "requests");
+    assert(requests && cJSON_IsObject(requests));
+    cJSON *full = cJSON_GetObjectItem(requests, "full");
+    assert(full && cJSON_IsObject(full));
+    _LspFree(sent);
+  }
+
+  // 2. Server response with semanticTokensProvider and legend
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"semanticTokensProvider\":{"
+                        "\"legend\":{"
+                          "\"tokenTypes\":[\"keyword\",\"variable\",\"function\",\"number\"],"
+                          "\"tokenModifiers\":[\"declaration\",\"readonly\"]"
+                        "},\"full\":true}}}");
+  assert(client.can_semantic_tokens);
+  assert(client.semantic_tokens_legend.token_types.size() == 4);
+  assert(client.semantic_tokens_legend.token_types[0] == "keyword");
+  assert(client.semantic_tokens_legend.token_types[1] == "variable");
+  assert(client.semantic_tokens_legend.token_modifiers.size() == 2);
+  assert(client.semantic_tokens_legend.token_modifiers[0] == "declaration");
+
+  client.SendOpenFile({.path = path, .file = text});
+
+  // 3. Request and parse semantic tokens
+  std::optional<std::vector<LspSemanticToken>> tokens;
+  UZ id = client.SendReqSemanticTokensFull(path, nullptr,
+    [&tokens](std::vector<LspSemanticToken> got) { tokens = std::move(got); });
+
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/semanticTokens/full");
+    assert(request);
+    _LspFree(sent);
+  }
+
+  // Line 0: "😀 foo = bar;"
+  // emoji 😀 is at UTF-16 [0, 2), code point column 0.
+  // "foo" starts at UTF-16 offset 3 (deltaStart 3), code point column 2, length 3.
+  // "bar" starts at UTF-16 offset 9 (deltaStart 6), code point column 8, length 3.
+  // Line 1: "int baz = 42;"
+  // deltaLine: 1, deltaStart: 0, length: 3 ("int", keyword)
+  // deltaLine: 0, deltaStart: 4, length: 3 ("baz", variable, declaration: mod 1)
+  // deltaLine: 0, deltaStart: 6, length: 2 ("42", number, readonly: mod 2)
+  _LspAnswer(client, id, "{\"data\":["
+                         "0, 3, 3, 1, 0,"
+                         "0, 6, 3, 1, 0,"
+                         "1, 0, 3, 0, 0,"
+                         "0, 4, 3, 1, 1,"
+                         "0, 6, 2, 3, 2"
+                         "]}");
+
+  assert(tokens && tokens->size() == 5);
+  // Token 0: "foo"
+  assert((*tokens)[0].line == 0);
+  assert((*tokens)[0].start_col == 2);
+  assert((*tokens)[0].end_col == 5);
+  assert((*tokens)[0].token_type == "variable");
+  assert((*tokens)[0].token_modifiers.empty());
+
+  // Token 1: "bar"
+  assert((*tokens)[1].line == 0);
+  assert((*tokens)[1].start_col == 8);
+  assert((*tokens)[1].end_col == 11);
+  assert((*tokens)[1].token_type == "variable");
+
+  // Token 2: "int"
+  assert((*tokens)[2].line == 1);
+  assert((*tokens)[2].start_col == 0);
+  assert((*tokens)[2].end_col == 3);
+  assert((*tokens)[2].token_type == "keyword");
+
+  // Token 3: "baz" with modifier "declaration" (bit 0 = 1)
+  assert((*tokens)[3].line == 1);
+  assert((*tokens)[3].start_col == 4);
+  assert((*tokens)[3].end_col == 7);
+  assert((*tokens)[3].token_type == "variable");
+  assert((*tokens)[3].token_modifiers.size() == 1 && (*tokens)[3].token_modifiers[0] == "declaration");
+
+  // Token 4: "42" with modifier "readonly" (bit 1 = 2)
+  assert((*tokens)[4].line == 1);
+  assert((*tokens)[4].start_col == 10);
+  assert((*tokens)[4].end_col == 12);
+  assert((*tokens)[4].token_type == "number");
+  assert((*tokens)[4].token_modifiers.size() == 1 && (*tokens)[4].token_modifiers[0] == "readonly");
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_semantic_tokens);
+
+// ---- inlayHint: capabilities and parsing
+
+void test_lsp_inlay_hints()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp inlay hints";
+  fs::create_directories(dir);
+  std::string path = (dir / "test.cpp").string();
+  const char *text = "int x = 42;\nfoo(10);";
+  std::ofstream(path, std::ios::binary) << text;
+
+  // 1. Client capability in initialize
+  {
+    LspClient client({});
+    auto sent = _LspDrainSent(client);
+    cJSON *capability = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "inlayHint");
+    assert(cJSON_IsObject(capability));
+    _LspFree(sent);
+  }
+
+  // 2. Server response
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"inlayHintProvider\":true}}");
+  assert(client.can_inlay_hints);
+
+  client.SendOpenFile({.path = path, .file = text});
+
+  // 3. Request and parse inlay hints
+  std::optional<std::vector<LspInlayHint>> hints;
+  UZ id = client.SendReqInlayHint({.text_document_uri = path, .start_line = 0, .start_column = 0, .end_line = 1, .end_column = 0},
+    nullptr, [&hints](std::vector<LspInlayHint> got) { hints = std::move(got); });
+
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/inlayHint");
+    assert(request);
+    _LspFree(sent);
+  }
+
+  _LspAnswer(client, id, "["
+                         "{\"position\":{\"line\":0,\"character\":5},\"label\":\": int\",\"kind\":1,\"paddingLeft\":false,\"paddingRight\":true},"
+                         "{\"position\":{\"line\":1,\"character\":4},\"label\":[{\"value\":\"arg:\"}],\"kind\":2,\"paddingLeft\":true,\"paddingRight\":false}"
+                         "]");
+
+  assert(hints && hints->size() == 2);
+  assert((*hints)[0].line == 0 && (*hints)[0].column == 5);
+  assert((*hints)[0].label == ": int");
+  assert((*hints)[0].kind == LspInlayHint::Kind::TYPE);
+  assert(!(*hints)[0].padding_left && (*hints)[0].padding_right);
+
+  assert((*hints)[1].line == 1 && (*hints)[1].column == 4);
+  assert((*hints)[1].label == "arg:");
+  assert((*hints)[1].kind == LspInlayHint::Kind::PARAMETER);
+  assert((*hints)[1].padding_left && !(*hints)[1].padding_right);
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_inlay_hints);
+
+// ---- OverlaySegments: interval merging and slicing
+
+void test_overlay_segments()
+{
+  Rgba col_base = 0x111111FF;
+  Rgba col_overlay = 0x222222FF;
+  Rgba col_third = 0x333333FF;
+
+  // 1. Overlay strictly inside base segment
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 20}}, col_base}};
+    std::vector<TextSeg> ov   = {{{{0, 5}, {0, 10}}, col_overlay}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 3);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 5 && res[0].color == col_base);
+    assert(res[1].range.from.column == 5 && res[1].range.to.column == 10 && res[1].color == col_overlay);
+    assert(res[2].range.from.column == 10 && res[2].range.to.column == 20 && res[2].color == col_base);
+  }
+
+  // 2. Overlay overlapping boundary of two base segments
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 10}}, col_base}, {{{0, 10}, {0, 20}}, col_third}};
+    std::vector<TextSeg> ov   = {{{{0, 5}, {0, 15}}, col_overlay}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 3);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 5 && res[0].color == col_base);
+    assert(res[1].range.from.column == 5 && res[1].range.to.column == 15 && res[1].color == col_overlay);
+    assert(res[2].range.from.column == 15 && res[2].range.to.column == 20 && res[2].color == col_third);
+  }
+
+  // 3. Overlay completely covering multiple base segments
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 4}}, col_base},
+                                 {{{0, 4}, {0, 8}}, col_third},
+                                 {{{0, 8}, {0, 12}}, col_base},
+                                 {{{0, 12}, {0, 16}}, col_third}};
+    std::vector<TextSeg> ov   = {{{{0, 2}, {0, 14}}, col_overlay}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 3);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 2 && res[0].color == col_base);
+    assert(res[1].range.from.column == 2 && res[1].range.to.column == 14 && res[1].color == col_overlay);
+    assert(res[2].range.from.column == 14 && res[2].range.to.column == 16 && res[2].color == col_third);
+  }
+
+  // 4. Adjacent segments with matching colors merge
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 5}}, col_base}};
+    std::vector<TextSeg> ov   = {{{{0, 5}, {0, 10}}, col_base}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 1);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 10 && res[0].color == col_base);
+  }
+
+  // 5. Empty base or empty overlays
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 5}}, col_base}};
+    std::vector<TextSeg> empty_ov;
+    auto res1 = OverlaySegments(base, empty_ov);
+    assert(res1.size() == 1 && res1[0].range.to.column == 5);
+
+    auto res2 = OverlaySegments(empty_ov, base);
+    assert(res2.size() == 1 && res2[0].range.to.column == 5);
+  }
+}
+REGISTER_TEST(test_overlay_segments);

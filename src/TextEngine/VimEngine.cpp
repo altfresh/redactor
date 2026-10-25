@@ -416,17 +416,111 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
   return std::nullopt;
 }
 
+// Linewise text always ends with '\n', so p/P can tell where it goes.
+static void Yank(Editor &editor, std::string text, bool linewise) {
+  if (linewise && (text.empty() || text.back() != '\n')) text += '\n';
+  editor.vim_state.yank_buffer = std::move(text);
+  editor.vim_state.yank_linewise = linewise;
+  SDL_SetClipboardText(editor.vim_state.yank_buffer.c_str());
+}
+
 static void DeleteRange(Editor &editor, BufferRange range, bool linewise) {
   BufferRange norm = editor.buffer.NormalizeRange(range);
-  std::string yanked = editor.buffer.GetRange(norm);
-  editor.vim_state.yank_buffer = yanked;
-  editor.vim_state.yank_linewise = linewise;
-  SDL_SetClipboardText(yanked.c_str());
+  Yank(editor, editor.buffer.GetRange(norm), linewise);
 
   editor.cursor_a = norm.from;
   editor.cursor_b = norm.to;
   editor.Remove();
   editor.cursor_b = editor.cursor_a;
+}
+
+static std::string GetLines(const Buffer &buf, int start_l, int end_l) {
+  return buf.GetRange({ { start_l, 0 }, { end_l, (int)buf.LineLength(end_l) } }) + "\n";
+}
+
+// dd, Vd: removes whole lines with their line break, so none is left empty.
+static void DeleteLines(Editor &editor, int start_l, int end_l) {
+  Buffer &buf = editor.buffer;
+  int last = (int)buf.lines.size() - 1;
+  start_l = std::clamp(start_l, 0, last);
+  end_l = std::clamp(end_l, start_l, last);
+  Yank(editor, GetLines(buf, start_l, end_l), true);
+
+  BufferRange range = { { start_l, 0 }, { end_l, (int)buf.LineLength(end_l) } };
+  if (end_l < last) {
+    range.to = { end_l + 1, 0 };
+  } else if (start_l > 0) {
+    range.from = { start_l - 1, (int)buf.LineLength(start_l - 1) };
+  }
+  editor.cursor_a = range.from;
+  editor.cursor_b = range.to;
+  editor.Remove();
+  int line = std::min(start_l, (int)buf.lines.size() - 1);
+  editor.cursor_a = { line, FirstNonBlankCol(buf, line) };
+  editor.cursor_b = editor.cursor_a;
+}
+
+// p (after) and P (before).
+static void Put(Editor &editor, bool after) {
+  auto &state = editor.vim_state;
+  if (state.yank_buffer.empty()) return;
+  if (state.yank_linewise) {
+    std::string body = state.yank_buffer;
+    if (!body.empty() && body.back() == '\n') body.pop_back();
+    int line = editor.cursor_a.line;
+    if (after) {
+      editor.cursor_a = { line, (int)editor.buffer.LineLength(line) };
+      editor.cursor_b = editor.cursor_a;
+      editor.Insert("\n" + body);
+      line++;
+    } else {
+      editor.cursor_a = { line, 0 };
+      editor.cursor_b = editor.cursor_a;
+      editor.Insert(body + "\n");
+    }
+    editor.cursor_a = { line, FirstNonBlankCol(editor.buffer, line) };
+    editor.cursor_b = editor.cursor_a;
+  } else {
+    if (after && editor.cursor_a.column < (int)editor.buffer.LineLength(editor.cursor_a.line)) {
+      editor.cursor_a.column++;
+    }
+    editor.cursor_b = editor.cursor_a;
+    editor.Insert(state.yank_buffer);
+  }
+}
+
+// The text a visual selection covers: v includes the character under the
+// cursor at either end, V whole lines.
+static BufferRange VisualRange(const Editor &editor) {
+  const Buffer &buf = editor.buffer;
+  BufferRange sel = buf.NormalizeRange({ editor.vim_state.visual_anchor, editor.cursor_a });
+  if (editor.vim_state.mode == VimMode::VISUAL_LINE) {
+    return { { sel.from.line, 0 }, { sel.to.line, (int)buf.LineLength(sel.to.line) } };
+  }
+  sel.to.column = std::min(sel.to.column + 1, (int)buf.LineLength(sel.to.line));
+  return sel;
+}
+
+// Shows the selection: cursor_a is the visual cursor, cursor_b the far end.
+static void ShowVisualSelection(Editor &editor) {
+  auto &state = editor.vim_state;
+  const Buffer &buf = editor.buffer;
+  if (state.mode == VimMode::VISUAL_LINE) {
+    // Keeps the cursor where it is; the highlight covers the lines.
+    BufferRange lines = VisualRange(editor);
+    editor.cursor_b = (editor.cursor_a.line < state.visual_anchor.line) ? lines.to : lines.from;
+    if (editor.cursor_a.line >= state.visual_anchor.line) {
+      editor.cursor_a.column = (int)buf.LineLength(editor.cursor_a.line);
+    } else {
+      editor.cursor_a.column = 0;
+    }
+    return;
+  }
+  BufferCurs anchor = state.visual_anchor;
+  if (editor.cursor_a < anchor) {
+    anchor.column = std::min(anchor.column + 1, (int)buf.LineLength(anchor.line));
+  }
+  editor.cursor_b = anchor;
 }
 
 static void IndentLine(Editor &editor, int line, bool indent) {
@@ -473,24 +567,28 @@ static void SearchJump(Editor &editor, bool forward) {
 static void ExecuteCommand(Editor &editor, const std::string &cmd) {
   if (cmd.empty()) return;
 
-  if (cmd == "w" || cmd == "write") {
-    editor.Save();
+  // Over a version someone else wrote, the window asks first (and :wq
+  // doesn't close).
+  if ((cmd == "w" || cmd == "write" || cmd == "wq" || cmd == "x") && editor.SaveWouldOverwrite()) {
+    editor.Raise(EditorEvent::Kind::SaveConflict);
+  } else if (cmd == "w" || cmd == "write") {
+    editor.SaveFormatted();
   } else if (cmd == "q" || cmd == "quit") {
-    editor.close_requested = true;
+    editor.Raise(EditorEvent::Kind::Close);
   } else if (cmd == "wq" || cmd == "x") {
-    editor.Save();
-    editor.close_requested = true;
+    editor.SaveFormatted();
+    editor.Raise(EditorEvent::Kind::Close);
   } else if (cmd == "sp" || cmd == "split") {
-    editor.split_requested = 1;
+    editor.Raise(EditorEvent::Kind::SplitHorizontal);
   } else if (cmd == "vsp" || cmd == "vsplit") {
-    editor.split_requested = 2;
+    editor.Raise(EditorEvent::Kind::SplitVertical);
   } else if (cmd.rfind("e ", 0) == 0 || cmd.rfind("edit ", 0) == 0) {
     size_t space_pos = cmd.find(' ');
     std::string path = cmd.substr(space_pos + 1);
     while (!path.empty() && path.front() == ' ') path.erase(0, 1);
     while (!path.empty() && path.back() == ' ') path.pop_back();
     if (!path.empty()) {
-      editor.open_file_requested = path;
+      editor.Raise(EditorEvent::Kind::OpenFile, path);
     }
   } else if (cmd == "noh" || cmd == "nohlsearch") {
     editor.vim_state.search_query.clear();
@@ -518,18 +616,9 @@ static void ExecuteDotRepeat(Editor &editor) {
     }
     break;
   }
-  case VimState::LastOpKind::DELETE_LINE: {
-    int start_l = editor.cursor_a.line;
-    int end_l = std::min(start_l + count - 1, (int)editor.buffer.lines.size() - 1);
-    BufferRange range = { { start_l, 0 }, { end_l, (int)editor.buffer.LineLength(end_l) } };
-    if (end_l + 1 < (int)editor.buffer.lines.size()) {
-      range.to = { end_l + 1, 0 };
-    }
-    DeleteRange(editor, range, true);
-    editor.cursor_a.column = FirstNonBlankCol(editor.buffer, editor.cursor_a.line);
-    editor.cursor_b = editor.cursor_a;
+  case VimState::LastOpKind::DELETE_LINE:
+    DeleteLines(editor, editor.cursor_a.line, editor.cursor_a.line + count - 1);
     break;
-  }
   case VimState::LastOpKind::DELETE_WORD: {
     BufferCurs next = MotionNextWord(editor.buffer, editor.cursor_a, count);
     DeleteRange(editor, { editor.cursor_a, next }, false);
@@ -637,41 +726,12 @@ static void ExecuteDotRepeat(Editor &editor) {
     }
     break;
   }
-  case VimState::LastOpKind::PUT_AFTER: {
-    if (!state.yank_buffer.empty()) {
-      if (state.yank_linewise) {
-        int line = editor.cursor_a.line;
-        editor.cursor_a = { line, (int)editor.buffer.LineLength(line) };
-        editor.cursor_b = editor.cursor_a;
-        editor.Insert("\n" + state.yank_buffer);
-        editor.cursor_a = { line + 1, FirstNonBlankCol(editor.buffer, line + 1) };
-        editor.cursor_b = editor.cursor_a;
-      } else {
-        if (editor.cursor_a.column < (int)editor.buffer.LineLength(editor.cursor_a.line)) {
-          editor.cursor_a.column++;
-        }
-        editor.cursor_b = editor.cursor_a;
-        editor.Insert(state.yank_buffer);
-      }
-    }
+  case VimState::LastOpKind::PUT_AFTER:
+    Put(editor, true);
     break;
-  }
-  case VimState::LastOpKind::PUT_BEFORE: {
-    if (!state.yank_buffer.empty()) {
-      if (state.yank_linewise) {
-        int line = editor.cursor_a.line;
-        editor.cursor_a = { line, 0 };
-        editor.cursor_b = editor.cursor_a;
-        editor.Insert(state.yank_buffer + "\n");
-        editor.cursor_a = { line, FirstNonBlankCol(editor.buffer, line) };
-        editor.cursor_b = editor.cursor_a;
-      } else {
-        editor.cursor_b = editor.cursor_a;
-        editor.Insert(state.yank_buffer);
-      }
-    }
+  case VimState::LastOpKind::PUT_BEFORE:
+    Put(editor, false);
     break;
-  }
   case VimState::LastOpKind::REPLACE_CHAR: {
     int line = editor.cursor_a.line;
     int col = editor.cursor_a.column;
@@ -724,6 +784,9 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       editor.cursor_b = editor.cursor_a;
     } else if (state.mode == VimMode::VISUAL || state.mode == VimMode::VISUAL_LINE) {
       state.mode = VimMode::NORMAL;
+      // V shows its cursor at the line's end; Normal mode stays on a character.
+      int len = (int)editor.buffer.LineLength(editor.cursor_a.line);
+      editor.cursor_a.column = std::min(editor.cursor_a.column, std::max(0, len - 1));
       editor.cursor_b = editor.cursor_a;
     } else if (state.mode == VimMode::COMMAND) {
       state.mode = VimMode::NORMAL;
@@ -774,127 +837,117 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
   }
 
   // 3. VISUAL / VISUAL_LINE MODES
+  // Commands come as text events, like in normal mode; key-downs only move
+  // with the arrow keys (the key-down of "w" in "viw" mustn't move first).
   if (state.mode == VimMode::VISUAL || state.mode == VimMode::VISUAL_LINE) {
-    if (event.type == SDL_EVENT_TEXT_INPUT) {
-      char c = event.text.text[0];
-
-      // Text objects inside visual mode (e.g. viw, va", vi(, etc.)
-      if (state.pending_modifier != 0) {
-        char mod = state.pending_modifier;
-        state.pending_modifier = 0;
-        auto obj_range = FindTextObject(editor.buffer, editor.cursor_a, mod, c);
-        if (obj_range) {
-          state.visual_anchor = obj_range->from;
-          editor.cursor_a = obj_range->to;
-          editor.cursor_b = obj_range->from;
-          return true;
-        }
-      }
-
-      if (c == 'i' || c == 'a') {
-        state.pending_modifier = c;
-        return true;
-      }
-
-      if (c == '%') {
-        auto match = FindMatchingBracket(editor.buffer, editor.cursor_a);
-        if (match) {
-          editor.cursor_a = *match;
-          editor.CenterScrollToCursor();
-          return true;
-        }
-      }
-    }
-
     if (event.type == SDL_EVENT_KEY_DOWN) {
-      int count = state.GetCount();
-
-      if (event.key.key == SDLK_H || event.key.key == SDLK_LEFT) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, -count, 0);
-      } else if (event.key.key == SDLK_L || event.key.key == SDLK_RIGHT) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, count, 0);
-      } else if (event.key.key == SDLK_J || event.key.key == SDLK_DOWN) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, count);
-      } else if (event.key.key == SDLK_K || event.key.key == SDLK_UP) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, -count);
-      } else if (event.key.key == SDLK_0) {
-        editor.cursor_a.column = 0;
-      } else if (event.key.key == SDLK_DOLLAR || (event.key.key == SDLK_4 && (event.key.mod & SDL_KMOD_SHIFT))) {
-        editor.cursor_a.column = (int)editor.buffer.LineLength(editor.cursor_a.line);
-      } else if (event.key.key == SDLK_W) {
-        editor.cursor_a = MotionNextWord(editor.buffer, editor.cursor_a, count);
-      } else if (event.key.key == SDLK_B) {
-        editor.cursor_a = MotionPrevWord(editor.buffer, editor.cursor_a, count);
-      } else if (event.key.key == SDLK_E) {
-        editor.cursor_a = MotionEndWord(editor.buffer, editor.cursor_a, count);
-      } else if (event.key.key == SDLK_D || event.key.key == SDLK_X) {
-        BufferRange sel = { state.visual_anchor, editor.cursor_a };
-        if (state.mode == VimMode::VISUAL_LINE) {
-          int min_l = std::min(sel.from.line, sel.to.line);
-          int max_l = std::max(sel.from.line, sel.to.line);
-          sel = { { min_l, 0 }, { max_l, (int)editor.buffer.LineLength(max_l) } };
-          if (max_l + 1 < (int)editor.buffer.lines.size()) {
-            sel.to = { max_l + 1, 0 };
-          }
-          DeleteRange(editor, sel, true);
-        } else {
-          DeleteRange(editor, sel, false);
-        }
-        state.mode = VimMode::NORMAL;
-        return true;
-      } else if (event.key.key == SDLK_C) {
-        BufferRange sel = { state.visual_anchor, editor.cursor_a };
-        if (state.mode == VimMode::VISUAL_LINE) {
-          int min_l = std::min(sel.from.line, sel.to.line);
-          int max_l = std::max(sel.from.line, sel.to.line);
-          sel = { { min_l, 0 }, { max_l, (int)editor.buffer.LineLength(max_l) } };
-          DeleteRange(editor, sel, true);
-        } else {
-          DeleteRange(editor, sel, false);
-        }
-        state.last_insert_text.clear();
-        state.mode = VimMode::INSERT;
-        return true;
-      } else if (event.key.key == SDLK_Y) {
-        BufferRange sel = { state.visual_anchor, editor.cursor_a };
-        BufferRange norm = editor.buffer.NormalizeRange(sel);
-        std::string yanked = editor.buffer.GetRange(norm);
-        state.yank_buffer = yanked;
-        state.yank_linewise = (state.mode == VimMode::VISUAL_LINE);
-        SDL_SetClipboardText(yanked.c_str());
-        state.mode = VimMode::NORMAL;
-        editor.cursor_b = editor.cursor_a;
-        return true;
-      } else if (event.key.key == SDLK_GREATER || (event.key.key == SDLK_PERIOD && (event.key.mod & SDL_KMOD_SHIFT))) {
-        int min_l = std::min(state.visual_anchor.line, editor.cursor_a.line);
-        int max_l = std::max(state.visual_anchor.line, editor.cursor_a.line);
-        for (int l = min_l; l <= max_l; l++) {
-          IndentLine(editor, l, true);
-        }
-        state.mode = VimMode::NORMAL;
-        editor.cursor_b = editor.cursor_a;
-        return true;
-      } else if (event.key.key == SDLK_LESS || (event.key.key == SDLK_COMMA && (event.key.mod & SDL_KMOD_SHIFT))) {
-        int min_l = std::min(state.visual_anchor.line, editor.cursor_a.line);
-        int max_l = std::max(state.visual_anchor.line, editor.cursor_a.line);
-        for (int l = min_l; l <= max_l; l++) {
-          IndentLine(editor, l, false);
-        }
-        state.mode = VimMode::NORMAL;
-        editor.cursor_b = editor.cursor_a;
-        return true;
+      int dx = 0, dy = 0;
+      switch (event.key.key) {
+      case SDLK_LEFT:  dx = -1; break;
+      case SDLK_RIGHT: dx = 1;  break;
+      case SDLK_UP:    dy = -1; break;
+      case SDLK_DOWN:  dy = 1;  break;
+      default: return true;
       }
+      int count = state.GetCount();
+      editor.cursor_a = dy ? editor.MoveVertically(editor.cursor_a, dy * count) : editor.buffer.MoveCursor(editor.cursor_a, dx * count, 0);
+      ShowVisualSelection(editor);
+      return true;
+    }
+    if (event.type != SDL_EVENT_TEXT_INPUT) return true;
+    char c = event.text.text[0];
 
-      if (state.mode == VimMode::VISUAL_LINE) {
-        int min_l = std::min(state.visual_anchor.line, editor.cursor_a.line);
-        int max_l = std::max(state.visual_anchor.line, editor.cursor_a.line);
-        editor.cursor_b = { min_l, 0 };
-        editor.cursor_a = { max_l, (int)editor.buffer.LineLength(max_l) };
-      } else {
-        editor.cursor_b = state.visual_anchor;
+    // Text objects inside visual mode (e.g. viw, va", vi(, etc.)
+    if (state.pending_modifier != 0) {
+      char mod = state.pending_modifier;
+      state.pending_modifier = 0;
+      auto obj_range = FindTextObject(editor.buffer, editor.cursor_a, mod, c);
+      if (obj_range && obj_range->from != obj_range->to) {
+        state.visual_anchor = obj_range->from;
+        editor.cursor_a = editor.buffer.MoveCursor(obj_range->to, -1, 0);
+        ShowVisualSelection(editor);
       }
       return true;
     }
+
+    if (std::isdigit((unsigned char)c) && (c != '0' || state.count > 0)) {
+      state.count = state.count * 10 + (c - '0');
+      return true;
+    }
+    int count = state.GetCount();
+    bool line_mode = state.mode == VimMode::VISUAL_LINE;
+
+    switch (c) {
+    case 'i':
+    case 'a':
+      state.pending_modifier = c;
+      return true;
+    case 'h': editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, -count, 0); break;
+    case 'l': editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, count, 0); break;
+    case 'j': editor.cursor_a = editor.MoveVertically(editor.cursor_a, count); break;
+    case 'k': editor.cursor_a = editor.MoveVertically(editor.cursor_a, -count); break;
+    case 'w': editor.cursor_a = MotionNextWord(editor.buffer, editor.cursor_a, count); break;
+    case 'b': editor.cursor_a = MotionPrevWord(editor.buffer, editor.cursor_a, count); break;
+    case 'e': editor.cursor_a = MotionEndWord(editor.buffer, editor.cursor_a, count); break;
+    case '0': editor.cursor_a.column = 0; break;
+    case '^': editor.cursor_a.column = FirstNonBlankCol(editor.buffer, editor.cursor_a.line); break;
+    case '$':
+      editor.cursor_a.column = std::max(0, (int)editor.buffer.LineLength(editor.cursor_a.line) - 1);
+      break;
+    case 'G': {
+      int line = (int)editor.buffer.lines.size() - 1;
+      editor.cursor_a = { line, FirstNonBlankCol(editor.buffer, line) };
+      editor.CenterScrollToCursor();
+      break;
+    }
+    case '%': {
+      auto match = FindMatchingBracket(editor.buffer, editor.cursor_a);
+      if (match) {
+        editor.cursor_a = *match;
+        editor.CenterScrollToCursor();
+      }
+      break;
+    }
+    case 'd':
+    case 'x': {
+      BufferRange sel = VisualRange(editor);
+      if (line_mode) {
+        DeleteLines(editor, sel.from.line, sel.to.line);
+      } else {
+        DeleteRange(editor, sel, false);
+      }
+      state.mode = VimMode::NORMAL;
+      return true;
+    }
+    case 'c':
+      // V keeps one (now empty) line to type in, like cc.
+      DeleteRange(editor, VisualRange(editor), line_mode);
+      state.last_insert_text.clear();
+      state.mode = VimMode::INSERT;
+      return true;
+    case 'y': {
+      BufferRange sel = VisualRange(editor);
+      Yank(editor, editor.buffer.GetRange(sel), line_mode);
+      editor.cursor_a = line_mode ? BufferCurs{ sel.from.line, FirstNonBlankCol(editor.buffer, sel.from.line) } : sel.from;
+      editor.cursor_b = editor.cursor_a;
+      state.mode = VimMode::NORMAL;
+      return true;
+    }
+    case '>':
+    case '<': {
+      BufferRange sel = VisualRange(editor);
+      for (int l = sel.from.line; l <= sel.to.line; l++) {
+        IndentLine(editor, l, c == '>');
+      }
+      editor.cursor_a = { sel.from.line, FirstNonBlankCol(editor.buffer, sel.from.line) };
+      editor.cursor_b = editor.cursor_a;
+      state.mode = VimMode::NORMAL;
+      return true;
+    }
+    default:
+      return true;
+    }
+    ShowVisualSelection(editor);
     return true;
   }
 
@@ -903,7 +956,13 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
     if (event.type == SDL_EVENT_TEXT_INPUT) {
       char c = event.text.text[0];
 
-            if (state.pending_op == 'q') {
+      // A new command starts its own undo step; what it types in insert
+      // mode joins it.
+      if (state.pending_op == 0 && state.pending_modifier == 0 && state.count == 0) {
+        editor.action_log.NewBatch();
+      }
+
+      if (state.pending_op == 'q') {
         state.pending_op = 0;
         state.recording_macro = true;
         state.macro_register = c;
@@ -913,6 +972,11 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       if (c == 'q' && state.pending_op == 0) {
         if (state.recording_macro) {
            state.recording_macro = false;
+           // The key-down of this q was recorded before its text came.
+           auto &events = state.current_macro;
+           if (!events.empty() && !events.back().is_text && events.back().key == SDLK_Q) {
+             events.pop_back();
+           }
            state.macros[state.macro_register] = state.current_macro;
            return true;
         } else {
@@ -938,7 +1002,8 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
                    copy.key.key = ev.key;
                    copy.key.mod = ev.mod;
                 }
-                VimEngine::Event(editor, copy, res);
+                // Through the editor, so text typed in insert mode lands.
+                editor.Event(copy, res);
              }
            }
            state.recording_macro = was_recording;
@@ -1003,11 +1068,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
             state.mode = VimMode::INSERT;
             return true;
           } else if (op == 'y') {
-            BufferRange norm = editor.buffer.NormalizeRange(*obj_range);
-            std::string yanked = editor.buffer.GetRange(norm);
-            state.yank_buffer = yanked;
-            state.yank_linewise = false;
-            SDL_SetClipboardText(yanked.c_str());
+            Yank(editor, editor.buffer.GetRange(editor.buffer.NormalizeRange(*obj_range)), false);
             return true;
           }
         }
@@ -1029,19 +1090,13 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
 
         char op = state.pending_op;
         state.pending_op = 0;
-        int count = state.GetCount();
+        // "2d3w" deletes six words.
+        int count = std::max(state.op_count, 1) * state.GetCount();
+        state.op_count = 0;
 
         if (op == 'd') {
           if (c == 'd') {
-            int start_l = editor.cursor_a.line;
-            int end_l = std::min(start_l + count - 1, (int)editor.buffer.lines.size() - 1);
-            BufferRange range = { { start_l, 0 }, { end_l, (int)editor.buffer.LineLength(end_l) } };
-            if (end_l + 1 < (int)editor.buffer.lines.size()) {
-              range.to = { end_l + 1, 0 };
-            }
-            DeleteRange(editor, range, true);
-            editor.cursor_a.column = FirstNonBlankCol(editor.buffer, editor.cursor_a.line);
-            editor.cursor_b = editor.cursor_a;
+            DeleteLines(editor, editor.cursor_a.line, editor.cursor_a.line + count - 1);
             state.last_op = VimState::LastOpKind::DELETE_LINE;
             state.last_count = count;
             return true;
@@ -1061,8 +1116,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
             DeleteRange(editor, { start_c, editor.cursor_a }, false);
             return true;
           } else if (c == 'G') {
-            BufferRange range = { { editor.cursor_a.line, 0 }, editor.buffer.GetEndCursor() };
-            DeleteRange(editor, range, true);
+            DeleteLines(editor, editor.cursor_a.line, (int)editor.buffer.lines.size() - 1);
             return true;
           }
         } else if (op == 'c') {
@@ -1095,25 +1149,15 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
           if (c == 'y') {
             int start_l = editor.cursor_a.line;
             int end_l = std::min(start_l + count - 1, (int)editor.buffer.lines.size() - 1);
-            BufferRange range = { { start_l, 0 }, { end_l, (int)editor.buffer.LineLength(end_l) } };
-            std::string yanked = editor.buffer.GetRange(range) + "\n";
-            state.yank_buffer = yanked;
-            state.yank_linewise = true;
-            SDL_SetClipboardText(yanked.c_str());
+            Yank(editor, GetLines(editor.buffer, start_l, end_l), true);
             return true;
           } else if (c == 'w') {
             BufferCurs next = MotionNextWord(editor.buffer, editor.cursor_a, count);
-            std::string yanked = editor.buffer.GetRange({ editor.cursor_a, next });
-            state.yank_buffer = yanked;
-            state.yank_linewise = false;
-            SDL_SetClipboardText(yanked.c_str());
+            Yank(editor, editor.buffer.GetRange({ editor.cursor_a, next }), false);
             return true;
           } else if (c == '$') {
             BufferCurs end_c = { editor.cursor_a.line, (int)editor.buffer.LineLength(editor.cursor_a.line) };
-            std::string yanked = editor.buffer.GetRange({ editor.cursor_a, end_c });
-            state.yank_buffer = yanked;
-            state.yank_linewise = false;
-            SDL_SetClipboardText(yanked.c_str());
+            Yank(editor, editor.buffer.GetRange({ editor.cursor_a, end_c }), false);
             return true;
           }
         } else if (op == 'g') {
@@ -1198,8 +1242,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       case 'V':
         state.mode = VimMode::VISUAL_LINE;
         state.visual_anchor = editor.cursor_a;
-        editor.cursor_b = { editor.cursor_a.line, 0 };
-        editor.cursor_a = { editor.cursor_a.line, (int)editor.buffer.LineLength(editor.cursor_a.line) };
+        ShowVisualSelection(editor);
         return true;
       case ':':
         state.mode = VimMode::COMMAND;
@@ -1284,15 +1327,9 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         editor.cursor_b = editor.cursor_a;
         return true;
       }
-      case 'Y': {
-        int start_l = editor.cursor_a.line;
-        BufferRange range = { { start_l, 0 }, { start_l, (int)editor.buffer.LineLength(start_l) } };
-        std::string yanked = editor.buffer.GetRange(range) + "\n";
-        state.yank_buffer = yanked;
-        state.yank_linewise = true;
-        SDL_SetClipboardText(yanked.c_str());
+      case 'Y':
+        Yank(editor, GetLines(editor.buffer, editor.cursor_a.line, editor.cursor_a.line), true);
         return true;
-      }
       case '.':
         ExecuteDotRepeat(editor);
         return true;
@@ -1305,11 +1342,11 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         editor.cursor_b = editor.cursor_a;
         return true;
       case 'j':
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, count);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, count);
         editor.cursor_b = editor.cursor_a;
         return true;
       case 'k':
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, -count);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, -count);
         editor.cursor_b = editor.cursor_a;
         return true;
       case '0':
@@ -1389,36 +1426,13 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       case 'p':
         if (!state.yank_buffer.empty()) {
           state.last_op = VimState::LastOpKind::PUT_AFTER;
-          if (state.yank_linewise) {
-            int line = editor.cursor_a.line;
-            editor.cursor_a = { line, (int)editor.buffer.LineLength(line) };
-            editor.cursor_b = editor.cursor_a;
-            editor.Insert("\n" + state.yank_buffer);
-            editor.cursor_a = { line + 1, FirstNonBlankCol(editor.buffer, line + 1) };
-            editor.cursor_b = editor.cursor_a;
-          } else {
-            if (editor.cursor_a.column < (int)editor.buffer.LineLength(editor.cursor_a.line)) {
-              editor.cursor_a.column++;
-            }
-            editor.cursor_b = editor.cursor_a;
-            editor.Insert(state.yank_buffer);
-          }
+          Put(editor, true);
         }
         return true;
       case 'P':
         if (!state.yank_buffer.empty()) {
           state.last_op = VimState::LastOpKind::PUT_BEFORE;
-          if (state.yank_linewise) {
-            int line = editor.cursor_a.line;
-            editor.cursor_a = { line, 0 };
-            editor.cursor_b = editor.cursor_a;
-            editor.Insert(state.yank_buffer + "\n");
-            editor.cursor_a = { line, FirstNonBlankCol(editor.buffer, line) };
-            editor.cursor_b = editor.cursor_a;
-          } else {
-            editor.cursor_b = editor.cursor_a;
-            editor.Insert(state.yank_buffer);
-          }
+          Put(editor, false);
         }
         return true;
       case 'u':
@@ -1450,6 +1464,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       case '>':
       case '<':
         state.pending_op = c;
+        state.op_count = count;
         return true;
       default:
         break;
@@ -1462,13 +1477,13 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         return true;
       }
       if ((event.key.mod & SDL_KMOD_CTRL) && event.key.key == SDLK_D) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, 15);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, 15);
         editor.cursor_b = editor.cursor_a;
         editor.CenterScrollToCursor();
         return true;
       }
       if ((event.key.mod & SDL_KMOD_CTRL) && event.key.key == SDLK_U) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, -15);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, -15);
         editor.cursor_b = editor.cursor_a;
         editor.CenterScrollToCursor();
         return true;

@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "Redactor/Button.hpp"
 #include "Redactor/DockTree.hpp"
 #include <cassert>
 #include <cmath>
@@ -7,7 +8,7 @@
 void test_dock_tree_single_leaf()
 {
   DockTree tree;
-  assert(tree.root != nullptr);
+  assert(tree.root);
   assert(tree.root->IsLeaf());
   assert(tree.LeafCount() == 1);
   assert(tree.active_leaf_id == 1);
@@ -341,3 +342,261 @@ void test_tab_view_overflow_scroll()
 REGISTER_TEST(test_tab_view_overflow_scroll);
 
 
+
+// A scrolling column with a fixed height scrolls through all its children
+// (it used to count only its own height as content, and couldn't scroll).
+void test_layout_fixed_height_scroll()
+{
+  FocusManager focus = FocusManager::Create();
+  auto frame = [&]() {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 400.0f);
+    ui.BeginColumn();
+      ui.SetID("box");
+      ui.SetDims(ui.DimPx(200.0f), ui.DimPx(100.0f));
+      ui.SetPadding(5, 5);
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.BeginColumn(); // one auto-height child holding the rows
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        for (int i = 0; i < 10; i++) {
+          ui.BeginRow();
+            ui.SetDims(ui.DimPx(50.0f), ui.DimPx(30.0f));
+          ui.End();
+        }
+      ui.End();
+    ui.End();
+    ui.End();
+    UiBuilderResult ui_res = ui.Leak();
+    LayoutResult layout_res = Layout(&ui_res, &focus, 1.0f);
+    for (UZ i = 0; i < layout_res.count; i++) {
+      LayoutResultObj *obj = &layout_res.results[i];
+      if (obj->element->hash != 0) focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect);
+    }
+    U64 hash = 0;
+    for (UZ i = 0; i < layout_res.count; i++) {
+      if (layout_res.results[i].element->id == "box") hash = layout_res.results[i].element->hash;
+    }
+    return hash;
+  };
+  U64 box = frame();
+  FocusElement *el = focus.Get(box);
+  assert(el);
+  // 10 rows of 30 in 90 (100 less the padding).
+  assert(el->scroll_max.y == 300.0f - 90.0f);
+}
+REGISTER_TEST(test_layout_fixed_height_scroll);
+
+// A clipping element wholly outside its parent's clip (a text input scrolled out
+// of a panel) clips its children to nothing, not to its own rect: they used to
+// draw outside the panel.
+void test_layout_nested_clip_outside_parent()
+{
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 400.0f);
+  ui.BeginColumn();
+    ui.SetDims(ui.DimPx(200.0f), ui.DimPx(100.0f));
+    ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(50.0f), ui.DimPx(300.0f));
+    ui.End();
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(100.0f), ui.DimPx(30.0f));
+      ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
+      ui.BeginRow();
+        ui.SetID("inner_text");
+        ui.SetDims(ui.DimPx(80.0f), ui.DimPx(20.0f));
+      ui.End();
+    ui.End();
+  ui.End();
+  ui.End();
+  UiBuilderResult ui_res = ui.Leak();
+  LayoutResult layout_res = Layout(&ui_res, &focus, 1.0f);
+  bool found = false;
+  for (UZ i = 0; i < layout_res.count; i++) {
+    LayoutResultObj *obj = &layout_res.results[i];
+    if (obj->element->id != "inner_text") continue;
+    found = true;
+    assert(obj->clipped);
+    assert(obj->clip_rect.w <= 0.0f || obj->clip_rect.h <= 0.0f);
+  }
+  assert(found);
+}
+REGISTER_TEST(test_layout_nested_clip_outside_parent);
+
+// Hover goes to the smallest interactive element under the mouse (a button
+// over the panel it sits in); a click focuses and presses what's hovered,
+// and letting go releases it. Mouse and element rects share pixel space.
+void test_focus_hover_and_click()
+{
+  FocusManager focus = FocusManager::Create();
+  Rect clip = {0, 0, 1000, 1000};
+  U64 panel = 1, button = 2, overlay = 3;
+  focus.AddElement(panel, {0, 0, 400, 400}, clip);
+  focus.AddElement(button, {50, 50, 100, 40}, clip);
+  focus.AddElement(overlay, {60, 60, 10, 10}, clip);
+  focus.SetInteractive(overlay, false); // drawn on top, but not for the mouse
+
+  focus.EventMouseMove(65, 65);
+  assert(focus.mouse_x == 65 && focus.mouse_y == 65);
+  assert(focus.IsHovered(button)); // not the panel around it, nor the overlay
+  focus.EventMouseMove(300, 300);
+  assert(focus.IsHovered(panel));
+  focus.EventMouseMove(700, 700);
+  assert(focus.hovered_element_hash == 0);
+
+  focus.EventMouseMove(100, 70);
+  focus.EventMouseDown(2);
+  assert(focus.IsClicked(button) && focus.IsPressed(button) && focus.IsFocused(button));
+  assert(focus.click_count == 2 && focus.mouse_down);
+  focus.EventMouseUp();
+  assert(!focus.IsPressed(button) && focus.IsFocused(button));
+
+  // Clipped: only the visible part of an element is under the mouse.
+  focus.AddElement(4, {900, 900, 200, 200}, {0, 0, 950, 950});
+  focus.EventMouseMove(940, 940);
+  assert(focus.IsHovered(4));
+  focus.EventMouseMove(990, 990);
+  assert(!focus.IsHovered(4));
+}
+REGISTER_TEST(test_focus_hover_and_click);
+
+// A page in a hidden tab isn't drawn, so its focus element goes after a few
+// frames; marked keep_scroll, it comes back scrolled where it was. Others
+// (a popup reopened on new content) start at the top.
+void test_focus_keep_scroll()
+{
+  FocusManager focus = FocusManager::Create();
+  U64 page = 1, popup = 2;
+  focus.GetOrCreate(page).keep_scroll = true;
+  focus.GetOrCreate(page).scroll.y = -300;
+  focus.GetOrCreate(popup).scroll.y = -50;
+
+  for (int frame = 0; frame < 5; frame++) focus.Clear(); // neither drawn
+  assert(focus.Get(page) == nullptr && focus.Get(popup) == nullptr);
+
+  assert(focus.GetOrCreate(page).scroll.y == -300);
+  assert(focus.GetOrCreate(page).keep_scroll); // and keeps it next time
+  assert(focus.GetOrCreate(popup).scroll.y == 0);
+  assert(focus.kept_scroll.empty());
+}
+REGISTER_TEST(test_focus_keep_scroll);
+
+// A view drawn twice in a frame (Settings in the sidebar and in a tab) gets
+// other IDs for the copy drawn under a UiIdScope: before, a click on one
+// copy's toggle counted in both, and the two scrolled together.
+void test_ui_id_scope()
+{
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 500.0f, 400.0f);
+  // A toggle, inside an unnamed row (whose children's IDs start afresh),
+  // and a named child of it (which chains from its parent's).
+  auto put_view = [&](U64 &toggle, U64 &knob) {
+    ui.BeginRow();
+      ui.BeginRow();
+        ui.SetID("toggle_word_wrap");
+        toggle = ui.current->hash;
+        ui.BeginRow();
+          ui.SetID("knob");
+          knob = ui.current->hash;
+        ui.End();
+      ui.End();
+    ui.End();
+  };
+  U64 tab_toggle, tab_knob, side_toggle, side_knob, after_toggle, after_knob;
+  put_view(tab_toggle, tab_knob);
+  {
+    UiIdScope scope(ui, "sidebar");
+    put_view(side_toggle, side_knob);
+  }
+  put_view(after_toggle, after_knob);
+
+  assert(tab_toggle == Fnv64::HashStr(Fnv64::HashInit(), "toggle_word_wrap")); // unscoped IDs unchanged
+  assert(side_toggle != tab_toggle && side_knob != tab_knob);
+  assert(after_toggle == tab_toggle && after_knob == tab_knob); // the scope ended
+  assert(ui.id_scope == 0);
+  ui.End(); // the root
+  UiBuilderResult result = ui.Leak();
+  (void)result;
+}
+REGISTER_TEST(test_ui_id_scope);
+
+void test_button_overload_resolution()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+  loader.AddFont("font.sidebar", "assets/uifont.ttf", 20);
+  loader.AddFont("font.git", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);
+  ResourcePack &res_pack = loader.pack;
+
+  FocusManager focus = FocusManager::Create();
+  UiArena arena;
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res_pack, 400.0f, 300.0f, &arena);
+
+  // 1. Single argument (id only)
+  Button(ui, "Save");
+  // 2. id + bool highlighted
+  Button(ui, "HighlightBtn", true);
+  // 3. id + bool highlighted + custom font
+  Button(ui, "CustomFontBtn", false, "font.sidebar");
+  // 4. Issue #365: id + label (string literal)
+  Button(ui, "btn_compare_id", "Compare Files");
+  // 5. id + label + highlighted
+  Button(ui, "btn_merge_id", "Merge PR", true);
+  // 6. id + label + highlighted + custom font
+  Button(ui, "btn_fetch_id", "Fetch Remote", false, "font.git");
+
+  ui.End();
+  UiBuilderResult res = ui.Leak();
+
+  assert(res.root != nullptr);
+  UiBuilderElement *btn1 = res.root->child;
+  assert(btn1 != nullptr);
+  assert(btn1->id == "Save");
+  assert(btn1->child != nullptr);
+  assert(btn1->child->text == "Save");
+  assert(btn1->child->resource == "font.ui");
+  assert(btn1->color_top == Th(0x444444FF));
+
+  UiBuilderElement *btn2 = btn1->next;
+  assert(btn2 != nullptr);
+  assert(btn2->id == "HighlightBtn");
+  assert(btn2->child != nullptr);
+  assert(btn2->child->text == "HighlightBtn");
+  assert(btn2->color_top == Th(0x6688CCFF));
+
+  UiBuilderElement *btn3 = btn2->next;
+  assert(btn3 != nullptr);
+  assert(btn3->id == "CustomFontBtn");
+  assert(btn3->child != nullptr);
+  assert(btn3->child->text == "CustomFontBtn");
+  assert(btn3->child->resource == "font.sidebar");
+  assert(btn3->color_top == Th(0x444444FF));
+
+  // Issue #365 check: previously this had id="btn_compare_id", text="btn_compare_id", color_top=Th(0x6688CCFF)
+  UiBuilderElement *btn4 = btn3->next;
+  assert(btn4 != nullptr);
+  assert(btn4->id == "btn_compare_id");
+  assert(btn4->child != nullptr);
+  assert(btn4->child->text == "Compare Files");
+  assert(btn4->child->resource == "font.ui");
+  assert(btn4->color_top == Th(0x444444FF));
+
+  UiBuilderElement *btn5 = btn4->next;
+  assert(btn5 != nullptr);
+  assert(btn5->id == "btn_merge_id");
+  assert(btn5->child != nullptr);
+  assert(btn5->child->text == "Merge PR");
+  assert(btn5->color_top == Th(0x6688CCFF));
+
+  UiBuilderElement *btn6 = btn5->next;
+  assert(btn6 != nullptr);
+  assert(btn6->id == "btn_fetch_id");
+  assert(btn6->child != nullptr);
+  assert(btn6->child->text == "Fetch Remote");
+  assert(btn6->child->resource == "font.git");
+  assert(btn6->color_top == Th(0x444444FF));
+
+  loader.Destroy();
+}
+REGISTER_TEST(test_button_overload_resolution);

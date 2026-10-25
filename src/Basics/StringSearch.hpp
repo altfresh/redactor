@@ -1,5 +1,8 @@
 #pragma once
 
+#include "JsRegex.hpp"
+#include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -9,3 +12,47 @@
 // (std::tolower), matching the rest of the search UI. Returns an empty
 // vector for an empty query rather than looping forever on it.
 auto FindAllMatches(std::string_view text, std::string_view query, bool case_sensitive) -> std::vector<std::pair<size_t, size_t>>;
+
+struct SearchOptions
+{
+  bool match_case = false;
+  bool whole_word = false;  // a match counts only between non-word characters
+  bool regex = false;       // `query` is an ECMAScript regular expression
+};
+
+// A query compiled once, for matching a text (a line, or a whole buffer joined
+// with '\n': then a regex match may run over line breaks, ^ and $ match at
+// every line's edge, and `.` stops at the end of a line). Matches are never
+// empty and don't overlap; offsets are bytes. A regular expression is
+// ECMAScript's, run by JsRegex: one that doesn't compile makes Ok() false,
+// Error() say why, and FindAll() match nothing; one that backtracks past its
+// time budget does the same with TimedOut() true. Case-insensitive plain
+// search is ASCII-only, as FindAllMatches's is.
+class SearchMatcher
+{
+public:
+  SearchMatcher(std::string_view query, const SearchOptions &options);
+
+  bool Ok() const { return error_.empty(); }
+  const std::string &Error() const { return error_; }
+  bool TimedOut() const { return regex_ && regex_->TimedOut(); }
+
+  auto FindAll(std::string_view text) const -> std::vector<std::pair<size_t, size_t>>;
+
+  // What replaces the match that starts at byte `pos` of `text`. A regex
+  // replacement may use $1..$99, $<name>, $&, $` , $' and $$; a plain one is
+  // literal.
+  auto Expand(std::string_view text, size_t pos, std::string_view replacement) const -> std::string;
+
+private:
+  std::string query_;
+  SearchOptions options_;
+  std::string error_;
+  std::unique_ptr<JsRegex> regex_;
+};
+
+// Indices of `paths` matching `query`, best first, at most `limit`: the file
+// name starts with it, then the file name contains it, then the path does,
+// then its characters appear in order anywhere in the path ("agvw" for
+// "AgentView.cpp"). Shorter paths first within a rank. ASCII case-insensitive.
+auto RankPaths(const std::vector<std::string_view> &paths, std::string_view query, size_t limit) -> std::vector<size_t>;

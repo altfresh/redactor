@@ -4,18 +4,23 @@
 #include <string>
 #include <vector>
 
-struct SqliteView;
+struct ISqlSchemaProvider {
+  virtual ~ISqlSchemaProvider() = default;
+  virtual bool IsConnected() const = 0;
+  virtual std::vector<std::string> GetTableNames() const = 0;
+  virtual std::vector<std::string> GetAllColumnNames() const = 0;
+};
 
 struct SqlState : ExtensionState {
   std::vector<TextLine> lines;
 };
 
 struct SqlExtension : ExtensionAPI {
-  SqliteView *sqlite_view = nullptr;
+  ISqlSchemaProvider *schema_provider = nullptr;
 
-  SqlExtension(SqliteView *view = nullptr);
+  SqlExtension(ISqlSchemaProvider *provider = nullptr);
 
-  auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> override;
+  auto CreateState(DocumentInfo &doc) -> Box<ExtensionState> override;
   void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) override;
   void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) override;
   auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & override;

@@ -1,8 +1,15 @@
 #include "test_common.hpp"
 #include "Redactor/CrashRecovery.hpp"
+#include "Redactor/EditorController.hpp"
+#include "TextEngine/Editor.hpp"
+#include "Services/LspService.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "Ext/ExtensionRegistry.hpp"
 #include "Basics/FS.hpp"
 #include <cassert>
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <span>
@@ -116,3 +123,177 @@ void test_fs_write_error_handling()
   assert(!invalid_write);
 }
 REGISTER_TEST(test_fs_write_error_handling);
+
+void test_crash_recovery_disk_change_detection()
+{
+  namespace fs = std::filesystem;
+  fs::path temp_dir = fs::temp_directory_path() / "redactor_crash_disk_test";
+  fs::remove_all(temp_dir);
+  fs::create_directories(temp_dir);
+
+  std::string test_db = (temp_dir / "crash_test.db").string();
+  fs::path file_changed = temp_dir / "changed.txt";
+  fs::path file_clean = temp_dir / "clean.txt";
+  fs::path file_deleted = temp_dir / "deleted.txt";
+
+  auto write_file = [](const fs::path &p, const std::string &txt) {
+    std::ofstream(p, std::ios::binary | std::ios::trunc) << txt;
+  };
+
+  write_file(file_changed, "original changed\n");
+  write_file(file_clean, "original clean\n");
+  write_file(file_deleted, "original deleted\n");
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+
+  CrashRecovery cr;
+  assert(cr.InitWithDbPath(test_db));
+
+  // 1. Open files and make unsaved dirty edits
+  {
+    EditorController controller;
+    controller.SetResources(res);
+    controller.SetExtensionRegistry(registry);
+    controller.crash_recovery = &cr;
+
+    controller.OpenPath(lsp, hl, file_changed.string());
+    controller.OpenPath(lsp, hl, file_clean.string());
+    controller.OpenPath(lsp, hl, file_deleted.string());
+    assert(controller.editors.size() == 3);
+
+    // Make dirty edits
+    controller.editors[0]->Insert("dirty edit in changed: ");
+    controller.editors[1]->Insert("dirty edit in clean: ");
+    controller.editors[2]->Insert("dirty edit in deleted: ");
+    assert(controller.editors[0]->is_dirty);
+    assert(controller.editors[1]->is_dirty);
+    assert(controller.editors[2]->is_dirty);
+
+    // Save dirty buffers to crash recovery snapshot
+    cr.SaveDirtyBuffers(controller);
+
+    auto unsaved1 = cr.LoadBuffer(file_changed.string());
+    assert(unsaved1.has_value());
+    assert(unsaved1->has_disk_record);
+    assert(unsaved1->disk_stamp.has_value());
+    assert(unsaved1->disk_hash != 0);
+
+    // Simulate session kill / crash (clear editors without saving)
+    controller.editors.clear();
+  }
+
+  // 2. Modify file_changed on disk externally (e.g. by agent or git)
+  write_file(file_changed, "agent wrote new content\n");
+
+  // 3. Delete file_deleted on disk
+  fs::remove(file_deleted);
+
+  // 4. file_clean is untouched on disk
+
+  // 5. Reopen session via EditorController (restores from crash recovery)
+  {
+    EditorController controller;
+    controller.SetResources(res);
+    controller.SetExtensionRegistry(registry);
+    controller.crash_recovery = &cr;
+
+    // A) Restore file_changed: disk changed externally since crash!
+    controller.OpenPath(lsp, hl, file_changed.string());
+    assert(controller.editors.size() == 1);
+    auto &ed_changed = controller.editors[0];
+    assert(ed_changed->is_dirty);
+    assert(ed_changed->buffer.GetRange(ed_changed->buffer.GetWholeRange()) == "dirty edit in changed: original changed\n");
+    assert(ed_changed->disk_notice == Editor::DiskNotice::CHANGED);
+    assert(ed_changed->SaveWouldOverwrite());
+
+    // B) Restore file_clean: disk did NOT change since crash!
+    controller.OpenPath(lsp, hl, file_clean.string());
+    assert(controller.editors.size() == 2);
+    auto &ed_clean = controller.editors[1];
+    assert(ed_clean->is_dirty);
+    assert(ed_clean->buffer.GetRange(ed_clean->buffer.GetWholeRange()) == "dirty edit in clean: original clean\n");
+    assert(ed_clean->disk_notice == Editor::DiskNotice::NONE);
+    assert(!ed_clean->SaveWouldOverwrite());
+
+    // C) Restore file_deleted: file was deleted on disk since crash!
+    controller.OpenPath(lsp, hl, file_deleted.string());
+    assert(controller.editors.size() == 3);
+    auto &ed_deleted = controller.editors[2];
+    assert(ed_deleted->is_dirty);
+    assert(ed_deleted->buffer.GetRange(ed_deleted->buffer.GetWholeRange()) == "dirty edit in deleted: original deleted\n");
+    assert(ed_deleted->disk_notice == Editor::DiskNotice::DELETED);
+
+    controller.editors.clear();
+  }
+
+  cr.Close();
+  fs::remove_all(temp_dir);
+}
+REGISTER_TEST(test_crash_recovery_disk_change_detection);
+
+// An external write that keeps size and mtime (same-size rewrite, mtime put
+// back) leaves the stamp equal: the restore must still compare the bytes.
+void test_crash_recovery_same_stamp_rewrite()
+{
+  namespace fs = std::filesystem;
+  fs::path temp_dir = fs::temp_directory_path() / "redactor_crash_same_stamp_test";
+  fs::remove_all(temp_dir);
+  fs::create_directories(temp_dir);
+
+  std::string test_db = (temp_dir / "crash_test.db").string();
+  fs::path file = temp_dir / "same.txt";
+
+  auto write_file = [](const fs::path &p, const std::string &txt) {
+    std::ofstream(p, std::ios::binary | std::ios::trunc) << txt;
+  };
+
+  write_file(file, "original same\n");
+  fs::file_time_type original_mtime = fs::last_write_time(file);
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+
+  CrashRecovery cr;
+  assert(cr.InitWithDbPath(test_db));
+
+  {
+    EditorController controller;
+    controller.SetResources(res);
+    controller.SetExtensionRegistry(registry);
+    controller.crash_recovery = &cr;
+
+    controller.OpenPath(lsp, hl, file.string());
+    controller.editors[0]->Insert("dirty edit: ");
+    cr.SaveDirtyBuffers(controller);
+    controller.editors.clear();
+  }
+
+  // Same size, different bytes, mtime restored: the stamp can't tell.
+  write_file(file, "CHANGED  same\n"); // 14 bytes, like "original same\n"
+  fs::last_write_time(file, original_mtime);
+
+  {
+    EditorController controller;
+    controller.SetResources(res);
+    controller.SetExtensionRegistry(registry);
+    controller.crash_recovery = &cr;
+
+    controller.OpenPath(lsp, hl, file.string());
+    assert(controller.editors.size() == 1);
+    auto &ed = controller.editors[0];
+    assert(ed->is_dirty);
+    assert(ed->buffer.GetRange(ed->buffer.GetWholeRange()) == "dirty edit: original same\n");
+    assert(ed->disk_notice == Editor::DiskNotice::CHANGED);
+    assert(ed->SaveWouldOverwrite());
+    controller.editors.clear();
+  }
+
+  cr.Close();
+  fs::remove_all(temp_dir);
+}
+REGISTER_TEST(test_crash_recovery_same_stamp_rewrite);

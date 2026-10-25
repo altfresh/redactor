@@ -21,6 +21,7 @@ enum class VimMode {
 struct VimState {
   VimMode mode = VimMode::NORMAL;
   int count = 0;
+  int op_count = 0;           // count typed before pending_op ("2dw")
   char pending_op = 0;        // 'd', 'c', 'y', 'g', 'r', 'f', 'F', 't', 'T', '>', '<'
   char pending_modifier = 0;  // 'i', 'a'
   char pending_char = 0;      // target char for f/F/t/T/r
@@ -83,6 +84,7 @@ struct VimState {
     pending_modifier = 0;
     pending_char = 0;
     count = 0;
+    op_count = 0;
   }
 
   const char* GetModeString() const {

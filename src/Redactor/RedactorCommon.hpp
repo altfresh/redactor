@@ -18,8 +18,15 @@ enum class SidebarViewKind
   SEARCH,
   SQLITE,
   DEBUGGER,
-  SETTINGS
+  AGENT,
+  OUTLINE,
+  PULLS,
+  SETTINGS,
+  PLUGIN_PANEL // a sidebar panel a plugin declared; RedactorWindow::plugin_panel says which
 };
+
+// The name a view is saved and configured under ("file_tree", "doctor", ...). Defined in SessionStorage.cpp.
+const char *SidebarKindToString(SidebarViewKind kind);
 
 enum class FilePickerMode
 {

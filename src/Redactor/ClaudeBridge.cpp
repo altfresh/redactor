@@ -1,4 +1,5 @@
 #include "ClaudeBridge.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
@@ -64,11 +65,11 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
 
 #if !defined(REDACTOR_WEB)
   int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
-  server = std::make_unique<ix::WebSocketServer>(listen_port, "127.0.0.1");
+  server = Box<ix::WebSocketServer>::Make(listen_port, "127.0.0.1");
   auto res = server->listen();
   if (!res.first) {
     Doctor::LogError("ClaudeBridge: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
-    server.reset();
+    server = Box<ix::WebSocketServer>();
     return false;
   }
 
@@ -113,11 +114,8 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
       );
       cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
-      char *rendered = cJSON_PrintUnformatted(root);
-      if (rendered) {
-        std::string s(rendered);
-        FS::WriteRawFile(lockfile_path, {(U8*)s.data(), s.size()});
-        free(rendered);
+      if (auto s = JsonPrint(root)) {
+        FS::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
       cJSON_Delete(root);
     }
@@ -148,19 +146,19 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
           Doctor::LogInfo("ClaudeBridge: no auth header present on connection");
         }
         Doctor::LogInfo("ClaudeBridge: connection accepted");
-        std::lock_guard<std::mutex> lock(this->mtx);
+        std::lock_guard<std::mutex> client_lock(this->mtx);
         this->active_client = weak_ws;
         // A new client hasn't seen any selection yet: let the next
         // NotifySelectionChanged through even if it matches the last one.
         this->has_last_selection = false;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
         Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
-        std::lock_guard<std::mutex> lock(this->inbox_mtx);
+        std::lock_guard<std::mutex> inbox_lock(this->inbox_mtx);
         this->inbox.push_back({weak_ws, msg->str});
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("ClaudeBridge: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
-        std::lock_guard<std::mutex> lock(this->mtx);
+        std::lock_guard<std::mutex> client_lock(this->mtx);
         if (this->active_client.lock() == ws_conn) {
           this->active_client.reset();
         }
@@ -186,7 +184,7 @@ void ClaudeBridge::Stop() {
   active_client.reset();
   if (server) {
     server->stop();
-    server.reset();
+    server = Box<ix::WebSocketServer>();
   }
 #endif
   has_last_selection = false;
@@ -254,9 +252,7 @@ static std::string _CbDeferredResponse(const std::string &id_json, const std::ve
   cJSON *id = cJSON_Parse(id_json.c_str());
   cJSON_AddItemToObject(resp, "id", id ? id : cJSON_CreateNull());
   cJSON_AddItemToObject(resp, "result", _CbToolResult(texts));
-  char *str = cJSON_PrintUnformatted(resp);
-  std::string out = str ? str : "{}";
-  if (str) free(str);
+  std::string out = JsonPrint(resp).value_or("{}");
   cJSON_Delete(resp);
   return out;
 }
@@ -504,6 +500,19 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       add_tool("getSignatureHelp", "Get active function signatures, parameter hints, and documentation at cursor position using LSP", props, req_arr);
     }
 
+    // getPullRequests / planPrMerge (read-only: nothing here merges)
+    add_tool("getPullRequests", "List the open GitHub pull requests of the workspace's repository as stacks (bottom first), with draft, checks and conflict state. Read-only.", nullptr, nullptr);
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *pr_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(pr_prop, "type", "integer");
+      cJSON_AddStringToObject(pr_prop, "description", "Plan the merge of the stack from its bottom PR up to and including this pull request number");
+      cJSON_AddItemToObject(props, "pr", pr_prop);
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("pr"));
+      add_tool("planPrMerge", "Show the gh commands that would merge a stack of pull requests, in order. Runs nothing: only the user can merge, from the Pull Requests sidebar in Redactor.", props, req_arr);
+    }
+
     cJSON_AddItemToObject(result, "tools", tools_arr);
     cJSON_AddItemToObject(resp, "result", result);
   } else if (method == "tools/call") {
@@ -550,9 +559,7 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       if (tab_name.empty()) tab_name = new_path;
 
       if (delegates.openDiff && send_later && !new_path.empty()) {
-        char *id_str = cJSON_PrintUnformatted(id_item);
-        std::string id_json = id_str ? id_str : "null";
-        if (id_str) free(id_str);
+        std::string id_json = JsonPrint(id_item).value_or("null");
         delegates.openDiff(old_path, new_path, contents, tab_name,
                            [id_json, send_later](const std::vector<std::string> &texts) {
                              send_later(_CbDeferredResponse(id_json, texts));
@@ -562,6 +569,25 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       }
       // Nowhere to show it (no UI, or no way to answer later).
       text_output = "DIFF_REJECTED";
+    } else if (tool_name == "getPullRequests" || tool_name == "planPrMerge") {
+      bool plan = tool_name == "planPrMerge";
+      cJSON *pr_arg = args_item ? cJSON_GetObjectItem(args_item, "pr") : nullptr;
+      int upto = cJSON_IsNumber(pr_arg) ? (int)pr_arg->valuedouble : 0;
+      bool available = plan ? (bool)delegates.planPrMerge : (bool)delegates.getPullRequests;
+      if (plan && upto <= 0) {
+        text_output = "{\"success\":false,\"message\":\"pr (a pull request number) is required\"}";
+      } else if (available && send_later) {
+        std::string id_json = JsonPrint(id_item).value_or("null");
+        ClaudeToolReply reply = [id_json, send_later](const std::vector<std::string> &texts) {
+          send_later(_CbDeferredResponse(id_json, texts));
+        };
+        if (plan) delegates.planPrMerge(upto, reply);
+        else delegates.getPullRequests(reply);
+        deferred = true;
+        goto finish_response;
+      } else {
+        text_output = "{\"success\":false,\"message\":\"Pull requests are not available here\"}";
+      }
     } else if (tool_name == "saveDocument") {
       std::string path;
       if (args_item) {
@@ -656,9 +682,7 @@ finish_response:
     cJSON_Delete(resp);
     return "";
   }
-  char *output_str = cJSON_PrintUnformatted(resp);
-  std::string response_payload = output_str ? output_str : "{}";
-  if (output_str) free(output_str);
+  std::string response_payload = JsonPrint(resp).value_or("{}");
 
   cJSON_Delete(req);
   cJSON_Delete(resp);
@@ -689,9 +713,7 @@ std::string ClaudeBridge::ToolGetWorkspaceFolders() {
   cJSON_AddItemToArray(folders_arr, cJSON_CreateString(ws.c_str()));
   cJSON_AddItemToObject(root, "workspaceFolders", folders_arr);
 
-  char *str = cJSON_PrintUnformatted(root);
-  std::string result = str ? str : "{}";
-  if (str) free(str);
+  std::string result = JsonPrint(root).value_or("{}");
   cJSON_Delete(root);
   return result;
 }
@@ -713,9 +735,7 @@ std::string ClaudeBridge::ToolOpenFile(const std::string &path, int line, int co
   cJSON *r = cJSON_CreateObject();
   cJSON_AddBoolToObject(r, "success", true);
   cJSON_AddStringToObject(r, "path", path.c_str());
-  char *s = cJSON_PrintUnformatted(r);
-  std::string result = s ? s : "{}";
-  if (s) free(s);
+  std::string result = JsonPrint(r).value_or("{}");
   cJSON_Delete(r);
   return result;
 }
@@ -730,9 +750,7 @@ std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
   cJSON *r = cJSON_CreateObject();
   cJSON_AddBoolToObject(r, "success", true);
   cJSON_AddStringToObject(r, "path", path.c_str());
-  char *s = cJSON_PrintUnformatted(r);
-  std::string result = s ? s : "{}";
-  if (s) free(s);
+  std::string result = JsonPrint(r).value_or("{}");
   cJSON_Delete(r);
   return result;
 }
@@ -800,10 +818,8 @@ void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {
     cJSON_AddStringToObject(root, "method", method.c_str());
     cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
 
-    char *rendered = cJSON_PrintUnformatted(root);
-    if (rendered) {
-      client->sendText(rendered);
-      free(rendered);
+    if (auto json = JsonPrint(root)) {
+      client->sendText(*json);
     }
     cJSON_Delete(root);
     return;

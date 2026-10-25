@@ -1,0 +1,209 @@
+#include "test_common.hpp"
+#include "Services/RemoteClient.hpp"
+#include "Redactor/RedactorServer.hpp"
+#include "Basics/FS.hpp"
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <chrono>
+
+void test_remote_client_direct_fs()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_client_direct_fs";
+  fs::remove_all(root);
+  fs::create_directories(root / "subdir");
+
+  std::ofstream(root / "hello.txt", std::ios::binary) << "hello remote world\n";
+  std::ofstream(root / "subdir" / "inner.txt", std::ios::binary) << "nested remote content\n";
+
+  RedactorServer server;
+  server.workspace_dir = fs::weakly_canonical(root).string();
+
+  RemoteClient client;
+  client.SetDirectDispatcher([&server](const std::string &raw, const std::string &cid) {
+    return server.HandleJsonRpc(raw, cid);
+  }, "test-client-id");
+
+  assert(client.IsConnected());
+
+  // 1. FsListDir
+  auto list = client.FsListDir(".");
+  assert(list.has_value());
+  assert(list->size() == 2);
+  bool saw_hello = false, saw_subdir = false;
+  for (const auto &entry : *list) {
+    if (entry.path == "hello.txt" && !entry.is_dir) saw_hello = true;
+    if (entry.path == "subdir" && entry.is_dir) saw_subdir = true;
+  }
+  assert(saw_hello && saw_subdir);
+
+  // 2. FsReadFileString
+  auto hello_str = client.FsReadFileString("hello.txt");
+  assert(hello_str.has_value());
+  assert(*hello_str == "hello remote world\n");
+
+  auto inner_str = client.FsReadFileString("subdir/inner.txt");
+  assert(inner_str.has_value());
+  assert(*inner_str == "nested remote content\n");
+
+  // Non-existent file
+  assert(!client.FsReadFileString("does_not_exist.txt").has_value());
+
+  // Escape attempt rejected by server
+  assert(!client.FsReadFileString("../escape.txt").has_value());
+
+  // 3. FsWriteFile
+  bool write_ok = client.FsWriteFile("new_file.txt", "created via RemoteClient\n");
+  assert(write_ok);
+
+  auto read_back = client.FsReadFileString("new_file.txt");
+  assert(read_back.has_value());
+  assert(*read_back == "created via RemoteClient\n");
+
+  // 4. FsStat
+  auto stat_file = client.FsStat("hello.txt");
+  assert(stat_file.has_value());
+  assert(!stat_file->is_dir);
+
+  auto stat_dir = client.FsStat("subdir");
+  assert(stat_dir.has_value());
+  assert(stat_dir->is_dir);
+
+  client.Disconnect();
+  assert(!client.IsConnected());
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_remote_client_direct_fs);
+
+void test_remote_client_direct_lsp_and_term()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_client_direct_lsp_and_term";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "main.cpp") << "int main() { return 0; }\n";
+
+  RedactorServer server;
+  server.workspace_dir = fs::weakly_canonical(root).string();
+
+  RemoteClient client;
+  client.SetDirectDispatcher([&server](const std::string &raw, const std::string &cid) {
+    return server.HandleJsonRpc(raw, cid);
+  }, "test-client-cid");
+
+  // 1. LSP session lifecycle
+  auto sid = client.LspOpen("main.cpp", "int main() { return 0; }\n", "cpp");
+  assert(sid.has_value());
+  assert(!sid->empty());
+  assert(client.active_lsp_sessions.count("main.cpp") == 1);
+
+  // Edit document
+  bool change_ok = client.LspChange(*sid, "int main() { int x = 42; return x; }\n");
+  assert(change_ok);
+
+  // Attach session (simulate re-attaching)
+  bool attach_ok = client.LspAttach(*sid);
+  assert(attach_ok);
+
+  // Close session
+  bool close_ok = client.LspClose(*sid);
+  assert(close_ok);
+  assert(client.active_lsp_sessions.count("main.cpp") == 0);
+
+  // 2. Terminal session lifecycle
+  auto tsid = client.TermStart(120, 40);
+  assert(tsid.has_value());
+  assert(!tsid->empty());
+  assert(client.active_term_sessions.count(*tsid) == 1);
+
+  bool resize_ok = client.TermResize(*tsid, 80, 24);
+  assert(resize_ok);
+
+  bool write_ok = client.TermWrite(*tsid, "echo remote\n");
+  assert(write_ok);
+
+  bool t_attach_ok = client.TermAttach(*tsid);
+  assert(t_attach_ok);
+
+  bool t_stop_ok = client.TermStop(*tsid);
+  assert(t_stop_ok);
+  assert(client.active_term_sessions.count(*tsid) == 0);
+
+  client.Disconnect();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_remote_client_direct_lsp_and_term);
+
+#if !defined(REDACTOR_WEB)
+void test_remote_client_websocket_e2e()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_client_websocket_e2e";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "live.txt") << "socket communication verified\n";
+
+  RedactorServer server;
+  bool srv_started = server.Start(fs::weakly_canonical(root).string(), 0);
+  assert(srv_started);
+  assert(server.port > 0);
+  assert(!server.token.empty());
+
+  RemoteClient client;
+
+  std::atomic<bool> got_term_output{false};
+  std::string captured_output;
+  client.on_term_output = [&](const std::string &sid, const std::string &data) {
+    (void)sid;
+    captured_output += data;
+    if (captured_output.find("MARKER_789") != std::string::npos) {
+      got_term_output.store(true);
+    }
+  };
+
+  bool connect_started = client.Connect("127.0.0.1", server.port, server.token);
+  assert(connect_started);
+
+  // Wait for connection to establish
+  for (int i = 0; i < 50 && !client.IsConnected(); i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(client.IsConnected());
+
+  // 1. Remote FS read over WebSocket
+  auto live_content = client.FsReadFileString("live.txt");
+  assert(live_content.has_value());
+  assert(*live_content == "socket communication verified\n");
+
+  // 2. Remote FS write over WebSocket
+  bool write_res = client.FsWriteFile("remote_created.txt", "written across live websocket\n");
+  assert(write_res);
+
+  auto verify_read = client.FsReadFileString("remote_created.txt");
+  assert(verify_read.has_value());
+  assert(*verify_read == "written across live websocket\n");
+
+  // 3. Terminal session with server push notification over WebSocket
+  auto term_id = client.TermStart(80, 24);
+  assert(term_id.has_value());
+
+  client.TermWrite(*term_id, "echo MARKER_789\n");
+
+  // Pump server sessions so server pushes terminal output to client socket
+  for (int i = 0; i < 50 && !got_term_output.load(); i++) {
+    server.PumpSessions();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(got_term_output.load());
+
+  // Cleanup
+  client.TermStop(*term_id);
+  client.Disconnect();
+  server.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_remote_client_websocket_e2e);
+#endif

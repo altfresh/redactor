@@ -1,8 +1,10 @@
 #include "RedactorServer.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Base64.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "LSP/LspClient.hpp"
+#include "Basics/RefCnt.hpp"
 #include "DAP/DapClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
@@ -13,6 +15,7 @@
 #include <sstream>
 #include <iomanip>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #include <process.h>
@@ -54,8 +57,16 @@ static cJSON *MakeError(int code, const std::string &message)
 
 static I64 FileTimeToEpochMillis(fs::file_time_type ft)
 {
-  auto sys = std::chrono::file_clock::to_sys(ft);
+#if defined(__ANDROID__) && __ANDROID_API__ < 34
+  // NDK 26's libc++ has no std::chrono::clock_cast. Estimate the offset
+  // between the file clock and the system clock, and apply it.
+  auto offset = fs::file_time_type::clock::now().time_since_epoch() - std::chrono::system_clock::now().time_since_epoch();
+  auto since_epoch = ft.time_since_epoch() - offset;
+  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(since_epoch).count();
+#else
+  auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
   return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
+#endif
 }
 
 static const char *DapSessionStateToString(DapSessionState s)
@@ -111,109 +122,106 @@ static int GetIntParam(cJSON *params, const char *key, int def)
   return def;
 }
 
-// ---- lsp.complete/hover/definition/rename: send/ready/build triples for
-// RedactorServer::LspRequestAndWait. Each *_available flag was added to
-// LspClient specifically so "ready" can be told apart from "still empty
-// because nothing has come back yet" — see LspClient.hpp/.cpp.
-
-static void LspSendCompleteReq(LspClient *client, const std::string &path, cJSON *params)
+LspAnswer::~LspAnswer()
 {
-  client->SendReqComplete({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
-}
-static bool LspCompleteReady(LspClient *client) { return client->completions_available; }
-static cJSON *LspBuildCompleteResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  cJSON *items = cJSON_CreateArray();
-  for (const LspCompletion &c : client->completions) {
-    cJSON *item = cJSON_CreateObject();
-    cJSON_AddStringToObject(item, "label", c.label.c_str());
-    cJSON_AddStringToObject(item, "insertText", c.insert_text.c_str());
-    if (c.has_text_edit) {
-      cJSON *edit = cJSON_CreateObject();
-      cJSON_AddNumberToObject(edit, "startLine", c.edit_start_line);
-      cJSON_AddNumberToObject(edit, "startCol", c.edit_start_col);
-      cJSON_AddNumberToObject(edit, "endLine", c.edit_end_line);
-      cJSON_AddNumberToObject(edit, "endCol", c.edit_end_col);
-      cJSON_AddStringToObject(edit, "newText", c.edit_new_text.c_str());
-      cJSON_AddItemToObject(item, "textEdit", edit);
-    }
-    cJSON_AddItemToArray(items, item);
-  }
-  cJSON_AddItemToObject(result, "items", items);
-  return result;
+  if (this->result) cJSON_Delete(this->result);
 }
 
-static void LspSendHoverReq(LspClient *client, const std::string &path, cJSON *params)
+// ---- lsp.complete/hover/definition/rename: send functions for
+// RedactorServer::LspRequestAndWait. Each sends its request and, once the
+// answer comes, hands `reply` the lsp.* result built from it. No owner: a
+// request from one session never supersedes another's.
+
+static UZ LspSendCompleteReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
 {
-  client->SendReqHover({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
-}
-static bool LspHoverReady(LspClient *client) { return client->hover_available; }
-static cJSON *LspBuildHoverResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  if (client->hover) {
-    cJSON_AddStringToObject(result, "text", client->hover->text.c_str());
-    cJSON_AddNumberToObject(result, "line", client->hover->line);
-    cJSON_AddNumberToObject(result, "column", client->hover->column);
-  } else {
-    cJSON_AddNullToObject(result, "text");
-  }
-  return result;
+  return client->SendReqComplete({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)},
+    nullptr, [reply](std::vector<LspCompletion> completions) {
+      cJSON *result = cJSON_CreateObject();
+      cJSON *items = cJSON_CreateArray();
+      for (const LspCompletion &c : completions) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "label", c.label.c_str());
+        cJSON_AddStringToObject(item, "insertText", c.insert_text.c_str());
+        if (c.has_text_edit) {
+          cJSON *edit = cJSON_CreateObject();
+          cJSON_AddNumberToObject(edit, "startLine", c.edit_start_line);
+          cJSON_AddNumberToObject(edit, "startCol", c.edit_start_col);
+          cJSON_AddNumberToObject(edit, "endLine", c.edit_end_line);
+          cJSON_AddNumberToObject(edit, "endCol", c.edit_end_col);
+          cJSON_AddStringToObject(edit, "newText", c.edit_new_text.c_str());
+          cJSON_AddItemToObject(item, "textEdit", edit);
+        }
+        cJSON_AddItemToArray(items, item);
+      }
+      cJSON_AddItemToObject(result, "items", items);
+      reply(result);
+    });
 }
 
-static void LspSendDefinitionReq(LspClient *client, const std::string &path, cJSON *params)
+static UZ LspSendHoverReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
 {
-  client->SendReqDefinition({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
-}
-static bool LspDefinitionReady(LspClient *client) { return client->definition_available; }
-static cJSON *LspBuildDefinitionResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  if (client->definition) {
-    cJSON_AddStringToObject(result, "path", client->definition->path.c_str());
-    cJSON_AddNumberToObject(result, "line", client->definition->line);
-    cJSON_AddNumberToObject(result, "column", client->definition->column);
-  } else {
-    cJSON_AddNullToObject(result, "path");
-  }
-  return result;
+  return client->SendReqHover({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)},
+    nullptr, [reply](std::optional<LspHoverInfo> hover) {
+      cJSON *result = cJSON_CreateObject();
+      if (hover) {
+        cJSON_AddStringToObject(result, "text", hover->text.c_str());
+        cJSON_AddNumberToObject(result, "line", hover->line);
+        cJSON_AddNumberToObject(result, "column", hover->column);
+      } else {
+        cJSON_AddNullToObject(result, "text");
+      }
+      reply(result);
+    });
 }
 
-static void LspSendRenameReq(LspClient *client, const std::string &path, cJSON *params)
+static UZ LspSendDefinitionReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
+{
+  return client->SendReqDefinition({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)},
+    nullptr, [reply](std::optional<LspDefinitionResult> definition) {
+      cJSON *result = cJSON_CreateObject();
+      if (definition) {
+        cJSON_AddStringToObject(result, "path", definition->path.c_str());
+        cJSON_AddNumberToObject(result, "line", definition->line);
+        cJSON_AddNumberToObject(result, "column", definition->column);
+      } else {
+        cJSON_AddNullToObject(result, "path");
+      }
+      reply(result);
+    });
+}
+
+static UZ LspSendRenameReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
 {
   // new_name outlives this call (still in scope on the caller's stack),
   // so binding LspClientMsgReqRename::new_name (a string_view) to it is
   // safe — SendReqRename consumes it synchronously, before returning.
   std::string new_name = GetStringParam(params, "newName");
-  client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name});
-}
-static bool LspRenameReady(LspClient *client) { return client->rename_available; }
-static cJSON *LspBuildRenameResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  cJSON_AddBoolToObject(result, "available", client->rename_result.has_value());
-  cJSON *changes = cJSON_CreateArray();
-  if (client->rename_result) {
-    for (auto &[file_path, edits] : client->rename_result->changes) {
-      cJSON *file_item = cJSON_CreateObject();
-      cJSON_AddStringToObject(file_item, "path", file_path.c_str());
-      cJSON *edits_arr = cJSON_CreateArray();
-      for (const LspTextEdit &e : edits) {
-        cJSON *edit = cJSON_CreateObject();
-        cJSON_AddNumberToObject(edit, "startLine", e.start_line);
-        cJSON_AddNumberToObject(edit, "startCol", e.start_col);
-        cJSON_AddNumberToObject(edit, "endLine", e.end_line);
-        cJSON_AddNumberToObject(edit, "endCol", e.end_col);
-        cJSON_AddStringToObject(edit, "newText", e.new_text.c_str());
-        cJSON_AddItemToArray(edits_arr, edit);
+  return client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name},
+    nullptr, [reply](const std::optional<LspWorkspaceEdit> &rename) {
+      cJSON *result = cJSON_CreateObject();
+      cJSON_AddBoolToObject(result, "available", rename.has_value());
+      cJSON *changes = cJSON_CreateArray();
+      if (rename) {
+        for (auto &[file_path, edits] : rename->changes) {
+          cJSON *file_item = cJSON_CreateObject();
+          cJSON_AddStringToObject(file_item, "path", file_path.c_str());
+          cJSON *edits_arr = cJSON_CreateArray();
+          for (const LspTextEdit &e : edits) {
+            cJSON *edit = cJSON_CreateObject();
+            cJSON_AddNumberToObject(edit, "startLine", e.start_line);
+            cJSON_AddNumberToObject(edit, "startCol", e.start_col);
+            cJSON_AddNumberToObject(edit, "endLine", e.end_line);
+            cJSON_AddNumberToObject(edit, "endCol", e.end_col);
+            cJSON_AddStringToObject(edit, "newText", e.new_text.c_str());
+            cJSON_AddItemToArray(edits_arr, edit);
+          }
+          cJSON_AddItemToObject(file_item, "edits", edits_arr);
+          cJSON_AddItemToArray(changes, file_item);
+        }
       }
-      cJSON_AddItemToObject(file_item, "edits", edits_arr);
-      cJSON_AddItemToArray(changes, file_item);
-    }
-  }
-  cJSON_AddItemToObject(result, "changes", changes);
-  return result;
+      cJSON_AddItemToObject(result, "changes", changes);
+      reply(result);
+    });
 }
 
 RedactorServer::RedactorServer() = default;
@@ -287,11 +295,8 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
       );
       cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
-      char *rendered = cJSON_PrintUnformatted(root);
-      if (rendered) {
-        std::string s(rendered);
-        FS::WriteRawFile(lockfile_path, {(U8*)s.data(), s.size()});
-        free(rendered);
+      if (auto s = JsonPrint(root)) {
+        FS::Local::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
       cJSON_Delete(root);
     }
@@ -331,19 +336,26 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
         }
         Doctor::LogInfo("RedactorServer: connection accepted");
         {
-          std::lock_guard<std::mutex> lock(this->mtx);
+          std::lock_guard<std::mutex> connections_lock(this->mtx);
           this->connections[connection_id] = weak_ws;
         }
       } else if (msg->type == ix::WebSocketMessageType::Message) {
-        std::string response = this->HandleJsonRpc(msg->str, connection_id);
-        if (!response.empty()) {
-          ws_conn->sendText(response);
+        if (msg->binary) {
+          std::string resp = this->HandleBinary(msg->str);
+          if (!resp.empty()) {
+            ws_conn->sendBinary(resp);
+          }
+        } else {
+          std::string response = this->HandleJsonRpc(msg->str, connection_id);
+          if (!response.empty()) {
+            ws_conn->sendText(response);
+          }
         }
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("RedactorServer: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
         {
-          std::lock_guard<std::mutex> lock(this->mtx);
+          std::lock_guard<std::mutex> connections_lock(this->mtx);
           this->connections.erase(connection_id);
         }
         this->OnConnectionClosed(connection_id);
@@ -363,8 +375,11 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
 
 void RedactorServer::Stop()
 {
-  std::lock_guard<std::mutex> lock(mtx);
-  if (!running) return;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!running) return;
+    this->running = false;
+  }
 
 #if !defined(REDACTOR_WEB)
   if (server) {
@@ -372,6 +387,8 @@ void RedactorServer::Stop()
     server = Box<ix::WebSocketServer>();
   }
 #endif
+
+  std::lock_guard<std::mutex> lock(mtx);
 
   // Destroying every entry in lsp_services tears down every spawned
   // language-server process (~LspClient's JsonRpc member detaches its I/O
@@ -421,7 +438,7 @@ auto RedactorServer::ResolveWorkspacePath(const std::string &requested_path) con
 
 auto RedactorServer::DetectRepoRoot() const -> std::optional<std::string>
 {
-  return GitService::DetectRepo(workspace_dir);
+  return GitService::Local::DetectRepo(workspace_dir);
 }
 
 auto RedactorServer::ResolveGitPath(const std::string &requested_path) const -> std::optional<GitTarget>
@@ -442,17 +459,18 @@ cJSON *RedactorServer::FsListDir(cJSON *params, cJSON *&error_out)
   std::string req_path = GetStringParam(params, "path", ".");
   auto resolved = ResolveWorkspacePath(req_path);
   if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  if (!FS::IsDir(*resolved)) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
+  if (!FS::Local::IsDir(*resolved)) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
 
   fs::path canon_root = fs::weakly_canonical(fs::path(workspace_dir));
 
   cJSON *result = cJSON_CreateObject();
   cJSON *entries = cJSON_CreateArray();
-  for (const FS::Entry &e : FS::ListDir(*resolved)) {
+  for (const FS::Entry &e : FS::Local::ListDir(*resolved)) {
     cJSON *entry = cJSON_CreateObject();
     std::string rel = fs::path(e.path).lexically_relative(canon_root).generic_string();
     cJSON_AddStringToObject(entry, "path", rel.c_str());
     cJSON_AddBoolToObject(entry, "isDir", e.is_dir);
+    cJSON_AddBoolToObject(entry, "isSymlink", e.is_symlink);
     cJSON_AddItemToArray(entries, entry);
   }
   cJSON_AddItemToObject(result, "entries", entries);
@@ -466,7 +484,7 @@ cJSON *RedactorServer::FsReadFile(cJSON *params, cJSON *&error_out)
   auto resolved = ResolveWorkspacePath(req_path);
   if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
-  auto data = FS::ReadRawFile(*resolved);
+  auto data = FS::Local::ReadRawFile(*resolved);
   if (!data) { error_out = MakeError(-32002, "File not found"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
@@ -487,7 +505,7 @@ cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
   auto data = Base64::Decode(content_b64);
   if (!data) { error_out = MakeError(-32602, "'content' is not valid base64"); return nullptr; }
 
-  if (!FS::WriteRawFile(*resolved, std::span<U8>(*data))) {
+  if (!FS::Local::WriteRawFile(*resolved, std::span<const U8>(*data))) {
     error_out = MakeError(-32603, "Write failed");
     return nullptr;
   }
@@ -509,8 +527,9 @@ cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
   bool exists = fs::exists(*resolved, ec) && !ec;
   cJSON_AddBoolToObject(result, "exists", exists);
   if (exists) {
-    cJSON_AddBoolToObject(result, "isDir", FS::IsDir(*resolved));
-    if (auto mtime = FS::GetFileModTime(*resolved)) {
+    cJSON_AddBoolToObject(result, "isDir", FS::Local::IsDir(*resolved));
+    cJSON_AddBoolToObject(result, "isSymlink", fs::is_symlink(fs::symlink_status(*resolved, ec)));
+    if (auto mtime = FS::Local::GetFileModTime(*resolved)) {
       cJSON_AddNumberToObject(result, "mtimeMs", (double)FileTimeToEpochMillis(*mtime));
     } else {
       cJSON_AddNullToObject(result, "mtimeMs");
@@ -529,7 +548,7 @@ cJSON *RedactorServer::GitStatus(cJSON *, cJSON *&error_out)
   cJSON *result = cJSON_CreateObject();
   cJSON_AddStringToObject(result, "repoRoot", repo_root->c_str());
   cJSON *files = cJSON_CreateArray();
-  for (const GitFileStatus &f : GitService::GetStatus(*repo_root)) {
+  for (const GitFileStatus &f : GitService::Local::GetStatus(*repo_root)) {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "path", f.path.c_str());
     cJSON_AddStringToObject(item, "state", GitStateToString(f.state));
@@ -550,7 +569,7 @@ cJSON *RedactorServer::GitDiff(cJSON *params, cJSON *&error_out)
   if (!target) { error_out = MakeError(-32003, "Not a git repository, or path escapes workspace root"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
-  cJSON_AddStringToObject(result, "diff", GitService::GetFileDiff(target->repo_root, target->rel_path, staged).c_str());
+  cJSON_AddStringToObject(result, "diff", GitService::Local::GetFileDiff(target->repo_root, target->rel_path, staged).c_str());
   return result;
 }
 
@@ -562,7 +581,7 @@ cJSON *RedactorServer::GitCommits(cJSON *params, cJSON *&error_out)
 
   cJSON *result = cJSON_CreateObject();
   cJSON *commits = cJSON_CreateArray();
-  for (const GitCommitInfo &c : GitService::GetCommits(*repo_root, max_count)) {
+  for (const GitCommitInfo &c : GitService::Local::GetCommits(*repo_root, max_count)) {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "hash", c.hash.c_str());
     cJSON_AddStringToObject(item, "shortHash", c.short_hash.c_str());
@@ -584,7 +603,7 @@ cJSON *RedactorServer::GitStage(cJSON *params, cJSON *&error_out)
   if (!target) { error_out = MakeError(-32003, "Not a git repository, or path escapes workspace root"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
-  cJSON_AddBoolToObject(result, "success", GitService::StageFile(target->repo_root, target->rel_path));
+  cJSON_AddBoolToObject(result, "success", GitService::Local::StageFile(target->repo_root, target->rel_path));
   return result;
 }
 
@@ -597,7 +616,7 @@ cJSON *RedactorServer::GitUnstage(cJSON *params, cJSON *&error_out)
   if (!target) { error_out = MakeError(-32003, "Not a git repository, or path escapes workspace root"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
-  cJSON_AddBoolToObject(result, "success", GitService::UnstageFile(target->repo_root, target->rel_path));
+  cJSON_AddBoolToObject(result, "success", GitService::Local::UnstageFile(target->repo_root, target->rel_path));
   return result;
 }
 
@@ -610,7 +629,48 @@ cJSON *RedactorServer::GitCommit(cJSON *params, cJSON *&error_out)
   if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
-  cJSON_AddBoolToObject(result, "success", GitService::Commit(*repo_root, message));
+  cJSON_AddBoolToObject(result, "success", GitService::Local::Commit(*repo_root, message));
+  return result;
+}
+
+cJSON *RedactorServer::GitBranches(cJSON *, cJSON *&error_out)
+{
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
+
+  std::string current_branch;
+  auto branches = GitService::Local::GetBranches(*repo_root, current_branch);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "currentBranch", current_branch.c_str());
+  cJSON *b_arr = cJSON_CreateArray();
+  for (const auto &b : branches) {
+    cJSON_AddItemToArray(b_arr, cJSON_CreateString(b.c_str()));
+  }
+  cJSON_AddItemToObject(result, "branches", b_arr);
+  return result;
+}
+
+cJSON *RedactorServer::GitSwitchBranch(cJSON *params, cJSON *&error_out)
+{
+  std::string branch = GetStringParam(params, "branch");
+  if (branch.empty()) { error_out = MakeError(-32602, "Missing required param 'branch'"); return nullptr; }
+
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", GitService::Local::SwitchBranch(*repo_root, branch));
+  return result;
+}
+
+cJSON *RedactorServer::GitStageAll(cJSON *, cJSON *&error_out)
+{
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", GitService::Local::StageAll(*repo_root));
   return result;
 }
 
@@ -627,7 +687,7 @@ cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, 
 
   std::lock_guard<std::mutex> lock(mtx);
   Box<LspService> &service = lsp_services[connection_id]; // default-constructs an empty Box the first time
-  if (!service) service = Box<LspService>::Make(DefaultLspLaunches());
+  if (!service) service = Box<LspService>::Make(custom_lsp_launches.empty() ? DefaultLspLaunches() : custom_lsp_launches);
 
   LspClient *client = service->GetClient(*resolved);
   if (!client) {
@@ -635,7 +695,15 @@ cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, 
     return nullptr;
   }
 
-  client->SendOpenFile({*resolved, content});
+  bool relay = cJSON_IsTrue(cJSON_GetObjectItem(params, "relay"));
+  if (relay) {
+    // The client's own LspClient sends its didOpen (and everything after)
+    // through lsp.send; just make sure answers to relayed requests come
+    // here rather than being dropped as unknown ids.
+    client->json_rpc.raw_tap = [this](std::string_view body) { return this->RelayTap(body); };
+  } else {
+    client->SendOpenFile({*resolved, content});
+  }
 
   std::string session_id = GenerateServerToken();
   Box<LspSession> session = Box<LspSession>::Make();
@@ -644,11 +712,116 @@ cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, 
   session->path = *resolved;
   session->uri = NormalizePath(*resolved);
   session->client = client;
+  session->relay = relay;
 
   cJSON *result = cJSON_CreateObject();
   cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
   cJSON_AddStringToObject(result, "languageId", client->language_id.c_str());
+  cJSON_AddStringToObject(result, "uri", session->uri.c_str());
+  cJSON_AddStringToObject(result, "rootUri", NormalizePath(workspace_dir).c_str());
   lsp_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+void RedactorServer::RelayFlush(LspSession &session)
+{
+  if (session.client->state != LspState::INIT_DONE) return;
+  while (!session.relay_in.empty()) {
+    session.client->json_rpc.SendRaw(session.relay_in.front());
+    session.relay_in.pop_front();
+  }
+}
+
+bool RedactorServer::RelayTap(std::string_view body)
+{
+  cJSON *json = cJSON_ParseWithLength(body.data(), body.size());
+  if (!json) return false;
+  cJSON *id = cJSON_GetObjectItemCaseSensitive(json, "id");
+  bool consumed = false;
+  if (cJSON_IsNumber(id) && !cJSON_HasObjectItem(json, "method")) {
+    auto pending = relay_ids.find((UZ)id->valuedouble);
+    if (pending != relay_ids.end()) {
+      auto session = lsp_sessions.find(pending->second.session_id);
+      if (session != lsp_sessions.end()) {
+        cJSON_SetNumberValue(id, pending->second.client_id);
+        if (auto text = JsonPrint(json)) session->second->relay_out.push_back(std::move(*text));
+      }
+      relay_ids.erase(pending);
+      consumed = true;
+    }
+  }
+  cJSON_Delete(json);
+  return consumed;
+}
+
+cJSON *RedactorServer::LspSend(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string message = GetStringParam(params, "message");
+  if (session_id.empty() || message.empty()) { error_out = MakeError(-32602, "Requires 'sessionId' and 'message'"); return nullptr; }
+
+  cJSON *json = cJSON_Parse(message.c_str());
+  if (!json) { error_out = MakeError(-32602, "'message' is not JSON"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end() || !it->second->relay) {
+    cJSON_Delete(json);
+    error_out = MakeError(-32006, "Unknown relay session");
+    return nullptr;
+  }
+  LspSession &session = *it->second;
+
+  cJSON *method = cJSON_GetObjectItemCaseSensitive(json, "method");
+  cJSON *id = cJSON_GetObjectItemCaseSensitive(json, "id");
+  std::string method_name = cJSON_IsString(method) ? method->valuestring : "";
+  if (method_name == "textDocument/didClose") session.relay_closed = true;
+
+  if (cJSON_IsNumber(id) && method_name.size()) {
+    // A request: the language server sees an id of ours, so a client's ids
+    // can't clash with the ones this server's own LspClient uses.
+    UZ relay_id = relay_next_id++;
+    relay_ids[relay_id] = {session_id, id->valuedouble};
+    cJSON_SetNumberValue(id, (double)relay_id);
+  } else if (method_name == "$/cancelRequest") {
+    cJSON *target = cJSON_GetObjectItem(cJSON_GetObjectItemCaseSensitive(json, "params"), "id");
+    if (cJSON_IsNumber(target)) {
+      for (auto &[relay_id, pending] : relay_ids) {
+        if (pending.session_id == session_id && pending.client_id == target->valuedouble) {
+          cJSON_SetNumberValue(target, (double)relay_id);
+          break;
+        }
+      }
+    }
+  }
+
+  if (auto text = JsonPrint(json)) session.relay_in.push_back(std::move(*text));
+  cJSON_Delete(json);
+  RelayFlush(session);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::LspPoll(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+  // Answers arrive through the client's Update(); this runs it so a polling
+  // client doesn't depend on PumpSessions' tick.
+  it->second->client->Update();
+  RelayFlush(*it->second);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON *messages = cJSON_CreateArray();
+  for (const std::string &m : it->second->relay_out) cJSON_AddItemToArray(messages, cJSON_CreateString(m.c_str()));
+  it->second->relay_out.clear();
+  cJSON_AddItemToObject(result, "messages", messages);
   return result;
 }
 
@@ -682,7 +855,7 @@ cJSON *RedactorServer::LspClose(cJSON *params, cJSON *&error_out)
   auto it = lsp_sessions.find(session_id);
   if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
 
-  it->second->client->SendCloseFile({it->second->path, ""});
+  if (!(it->second->relay && it->second->relay_closed)) it->second->client->SendCloseFile({it->second->path, ""});
   lsp_sessions.erase(it);
 
   cJSON *result = cJSON_CreateObject();
@@ -743,18 +916,22 @@ cJSON *RedactorServer::LspAttach(cJSON *params, const std::string &connection_id
 }
 
 cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
-  void (*send_request)(LspClient *, const std::string &, cJSON *),
-  bool (*is_ready)(LspClient *),
-  cJSON *(*build_result)(LspClient *))
+  UZ (*send_request)(LspClient *, const std::string &, cJSON *, LspReply))
 {
   std::string session_id = GetStringParam(params, "sessionId");
   if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
 
+  // Shared with the request's callback rather than on this stack: if the
+  // wait below gives up, an answer arriving later still has somewhere to go.
+  RefCnt<LspAnswer> answer = RefCnt<LspAnswer>::Make();
+  UZ request_id = 0;
   {
     std::lock_guard<std::mutex> lock(mtx);
     auto it = lsp_sessions.find(session_id);
     if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
-    send_request(it->second->client, it->second->path, params);
+    request_id = send_request(it->second->client, it->second->path, params, [answer](cJSON *result) {
+      answer->result = result;
+    });
   }
 
   // Lock released *between* poll iterations (not held for the whole wait):
@@ -766,6 +943,9 @@ cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
   // than only relying on PumpSessions' own ~50ms boot-loop tick to get to
   // it eventually — both call sites serialize via mtx, so this isn't a
   // race against PumpSessions, just occasionally-redundant extra draining.
+  // Whichever drains it, the answer goes to this request's callback (by
+  // JSON-RPC id), so another session's request on the same client can't
+  // take it.
   //
   // Every iteration re-looks-up the session (rather than trusting a raw
   // LspClient* captured before the loop) so a concurrent lsp.close on this
@@ -784,35 +964,40 @@ cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
         return nullptr;
       }
       it->second->client->Update();
-      if (is_ready(it->second->client)) {
-        return build_result(it->second->client);
+      if (answer->result) {
+        return std::exchange(answer->result, nullptr);
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
 
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = lsp_sessions.find(session_id);
+    if (it != lsp_sessions.end()) it->second->client->CancelRequest(request_id);
+  }
   error_out = MakeError(-32008, "Request timed out");
   return nullptr;
 }
 
 cJSON *RedactorServer::LspComplete(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendCompleteReq, LspCompleteReady, LspBuildCompleteResult);
+  return LspRequestAndWait(params, error_out, LspSendCompleteReq);
 }
 
 cJSON *RedactorServer::LspHover(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendHoverReq, LspHoverReady, LspBuildHoverResult);
+  return LspRequestAndWait(params, error_out, LspSendHoverReq);
 }
 
 cJSON *RedactorServer::LspDefinition(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendDefinitionReq, LspDefinitionReady, LspBuildDefinitionResult);
+  return LspRequestAndWait(params, error_out, LspSendDefinitionReq);
 }
 
 cJSON *RedactorServer::LspRename(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendRenameReq, LspRenameReady, LspBuildRenameResult);
+  return LspRequestAndWait(params, error_out, LspSendRenameReq);
 }
 
 // ---- dap.* ----
@@ -970,8 +1155,8 @@ cJSON *RedactorServer::DapEvaluate(cJSON *params, cJSON *&error_out)
   // mtx (PumpSessions holds it for the Update() call that invokes the
   // callback; the poll loop below re-acquires it each check) — that's
   // what makes plain bool/string safe here instead of atomics.
-  auto done = std::make_shared<bool>(false);
-  auto eval_result = std::make_shared<std::string>();
+  RefCnt<bool> done = RefCnt<bool>::Make(false);
+  RefCnt<std::string> eval_result = RefCnt<std::string>::Make();
 
   {
     std::lock_guard<std::mutex> lock(mtx);
@@ -1280,10 +1465,8 @@ void RedactorServer::PushNotification(const std::string &connection_id, const st
     cJSON_AddStringToObject(root, "jsonrpc", "2.0");
     cJSON_AddStringToObject(root, "method", method.c_str());
     cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
-    char *rendered = cJSON_PrintUnformatted(root);
-    if (rendered) {
-      client->sendText(rendered);
-      free(rendered);
+    if (auto json = JsonPrint(root)) {
+      client->sendText(*json);
     }
     cJSON_Delete(root);
     return;
@@ -1300,13 +1483,33 @@ void RedactorServer::PumpSessions()
   for (auto &pair : lsp_services) pair.second->Update();
   for (auto &pair : dap_sessions) pair.second->service->Update();
 
+  for (auto &pair : lsp_sessions) {
+    LspSession &session = *pair.second;
+    if (!session.relay) continue;
+    RelayFlush(session);
+#if !defined(REDACTOR_WEB)
+    // Pushed only to a live socket; otherwise (a direct client, or a gap
+    // while reconnecting) the answers wait for lsp.poll / lsp.attach.
+    auto conn = connections.find(session.connection_id);
+    if (conn != connections.end() && !conn->second.expired()) {
+      while (!session.relay_out.empty()) {
+        cJSON *params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "sessionId", pair.first.c_str());
+        cJSON_AddStringToObject(params, "message", session.relay_out.front().c_str());
+        PushNotification(session.connection_id, "lsp.message", params);
+        session.relay_out.pop_front();
+      }
+    }
+#endif
+  }
+
   auto now = std::chrono::steady_clock::now();
 
   for (auto it = lsp_sessions.begin(); it != lsp_sessions.end(); ) {
     auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second->orphaned_at).count();
     if (it->second->orphaned && grace_elapsed >= kLspSessionGraceSeconds) {
       Doctor::LogInfo("RedactorServer: lsp session %s past its grace period, closing", it->first.c_str());
-      it->second->client->SendCloseFile({it->second->path, ""});
+      if (!(it->second->relay && it->second->relay_closed)) it->second->client->SendCloseFile({it->second->path, ""});
       it = lsp_sessions.erase(it);
     } else {
       ++it;
@@ -1424,6 +1627,9 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
   else if (method == "git.stage") result = GitStage(params_item, error);
   else if (method == "git.unstage") result = GitUnstage(params_item, error);
   else if (method == "git.commit") result = GitCommit(params_item, error);
+  else if (method == "git.branches") result = GitBranches(params_item, error);
+  else if (method == "git.switchBranch") result = GitSwitchBranch(params_item, error);
+  else if (method == "git.stageAll") result = GitStageAll(params_item, error);
   else if (method == "lsp.open") result = LspOpen(params_item, connection_id, error);
   else if (method == "lsp.change") result = LspChange(params_item, error);
   else if (method == "lsp.close") result = LspClose(params_item, error);
@@ -1433,6 +1639,8 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
   else if (method == "lsp.hover") result = LspHover(params_item, error);
   else if (method == "lsp.definition") result = LspDefinition(params_item, error);
   else if (method == "lsp.rename") result = LspRename(params_item, error);
+  else if (method == "lsp.send") result = LspSend(params_item, error);
+  else if (method == "lsp.poll") result = LspPoll(params_item, error);
   else if (method == "dap.start") result = DapStart(params_item, connection_id, error);
   else if (method == "dap.toggleBreakpoint") result = DapToggleBreakpoint(params_item, error);
   else if (method == "dap.breakpoints") result = DapBreakpoints(params_item, error);
@@ -1455,11 +1663,26 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
   if (error) cJSON_AddItemToObject(resp, "error", error);
   else cJSON_AddItemToObject(resp, "result", result ? result : cJSON_CreateObject());
 
-  char *output_str = cJSON_PrintUnformatted(resp);
-  std::string response_payload = output_str ? output_str : "{}";
-  if (output_str) free(output_str);
+  std::string response_payload = JsonPrint(resp).value_or("{}");
 
   cJSON_Delete(req);
   cJSON_Delete(resp);
   return response_payload;
+}
+
+std::string RedactorServer::HandleBinary(const std::string &raw_binary)
+{
+  if (raw_binary.size() >= 5 && (uint8_t)raw_binary[0] == 0x02) {
+    uint32_t path_len = ((uint8_t)raw_binary[1] << 24) | ((uint8_t)raw_binary[2] << 16) |
+                        ((uint8_t)raw_binary[3] << 8) | (uint8_t)raw_binary[4];
+    if (raw_binary.size() >= 5 + path_len) {
+      std::string rel_path = raw_binary.substr(5, path_len);
+      std::string payload = raw_binary.substr(5 + path_len);
+      auto resolved = ResolveWorkspacePath(rel_path);
+      if (resolved && FS::Local::WriteRawFile(*resolved, std::span<const U8>((const U8*)payload.data(), payload.size()))) {
+        return std::string({(char)0x02, (char)0x01});
+      }
+    }
+  }
+  return std::string({(char)0x02, (char)0x00});
 }

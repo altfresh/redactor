@@ -20,7 +20,8 @@ enum class WidgetKind {
   ICON,
   GAP,
   SPACER,
-  MODAL
+  MODAL,
+  MARKDOWN
 };
 
 enum class UnitType {
@@ -75,16 +76,37 @@ struct DeclarativeWidget {
   static DeclarativeWidget Modal(const std::string &id, std::vector<DeclarativeWidget> children = {}, WidgetStyle style = {});
   static DeclarativeWidget Button(const std::string &id, const std::string &label, WidgetCallback on_click = nullptr, WidgetStyle style = {});
   static DeclarativeWidget Text(const std::string &content, Rgba color = 0xFFFFFFFF, const std::string &font = "font.ui");
+  static DeclarativeWidget Markdown(const std::string &source, Rgba color = 0xDDDDDDFF);
   static DeclarativeWidget TextInput(const std::string &id, const std::string &placeholder = "", const std::string &val = "", WidgetCallback on_change = nullptr);
   static DeclarativeWidget Icon(const std::string &name, Rgba color = 0xFFFFFFFF, float size = 16.0f);
   static DeclarativeWidget Gap(float width, float height);
   static DeclarativeWidget Spacer(float flex = 1.0f);
 };
 
+#include "UI/TextInput.hpp"
+#include <unordered_set>
+
+struct DeclarativeUiState {
+  std::unordered_map<std::string, TextInput> text_inputs;
+  std::unordered_set<std::string> initialized_inputs;
+  std::string focused_input_id;
+  std::function<void(const std::string &id)> on_submit = nullptr;
+
+  TextInput *GetTextInput(const std::string &id);
+  const TextInput *GetTextInput(const std::string &id) const;
+  bool HasFocus() const;
+  std::string GetText(const std::string &id) const;
+  void SetText(const std::string &id, const std::string &text);
+  bool HandleEvent(SDL_Event &event);
+  void Clear();
+};
+
 class DeclarativeUiRenderer {
 public:
-  static void Render(UiBuilder &ui, const DeclarativeWidget &widget, std::unordered_map<std::string, std::string> *state = nullptr);
+  static constexpr int MAX_NESTING_DEPTH = 64;
+  static void Render(UiBuilder &ui, const DeclarativeWidget &widget, DeclarativeUiState *state = nullptr, int depth = 0);
 
   // Parse Umka / DSL markup into DeclarativeWidget tree
   static DeclarativeWidget ParseDSL(const std::string &dsl_script);
 };
+

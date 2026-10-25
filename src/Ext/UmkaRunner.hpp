@@ -17,8 +17,27 @@
 // A script is sandboxed: it cannot touch the real filesystem or load native
 // libraries (see Init()) — the only way it can affect the outside world is
 // through functions explicitly bound with AddFunc.
+// One argument of a host-to-script call (see CallEntryWithArgs).
+struct UmkaArg {
+  bool is_int = false;
+  long long i = 0;
+  std::string s;
+
+  static UmkaArg Str(std::string value) { UmkaArg a; a.s = std::move(value); return a; }
+  static UmkaArg Int(long long value) { UmkaArg a; a.is_int = true; a.i = value; return a; }
+};
+
 struct UmkaRunner {
   Umka *umka = nullptr;
+  // Who this script is and what its manifest asked for (`permissions = [...]`),
+  // set by ExtHost before the host modules are registered. Host functions that
+  // reach outside the editor look here, never at anything the script says.
+  std::string plugin_name;
+  std::vector<std::string> permissions;
+  bool HasPermission(const std::string &name) const {
+    for (const std::string &p : permissions) if (p == name) return true;
+    return false;
+  }
   bool compiled = false;
   bool compile_attempted = false;
   std::string last_error;
@@ -63,6 +82,14 @@ struct UmkaRunner {
   // mis-typed callback signature can't write past its real parameter
   // slots.
   bool CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args);
+
+  // The same for any mix of str and int parameters, like github.um's
+  // `fn onGithubResult*(kind: str, reqId: int, payload: str)`. The argument
+  // count must match; the types are the caller's to get right (Umka can't say).
+  bool CallEntryWithArgs(const std::string &fn_name, const std::vector<UmkaArg> &args);
+
+  // True when the main script exports a function of that name (no call made).
+  bool HasEntry(const std::string &fn_name) const;
 
   bool IsAlive() const;
 };

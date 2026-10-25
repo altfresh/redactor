@@ -1,0 +1,60 @@
+[plugin]
+name = "zoom"
+version = "1.0.0"
+description = "Commands to independently zoom the editor, file tree, terminal, and sidebar"
+author = "Redactor"
+main = "main.um"
+
+[[commands]]
+id = "zoom.fileTreeIn"
+title = "View: Zoom In File Tree"
+category = "View"
+entry = "zoomFileTreeIn"
+
+[[commands]]
+id = "zoom.fileTreeOut"
+title = "View: Zoom Out File Tree"
+category = "View"
+entry = "zoomFileTreeOut"
+
+[[commands]]
+id = "zoom.fileTreeReset"
+title = "View: Reset File Tree Zoom"
+category = "View"
+entry = "zoomFileTreeReset"
+
+[[commands]]
+id = "zoom.terminalIn"
+title = "View: Zoom In Terminal"
+category = "View"
+entry = "zoomTerminalIn"
+
+[[commands]]
+id = "zoom.terminalOut"
+title = "View: Zoom Out Terminal"
+category = "View"
+entry = "zoomTerminalOut"
+
+[[commands]]
+id = "zoom.terminalReset"
+title = "View: Reset Terminal Zoom"
+category = "View"
+entry = "zoomTerminalReset"
+
+[[commands]]
+id = "zoom.editorIn"
+title = "View: Zoom In Editor"
+category = "View"
+entry = "zoomEditorIn"
+
+[[commands]]
+id = "zoom.editorOut"
+title = "View: Zoom Out Editor"
+category = "View"
+entry = "zoomEditorOut"
+
+[[commands]]
+id = "zoom.editorReset"
+title = "View: Reset Editor Zoom"
+category = "View"
+entry = "zoomEditorReset"

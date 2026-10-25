@@ -1,0 +1,783 @@
+// Git extension panel: status, diff, staging, commits, branches, and remotes.
+
+import (
+  "commands.um"
+  "editor.um"
+  "git.um"
+  "panel.um"
+  "ui.um"
+)
+
+const newline = 10
+const tab = 9
+const notRepoText = "Not a git repository"
+const noFolderText = "No folder is open"
+const pageSize = 15
+
+var (
+  currentBranch: str = "main"
+  aheadCount: str = "0"
+  behindCount: str = "0"
+  upstreamName: str = ""
+  stagedPaths: []str
+  stagedStates: []str
+  unstagedPaths: []str
+  unstagedStates: []str
+  conflictPaths: []str
+  branches: []str
+  commits: []str
+  stashes: []str
+  statusMessage: str = "Loading status..."
+  viewMode: str = "status"
+  reqSeq: int = 100
+  loaded: bool = false
+  notRepo: bool = false
+  notRepoReason: str = notRepoText
+  syncLabel: str = ""
+  syncReq: int = 0
+  switchReq: int = 0
+  switchTarget: str = ""
+  historyRef: str = ""
+  commitLimit: int = pageSize
+  unstagePending: int = 0
+  discardArmed: str = ""
+  diffTitle: str = "Diff"
+  statusReq: int = 0
+  statusDirty: bool = false
+  historyFile: str = ""
+  fileHistoryReq: int = 0
+  fileHistoryReady: bool = false
+  fileHistoryStale: bool = false
+  fileCommits: []str
+  revertPath: str = ""
+)
+
+fn nextReq(): int {
+  reqSeq++
+  return reqSeq
+}
+
+fn splitBy(s: str, sep: int): []str {
+  var parts: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if int(s[i]) == sep {
+      parts = append(parts, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  parts = append(parts, slice(s, start))
+  return parts
+}
+
+fn startsWith(s: str, prefix: str): bool {
+  if len(s) < len(prefix) {
+    return false
+  }
+  return slice(s, 0, len(prefix)) == prefix
+}
+
+fn baseName(path: str): str {
+  for i := len(path) - 1; i >= 0; i-- {
+    if int(path[i]) == 47 {
+      return slice(path, i + 1)
+    }
+  }
+  return path
+}
+
+// A text line in its own row: a bare text widget starts at the panel's clip edge.
+fn addLine(root: int, text: str) {
+  row := ui::newRow()
+  ui::addChild(row, ui::newGap(6.0, 0.0))
+  ui::addChild(row, ui::newText(text))
+  ui::addChild(root, row)
+}
+
+// One status request in flight at a time: a change that comes meanwhile sets statusDirty.
+fn refresh*() {
+  statusMessage = "Loading status..."
+  statusDirty = false
+  statusReq = nextReq()
+  if !git::getStatus(statusReq) {
+    statusReq = 0
+    statusMessage = "Git is not permitted or unavailable."
+  }
+}
+
+fn stageAll*() {
+  statusMessage = "Staging all..."
+  git::stageAll(nextReq())
+}
+
+// There is no host call for it: unstage each staged file, then refresh once the last one answers.
+fn unstageAll*() {
+  if len(stagedPaths) == 0 {
+    return
+  }
+  statusMessage = "Unstaging all..."
+  unstagePending = len(stagedPaths)
+  for i := 0; i < len(stagedPaths); i++ {
+    git::unstageFile(nextReq(), stagedPaths[i])
+  }
+}
+
+fn createBranchNamed() {
+  name := ui::getInputText("new_branch")
+  if name == "" {
+    commands::notifyWarning("Git", "Please enter a branch name.")
+    return
+  }
+  git::createBranch(nextReq(), name)
+}
+
+fn commitCurrent*() {
+  msg := ui::getInputText("commit_msg")
+  if msg == "" {
+    commands::notifyWarning("Git", "Please enter a commit message.")
+    return
+  }
+  statusMessage = "Committing..."
+  git::commit(nextReq(), msg)
+}
+
+// Sync ops show their label in place of the buttons until the reply for syncReq arrives.
+fn fetch*() {
+  syncLabel = "Fetching..."
+  syncReq = nextReq()
+  if !git::fetch(syncReq, "") {
+    syncLabel = ""
+  }
+}
+
+fn pull*() {
+  syncLabel = "Pulling..."
+  syncReq = nextReq()
+  if !git::pull(syncReq, "", "") {
+    syncLabel = ""
+  }
+}
+
+// Without an upstream the branch is pushed with -u; the host picks the remote.
+fn push*() {
+  syncLabel = "Pushing..."
+  syncReq = nextReq()
+  if !git::push(syncReq, "", currentBranch, upstreamName == "") {
+    syncLabel = ""
+  }
+}
+
+fn stash*() {
+  msg := ui::getInputText("stash_msg")
+  statusMessage = "Stashing..."
+  git::stash(nextReq(), msg)
+}
+
+fn stashPop*() {
+  statusMessage = "Popping stash..."
+  git::stashPop(nextReq(), "")
+}
+
+fn discardPath(path: str) {
+  if discardArmed == path {
+    statusMessage = "Discarding..."
+    discardArmed = ""
+    git::discardFile(nextReq(), path)
+  } else {
+    discardArmed = path
+  }
+}
+
+// The ref history shows: a custom ref if one was chosen, else the current branch.
+fn historyName(): str {
+  if historyRef != "" {
+    return historyRef
+  }
+  if currentBranch != "" {
+    return currentBranch
+  }
+  return "HEAD"
+}
+
+fn loadHistory() {
+  git::getCommits(nextReq(), commitLimit, historyName())
+}
+
+fn goToRef() {
+  refName := ui::getInputText("history_ref")
+  if refName == "" {
+    return
+  }
+  historyRef = refName
+  commitLimit = pageSize
+  loadHistory()
+}
+
+// Log on a branch row: the current branch goes back to the default ref.
+fn showLog(branch: str) {
+  if branch == currentBranch {
+    historyRef = ""
+  } else {
+    historyRef = branch
+  }
+  commitLimit = pageSize
+  loadHistory()
+}
+
+// Called by the host when branch, ahead/behind or changed files move on (a save, a commit in
+// the terminal). Refreshes status and the view on screen, if that is cheap.
+fn onGitChanged*() {
+  if statusReq != 0 {
+    statusDirty = true
+  } else {
+    refresh()
+  }
+  fileHistoryStale = true
+  if viewMode == "branches" {
+    git::getBranches(nextReq())
+  } else if viewMode == "commits" {
+    loadHistory()
+  } else if viewMode == "stashes" {
+    git::getStashes(nextReq())
+  }
+}
+
+// Stash results change the list the Stashes view shows.
+fn reloadStashes() {
+  if viewMode == "stashes" {
+    git::getStashes(nextReq())
+  }
+}
+
+// Confirmation for "Git: Revert Current File Changes": the modal's button comes back here.
+fn revertCurrentFile*() {
+  path := git::activeFile()
+  if path == "" {
+    commands::notifyWarning("Git", "No file of this repository is open.")
+    return
+  }
+  revertPath = path
+  modal := ui::newModal("git_revert")
+  ui::addChild(modal, ui::newText("Discard all changes to " + path + "?"))
+  ui::addChild(modal, ui::newButton("confirm_revert", "Discard"))
+  ui::addChild(modal, ui::newButton("cancel_revert", "Cancel"))
+  ui::showModal(modal, "onRevertResult")
+}
+
+fn onRevertResult*(widgetId: str, label: str) {
+  if widgetId == "confirm_revert" && revertPath != "" {
+    statusMessage = "Discarding..."
+    git::discardFile(nextReq(), revertPath)
+  }
+  revertPath = ""
+}
+
+fn onGitResult*(kind: str, reqId: int, payload: str) {
+  if reqId == syncReq {
+    syncReq = 0
+    syncLabel = ""
+  }
+  if reqId == statusReq {
+    statusReq = 0
+  }
+  if reqId == fileHistoryReq && kind == "error" {
+    fileHistoryReady = true
+  }
+  if kind == "status" {
+    lines := splitBy(payload, newline)
+    var newStagedP, newStagedS, newUnstagedP, newUnstagedS, newConflicts: []str
+    for i := 0; i < len(lines); i++ {
+      line := lines[i]
+      if line == "" {
+        continue
+      }
+      parts := splitBy(line, tab)
+      if len(parts) >= 2 && parts[0] == "branch" {
+        currentBranch = parts[1]
+        if len(parts) >= 5 {
+          aheadCount = parts[2]
+          behindCount = parts[3]
+          upstreamName = parts[4]
+        }
+      } else if len(parts) >= 4 && parts[0] == "file" && parts[2] != "ignored" {
+        isStaged := parts[1]
+        state := parts[2]
+        path := parts[3]
+        if state == "conflicted" {
+          newConflicts = append(newConflicts, path)
+        } else if isStaged == "1" {
+          newStagedP = append(newStagedP, path)
+          newStagedS = append(newStagedS, state)
+        } else {
+          newUnstagedP = append(newUnstagedP, path)
+          newUnstagedS = append(newUnstagedS, state)
+        }
+      }
+    }
+    stagedPaths = newStagedP
+    stagedStates = newStagedS
+    unstagedPaths = newUnstagedP
+    unstagedStates = newUnstagedS
+    conflictPaths = newConflicts
+    discardArmed = ""
+    notRepo = false
+    statusMessage = ""
+    if statusDirty && statusReq == 0 {
+      refresh()
+    }
+  } else if kind == "branches" {
+    lines := splitBy(payload, newline)
+    var fresh: []str
+    for i := 0; i < len(lines); i++ {
+      parts := splitBy(lines[i], tab)
+      if len(parts) >= 2 && parts[0] == "branch" {
+        fresh = append(fresh, parts[1])
+      } else if len(parts) >= 2 && parts[0] == "current" {
+        currentBranch = parts[1]
+      }
+    }
+    branches = fresh
+    viewMode = "branches"
+  } else if kind == "commits" {
+    lines := splitBy(payload, newline)
+    var fresh: []str
+    for i := 0; i < len(lines); i++ {
+      if lines[i] != "" {
+        fresh = append(fresh, lines[i])
+      }
+    }
+    commits = fresh
+    viewMode = "commits"
+  } else if kind == "stashes" {
+    lines := splitBy(payload, newline)
+    var fresh: []str
+    for i := 0; i < len(lines); i++ {
+      if lines[i] != "" {
+        fresh = append(fresh, lines[i])
+      }
+    }
+    stashes = fresh
+    viewMode = "stashes"
+  } else if kind == "file_history" {
+    if reqId == fileHistoryReq {
+      lines := splitBy(payload, newline)
+      var fresh: []str
+      for i := 0; i < len(lines); i++ {
+        if lines[i] != "" {
+          fresh = append(fresh, lines[i])
+        }
+      }
+      fileCommits = fresh
+      fileHistoryReady = true
+    }
+  } else if kind == "diff" {
+    if payload != "" {
+      editor::openDiff(diffTitle, payload)
+    } else {
+      commands::notifyInfo("Git", "No diff available for this file.")
+    }
+  } else if kind == "unstage" && unstagePending > 0 {
+    unstagePending--
+    if unstagePending == 0 {
+      refresh()
+    }
+  } else if kind == "stage" || kind == "unstage" || kind == "stage_all" || kind == "discard" {
+    refresh()
+  } else if kind == "commit" {
+    ui::setInputText("commit_msg", "")
+    commands::notifyInfo("Git", "Changes committed.")
+    refresh()
+  } else if kind == "switch_branch" || kind == "create_branch" {
+    ui::setInputText("new_branch", "")
+    viewMode = "status"
+    if kind == "create_branch" {
+      commands::notifyInfo("Git", "Branch created.")
+    } else {
+      historyRef = ""
+      commands::notifyInfo("Git", "Branch switched.")
+    }
+    refresh()
+  } else if kind == "stash" || kind == "stash_pop" || kind == "stash_drop" {
+    if kind == "stash" {
+      ui::setInputText("stash_msg", "")
+    }
+    commands::notifyInfo("Git", payload)
+    refresh()
+    reloadStashes()
+  } else if kind == "fetch" || kind == "pull" || kind == "push" {
+    commands::notifyInfo("Git", payload)
+    refresh()
+  } else if kind == "error" {
+    if reqId == switchReq {
+      commands::notifyError("Git", "Failed to switch to \"" + switchTarget + "\" — commit or stash local changes first.")
+    } else if payload == notRepoText || payload == noFolderText {
+      notRepo = true
+      notRepoReason = payload
+      statusMessage = ""
+    } else {
+      statusMessage = splitBy(payload, newline)[0]
+      commands::notifyError("Git", payload)
+    }
+  } else if kind == "denied" {
+    statusMessage = "Git access was refused."
+  }
+}
+
+fn onPanelEvent*(panel: str, id: str) {
+  if id == "refresh" {
+    refresh()
+  } else if id == "stage_all" {
+    stageAll()
+  } else if id == "unstage_all" {
+    unstageAll()
+  } else if id == "create_branch" || id == "submit:new_branch" {
+    createBranchNamed()
+  } else if id == "commit" || id == "submit:commit_msg" {
+    commitCurrent()
+  } else if id == "fetch" {
+    fetch()
+  } else if id == "pull" {
+    pull()
+  } else if id == "push" {
+    push()
+  } else if id == "mode_status" {
+    viewMode = "status"
+  } else if id == "mode_branches" {
+    git::getBranches(nextReq())
+  } else if id == "mode_commits" {
+    loadHistory()
+  } else if id == "mode_stashes" {
+    git::getStashes(nextReq())
+  } else if id == "history_go" || id == "submit:history_ref" {
+    goToRef()
+  } else if id == "history_reset" {
+    historyRef = ""
+    commitLimit = pageSize
+    loadHistory()
+  } else if id == "load_more" {
+    commitLimit = commitLimit + pageSize
+    loadHistory()
+  } else if id == "stash_work" {
+    stash()
+  } else if id == "stash_pop_latest" {
+    stashPop()
+  } else if startsWith(id, "stage:") {
+    git::stageFile(nextReq(), slice(id, 6))
+  } else if startsWith(id, "discard:") {
+    discardPath(slice(id, 8))
+  } else if startsWith(id, "conflict:") {
+    git::openConflict(slice(id, 9))
+  } else if startsWith(id, "show:") {
+    diffTitle = "Commit " + slice(id, 5, 12)
+    git::showCommit(nextReq(), slice(id, 5))
+  } else if startsWith(id, "fshow:") {
+    diffTitle = baseName(historyFile) + " @ " + slice(id, 6, 13)
+    git::showCommitFile(nextReq(), slice(id, 6), historyFile)
+  } else if startsWith(id, "unstage:") {
+    git::unstageFile(nextReq(), slice(id, 8))
+  } else if startsWith(id, "diff_s:") {
+    diffTitle = slice(id, 7) + " (staged)"
+    git::getDiff(nextReq(), slice(id, 7), true)
+  } else if startsWith(id, "diff_u:") {
+    diffTitle = slice(id, 7)
+    git::getDiff(nextReq(), slice(id, 7), false)
+  } else if startsWith(id, "switch:") {
+    switchTarget = slice(id, 7)
+    switchReq = nextReq()
+    git::switchBranch(switchReq, switchTarget)
+  } else if startsWith(id, "log:") {
+    showLog(slice(id, 4))
+  } else if startsWith(id, "pop_stash:") {
+    git::stashPop(nextReq(), slice(id, 10))
+  } else if startsWith(id, "drop_stash:") {
+    git::stashDrop(nextReq(), slice(id, 11))
+  }
+}
+
+// Discard for any changed file; the first click arms it, the second one discards.
+fn addDiscardButton(row: int, path: str) {
+  if discardArmed == path {
+    ui::addChild(row, ui::newButton("discard:" + path, "Discard? click again"))
+  } else {
+    ui::addChild(row, ui::newButton("discard:" + path, "✕"))
+  }
+}
+
+fn renderStatusView(root: int) {
+  // Commit Form
+  ui::addChild(root, ui::newTextInput("commit_msg", "Commit message (Enter to commit)", ""))
+
+  btnRow := ui::newRow()
+  ui::addChild(btnRow, ui::newButton("commit", "Commit"))
+  ui::addChild(btnRow, ui::newButton("stage_all", "Stage All"))
+  ui::addChild(btnRow, ui::newButton("unstage_all", "Unstage All"))
+  ui::addChild(root, btnRow)
+
+  ui::addChild(root, ui::newGap(0.0, 8.0))
+
+  // Merge conflicts first: nothing else can be committed until they are resolved
+  if len(conflictPaths) > 0 {
+    addLine(root, sprintf("MERGE CONFLICTS (%d)", len(conflictPaths)))
+    for i := 0; i < len(conflictPaths); i++ {
+      row := ui::newRow()
+      // Buttons first: a long path then only clips its own label, not the buttons.
+      ui::addChild(row, ui::newButton("stage:" + conflictPaths[i], "+"))
+      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], "Diff"))
+      ui::addChild(row, ui::newButton("conflict:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
+      ui::addChild(root, row)
+    }
+    ui::addChild(root, ui::newGap(0.0, 8.0))
+  }
+
+  // Staged files section
+  stagedCount := len(stagedPaths)
+  addLine(root, sprintf("STAGED CHANGES (%d)", stagedCount))
+  for i := 0; i < stagedCount; i++ {
+    row := ui::newRow()
+    path := stagedPaths[i]
+    state := stagedStates[i]
+    ui::addChild(row, ui::newButton("unstage:" + path, "−"))
+    addDiscardButton(row, path)
+    ui::addChild(row, ui::newButton("diff_s:" + path, path + " [" + state + "]"))
+    ui::addChild(root, row)
+  }
+
+  ui::addChild(root, ui::newGap(0.0, 8.0))
+
+  // Unstaged files section
+  unstagedCount := len(unstagedPaths)
+  addLine(root, sprintf("CHANGES (%d)", unstagedCount))
+  for i := 0; i < unstagedCount; i++ {
+    row := ui::newRow()
+    path := unstagedPaths[i]
+    state := unstagedStates[i]
+    ui::addChild(row, ui::newButton("stage:" + path, "+"))
+    addDiscardButton(row, path)
+    ui::addChild(row, ui::newButton("diff_u:" + path, path + " [" + state + "]"))
+    ui::addChild(root, row)
+  }
+
+  if stagedCount == 0 && unstagedCount == 0 && len(conflictPaths) == 0 && statusMessage == "" {
+    addLine(root, "Working tree clean.")
+  }
+}
+
+fn renderBranchesView(root: int) {
+  ui::addChild(root, ui::newTextInput("new_branch", "New branch name (Enter to create)", ""))
+  newRow := ui::newRow()
+  ui::addChild(newRow, ui::newButton("create_branch", "Create Branch"))
+  ui::addChild(root, newRow)
+  ui::addChild(root, ui::newGap(0.0, 8.0))
+  addLine(root, "BRANCHES")
+  for i := 0; i < len(branches); i++ {
+    b := branches[i]
+    row := ui::newRow()
+    if b == currentBranch {
+      ui::addChild(row, ui::newGap(6.0, 0.0))
+      ui::addChild(row, ui::newText("● " + b))
+    } else {
+      ui::addChild(row, ui::newButton("switch:" + b, "Switch to " + b))
+    }
+    ui::addChild(row, ui::newButton("log:" + b, "Log"))
+    ui::addChild(root, row)
+  }
+}
+
+// Commits that touched the active editor's file. Polled here: a new file (or a change
+// reported by onGitChanged) asks for its history once.
+fn renderFileHistory(root: int) {
+  f := git::activeFile()
+  if f != historyFile || fileHistoryStale {
+    historyFile = f
+    fileHistoryStale = false
+    fileHistoryReady = false
+    fileHistoryReq = 0
+    if f != "" {
+      fileHistoryReq = nextReq()
+      if !git::getFileHistory(fileHistoryReq, f, 20) {
+        fileHistoryReady = true
+      }
+    }
+  }
+  if historyFile == "" {
+    return
+  }
+  ui::addChild(root, ui::newGap(0.0, 8.0))
+  addLine(root, "History for " + baseName(historyFile))
+  if !fileHistoryReady {
+    addLine(root, "Loading history...")
+    return
+  }
+  if len(fileCommits) == 0 {
+    addLine(root, "No history found for this file.")
+  }
+  for i := 0; i < len(fileCommits); i++ {
+    parts := splitBy(fileCommits[i], tab)
+    if len(parts) >= 5 {
+      // parts: full hash, short hash, author, relative date, summary
+      col := ui::newColumn()
+      ui::addChild(col, ui::newButton("fshow:" + parts[0], parts[1] + " " + parts[4]))
+      addLine(col, parts[3])
+      ui::addChild(root, col)
+    }
+  }
+}
+
+fn renderCommitsView(root: int) {
+  addLine(root, "History (" + historyName() + ")")
+  ui::addChild(root, ui::newTextInput("history_ref", "Branch, tag, or ref...", ""))
+  refRow := ui::newRow()
+  ui::addChild(refRow, ui::newButton("history_go", "Go"))
+  if historyRef != "" && historyRef != currentBranch {
+    ui::addChild(refRow, ui::newButton("history_reset", "Reset"))
+  }
+  ui::addChild(root, refRow)
+  ui::addChild(root, ui::newGap(0.0, 6.0))
+
+  if len(commits) == 0 {
+    addLine(root, "No commits found for " + historyName())
+  }
+  for i := 0; i < len(commits); i++ {
+    parts := splitBy(commits[i], tab)
+    if len(parts) >= 5 {
+      // parts: full hash, short hash, author, relative date, summary
+      col := ui::newColumn()
+      ui::addChild(col, ui::newButton("show:" + parts[0], parts[1] + " " + parts[4]))
+      addLine(col, parts[2] + " · " + parts[3])
+      ui::addChild(root, col)
+    }
+  }
+  // Fewer commits than asked for means the history has run out.
+  if len(commits) > 0 && len(commits) >= commitLimit {
+    moreRow := ui::newRow()
+    ui::addChild(moreRow, ui::newButton("load_more", "Load more"))
+    ui::addChild(root, moreRow)
+  }
+  renderFileHistory(root)
+}
+
+fn renderStashesView(root: int) {
+  ui::addChild(root, ui::newTextInput("stash_msg", "Stash message (optional)...", ""))
+  stashRow := ui::newRow()
+  ui::addChild(stashRow, ui::newButton("stash_work", "Stash Changes"))
+  if len(stashes) > 0 {
+    ui::addChild(stashRow, ui::newButton("stash_pop_latest", "Pop Latest"))
+  }
+  ui::addChild(root, stashRow)
+  ui::addChild(root, ui::newGap(0.0, 8.0))
+
+  addLine(root, "STASHES")
+  if len(stashes) == 0 {
+    addLine(root, "No stashes found.")
+  }
+  for i := 0; i < len(stashes); i++ {
+    // parts: stash ref, relative date, message
+    parts := splitBy(stashes[i], tab)
+    if len(parts) >= 3 {
+      ref := parts[0]
+      col := ui::newColumn()
+      // Buttons first: a long message then only clips its own label, not the buttons.
+      row := ui::newRow()
+      ui::addChild(row, ui::newGap(6.0, 0.0))
+      ui::addChild(row, ui::newButton("pop_stash:" + ref, "Pop"))
+      ui::addChild(row, ui::newButton("drop_stash:" + ref, "Drop"))
+      ui::addChild(row, ui::newText(ref + ": " + parts[2]))
+      ui::addChild(col, row)
+      addLine(col, parts[1])
+      ui::addChild(root, col)
+    }
+  }
+}
+
+// "Branch: main (↑2 ↓1)": counts only when non-zero, "(no upstream)" when there is none.
+fn branchHeader(): str {
+  text := "Branch: " + currentBranch
+  if upstreamName == "" {
+    return text + " (no upstream)"
+  }
+  counts := ""
+  if aheadCount != "0" {
+    counts = "↑" + aheadCount
+  }
+  if behindCount != "0" {
+    if counts != "" {
+      counts = counts + " "
+    }
+    counts = counts + "↓" + behindCount
+  }
+  if counts != "" {
+    text = text + " (" + counts + ")"
+  }
+  return text
+}
+
+fn pushLabel(): str {
+  if upstreamName != "" && aheadCount != "0" {
+    return "Push (" + aheadCount + ")"
+  }
+  return "Push"
+}
+
+fn renderGitPanel*(panel: str) {
+  if !loaded {
+    loaded = true
+    refresh()
+  }
+  root := ui::newColumn()
+
+  if notRepo {
+    retryRow := ui::newRow()
+    ui::addChild(retryRow, ui::newButton("refresh", "↻"))
+    ui::addChild(root, retryRow)
+    addLine(root, notRepoReason)
+    panel::setRoot(root)
+    return
+  }
+
+  // Top header: Branch & Sync row
+  headerRow := ui::newRow()
+  ui::addChild(headerRow, ui::newGap(6.0, 0.0))
+  ui::addChild(headerRow, ui::newText(branchHeader()))
+  ui::addChild(root, headerRow)
+  ui::addChild(root, ui::newGap(0.0, 4.0))
+
+  syncRow := ui::newRow()
+  ui::addChild(syncRow, ui::newButton("refresh", "↻"))
+  if syncLabel != "" {
+    ui::addChild(syncRow, ui::newGap(6.0, 0.0))
+    ui::addChild(syncRow, ui::newText(syncLabel))
+  } else {
+    ui::addChild(syncRow, ui::newButton("fetch", "Fetch"))
+    ui::addChild(syncRow, ui::newButton("pull", "Pull"))
+    ui::addChild(syncRow, ui::newButton("push", pushLabel()))
+  }
+  ui::addChild(root, syncRow)
+
+  // Status message
+  if statusMessage != "" {
+    addLine(root, statusMessage)
+  }
+
+  // Navigation tab bar
+  navRow := ui::newRow()
+  ui::addChild(navRow, ui::newButton("mode_status", "Changes"))
+  ui::addChild(navRow, ui::newButton("mode_branches", "Branches"))
+  ui::addChild(navRow, ui::newButton("mode_commits", "History"))
+  ui::addChild(navRow, ui::newButton("mode_stashes", "Stashes"))
+  ui::addChild(root, navRow)
+
+  ui::addChild(root, ui::newGap(0.0, 6.0))
+
+  // Render view mode
+  if viewMode == "branches" {
+    renderBranchesView(root)
+  } else if viewMode == "commits" {
+    renderCommitsView(root)
+  } else if viewMode == "stashes" {
+    renderStashesView(root)
+  } else {
+    renderStatusView(root)
+  }
+
+  panel::setRoot(root)
+}

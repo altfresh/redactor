@@ -42,6 +42,10 @@ else()
   set(REDACTOR_WARNING_FLAGS)
 endif()
 
+if(WIN32)
+  add_compile_definitions(NOMINMAX)
+endif()
+
 if(EMSCRIPTEN)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
 endif()
@@ -53,7 +57,7 @@ if(REDACTOR_USE_ASAN)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-# The Emscripten build needs small fixes to wasm3 and xdiff (misc/*.patch).
+# The Emscripten build needs a small fix to wasm3 (misc/*.patch).
 # Editing the submodules would leave them permanently dirty and only work on
 # the machine that did it, so patch a copy under the build tree instead and
 # add that. Sets ${name_upper}_DIR to wherever the sources ended up.
@@ -100,16 +104,11 @@ function(redactor_add_patched_subdirectory name patch_file)
 endfunction()
 
 set(WASM3_DIR "${CMAKE_SOURCE_DIR}/vendored/wasm3")
-set(XDIFF_DIR "${CMAKE_SOURCE_DIR}/vendored/xdiff")
 if(EMSCRIPTEN)
   redactor_add_patched_subdirectory(wasm3 "${CMAKE_SOURCE_DIR}/misc/wasm3_emscripten_fix.patch")
-  redactor_add_patched_subdirectory(xdiff "${CMAKE_SOURCE_DIR}/misc/xdiff_reg_startend_fallback.patch")
 else()
   add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
-  add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 endif()
-add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
-add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 
 if(NOT EMSCRIPTEN)
   include(FetchContent)
@@ -122,53 +121,8 @@ if(NOT EMSCRIPTEN)
   )
   set(USE_TLS OFF CACHE BOOL "" FORCE)
   set(USE_WS_TEST OFF CACHE BOOL "" FORCE)
+  set(USE_ZLIB OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(ixwebsocket)
-
-  option(REDACTOR_ENABLE_ONNX "Enable ONNX Runtime for ML embeddings" ON)
-  if(REDACTOR_ENABLE_ONNX)
-    set(ONNX_URL "")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz")
-      elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-aarch64-1.20.1.tgz")
-      endif()
-    elseif(APPLE)
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-osx-arm64-1.20.1.tgz")
-      else()
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-osx-x86_64-1.20.1.tgz")
-      endif()
-    elseif(WIN32)
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip")
-      endif()
-    endif()
-
-    if(ONNX_URL)
-      FetchContent_Declare(
-        onnxruntime_prebuilt
-        URL ${ONNX_URL}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-        SOURCE_SUBDIR ""
-      )
-      FetchContent_MakeAvailable(onnxruntime_prebuilt)
-
-      if(EXISTS "${onnxruntime_prebuilt_SOURCE_DIR}/include")
-        set(ONNXRUNTIME_INCLUDE_DIR "${onnxruntime_prebuilt_SOURCE_DIR}/include")
-        if(WIN32)
-          set(ONNXRUNTIME_LIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.lib")
-        elseif(APPLE)
-          set(ONNXRUNTIME_LIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.dylib")
-        else()
-          set(ONNXRUNTIME_LIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.so")
-        endif()
-        set(ONNXRUNTIME_FOUND TRUE)
-        add_compile_definitions(REDACTOR_HAS_ONNX=1)
-        message(STATUS "ONNX Runtime enabled: ${ONNXRUNTIME_LIB}")
-      endif()
-    endif()
-  endif()
 endif()
 
 # SDL3, SDL3_ttf, SDL3_image: use Emscripten ports or system/vendored packages
@@ -182,6 +136,15 @@ else()
   find_package(SDL3 CONFIG)
   find_package(SDL3_ttf CONFIG)
   find_package(SDL3_image CONFIG)
+
+  # Android loads SDL3, SDL3_ttf and SDL3_image as shared libraries
+  # (RedactorActivity.getLibraries). IXWebSocket sets BUILD_SHARED_LIBS OFF
+  # earlier, which would otherwise carry over into the SDL builds.
+  if(ANDROID)
+    set(REDACTOR_SAVED_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")
+    set(BUILD_SHARED_LIBS ON)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+  endif()
 
   if(NOT SDL3_FOUND)
     add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
@@ -197,6 +160,9 @@ else()
     set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
     set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
     add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+  endif()
+  if(ANDROID)
+    set(BUILD_SHARED_LIBS "${REDACTOR_SAVED_BUILD_SHARED_LIBS}")
   endif()
 endif()
 
@@ -240,6 +206,73 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(umka PRIVATE dl)
 endif()
 
+# The standalone `umka` command (the interpreter's own main(), built from the
+# same sources as the embedded one), next to the redactor binary. The lesson
+# extension runs a learner's program with it, so nothing has to be installed
+# first; `tasks::spawn("@umka", ...)` finds it. There are no processes to run
+# it in on the web or Android.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+  add_executable(umka-cli vendored/umka/src/umka.c)
+  set_target_properties(umka-cli PROPERTIES OUTPUT_NAME umka)
+  target_include_directories(umka-cli PRIVATE vendored/umka/src)
+  target_link_libraries(umka-cli PRIVATE umka)
+endif()
+
+add_library(lua STATIC
+  vendored/lua/lapi.c
+  vendored/lua/lauxlib.c
+  vendored/lua/lbaselib.c
+  vendored/lua/lcode.c
+  vendored/lua/lcorolib.c
+  vendored/lua/lctype.c
+  vendored/lua/ldblib.c
+  vendored/lua/ldebug.c
+  vendored/lua/ldo.c
+  vendored/lua/ldump.c
+  vendored/lua/lfunc.c
+  vendored/lua/lgc.c
+  vendored/lua/linit.c
+  vendored/lua/liolib.c
+  vendored/lua/llex.c
+  vendored/lua/lmathlib.c
+  vendored/lua/lmem.c
+  vendored/lua/loadlib.c
+  vendored/lua/lobject.c
+  vendored/lua/lopcodes.c
+  vendored/lua/loslib.c
+  vendored/lua/lparser.c
+  vendored/lua/lstate.c
+  vendored/lua/lstring.c
+  vendored/lua/lstrlib.c
+  vendored/lua/ltable.c
+  vendored/lua/ltablib.c
+  vendored/lua/ltm.c
+  vendored/lua/lundump.c
+  vendored/lua/lutf8lib.c
+  vendored/lua/lvm.c
+  vendored/lua/lzio.c)
+target_include_directories(lua PUBLIC vendored/lua)
+if(UNIX)
+  target_link_libraries(lua PRIVATE m)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(lua PRIVATE dl)
+endif()
+
+# The QuickJS engine (vendored/quickjs, see its README): the JavaScript runner.
+add_library(quickjs STATIC
+  vendored/quickjs/cutils.c
+  vendored/quickjs/dtoa.c
+  vendored/quickjs/libregexp.c
+  vendored/quickjs/libunicode.c
+  vendored/quickjs/quickjs.c)
+target_include_directories(quickjs PUBLIC vendored/quickjs)
+target_compile_definitions(quickjs PRIVATE _GNU_SOURCE CONFIG_VERSION="2026-09-29")
+# Android's libc provides pthread, so it has no separate library to link.
+if(UNIX AND NOT ANDROID)
+  target_link_libraries(quickjs PRIVATE m pthread)
+endif()
+
 # Compiles a grammar's generated parser (plus its scanner, if it has one) into a
 # static library. Extra arguments are additional include directories.
 #
@@ -258,6 +291,12 @@ function(add_tree_sitter_grammar name src_dir)
     ${CMAKE_SOURCE_DIR}/vendored/tree-sitter/lib/include)
 endfunction()
 
+# Not the grammars' own CMakeLists: theirs regenerate src/parser.c in the
+# submodule with whatever tree-sitter CLI is installed whenever the grammar
+# looks newer than it (as after a checkout).
+add_tree_sitter_grammar(tree-sitter-cpp    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-cpp/src)
+add_tree_sitter_grammar(tree-sitter-markdown        ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-md/tree-sitter-markdown/src)
+add_tree_sitter_grammar(tree-sitter-markdown-inline ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-md/tree-sitter-markdown-inline/src)
 add_tree_sitter_grammar(tree-sitter-html   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-html/src)
 add_tree_sitter_grammar(tree-sitter-typescript ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-typescript/typescript/src)
 add_tree_sitter_grammar(tree-sitter-python ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-python/src)
@@ -292,9 +331,12 @@ add_tree_sitter_grammar(tree-sitter-toml  ${CMAKE_SOURCE_DIR}/vendored/tree-sitt
 add_tree_sitter_grammar(tree-sitter-astro ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-astro/src)
 add_tree_sitter_grammar(tree-sitter-css   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-css/src)
 add_tree_sitter_grammar(tree-sitter-scss  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-scss/src)
+add_tree_sitter_grammar(tree-sitter-bash  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-bash/src)
+add_tree_sitter_grammar(tree-sitter-rust  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-rust/src)
+add_tree_sitter_grammar(tree-sitter-go    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-go/src)
+add_tree_sitter_grammar(tree-sitter-diff  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-diff/src)
 
-# Every grammar the app links (tree-sitter-cpp and the markdown ones come from
-# their own CMakeLists via add_subdirectory above).
+# Every grammar the app links.
 set(TREE_SITTER_GRAMMARS
   tree-sitter-cpp
   tree-sitter-markdown
@@ -308,7 +350,11 @@ set(TREE_SITTER_GRAMMARS
   tree-sitter-toml
   tree-sitter-astro
   tree-sitter-css
-  tree-sitter-scss)
+  tree-sitter-scss
+  tree-sitter-bash
+  tree-sitter-rust
+  tree-sitter-go
+  tree-sitter-diff)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)
@@ -336,8 +382,9 @@ else()
   target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5)
 endif()
 
-set(SOURCES
-  src/Boot/Boot_Redactor.cpp
+# Everything but the entry point, one unity file per module: the app and
+# unit_tests both build exactly these, so the tests link what ships.
+set(REDACTOR_CORE_SOURCES
   src/Gfx/_amalgam.cpp
   src/Ext/_amalgam.cpp
   src/Redactor/_amalgam.cpp
@@ -347,29 +394,34 @@ set(SOURCES
   src/TextEngine/_amalgam.cpp
   src/Structures/_amalgam.cpp
   src/LSP/_amalgam.cpp
+  src/Services/_amalgam.cpp
   src/DAP/_amalgam.cpp
+  src/Acp/_amalgam.cpp
   src/Terminal/_amalgam.cpp
 )
+set(SOURCES src/Boot/Boot_Redactor.cpp ${REDACTOR_CORE_SOURCES})
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html")
 endif()
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
-add_executable(${PROJECT_NAME} ${SOURCES})
-target_include_directories(${PROJECT_NAME} PRIVATE
-  src
+if(ANDROID)
+  add_library(${PROJECT_NAME} SHARED ${SOURCES})
+else()
+  add_executable(${PROJECT_NAME} ${SOURCES})
+endif()
+target_include_directories(${PROJECT_NAME} PRIVATE src)
+# SYSTEM: their headers' warnings aren't ours to fix (see REDACTOR_WARNING_FLAGS).
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
   ${XDIFF_DIR}
   vendored/sqlite
   vendored/umka/src
+  vendored/lua
 )
-if(ONNXRUNTIME_FOUND)
-  target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
-endif()
+target_link_libraries(${PROJECT_NAME} PRIVATE lua quickjs)
 target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -421,58 +473,81 @@ else()
   )
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
-      "${CMAKE_SOURCE_DIR}/models" "${CMAKE_BINARY_DIR}/models"
+      "${CMAKE_SOURCE_DIR}/courses" "${CMAKE_BINARY_DIR}/courses"
   )
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
       "${CMAKE_BINARY_DIR}/compile_commands.json" "${CMAKE_SOURCE_DIR}/compile_commands.json"
   )
+  # The default settings; the app saves the user's to their own config folder.
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E copy
       "${CMAKE_SOURCE_DIR}/redactor.toml" "${CMAKE_BINARY_DIR}/redactor.toml"
   )
-  add_custom_command(
-    TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${PROJECT_NAME}>" "${CMAKE_BINARY_DIR}/redactor"
-    VERBATIM
-  )
+  if(NOT ANDROID)
+    add_custom_command(
+      TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${PROJECT_NAME}>" "${CMAKE_BINARY_DIR}/redactor"
+      VERBATIM
+    )
+  endif()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 md4c)
+  set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-  x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-  x_copy_file($<TARGET_FILE:tree-sitter-markdown> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
-  target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
-endif()
-
-if(ONNXRUNTIME_FOUND)
-  target_link_libraries(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_LIB})
-  set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY BUILD_RPATH "${onnxruntime_prebuilt_SOURCE_DIR}/lib;$ORIGIN")
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
+  if(APPLE)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m "-framework CoreServices" "-framework CoreFoundation")
+  elseif(ANDROID)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m log)
+  else()
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+  endif()
 endif()
 
 add_executable(unit_tests
   tests/main_test.cpp
+  tests/test_runner.cpp
+  tests/benchmark_runner.cpp
+  tests/test_bench_core.cpp
+  tests/test_bench_extension.cpp
+  tests/test_bench_editor.cpp
+  tests/test_quickjs_runner.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
+  tests/test_csv.cpp
+  tests/test_table_view.cpp
+  tests/test_merge_view.cpp
+  tests/test_tabs.cpp
   tests/test_lsp.cpp
   tests/test_terminal.cpp
   tests/test_git.cpp
+  tests/test_pr_service.cpp
+  tests/test_github_host.cpp
+  tests/test_git_host.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
+  tests/test_sessions.cpp
   tests/test_claude_bridge.cpp
   tests/test_redactor_server.cpp
+  tests/test_remote_client.cpp
+  tests/test_remote_lsp_dap.cpp
+  tests/test_remote_lsp_relay.cpp
+  tests/test_remote_vfs.cpp
+  tests/test_remote_git.cpp
+  tests/test_remote_terminal.cpp
+  tests/test_accessory_bar.cpp
   tests/test_llm_service.cpp
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
@@ -484,84 +559,48 @@ add_executable(unit_tests
   tests/test_raii.cpp
   tests/test_declarative_ui.cpp
   tests/test_vim_engine.cpp
-  tests/test_window_close.cpp
+  tests/test_vim_keys.cpp
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
-  src/Basics/StrBuf.cpp
-  src/Basics/StrBuilder.cpp
-  src/Basics/ScratchArena.cpp
-  src/Basics/FS.cpp
-  src/Basics/Paths.cpp
-  src/Basics/Base64.cpp
-  src/Basics/CmdBuf.cpp
-  src/Basics/MsgQue.cpp
-  src/Basics/AsyncJobPool.cpp
-  src/Basics/StringSearch.cpp
-  src/UI/DeclarativeUi.cpp
-  src/DAP/DapClient.cpp
-  src/DAP/DapService.cpp
-  src/Doctor/Doctor.cpp
-  src/Ext/HighlightScopes.cpp
-  src/Ext/Treesitter.cpp
-  src/Ext/Extension.cpp
-  src/Ext/ExtensionRegistry.cpp
-  src/Ext/TreeSitterExtension.cpp
-  src/Ext/UmkaExtension.cpp
-  src/Ext/WasmRunner.cpp
-  src/Ext/UmkaRunner.cpp
-  src/Ext/UmkaHostApi.cpp
-  src/Ext/SqlExtension.cpp
-  src/Gfx/Graphics.cpp
-  src/Gfx/ResourcePack.cpp
-  src/Gfx/ScreenCache.cpp
-  src/Redactor/Config.cpp
-  src/Redactor/FileTree.cpp
-  src/Redactor/GitService.cpp
-  src/Redactor/CommandRegistry.cpp
-  src/Redactor/DockTree.cpp
-  src/Redactor/ContextRetriever.cpp
-  src/Terminal/TermColor.cpp
-  src/Terminal/TerminalKey.cpp
-  src/Terminal/VtWindow.cpp
-  src/Terminal/Teletype.cpp
-  src/TextEngine/Buffer.cpp
-  src/TextEngine/Diff.cpp
-  src/TextEngine/DiffVis.cpp
-  src/TextEngine/DocDetect.cpp
-  src/TextEngine/Segmenter.cpp
-  src/TextEngine/TextEngine.cpp
-  src/TextEngine/TextLayout.cpp
-  src/TextEngine/TableView.cpp
-  src/TextEngine/Editor.cpp
-  src/TextEngine/FoldDetector.cpp
-  src/TextEngine/MdTableParser.cpp
-  src/TextEngine/MergeConflict.cpp
-  src/TextEngine/ReviewHunks.cpp
-  src/TextEngine/MergeAlign.cpp
-  src/TextEngine/MergeView.cpp
-  src/TextEngine/TxtActionLog.cpp
-  src/TextEngine/VimEngine.cpp
-  src/Structures/StringTable.cpp
-  src/UI/TextInput.cpp
-  src/UI/Focus.cpp
-  src/UI/Builder.cpp
-  src/UI/Layout.cpp
-  src/LSP/ErrCtx.cpp
-  src/LSP/JsonWriter.cpp
-  src/LSP/JsonReader.cpp
-  src/LSP/JsonRpc.cpp
-  src/LSP/LspClient.cpp
-  src/LSP/LspService.cpp
-  src/Redactor/CrashRecovery.cpp
-  src/Redactor/SearchView.cpp
-  src/Redactor/ClaudeBridge.cpp
-  src/Redactor/RedactorServer.cpp
-  src/Redactor/LlmService.cpp
-  src/Redactor/WordPieceTokenizer.cpp
-  src/Redactor/EmbeddingEngine.cpp
+  tests/test_acp_client.cpp
+  tests/test_real_agent.cpp
+  tests/test_usage_history.cpp
+  tests/test_claude_code_config.cpp
+  tests/test_markdown_layout.cpp
+  tests/test_text_area.cpp
+  tests/test_scrollbar.cpp
+  tests/test_keymap.cpp
+  tests/test_fonts.cpp
+  tests/test_lsp_service.cpp
+  tests/test_disk_sync.cpp
+  tests/test_app_window.cpp
+  tests/test_app_window_commands.cpp
+  tests/test_app_editor_commands.cpp
+  tests/test_app_layout_commands.cpp
+  tests/test_app_autosave.cpp
+  tests/test_app_lessons.cpp
+  tests/test_replace_in_files.cpp
+  tests/test_whitespace_guides.cpp
+  tests/test_layering.cpp
+  tests/test_ext_call_scope.cpp
+  tests/test_app_sqlite.cpp
+  tests/test_app_agent.cpp
+  tests/test_app_editing.cpp
+  tests/test_app_terminal.cpp
+  tests/test_app_ui.cpp
+  tests/test_app_lifecycle.cpp
+  tests/test_app_lsp.cpp
+  tests/test_app_debugger.cpp
+  tests/test_app_window_events.cpp
+  ${REDACTOR_CORE_SOURCES}
 )
-target_include_directories(unit_tests PRIVATE
-  src
+# The tests that run Umka programs (the lessons, tasks' "@umka") use the umka
+# built next to the test binary.
+if(TARGET umka-cli)
+  add_dependencies(unit_tests umka-cli)
+endif()
+target_include_directories(unit_tests PRIVATE src)
+target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
@@ -569,10 +608,9 @@ target_include_directories(unit_tests PRIVATE
   vendored/sqlite
   ${WASM3_DIR}/source
   vendored/umka/src
+  vendored/lua
 )
-if(ONNXRUNTIME_FOUND)
-  target_include_directories(unit_tests PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
-endif()
+target_link_libraries(unit_tests PRIVATE lua quickjs)
 target_compile_options(unit_tests PRIVATE ${REDACTOR_WARNING_FLAGS})
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
@@ -597,19 +635,18 @@ target_compile_options(unit_tests PRIVATE -UNDEBUG)
 
 if(WIN32)
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES})
+elseif(APPLE)
+  target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m "-framework CoreServices" "-framework CoreFoundation")
 else()
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
-if(ONNXRUNTIME_FOUND)
-  target_link_libraries(unit_tests PRIVATE ${ONNXRUNTIME_LIB})
-  set_property(TARGET unit_tests APPEND PROPERTY BUILD_RPATH "${onnxruntime_prebuilt_SOURCE_DIR}/lib;$ORIGIN")
-endif()
-
+# From the source root: some tests read extensions/ and assets/ relative to it
+# (and skip when they can't).
 add_custom_target(run_tests
   COMMAND $<TARGET_FILE:unit_tests>
   DEPENDS unit_tests
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Running unit tests"
 )
 

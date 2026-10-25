@@ -8,10 +8,7 @@ auto CJsonObjectToStringForDiagnostics(cJSON *object) -> std::string
   if (object == nullptr) {
     return "nullptr";
   }
-  char *json = cJSON_Print(object);
-  std::string result(json);
-  cJSON_free(json);
-  return result;
+  return JsonPrint(object, true).value_or("");
 }
 
 static inline
@@ -145,6 +142,17 @@ auto JsonWriter::Bool(bool value) -> void
 auto JsonWriter::Null() -> void
 {
   AddObject(*this, cJSON_CreateNull());
+}
+
+auto JsonWriter::Raw(std::string_view json) -> void
+{
+  cJSON *value = cJSON_ParseWithLength(json.data(), json.size());
+  if (!value) value = cJSON_CreateNull();
+  bool container = cJSON_IsObject(value) || cJSON_IsArray(value);
+  bool is_root = root == nullptr;
+  AddObject(*this, value);
+  // Nothing more goes into it.
+  if (container && !is_root) PopCurrentObject(*this);
 }
 
 auto JsonWriter::AnotherWriter(const JsonWriter &other) -> void

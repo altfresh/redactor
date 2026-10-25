@@ -3,36 +3,256 @@
 #include "Ext/HighlightScopes.hpp"
 #include "Basics/FS.hpp"
 #include "Terminal/TermColor.hpp"
-#include "toml.h"
-#include "Basics/Defer.hpp"
+#include "Basics/TomlValue.hpp"
+#include "UI/Theme.hpp"
 #include <cstdlib>
 #include <optional>
 #include <cstring>
+#include <algorithm>
+#include <filesystem>
+#include <map>
 
+// "#RRGGBB", or "#RRGGBBAA" for a color that's see-through.
 auto Config::ParseHex(std::string_view hex) -> std::optional<Rgba>
 {
-  if (hex.length() != 7 || hex[0] != '#') {
+  if ((hex.length() != 7 && hex.length() != 9) || hex[0] != '#') {
     return std::nullopt;
   }
 
-  char buf[7];
-  memcpy(buf, hex.data() + 1, 6);
-  buf[6] = '\0';
+  UZ digits = hex.length() - 1;
+  char buf[9];
+  memcpy(buf, hex.data() + 1, digits);
+  buf[digits] = '\0';
 
   char *end;
-  long n = strtoul(buf, &end, 16);
-  if (end != buf + 6) {
+  unsigned long n = strtoul(buf, &end, 16);
+  if (end != buf + digits) {
     return std::nullopt;
   }
 
-  return (n<<8)|0xFF;
+  return digits == 6 ? (Rgba)((n<<8)|0xFF) : (Rgba)n;
+}
+
+// Every color each theme defines. [colors] in the config changes some of
+// them (Config::color_overrides), whichever theme is on.
+static const std::pair<const char *, Rgba> _DARK_PALETTE[] = {
+  {"ui.text",       0xCCCCCCFF},
+  {"ui.background", 0x333333FF},
+
+  {"terminal.background", 0x222222FF},
+  {"terminal.default",    0xCCCCCCFF},
+  {"terminal.black",      0x000000FF},
+  {"terminal.red",        0xEE3333FF},
+  {"terminal.green",      0x33EE33FF},
+  {"terminal.yellow",     0xEEEE33FF},
+  {"terminal.blue",       0x3333EEFF},
+  {"terminal.cyan",       0x33EEEEFF},
+  {"terminal.magenta",    0xEEEE33FF},
+  {"terminal.white",      0xEEEEEEFF},
+  {"terminal.light_black",   0x777777FF},
+  {"terminal.light_red",     0xFF7777FF},
+  {"terminal.light_green",   0x77FF77FF},
+  {"terminal.light_yellow",  0xFFFF77FF},
+  {"terminal.light_blue",    0x7777FFFF},
+  {"terminal.light_cyan",    0x77FFFFFF},
+  {"terminal.light_magenta", 0xFFFF77FF},
+  {"terminal.light_white",   0xFFFFFFFF},
+
+  {"editor.scope.keyword",   0xFF77FFFF},
+  {"editor.scope.function",  0x7777FFFF},
+  {"editor.scope.type",      0xBBBBBBFF},
+  {"editor.scope.constant",  0xFF7777FF},
+  {"editor.scope.string",    0xFFFF77FF},
+  {"editor.scope.variable",  0xFFFF77FF},
+  {"editor.scope.comment",   0x888888FF},
+  {"editor.scope.tag",       0xFF7777FF},
+  {"editor.scope.tag.error", 0xFF3333FF},
+  {"editor.scope.attribute", 0x77FFFFFF},
+  {"editor.scope.punctuation.bracket",   0xAAAAAAFF},
+  {"editor.scope.punctuation.delimiter", 0x888888FF},
+  {"editor.scope.punctuation.special",   0xFF77FFFF},
+  {"editor.scope.string.escape",  0xFFFF77FF},
+  {"editor.scope.text.title",     0xFF7777FF},
+  {"editor.scope.text.literal",   0x75E15CFF},
+  {"editor.scope.text.uri",       0x7777FFFF},
+  {"editor.scope.text.reference", 0x7777FFFF},
+  {"editor.scope.text.emphasis",  0xFFCC77FF},
+  {"editor.scope.text.strong",    0xFFAA44FF},
+  {"editor.scope.diff.plus",      0x75E15CFF},
+  {"editor.scope.diff.minus",     0xFF7777FF},
+  {"editor.scope.diff.delta",     0xFFCC77FF},
+  {"editor.scope.macro",          0xBD77FFFF},
+  {"editor.scope.parameter",      0xFFA550FF},
+  {"editor.scope.property",       0x4EC9B0FF},
+  {"editor.scope.enumMember",     0x4FC1FFFF},
+  {"editor.scope.namespace",      0x4EC9B0FF},
+  {"editor.scope.number",         0xB5CEA8FF},
+  {"editor.scope.operator",       0xD4D4D4FF},
+  {"editor.inlay_hint.text",       0x888888FF},
+  {"editor.inlay_hint.background", 0x33333388},
+
+  {"editor.gutter.border",    0x444444FF},
+  {"editor.gutter.text",      0xBBBBBBFF},
+  {"editor.cursor",           0x8888FFFF},
+  {"editor.cursor_unfocused", 0x444444FF},
+  {"editor.background",       0x222222FF},
+  {"editor.current_line",     0x333333FF},
+  {"editor.line_highlight",   0x4C6AD4FF},
+  // Uses of the symbol under the cursor; writes to it.
+  {"editor.symbol_highlight",       0xFFFFFF26},
+  {"editor.symbol_highlight.write", 0xFFAA5540},
+  {"editor.text",             0xEEEEEEFF},
+  {"editor.scrollbar.track",  0xFFFFFF22},
+  {"editor.scrollbar.thumb",  0xFFFFFF66},
+};
+
+static const std::pair<const char *, Rgba> _LIGHT_PALETTE[] = {
+  {"ui.text",       0x222222FF},
+  {"ui.background", 0xE6E6E6FF},
+
+  {"terminal.background", 0xFFFFFFFF},
+  {"terminal.default",    0x333333FF},
+  {"terminal.black",      0x000000FF},
+  {"terminal.red",        0xCC0000FF},
+  {"terminal.green",      0x008800FF},
+  {"terminal.yellow",     0xAA5500FF},
+  {"terminal.blue",       0x0000CCFF},
+  {"terminal.cyan",       0x008888FF},
+  {"terminal.magenta",    0xCC00CCFF},
+  {"terminal.white",      0xAAAAAAFF},
+  {"terminal.light_black",   0x555555FF},
+  {"terminal.light_red",     0xFF5555FF},
+  {"terminal.light_green",   0x55FF55FF},
+  {"terminal.light_yellow",  0xFFFF55FF},
+  {"terminal.light_blue",    0x5555FFFF},
+  {"terminal.light_cyan",    0x55FFFFFF},
+  {"terminal.light_magenta", 0xFF55FFFF},
+  {"terminal.light_white",   0xFFFFFFFF},
+
+  {"editor.scope.keyword",   0x880088FF},
+  {"editor.scope.function",  0x0000AAFF},
+  {"editor.scope.type",      0x444444FF},
+  {"editor.scope.constant",  0xAA0000FF},
+  {"editor.scope.string",    0x008800FF},
+  {"editor.scope.variable",  0x222222FF},
+  {"editor.scope.comment",   0x777777FF},
+  {"editor.scope.tag",       0xAA0000FF},
+  {"editor.scope.tag.error", 0xDD0000FF},
+  {"editor.scope.attribute", 0x007777FF},
+  {"editor.scope.punctuation.bracket",   0x555555FF},
+  {"editor.scope.punctuation.delimiter", 0x777777FF},
+  {"editor.scope.punctuation.special",   0x880088FF},
+  {"editor.scope.string.escape",  0x006600FF},
+  {"editor.scope.text.title",     0xAA0000FF},
+  {"editor.scope.text.literal",   0x1E7A1EFF},
+  {"editor.scope.text.uri",       0x0000AAFF},
+  {"editor.scope.text.reference", 0x0000AAFF},
+  {"editor.scope.text.emphasis",  0x8A5A00FF},
+  {"editor.scope.text.strong",    0xA04A00FF},
+  {"editor.scope.macro",          0x770088FF},
+  {"editor.scope.parameter",      0xB55A00FF},
+  {"editor.scope.property",       0x007080FF},
+  {"editor.scope.enumMember",     0x0055AAFF},
+  {"editor.scope.namespace",      0x333333FF},
+  {"editor.scope.number",         0x098658FF},
+  {"editor.scope.operator",       0x444444FF},
+  {"editor.inlay_hint.text",       0x888888FF},
+  {"editor.inlay_hint.background", 0xDDDDDD88},
+
+  {"editor.gutter.border",    0xCCCCCCFF},
+  {"editor.gutter.text",      0x888888FF},
+  {"editor.cursor",           0x0000FFFF},
+  {"editor.cursor_unfocused", 0x888888FF},
+  {"editor.background",       0xF5F5F5FF},
+  {"editor.current_line",     0xEAEAEAFF},
+  {"editor.line_highlight",   0xBBDDFFFF},
+  {"editor.symbol_highlight",       0x0000001A},
+  {"editor.symbol_highlight.write", 0xCC660033},
+  {"editor.text",             0x222222FF},
+  {"editor.scrollbar.track",  0x00000014},
+  {"editor.scrollbar.thumb",  0x00000040},
+};
+
+static auto _ThemePalette(std::string_view name) -> std::unordered_map<std::string, Rgba>
+{
+  std::unordered_map<std::string, Rgba> palette;
+  if (name == "light") {
+    for (auto &[key, color] : _LIGHT_PALETTE) palette[key] = color;
+  } else {
+    for (auto &[key, color] : _DARK_PALETTE) palette[key] = color;
+  }
+  return palette;
+}
+
+// Colors the themes had before their palettes were complete, where they
+// differ from the palettes now.
+static const std::pair<const char *, Rgba> _OLD_THEME_COLORS[] = {
+  {"ui.text",       0xFFFFFFFF}, // dark
+  {"ui.background", 0xE0E0E0FF}, // light
+};
+
+// Whether a [colors] entry is one of the themes' own colors: configs saved
+// before [colors] held only changes have every color of the theme then on
+// in it, and those mustn't pin that theme's colors on the other one. That
+// Save also wrote see-through colors without their alpha: a solid color
+// matching a see-through one of the theme's is that one.
+static auto _IsThemeColor(const std::string &key, Rgba color) -> bool
+{
+  for (const char *name : {"dark", "light"}) {
+    auto palette = _ThemePalette(name);
+    auto it = palette.find(key);
+    if (it == palette.end()) continue;
+    if (it->second == color) return true;
+    if ((color & 0xFF) == 0xFF && (it->second | 0xFF) == color) return true;
+  }
+  for (auto &[old_key, old_color] : _OLD_THEME_COLORS) {
+    if (key == old_key && color == old_color) return true;
+  }
+  return false;
+}
+
+// Whether `table` has `key`, whatever its type: a setting given with the
+// wrong type is an error, one left out isn't.
+static auto _HasKey(const toml_table_t *table, const char *key) -> bool
+{
+  for (int i = 0; i < toml_table_len(table); i++) {
+    int len = 0;
+    const char *k = toml_table_key(table, i, &len);
+    if (k && std::string_view(k, len) == key) return true;
+  }
+  return false;
+}
+
+// `out` replaced by the array of strings at `key`, if the table has one.
+static auto _LoadStrings(const toml_table_t *table, const char *key, std::vector<std::string> &out,
+                         const std::string &name) -> std::optional<Config::Error>
+{
+  toml_array_t *array = toml_table_array(table, key);
+  if (!array) return std::nullopt;
+  out.clear();
+  for (int i = 0; i < toml_array_len(array); i++) {
+    std::optional<std::string> item = TomlString(array, i);
+    if (!item) {
+      return "expected string in " + name;
+    }
+    out.push_back(*item);
+  }
+  return std::nullopt;
 }
 
 auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 {
-  Doctor::LogInfo("Loading config from: %.*s\n", (int)path.size(), path.data());
-
   Config result;
+  if (std::optional<Error> error = LoadOver(result, path)) {
+    return *error;
+  }
+  result.SetTheme(result.theme);
+  return result;
+}
+
+auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Error>
+{
+  Doctor::LogInfo("Loading config from: %.*s\n", (int)path.size(), path.data());
 
   auto file = FS::ReadRawFileString(path);
   if (!file.has_value()) {
@@ -41,123 +261,166 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 
   char errbuf[1024];
   std::string file_copy = *file;
-  toml_table_t *toml = toml_parse(file_copy.data(), errbuf, sizeof errbuf);
+  TomlDoc doc(toml_parse(file_copy.data(), errbuf, sizeof errbuf));
+  toml_table_t *toml = doc.table;
 
   if (toml == nullptr) {
     return "toml error "+std::string(errbuf);
   }
-  
-  auto toml_guard = Defer([toml]{toml_free(toml);});
-  
-  toml_array_t *terminal_cmd = toml_table_array(toml, "terminal_cmd");
-  if (terminal_cmd) {
-    I64 terminal_cmd_len = toml_array_len(terminal_cmd);
-    for (I64 i=0; i<terminal_cmd_len; i++) {
-      toml_value_t arg = toml_array_string(terminal_cmd, i);
-      if (!arg.ok) {
-        return "expected string in terminal_cmd";
-      }
 
-      result.terminal_cmd.push_back(arg.u.s);
-      free(arg.u.s);
-    }
+  for (auto [key, out] : {std::pair{"terminal_cmd", &into.terminal_cmd}, std::pair{"agent_cmd", &into.agent_cmd},
+                          std::pair{"sidebar_hidden", &into.sidebar_hidden},
+                          std::pair{"agent_templates", &into.agent_templates},
+                          std::pair{"font_fallback", &into.font_fallback}}) {
+    if (std::optional<Error> error = _LoadStrings(toml, key, *out, key)) return error;
   }
 
   toml_table_t *debug_table = toml_table_table(toml, "debug");
   if (debug_table != nullptr) {
-    toml_array_t *enabled_contexts = toml_table_array(debug_table, "enabled_contexts");
-    if (enabled_contexts) {
-      I64 enabled_contexts_len = toml_array_len(enabled_contexts);
-      for (I64 i=0; i<enabled_contexts_len; i++) {
-        toml_value_t context = toml_array_string(enabled_contexts, i);
-        if (!context.ok) {
-          return "expected string in debug.enabled_contexts";
-        }
-
-        result.enabled_contexts.push_back(context.u.s);
-        free(context.u.s);
-      }
+    if (std::optional<Error> error = _LoadStrings(debug_table, "enabled_contexts", into.enabled_contexts,
+                                                  "debug.enabled_contexts")) {
+      return error;
     }
   }
 
-  toml_value_t theme_val = toml_table_string(toml, "theme");
-  if (theme_val.ok) {
-    result.theme = theme_val.u.s;
-    free(theme_val.u.s);
+  if (std::optional<std::string> theme = TomlString(toml, "theme")) {
+    into.theme = *theme;
+  }
+
+  if (std::optional<std::string> package = TomlString(toml, "claude_acp_package")) {
+    into.claude_acp_package = *package;
   }
 
   toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
-  if (!ui_scale.ok) {
-    result.ui_scale = 1.0;
-  } else {
-    result.ui_scale = ui_scale.u.d;
+  if (ui_scale.ok) {
+    into.ui_scale = ui_scale.u.d;
   }
 
-  toml_value_t font_ui = toml_table_string(toml, "font_ui");
-  if (!font_ui.ok) {
-    return "invalid value for font_ui";
+  for (auto [key, out] : {std::pair{"font_ui", &into.font_ui}, std::pair{"font_code", &into.font_code},
+                          std::pair{"font_ui_bold", &into.font_ui_bold}, std::pair{"font_ui_italic", &into.font_ui_italic}}) {
+    if (std::optional<std::string> font = TomlString(toml, key)) {
+      *out = *font;
+    } else if (_HasKey(toml, key)) {
+      return "invalid value for " + std::string(key);
+    }
   }
-  result.font_ui = font_ui.u.s;
-  free(font_ui.u.s);
 
-  toml_value_t font_code = toml_table_string(toml, "font_code");
-  if (!font_code.ok) {
-    return "invalid value for font_code";
+  if (std::optional<std::string> side = TomlString(toml, "sidebar_side")) {
+    if (*side != "left" && *side != "right") return "invalid value for sidebar_side (left or right)";
+    into.sidebar_side = *side;
+  } else if (_HasKey(toml, "sidebar_side")) {
+    return "invalid value for sidebar_side (left or right)";
   }
-  result.font_code = font_code.u.s;
-  free(font_code.u.s);
+
+  if (toml_table_t *lsp = toml_table_table(toml, "lsp")) {
+    for (int i = 0; i < toml_table_len(lsp); i++) {
+      int key_len = 0;
+      const char *key = toml_table_key(lsp, i, &key_len);
+      toml_table_t *table = key ? toml_table_table(lsp, key) : nullptr;
+      if (!table) {
+        return "expected a table in [lsp]";
+      }
+      std::string name(key, key_len);
+      auto it = std::find_if(into.lsp.begin(), into.lsp.end(), [&](const LspServerConfig &s) { return s.name == name; });
+      LspServerConfig &server = it != into.lsp.end() ? *it : into.lsp.emplace_back();
+      server.name = name;
+      for (auto [field, out] : {std::pair{"command", &server.command}, std::pair{"extensions", &server.extensions},
+                                std::pair{"root_markers", &server.root_markers}}) {
+        if (_LoadStrings(table, field, *out, field)) {
+          return "expected strings in lsp." + name + "." + field;
+        }
+      }
+      if (std::optional<std::string> language_id = TomlString(table, "language_id")) {
+        server.language_id = *language_id;
+      }
+      toml_value_t enabled = toml_table_bool(table, "enabled");
+      if (enabled.ok) server.enabled = enabled.u.b;
+      toml_value_t format_on_save = toml_table_bool(table, "format_on_save");
+      if (format_on_save.ok) server.format_on_save = format_on_save.u.b;
+    }
+  }
 
   toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
   if (vim_mode_val.ok) {
-    result.vim_mode = vim_mode_val.u.b;
+    into.vim_mode = vim_mode_val.u.b;
+  }
+
+  toml_value_t agent_enabled_val = toml_table_bool(toml, "agent_enabled");
+  if (agent_enabled_val.ok) {
+    into.agent_enabled = agent_enabled_val.u.b;
   }
 
   toml_table_t *llm_tab = toml_table_table(toml, "llm");
   if (llm_tab) {
     toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
-    if (enabled.ok) result.llm.enabled = enabled.u.b;
+    if (enabled.ok) into.llm.enabled = enabled.u.b;
 
-    toml_value_t provider = toml_table_string(llm_tab, "provider");
-    if (provider.ok) { result.llm.provider = provider.u.s; free(provider.u.s); }
+    if (std::optional<std::string> provider = TomlString(llm_tab, "provider")) into.llm.provider = *provider;
 
-    toml_value_t endpoint = toml_table_string(llm_tab, "endpoint");
-    if (endpoint.ok) { result.llm.endpoint = endpoint.u.s; free(endpoint.u.s); }
+    if (std::optional<std::string> endpoint = TomlString(llm_tab, "endpoint")) into.llm.endpoint = *endpoint;
 
-    toml_value_t model = toml_table_string(llm_tab, "model");
-    if (model.ok) { result.llm.model = model.u.s; free(model.u.s); }
+    if (std::optional<std::string> model = TomlString(llm_tab, "model")) into.llm.model = *model;
 
-    toml_value_t api_key = toml_table_string(llm_tab, "api_key");
-    if (api_key.ok) { result.llm.api_key = api_key.u.s; free(api_key.u.s); }
+    if (std::optional<std::string> api_key = TomlString(llm_tab, "api_key")) into.llm.api_key = *api_key;
 
     toml_value_t debounce = toml_table_int(llm_tab, "debounce_ms");
-    if (debounce.ok) result.llm.debounce_ms = (int)debounce.u.i;
+    if (debounce.ok) into.llm.debounce_ms = (int)debounce.u.i;
 
     toml_value_t max_tok = toml_table_int(llm_tab, "max_tokens");
-    if (max_tok.ok) result.llm.max_tokens = (int)max_tok.u.i;
+    if (max_tok.ok) into.llm.max_tokens = (int)max_tok.u.i;
 
     toml_value_t temp = toml_table_double(llm_tab, "temperature");
-    if (temp.ok) result.llm.temperature = (float)temp.u.d;
+    if (temp.ok) into.llm.temperature = (float)temp.u.d;
   }
 
   toml_table_t *editor_tab = toml_table_table(toml, "editor");
   if (editor_tab) {
     toml_value_t ww = toml_table_bool(editor_tab, "word_wrap");
-    if (ww.ok) result.editor.word_wrap = ww.u.b;
+    if (ww.ok) into.editor.word_wrap = ww.u.b;
 
     toml_value_t acp = toml_table_bool(editor_tab, "auto_close_pairs");
-    if (acp.ok) result.editor.auto_close_pairs = acp.u.b;
+    if (acp.ok) into.editor.auto_close_pairs = acp.u.b;
+
+    toml_value_t sw = toml_table_bool(editor_tab, "show_whitespace");
+    if (sw.ok) into.editor.show_whitespace = sw.u.b;
+
+    toml_value_t ig = toml_table_bool(editor_tab, "indent_guides");
+    if (ig.ok) into.editor.indent_guides = ig.u.b;
 
     toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
-    if (ln.ok) result.editor.line_numbers = ln.u.b;
+    if (ln.ok) into.editor.line_numbers = ln.u.b;
 
     toml_value_t mm = toml_table_bool(editor_tab, "minimap");
-    if (mm.ok) result.editor.minimap = mm.u.b;
+    if (mm.ok) into.editor.minimap = mm.u.b;
 
     toml_value_t fl = toml_table_bool(editor_tab, "font_ligatures");
-    if (fl.ok) result.editor.font_ligatures = fl.u.b;
+    if (fl.ok) into.editor.font_ligatures = fl.u.b;
 
     toml_value_t ts = toml_table_int(editor_tab, "tab_size");
-    if (ts.ok) result.editor.tab_size = (int)ts.u.i;
+    if (ts.ok) into.editor.tab_size = (int)ts.u.i;
+
+    toml_value_t fos = toml_table_bool(editor_tab, "format_on_save");
+    if (fos.ok) into.editor.format_on_save = fos.u.b;
+
+    toml_value_t ttw = toml_table_bool(editor_tab, "trim_trailing_whitespace");
+    if (ttw.ok) into.editor.trim_trailing_whitespace = ttw.u.b;
+
+    toml_value_t ifn = toml_table_bool(editor_tab, "insert_final_newline");
+    if (ifn.ok) into.editor.insert_final_newline = ifn.u.b;
+
+    if (std::optional<std::string> as = TomlString(editor_tab, "autosave")) into.editor.autosave = *as;
+
+    toml_value_t asd = toml_table_int(editor_tab, "autosave_delay_ms");
+    if (asd.ok) into.editor.autosave_delay_ms = (int)asd.u.i;
+  }
+
+  toml_table_t *pr_tab = toml_table_table(toml, "pr");
+  if (pr_tab) {
+    if (std::optional<std::string> gh = TomlString(pr_tab, "gh_path")) into.pr.gh_path = *gh;
+    if (std::optional<std::string> method = TomlString(pr_tab, "merge_method")) into.pr.merge_method = *method;
+
+    toml_value_t pt = toml_table_int(pr_tab, "poll_timeout_s");
+    if (pt.ok) into.pr.poll_timeout_s = (int)pt.u.i;
   }
 
   toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
@@ -165,38 +428,33 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     for (I64 i = 0; i < kb_tab->nkval; i++) {
       int keylen;
       const char *key = toml_table_key(kb_tab, i, &keylen);
-      toml_value_t val = toml_table_string(kb_tab, key);
-      if (val.ok) {
-        result.keybindings[key] = val.u.s;
-        free(val.u.s);
+      if (std::optional<std::string> val = TomlString(kb_tab, key)) {
+        into.keybindings[key] = *val;
       }
     }
   }
 
   toml_table_t *colors_table = toml_table_table(toml, "colors");
-  if (colors_table == nullptr) {
-    return "expected a [colors] table";
-  }
-
-  for (I64 i=0; i<colors_table->nkval; i++) {
+  for (I64 i=0; colors_table && i<colors_table->nkval; i++) {
     int keylen;
     const char *key = toml_table_key(colors_table, i, &keylen);
 
-    toml_value_t string = toml_table_string(colors_table, key);
-    if (!string.ok) {
+    std::optional<std::string> string = TomlString(colors_table, key);
+    if (!string) {
       return "invalid color entry "+std::string(key);
     }
-    auto string_guard = Defer([&]{free(string.u.s);});
 
-    std::optional<Rgba> color = ParseHex(string.u.s);
+    std::optional<Rgba> color = ParseHex(*string);
     if (!color.has_value()) {
-      return "invalid color value: "+std::string(key)+"="+std::string(string.u.s);
+      return "invalid color value: "+std::string(key)+"="+*string;
     }
 
-    result.colorscheme[key] = *color;
+    if (!_IsThemeColor(key, *color)) {
+      into.color_overrides[key] = *color;
+    }
   }
 
-  return result;
+  return std::nullopt;
 }
 
 auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
@@ -254,206 +512,207 @@ auto Config::GetHighlightScopes() -> HighlightScopes
   return result;
 }
 
+// A TOML basic string: quoted, with quotes and backslashes (Windows paths) escaped.
+static auto _TomlString(std::string_view text) -> std::string
+{
+  std::string out = "\"";
+  for (char c : text) {
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
+  }
+  return out + "\"";
+}
+
+// A TOML float: "%g" alone writes 1.0 as "1", which reads back as an integer.
+static auto _TomlFloat(double value) -> std::string
+{
+  char buf[32];
+  snprintf(buf, sizeof buf, "%g", value);
+  std::string out = buf;
+  if (out.find_first_of(".en") == std::string::npos) out += ".0";
+  return out;
+}
+
 auto Config::Save(std::string_view path) const -> bool
 {
-  std::string toml;
-  toml += "theme = \"" + theme + "\"\n";
-  toml += "ui_scale = " + std::to_string(ui_scale) + "\n";
-  if (!terminal_cmd.empty()) {
-    toml += "terminal_cmd = [";
-    for (size_t i = 0; i < terminal_cmd.size(); i++) {
-      toml += "\"" + terminal_cmd[i] + "\"";
-      if (i < terminal_cmd.size() - 1) toml += ", ";
-    }
-    toml += "]\n";
-  }
-  toml += "font_ui = \"" + font_ui + "\"\n";
-  toml += "font_code = \"" + font_code + "\"\n";
-  toml += "vim_mode = " + std::string(vim_mode ? "true" : "false") + "\n\n";
+  return Save(path, Config{});
+}
 
-  if (!enabled_contexts.empty()) {
-    toml += "[debug]\n";
-    toml += "enabled_contexts = [\n";
-    for (size_t i = 0; i < enabled_contexts.size(); i++) {
-      toml += "  \"" + enabled_contexts[i] + "\"";
-      if (i < enabled_contexts.size() - 1) toml += ",";
-      toml += "\n";
-    }
-    toml += "]\n\n";
-  }
-
-  toml += "[editor]\n";
-  toml += "word_wrap = " + std::string(editor.word_wrap ? "true" : "false") + "\n";
-  toml += "auto_close_pairs = " + std::string(editor.auto_close_pairs ? "true" : "false") + "\n";
-  toml += "line_numbers = " + std::string(editor.line_numbers ? "true" : "false") + "\n";
-  toml += "minimap = " + std::string(editor.minimap ? "true" : "false") + "\n";
-  toml += "font_ligatures = " + std::string(editor.font_ligatures ? "true" : "false") + "\n";
-  toml += "tab_size = " + std::to_string(editor.tab_size) + "\n\n";
-
-  if (!keybindings.empty()) {
-    toml += "[keybindings]\n";
-    for (const auto &[cmd, shortcut] : keybindings) {
-      toml += "\"" + cmd + "\" = \"" + shortcut + "\"\n";
-    }
-    toml += "\n";
-  }
-
-  toml += "[llm]\n";
-  toml += "enabled = " + std::string(llm.enabled ? "true" : "false") + "\n";
-  toml += "provider = \"" + llm.provider + "\"\n";
-  toml += "endpoint = \"" + llm.endpoint + "\"\n";
-  toml += "model = \"" + llm.model + "\"\n";
-  if (!llm.api_key.empty()) {
-    toml += "api_key = \"" + llm.api_key + "\"\n";
-  }
-  toml += "debounce_ms = " + std::to_string(llm.debounce_ms) + "\n";
-  toml += "max_tokens = " + std::to_string(llm.max_tokens) + "\n";
-  toml += "temperature = " + std::to_string(llm.temperature) + "\n\n";
-
-  toml += "[colors]\n";
+auto Config::Save(std::string_view path, const Config &defaults) const -> bool
+{
+  auto flag = [](bool b) { return std::string(b ? "true" : "false"); };
+  auto string_array = [](const std::vector<std::string> &items) {
+    std::string out = "[";
+    for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + _TomlString(items[i]);
+    return out + "]";
+  };
   auto hex = [](Rgba c) {
     char buf[16];
-    snprintf(buf, sizeof(buf), "#%06X", c >> 8);
+    if ((c & 0xFF) == 0xFF) snprintf(buf, sizeof(buf), "#%06X", c >> 8);
+    else snprintf(buf, sizeof(buf), "#%08X", c);
     return std::string(buf);
   };
+  // `name = value` when the value isn't the default's.
+  auto line = [](std::string &out, const char *name, const auto &value, const auto &base, std::string text) {
+    if (value != base) out += std::string(name) + " = " + text + "\n";
+  };
+  // A [table] with its lines, left out when it has none.
+  auto table = [](std::string &out, const std::string &name, const std::string &lines) {
+    if (!lines.empty()) out += "\n[" + name + "]\n" + lines;
+  };
 
-  for (auto &[k, v] : colorscheme) {
-    toml += "\"" + k + "\" = \"" + hex(v) + "\"\n";
+  std::string toml =
+    "# Your Redactor settings: the ones changed from the defaults (the\n"
+    "# redactor.toml Redactor comes with). Changing a setting in the app\n"
+    "# rewrites this file.\n";
+
+  std::string top;
+  line(top, "theme", theme, defaults.theme, _TomlString(theme));
+  line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
+  line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
+  line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
+  line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
+  line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
+  line(top, "agent_templates", agent_templates, defaults.agent_templates, string_array(agent_templates));
+  line(top, "font_ui", font_ui, defaults.font_ui, _TomlString(font_ui));
+  line(top, "font_code", font_code, defaults.font_code, _TomlString(font_code));
+  line(top, "font_ui_bold", font_ui_bold, defaults.font_ui_bold, _TomlString(font_ui_bold));
+  line(top, "font_ui_italic", font_ui_italic, defaults.font_ui_italic, _TomlString(font_ui_italic));
+  line(top, "font_fallback", font_fallback, defaults.font_fallback, string_array(font_fallback));
+  line(top, "vim_mode", vim_mode, defaults.vim_mode, flag(vim_mode));
+  line(top, "sidebar_side", sidebar_side, defaults.sidebar_side, _TomlString(sidebar_side));
+  line(top, "sidebar_hidden", sidebar_hidden, defaults.sidebar_hidden, string_array(sidebar_hidden));
+  if (!top.empty()) toml += "\n" + top;
+
+  std::string debug;
+  line(debug, "enabled_contexts", enabled_contexts, defaults.enabled_contexts, string_array(enabled_contexts));
+  table(toml, "debug", debug);
+
+  std::string ed;
+  const EditorConfig &base_ed = defaults.editor;
+  line(ed, "word_wrap", editor.word_wrap, base_ed.word_wrap, flag(editor.word_wrap));
+  line(ed, "auto_close_pairs", editor.auto_close_pairs, base_ed.auto_close_pairs, flag(editor.auto_close_pairs));
+  line(ed, "show_whitespace", editor.show_whitespace, base_ed.show_whitespace, flag(editor.show_whitespace));
+  line(ed, "indent_guides", editor.indent_guides, base_ed.indent_guides, flag(editor.indent_guides));
+  line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
+  line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
+  line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));
+  line(ed, "tab_size", editor.tab_size, base_ed.tab_size, std::to_string(editor.tab_size));
+  line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
+  line(ed, "trim_trailing_whitespace", editor.trim_trailing_whitespace, base_ed.trim_trailing_whitespace, flag(editor.trim_trailing_whitespace));
+  line(ed, "insert_final_newline", editor.insert_final_newline, base_ed.insert_final_newline, flag(editor.insert_final_newline));
+  line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
+  line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
+  table(toml, "editor", ed);
+
+  std::string prs;
+  const PrConfig &base_pr = defaults.pr;
+  line(prs, "gh_path", pr.gh_path, base_pr.gh_path, _TomlString(pr.gh_path));
+  line(prs, "merge_method", pr.merge_method, base_pr.merge_method, _TomlString(pr.merge_method));
+  line(prs, "poll_timeout_s", pr.poll_timeout_s, base_pr.poll_timeout_s, std::to_string(pr.poll_timeout_s));
+  table(toml, "pr", prs);
+
+  // Sorted, so saving twice writes the same file.
+  std::string keys;
+  for (const auto &[cmd, shortcut] : std::map(keybindings.begin(), keybindings.end())) {
+    auto base = defaults.keybindings.find(cmd);
+    if (base == defaults.keybindings.end() || base->second != shortcut) {
+      keys += _TomlString(cmd) + " = " + _TomlString(shortcut) + "\n";
+    }
+  }
+  table(toml, "keybindings", keys);
+
+  std::string ai;
+  const LlmConfig &base_llm = defaults.llm;
+  line(ai, "enabled", llm.enabled, base_llm.enabled, flag(llm.enabled));
+  line(ai, "provider", llm.provider, base_llm.provider, _TomlString(llm.provider));
+  line(ai, "endpoint", llm.endpoint, base_llm.endpoint, _TomlString(llm.endpoint));
+  line(ai, "model", llm.model, base_llm.model, _TomlString(llm.model));
+  line(ai, "api_key", llm.api_key, base_llm.api_key, _TomlString(llm.api_key));
+  line(ai, "debounce_ms", llm.debounce_ms, base_llm.debounce_ms, std::to_string(llm.debounce_ms));
+  line(ai, "max_tokens", llm.max_tokens, base_llm.max_tokens, std::to_string(llm.max_tokens));
+  line(ai, "temperature", llm.temperature, base_llm.temperature, _TomlFloat(llm.temperature));
+  table(toml, "llm", ai);
+
+  // Only the colors changed from the theme's.
+  std::string colors;
+  for (const auto &[key, color] : std::map(color_overrides.begin(), color_overrides.end())) {
+    auto base = defaults.color_overrides.find(key);
+    if (base == defaults.color_overrides.end() || base->second != color) {
+      colors += _TomlString(key) + " = \"" + hex(color) + "\"\n";
+    }
+  }
+  table(toml, "colors", colors);
+
+  for (const LspServerConfig &server : lsp) {
+    auto base = std::find_if(defaults.lsp.begin(), defaults.lsp.end(),
+                             [&](const LspServerConfig &s) { return s.name == server.name; });
+    if (base != defaults.lsp.end() && *base == server) continue;
+    toml += "\n[lsp." + _TomlString(server.name) + "]\n";
+    bool base_enabled = base == defaults.lsp.end() || base->enabled;
+    if (server.enabled != base_enabled) toml += "enabled = " + flag(server.enabled) + "\n";
+    if (!server.command.empty()) toml += "command = " + string_array(server.command) + "\n";
+    if (!server.extensions.empty()) toml += "extensions = " + string_array(server.extensions) + "\n";
+    if (!server.root_markers.empty()) toml += "root_markers = " + string_array(server.root_markers) + "\n";
+    if (!server.language_id.empty()) toml += "language_id = " + _TomlString(server.language_id) + "\n";
+    if (server.format_on_save) toml += "format_on_save = " + flag(*server.format_on_save) + "\n";
   }
 
+  // The user's config folder may not exist yet.
+  std::error_code ec;
+  std::filesystem::path parent = std::filesystem::path(path).parent_path();
+  if (!parent.empty()) std::filesystem::create_directories(parent, ec);
   return FS::WriteRawFile(path, std::span<U8>((U8*)toml.data(), toml.size()));
 }
 
 void Config::SetTheme(std::string_view name)
 {
   this->theme = name;
-  if (name == "light") {
-    colorscheme["ui.text"]             = 0x222222FF;
-    colorscheme["ui.background"]       = 0xE0E0E0FF;
-    colorscheme["terminal.background"] = 0xFFFFFFFF;
-    colorscheme["terminal.default"]    = 0x333333FF;
-
-    colorscheme["terminal.black"]      = 0x000000FF;
-    colorscheme["terminal.red"]        = 0xCC0000FF;
-    colorscheme["terminal.green"]      = 0x008800FF;
-    colorscheme["terminal.yellow"]     = 0xAA5500FF;
-    colorscheme["terminal.blue"]       = 0x0000CCFF;
-    colorscheme["terminal.cyan"]       = 0x008888FF;
-    colorscheme["terminal.magenta"]    = 0xCC00CCFF;
-    colorscheme["terminal.white"]      = 0xAAAAAAFF;
-
-    colorscheme["terminal.light_black"]      = 0x555555FF;
-    colorscheme["terminal.light_red"]        = 0xFF5555FF;
-    colorscheme["terminal.light_green"]      = 0x55FF55FF;
-    colorscheme["terminal.light_yellow"]     = 0xFFFF55FF;
-    colorscheme["terminal.light_blue"]       = 0x5555FFFF;
-    colorscheme["terminal.light_cyan"]       = 0x55FFFFFF;
-    colorscheme["terminal.light_magenta"]    = 0xFF55FFFF;
-    colorscheme["terminal.light_white"]      = 0xFFFFFFFF;
-
-    colorscheme["editor.scope.keyword"]       = 0x880088FF;
-    colorscheme["editor.scope.function"]      = 0x0000AAFF;
-    colorscheme["editor.scope.type"]          = 0x444444FF;
-    colorscheme["editor.scope.constant"]      = 0xAA0000FF;
-    colorscheme["editor.scope.string"]        = 0x008800FF;
-    colorscheme["editor.scope.variable"]      = 0x222222FF;
-    colorscheme["editor.scope.comment"]       = 0x777777FF;
-
-    colorscheme["editor.gutter.border"]       = 0xCCCCCCFF;
-    colorscheme["editor.gutter.text"]         = 0x888888FF;
-    colorscheme["editor.cursor"]              = 0x0000FFFF;
-    colorscheme["editor.cursor_unfocused"]    = 0x888888FF;
-    colorscheme["editor.background"]          = 0xF5F5F5FF;
-    colorscheme["editor.current_line"]        = 0xEAEAEAFF;
-    colorscheme["editor.line_highlight"]      = 0xBBDDFFFF;
-  } else {
-    colorscheme["ui.text"]             = 0xFFFFFFFF;
-    colorscheme["ui.background"]       = 0x333333FF;
-    colorscheme["terminal.background"] = 0x222222FF;
-    colorscheme["terminal.default"]    = 0xCCCCCCFF;
-
-    colorscheme["terminal.black"]      = 0x000000FF;
-    colorscheme["terminal.red"]        = 0xEE3333FF;
-    colorscheme["terminal.green"]      = 0x33EE33FF;
-    colorscheme["terminal.yellow"]     = 0xEEEE33FF;
-    colorscheme["terminal.blue"]       = 0x3333EEFF;
-    colorscheme["terminal.cyan"]       = 0x33EEEEFF;
-    colorscheme["terminal.magenta"]    = 0xEEEE33FF;
-    colorscheme["terminal.white"]      = 0xEEEEEEFF;
-
-    colorscheme["terminal.light_black"]      = 0x777777FF;
-    colorscheme["terminal.light_red"]        = 0xFF7777FF;
-    colorscheme["terminal.light_green"]      = 0x77FF77FF;
-    colorscheme["terminal.light_yellow"]     = 0xFFFF77FF;
-    colorscheme["terminal.light_blue"]       = 0x7777FFFF;
-    colorscheme["terminal.light_cyan"]       = 0x77FFFFFF;
-    colorscheme["terminal.light_magenta"]    = 0xFFFF77FF;
-    colorscheme["terminal.light_white"]      = 0xFFFFFFFF;
-
-    colorscheme["editor.scope.keyword"]       = 0xFF77FFFF;
-    colorscheme["editor.scope.function"]      = 0x7777FFFF;
-    colorscheme["editor.scope.type"]          = 0xBBBBBBFF;
-    colorscheme["editor.scope.constant"]      = 0xFF7777FF;
-    colorscheme["editor.scope.string"]        = 0xFFFF77FF;
-    colorscheme["editor.scope.variable"]      = 0xFFFF77FF;
-    colorscheme["editor.scope.comment"]       = 0x888888FF;
-
-    colorscheme["editor.gutter.border"]       = 0x444444FF;
-    colorscheme["editor.gutter.text"]         = 0xBBBBBBFF;
-    colorscheme["editor.cursor"]              = 0x8888FFFF;
-    colorscheme["editor.cursor_unfocused"]    = 0x444444FF;
-    colorscheme["editor.background"]          = 0x222222FF;
-    colorscheme["editor.current_line"]        = 0x333333FF;
-    colorscheme["editor.line_highlight"]      = 0x4C6AD4FF;
+  this->colorscheme = _ThemePalette(name);
+  for (auto &[key, color] : this->color_overrides) {
+    this->colorscheme[key] = color;
   }
+  SetUiTheme(name == "light" ? UiTheme::LIGHT : UiTheme::DARK);
 }
 
+// Only what each preset changes from the commands' defaults (the "standard"
+// keymap). Plain character keys can't start a shortcut (they're for typing),
+// so vim's are its Ctrl+W window commands.
 void Config::ApplyKeymapPreset(const std::string &preset)
 {
   this->keymap_preset = preset;
   keybindings.clear();
 
   if (preset == "vim") {
-    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
-    keybindings["workbench.action.showCommands"] = "Alt+X";
-    keybindings["editor.action.find"] = "/";
-    keybindings["workbench.action.saveFile"] = ":w";
-    keybindings["workbench.action.closeActiveEditor"] = ":q";
+    keybindings["workbench.action.closeTab"] = "Ctrl+W Q";
     keybindings["workbench.action.splitEditorRight"] = "Ctrl+W V";
     keybindings["workbench.action.splitEditorDown"] = "Ctrl+W S";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
+    keybindings["workbench.action.closeActiveSplit"] = "Ctrl+W C";
+    keybindings["workbench.action.focusNextSplit"] = "Ctrl+W W, Ctrl+W L";
+    keybindings["workbench.action.focusPrevSplit"] = "Ctrl+W H";
+    keybindings["workbench.action.navigateBack"] = "Ctrl+O";
+    keybindings["workbench.action.openFile"] = "";
   } else if (preset == "emacs") {
-    keybindings["workbench.action.quickOpen"] = "Ctrl+X Ctrl+F";
+    keybindings["workbench.action.toggleFuzzySwitcher"] = "Ctrl+X Ctrl+F";
     keybindings["workbench.action.saveFile"] = "Ctrl+X Ctrl+S";
-    keybindings["workbench.action.showCommands"] = "Alt+X";
+    keybindings["workbench.action.commandPalette"] = "Alt+X";
     keybindings["editor.action.find"] = "Ctrl+S";
-    keybindings["editor.action.replace"] = "Alt+%";
-    keybindings["workbench.action.closeActiveEditor"] = "Ctrl+X K";
+    keybindings["editor.action.replace"] = "Alt+Shift+5";
+    keybindings["editor.action.undo"] = "Ctrl+/, Ctrl+Z";
+    keybindings["workbench.action.closeTab"] = "Ctrl+X K";
     keybindings["workbench.action.splitEditorRight"] = "Ctrl+X 3";
     keybindings["workbench.action.splitEditorDown"] = "Ctrl+X 2";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
+    keybindings["workbench.action.closeActiveSplit"] = "Ctrl+X 0";
+    keybindings["workbench.action.focusNextSplit"] = "Ctrl+X O";
+    keybindings["workbench.action.exit"] = "Ctrl+X Ctrl+C";
   } else if (preset == "sublime") {
-    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
-    keybindings["workbench.action.showCommands"] = "Ctrl+Shift+P";
-    keybindings["editor.action.find"] = "Ctrl+F";
-    keybindings["editor.action.replace"] = "Ctrl+H";
-    keybindings["editor.action.addSelectionToNextFindMatch"] = "Ctrl+D";
-    keybindings["editor.action.selectAllOccurrences"] = "Alt+F3";
     keybindings["workbench.action.toggleSidebar"] = "Ctrl+K Ctrl+B";
     keybindings["workbench.action.splitEditorRight"] = "Alt+Shift+2";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
-  } else {
-    // "standard"
-    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
-    keybindings["workbench.action.showCommands"] = "Ctrl+Shift+P";
-    keybindings["editor.action.find"] = "Ctrl+F";
-    keybindings["editor.action.replace"] = "Ctrl+H";
-    keybindings["editor.action.addSelectionToNextFindMatch"] = "Ctrl+D";
-    keybindings["editor.action.selectAllOccurrences"] = "Ctrl+Shift+L";
-    keybindings["workbench.action.splitEditorRight"] = "Ctrl+\\";
-    keybindings["workbench.action.splitEditorDown"] = "Ctrl+K Ctrl+\\";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
+    keybindings["workbench.action.splitEditorDown"] = "Alt+Shift+8";
+    keybindings["workbench.action.gotoSymbol"] = "Ctrl+R";
+    keybindings["workbench.action.showAllSymbols"] = "Ctrl+Shift+R";
   }
+  // "standard": the defaults
 }
 
 bool Config::Validate(std::string &out_error) const
@@ -463,8 +722,28 @@ bool Config::Validate(std::string &out_error) const
     out_error = "ui_scale must be between 0.25 and 5.0";
     return false;
   }
+  if (editor.autosave != "off" && editor.autosave != "after_delay" && editor.autosave != "on_focus_change") {
+    out_error = "editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"";
+    return false;
+  }
+  if (editor.autosave_delay_ms < 100 || editor.autosave_delay_ms > 600000) {
+    out_error = "editor.autosave_delay_ms must be between 100 and 600000";
+    return false;
+  }
   if (editor.tab_size < 1 || editor.tab_size > 8) {
     out_error = "editor.tab_size must be between 1 and 8";
+    return false;
+  }
+  if (pr.merge_method != "squash" && pr.merge_method != "merge" && pr.merge_method != "rebase") {
+    out_error = "pr.merge_method must be \"squash\", \"merge\" or \"rebase\"";
+    return false;
+  }
+  if (pr.gh_path.empty()) {
+    out_error = "pr.gh_path must not be empty";
+    return false;
+  }
+  if (pr.poll_timeout_s < 10 || pr.poll_timeout_s > 3600) {
+    out_error = "pr.poll_timeout_s must be between 10 and 3600";
     return false;
   }
   if (llm.temperature < 0.0f || llm.temperature > 2.0f) {

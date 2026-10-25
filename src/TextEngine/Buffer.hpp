@@ -32,12 +32,14 @@ struct BufferLine
   // UTF8 Length
   UZ length = 0;
 
-  // Cached pixel width of `data` in one font at one size, for the editor's
-  // widest-line scan (see MaxLineWidthCache). Buffer resets `width` to -1 whenever
-  // it changes the line, so an edit re-measures only the lines it touched.
+  // Cached pixel width of `data`, tabs expanded, in one font at one size and
+  // tab width, for the editor's widest-line scan (see MaxLineWidthCache).
+  // Buffer resets `width` to -1 whenever it changes the line, so an edit
+  // re-measures only the lines it touched.
   F32 width = -1;
   const void *width_font = nullptr;
   F32 width_font_size = 0;
+  I32 width_tab_width = 0;
 };
 
 struct BufferByteIter
@@ -57,6 +59,12 @@ struct Buffer
   // gives it a value never used before by any buffer, so it can key caches of
   // things derived from the text without comparing the text itself.
   U64 revision;
+  // Lines at the start and at the end that no Insert or Remove has touched
+  // since MarkUnchanged(); whatever changed lies between them. A new buffer
+  // counts as entirely changed. CsvIndex uses it to re-scan only edits.
+  I32 unchanged_prefix = 0;
+  I32 unchanged_suffix = 0;
+  auto MarkUnchanged() -> void;
 
   Buffer();
   ~Buffer();

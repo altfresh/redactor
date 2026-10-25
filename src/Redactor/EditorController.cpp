@@ -3,7 +3,30 @@
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/Editor.hpp"
 #include "CrashRecovery.hpp"
+#include "Doctor/Doctor.hpp"
+#include "Ext/Extension.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Basics/FS.hpp"
+#include <SDL3/SDL.h>
+#include <algorithm>
 #include <filesystem>
+
+// A file the editor can't show (an image, a PDF...): hand it to the
+// system's app for it, rather than doing nothing.
+static void _EcOpenExternally(std::string_view path)
+{
+#ifdef __EMSCRIPTEN__
+  Doctor::LogError("Can't open %.*s: not a text file", (int)path.size(), path.data());
+#else
+  std::error_code ec;
+  std::string abs = std::filesystem::absolute(std::filesystem::path(path), ec).lexically_normal().string();
+  if (ec) abs = std::string(path);
+  Doctor::LogInfo("Not a text file, opening in the system's app: %s", abs.c_str());
+  if (!SDL_OpenURL(NormalizePath(abs).c_str())) {
+    Doctor::LogError("Failed to open %s externally: %s", abs.c_str(), SDL_GetError());
+  }
+#endif
+}
 
 void EditorController::SetResources(ResourcePack &resources)
 {
@@ -18,34 +41,57 @@ void EditorController::SetExtensionRegistry(ExtensionRegistry &registry)
 void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path)
 {
   if (path.empty()) {
-    editors.push_back(std::make_unique<Editor>(lsp, hl, *res, *ext_registry));
+    auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry);
+    editor->on_document_changed = [](const std::string &p) {
+      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, p);
+    };
+    editor->on_document_saved = [](const std::string &p) {
+      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, p);
+    };
+    editors.push_back(std::move(editor));
   } else {
-    std::error_code ec;
-    std::filesystem::path abs_target = std::filesystem::absolute(path, ec);
-
+    // Already open, maybe under another spelling (a symlink, ".."): two
+    // tabs on one file would each save over the other's changes.
     for (auto& editor : editors) {
-      if (editor.get()->file_target.is_file) {
-        std::filesystem::path abs_existing = std::filesystem::absolute(editor.get()->file_target.filename, ec);
-        if (editor.get()->file_target.filename == path || (!abs_target.empty() && abs_existing == abs_target)) {
-          editor->Focus();
-          return;
-        }
+      if (editor->IsFile(path)) {
+        editor->Focus();
+        return;
       }
     }
 
     try {
-      auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
+      auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry, path);
       if (this->crash_recovery) {
         if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
-          editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path, unsaved->contents);
+          editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry, path, unsaved->contents);
           editor->cursor_a = {unsaved->cursor_line, unsaved->cursor_col};
           editor->cursor_b = editor->cursor_a;
           editor->is_dirty = true;
           editor->CenterScrollToCursor();
+          if (unsaved->has_disk_record) {
+            editor->disk.stamp = unsaved->disk_stamp;
+            editor->disk.hash = unsaved->disk_hash;
+            // The snapshot doesn't say whether its stamp was racy: an equal
+            // stamp proves nothing, so the bytes are compared (see DiskRecord).
+            editor->disk.racy = true;
+            editor->CheckDisk();
+          }
         }
       }
+      editor->on_document_changed = [](const std::string &p) {
+        UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, p);
+      };
+      editor->on_document_saved = [](const std::string &p) {
+        UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, p);
+      };
+      editor->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(std::string(path)));
+      editor->SetPluginDecorations(UmkaHostApi::GetDecorations(std::string(path)));
       editor->Focus();
+      std::string path_str = std::string(path);
       editors.push_back(std::move(editor));
+      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, path_str);
+    } catch(const BinaryFileError &) {
+      _EcOpenExternally(path);
     } catch(const std::exception &e) {
       Doctor::LogError("Failed to open %s: %s", std::string(path).c_str(), e.what());
     }
@@ -68,7 +114,7 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
       return;
     }
   }
-  auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry);
+  auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry);
   if (is_home) {
     editor->is_home = true;
     editor->file_target.filename = "Home";
@@ -82,24 +128,11 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
     editor->is_extension_detail = true;
     editor->extension_name = std::string(arg);
     editor->file_target.filename = "Extension: " + editor->extension_name;
-    
-    Ext* ext = nullptr;
-    if (ext_host) {
-      for (auto& e : ext_host->extensions) {
-        if (e.name == arg) { ext = &e; break; }
-      }
-    }
-    if (ext) {
-      std::string readme_path = ext->path + "/README.md";
-      editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, readme_path);
-      editor->is_extension_detail = true;
-      editor->extension_name = std::string(arg);
-      editor->file_target.filename = "Extension: " + editor->extension_name;
-      editor->file_target.is_file = false;
-      editor->is_markdown = true;
-    }
   }
   editor->file_target.is_file = false;
+  // Its view draws the tab and this editor only holds it, but it is focused,
+  // so keys typed on the page reach it: they mustn't edit (and dirty) it.
+  editor->read_only = true;
   editor->Focus();
   editors.push_back(std::move(editor));
 }
@@ -140,7 +173,7 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
 
     std::string contents = buf.GetRange(buf.GetWholeRange());
 
-    editors[tab_index].reset(new Editor(lsp, hl, *res, *ext_registry, filename, contents));
+    editors[tab_index] = Box<Editor>::Make(lsp, hl, *res, *ext_registry, filename, contents);
     bool saved = editors[tab_index]->Save();
     editors[tab_index]->Focus();
     if (saved && this->crash_recovery) {
@@ -155,4 +188,71 @@ Editor* EditorController::GetEditorAt(int index)
   if (index >= 0 && index < (int)editors.size())
     return editors[index].get();
   return nullptr;
+}
+
+bool EditorController::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
+{
+  bool all_applied = true;
+  for (const auto &[path, edits] : ws_edit.changes) {
+    if (edits.empty()) continue;
+
+    bool applied_to_open = false;
+    for (size_t i = 0; i < this->editors.size(); i++) {
+      auto *ed = this->editors[i].get();
+      if (ed && ed->IsFile(path)) {
+        ed->ApplyTextEdits(edits);
+        applied_to_open = true;
+        break;
+      }
+    }
+
+    if (!applied_to_open) {
+      auto file_str = FS::ReadRawFileString(path);
+      if (!file_str.has_value()) {
+        all_applied = false;
+        continue;
+      }
+      Buffer temp_buf;
+      temp_buf.Insert({0, 0}, *file_str);
+      auto sorted_edits = edits;
+      std::sort(sorted_edits.begin(), sorted_edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+        if (a.start_line != b.start_line) return a.start_line > b.start_line;
+        return a.start_col > b.start_col;
+      });
+      for (const auto &edit : sorted_edits) {
+        BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
+        BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
+        if (!temp_buf.CursorsEqual(from, to)) {
+          temp_buf.Remove({ from, to });
+        }
+        if (!edit.new_text.empty()) {
+          temp_buf.Insert(from, edit.new_text);
+        }
+      }
+      std::string new_content = temp_buf.GetRange(temp_buf.GetWholeRange());
+      if (!FS::WriteRawFile(path, {(U8*)new_content.data(), new_content.size()})) {
+        all_applied = false;
+      }
+    }
+  }
+  return all_applied;
+}
+
+void EditorController::LoadTableSettings(Editor &editor)
+{
+  if (!editor.table_view || !this->crash_recovery) return;
+  if (auto json = this->crash_recovery->GetSessionState("table:" + editor.file_target.filename)) {
+    editor.table_view->LoadSettingsJson(*json);
+  }
+}
+
+void EditorController::SaveTableSettings()
+{
+  for (auto &ed : this->editors) {
+    if (!ed->table_view || !ed->table_view->settings_changed) continue;
+    ed->table_view->settings_changed = false;
+    if (this->crash_recovery) {
+      this->crash_recovery->SetSessionState("table:" + ed->file_target.filename, ed->table_view->SettingsJson());
+    }
+  }
 }

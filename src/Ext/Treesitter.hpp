@@ -26,6 +26,10 @@ struct TreeSitter
     ASTRO,
     CSS,
     SCSS,
+    BASH,
+    RUST,
+    GO,
+    DIFF,
     MARKDOWN,
     MARKDOWN_INLINE
   };
@@ -45,6 +49,9 @@ struct TreeSitter
   static auto Languages() -> const std::vector<LanguageInfo> &;
   static auto FindLanguage(Language lang) -> const LanguageInfo *;
   static auto FindLanguageByName(std::string_view name) -> const LanguageInfo *;
+  // The language a markdown code fence's tag names ("cpp", "py", "c++",
+  // "typescript title=x"...), by name or file extension; NONE if unknown.
+  static auto FindLanguageForFence(std::string_view tag) -> Language;
 
   TSParser *parser;
   TSQuery *query;
@@ -65,10 +72,8 @@ struct TreeSitter
   TreeSitter(Language lang, int injection_depth = 0);
   ~TreeSitter();
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
+  // What tree-sitter is told about an edit the buffer already holds.
+  static auto InputEdit(const Buffer &buf, const TextEdit &edit) -> TSInputEdit;
   auto Reparse(const HighlightScopes &hl, const Buffer &buf) -> void;
   auto GetSegments() const -> const std::vector<TextLine> &;
-
-  // For MARKDOWN: walk block tree for `inline` nodes, parse each with the
-  // inline parser, and overlay those captures onto `lines`.
-  auto MergeInlineHighlights(const HighlightScopes &hl, const Buffer &buf, TreeSitter &inline_ts) -> void;
 };

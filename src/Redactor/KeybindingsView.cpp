@@ -1,5 +1,4 @@
 #include "KeybindingsView.hpp"
-#include "Basics/Paths.hpp"
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Button.hpp"
@@ -7,13 +6,14 @@
 
 void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
   Config &config = window.app->config;
-  Rgba heading_color = window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color;
-  Rgba text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
+  ExactColor heading_color{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
+  Rgba text_color = 0xCCCCCCFF;
 
   ui.BeginColumn();
     ui.SetID("keybindings_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.KeepScroll(); // where it was when its tab is shown again
     ui.SetInteractive(false);
     ui.SetPadding(20, 20);
 
@@ -25,7 +25,7 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       ui.SetAlign(0, 0.5f);
       if (Button(ui, "Edit in redactor.toml")) {
-        TryOpenFile(window, Paths::ConfigFile());
+        TryOpenFile(window, window.app->UserConfigForEditing());
       }
       ui.InsertGap(12, 0);
 
@@ -35,7 +35,7 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         std::string btn_text = active ? ("[" + std::string(label) + "]") : label;
         if (Button(ui, btn_text.c_str())) {
           config.ApplyKeymapPreset(name);
-          config.Save(Paths::ConfigFile());
+          window.app->SaveConfig();
         }
         ui.InsertGap(6, 0);
       };
@@ -57,13 +57,16 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
     std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
 
     const auto &all_cmds = window.app->commands.GetAll();
+    Keymap &keymap = window.Keys();
     int shown_count = 0;
 
     for (const auto &cmd : all_cmds) {
-      std::string shortcut = cmd.default_shortcut;
+      std::string shortcut = keymap.ShortcutText(cmd.id);
       auto it = config.keybindings.find(cmd.id);
       bool is_custom = (it != config.keybindings.end());
-      if (is_custom) shortcut = it->second;
+      // Set in redactor.toml, but not to anything that's a shortcut.
+      bool is_invalid = is_custom && shortcut.empty() && !it->second.empty();
+      if (is_invalid) shortcut = it->second + " (not a shortcut)";
 
       if (!filter.empty()) {
         std::string lower_title = cmd.title;
@@ -101,24 +104,22 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
           ui.MediaText("font.ui", "Press key combo (Esc to cancel)...", 0xFFCC00FF);
         } else {
           std::string sc_display = shortcut.empty() ? "\xe2\x80\x94" : shortcut;
-          uint32_t sc_color = is_custom ? 0xFFAA44FF : (shortcut.empty() ? 0x666666FF : 0x7AA2F7FF);
+          uint32_t sc_color = is_invalid ? 0xE06C75FF : is_custom ? 0xFFAA44FF : (shortcut.empty() ? 0x666666FF : 0x7AA2F7FF);
           ui.MediaText("font.ui", sc_display, sc_color);
         }
 
         ui.InsertGap(10, 0);
 
-        std::string edit_id = "bind_" + cmd.id;
-        if (Button(ui, edit_id.c_str())) {
+        if (Button(ui, "Change")) {
           editing_command_id = cmd.id;
           waiting_for_key = true;
         }
 
         if (is_custom) {
           ui.InsertGap(6, 0);
-          std::string reset_id = "reset_" + cmd.id;
-          if (Button(ui, reset_id.c_str())) {
+          if (Button(ui, "Reset")) {
             config.keybindings.erase(cmd.id);
-            config.Save(Paths::ConfigFile());
+            window.app->SaveConfig();
           }
         }
       ui.End();

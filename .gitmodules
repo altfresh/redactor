@@ -19,9 +19,6 @@
 [submodule "vendored/tree-sitter-md"]
 	path = vendored/tree-sitter-md
 	url = https://github.com/tree-sitter-grammars/tree-sitter-markdown
-[submodule "vendored/xdiff"]
-	path = vendored/xdiff
-	url = https://github.com/libgit2/xdiff
 [submodule "vendored/tree-sitter-html"]
 	path = vendored/tree-sitter-html
 	url = https://github.com/tree-sitter/tree-sitter-html
@@ -52,3 +49,30 @@
 [submodule "vendored/tree-sitter-scss"]
 	path = vendored/tree-sitter-scss
 	url = https://github.com/tree-sitter-grammars/tree-sitter-scss
+[submodule "vendored/tree-sitter-bash"]
+	path = vendored/tree-sitter-bash
+	url = https://github.com/tree-sitter/tree-sitter-bash
+[submodule "vendored/tree-sitter-rust"]
+	path = vendored/tree-sitter-rust
+	url = https://github.com/tree-sitter/tree-sitter-rust
+[submodule "vendored/tree-sitter-go"]
+	path = vendored/tree-sitter-go
+	url = https://github.com/tree-sitter/tree-sitter-go
+[submodule "vendored/lua"]
+	path = vendored/lua
+	url = https://github.com/lua/lua.git
+[submodule "vendored/tree-sitter-diff"]
+	path = vendored/tree-sitter-diff
+	url = https://github.com/tree-sitter-grammars/tree-sitter-diff
+[submodule "vendored/quickjs"]
+	path = vendored/quickjs
+	url = https://github.com/bellard/quickjs.git
+[submodule "vendored/SDL"]
+	path = vendored/SDL
+	url = https://github.com/libsdl-org/SDL
+[submodule "vendored/SDL_ttf"]
+	path = vendored/SDL_ttf
+	url = https://github.com/libsdl-org/SDL_ttf
+[submodule "vendored/SDL_image"]
+	path = vendored/SDL_image
+	url = https://github.com/libsdl-org/SDL_image

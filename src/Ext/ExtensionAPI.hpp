@@ -5,7 +5,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEdit.hpp"
 #include "TextEngine/TextEngine.hpp"
-#include <memory>
+#include "Basics/Box.hpp"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,7 +27,7 @@ struct ExtensionAPI {
   virtual ~ExtensionAPI() = default;
 
   // Lifecycle — extension creates per-editor state
-  virtual auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> = 0;
+  virtual auto CreateState(DocumentInfo &doc) -> Box<ExtensionState> = 0;
 
   // Highlighting
   virtual void OnBufferOpen(ExtensionState &/*state*/, DocumentInfo &/*doc*/) {}

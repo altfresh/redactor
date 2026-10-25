@@ -20,12 +20,12 @@ enum class LlmRequestKind {
 struct LlmRequest {
   uint64_t id = 0;
   LlmRequestKind kind = LlmRequestKind::COMPLETION;
-  std::string prefix;
-  std::string suffix;
-  std::string instruction;
-  std::string filename;
-  std::string language;
-  std::string context_preamble;
+  std::string prefix = {};
+  std::string suffix = {};
+  std::string instruction = {};
+  std::string filename = {};
+  std::string language = {};
+  std::string context_preamble = {};
 };
 
 struct LlmResponse {
@@ -38,10 +38,10 @@ struct LlmResponse {
 
 struct LlmChunk {
   uint64_t id = 0;
-  std::string delta;
+  std::string delta = {};
   bool is_done = false;
   bool success = true;
-  std::string error;
+  std::string error = {};
 };
 
 class LlmService {

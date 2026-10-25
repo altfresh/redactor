@@ -14,8 +14,68 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <dirent.h>
+#include <cstdlib>
+#if defined(__linux__)
+  #include <sys/syscall.h>
+#endif
 
 extern char **environ;
+
+static void CloseInheritedFds()
+{
+#if defined(__linux__)
+  #if defined(SYS_close_range)
+  if (syscall(SYS_close_range, 3, ~0U, 0) == 0) {
+    return;
+  }
+  #endif
+  DIR *dir = opendir("/proc/self/fd");
+  if (dir) {
+    int dfd = dirfd(dir);
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != nullptr) {
+      char *end = nullptr;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end && *end == '\0' && fd > 2 && fd != dfd) {
+        close((int)fd);
+      }
+    }
+    closedir(dir);
+    return;
+  }
+  int max_fd = (int)sysconf(_SC_OPEN_MAX);
+  if (max_fd < 0 || max_fd > 4096) max_fd = 1024;
+  for (int fd = 3; fd < max_fd; ++fd) {
+    close(fd);
+  }
+#elif defined(__APPLE__)
+  DIR *dir = opendir("/dev/fd");
+  if (dir) {
+    int dfd = dirfd(dir);
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != nullptr) {
+      char *end = nullptr;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end && *end == '\0' && fd > 2 && fd != dfd) {
+        close((int)fd);
+      }
+    }
+    closedir(dir);
+    return;
+  }
+  int max_fd = getdtablesize();
+  if (max_fd < 0 || max_fd > 4096) max_fd = 1024;
+  for (int fd = 3; fd < max_fd; ++fd) {
+    close(fd);
+  }
+#else
+  int max_fd = 1024;
+  for (int fd = 3; fd < max_fd; ++fd) {
+    close(fd);
+  }
+#endif
+}
 
 struct TeletypeImpl
 {
@@ -44,12 +104,12 @@ struct TeletypeImpl
       args.push_back(shell ? shell : "/bin/sh");
     }
 
-    char **args_ = (char**)malloc(sizeof(char*) * (args.size() + 1));
-    size_t i = 0;
-    for (const auto &arg : args) {
-      args_[i++] = strdup(arg.c_str());
+    // execve's argv, pointing into `args`, which outlives the fork.
+    std::vector<char *> argv;
+    for (std::string &arg : args) {
+      argv.push_back(arg.data());
     }
-    args_[i] = nullptr;
+    argv.push_back(nullptr);
 
     pid_t p = fork();
     if (p == 0) {  // child
@@ -64,20 +124,20 @@ struct TeletypeImpl
       dup2(slave_fd, 2);
       close(slave_fd);
 
+      // Close all inherited file descriptors above stderr (#247).
+      CloseInheritedFds();
+
       if (!saved_cwd.empty()) {
         chdir(saved_cwd.c_str());
       }
 
-      execve(args_[0], args_, environ);
+      execve(argv[0], argv.data(), environ);
       Doctor::Fatal("TeletypeImpl[Unix] execve failed");
     }
 
     child_pid = p;
     close(slave_fd);
     slave_fd = -1;
-
-    for (size_t j = 0; j < i; j++) free(args_[j]);
-    free(args_);
   }
 
   TeletypeImpl(const std::vector<std::string> &args__, const std::string &cwd, I16 w, I16 h)

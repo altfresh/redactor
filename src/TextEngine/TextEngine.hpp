@@ -8,6 +8,8 @@
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/Diff.hpp"
+#include "TextEngine/Decoration.hpp"
+#include "UI/Scrollbar.hpp"
 #include <set>
 #include <optional>
 
@@ -40,12 +42,15 @@ struct TextLine
     DEFAULT,
     REMOVED,
     ADDED,
-    FILE,
+    FILE_HEADER,
   };
 
   Style style;
   std::vector<TextSeg> segments;
 };
+
+// Layer overlay segments on top of base segments, preserving base colors outside overlays
+auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg> &overlays) -> std::vector<TextSeg>;
 
 struct CursorMappingResult
 {
@@ -73,6 +78,7 @@ struct MaxLineWidthCache
   const void *font = nullptr;
   F32 font_size = 0;
   F32 width = 0;
+  I32 tab_width = 0;
 };
 
 struct TextViewInfo
@@ -112,11 +118,17 @@ struct TextViewInfo
   BufferCurs       ghost_cursor = {0, 0};
 
   // Bracket Matching Highlight
-  std::optional<BufferCurs> matching_bracket_a;
-  std::optional<BufferCurs> matching_bracket_b;
+  std::optional<BufferCurs> matching_bracket_a = std::nullopt;
+  std::optional<BufferCurs> matching_bracket_b = std::nullopt;
 
   // LSP Diagnostics Underlines
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
+  // Uses of the symbol under the cursor (documentHighlight), behind the text
+  const std::vector<struct LspHighlight> *symbol_highlights = nullptr;
+  // LSP Inlay Hints
+  const std::vector<struct LspInlayHint> *inlay_hints = nullptr;
+  // Extension decorations (line backgrounds, gutter icons, virtual text, inlay hints)
+  const std::vector<Decoration> *decorations = nullptr;
 
   // Multi-cursor support
   const std::vector<CursorPair> *extra_cursors = nullptr;
@@ -131,9 +143,20 @@ struct TextViewInfo
   // Block cursor (for Vim normal/visual modes)
   bool is_block_cursor = false;
 
+  // Faint marks over spaces and tabs, and a guide at the left edge of each
+  // level of indentation. indent_unit is how many columns a level is.
+  bool show_whitespace = false;
+  bool show_indent_guides = false;
+  I32 indent_unit = 4;
+
   // Optional cross-frame cache for MaxLineWidth; nullptr means no caching beyond
   // this struct's own lifetime.
   MaxLineWidthCache *max_line_width_cache = nullptr;
+
+  // The scrollbars Draw() lays out and draws, kept by the owner for the mouse;
+  // nullptr: none.
+  Scrollbar *vscrollbar = nullptr;
+  Scrollbar *hscrollbar = nullptr;
 
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
@@ -141,15 +164,15 @@ struct TextViewInfo
   auto Height(ResourcePack &res) -> F32;
   auto MaxLineWidth(ResourcePack &res) -> F32;
   auto MaxScrollX(ResourcePack &res) -> F32;
+  // How far down it scrolls: until the last line is at the top.
+  auto MaxScrollY(ResourcePack &res) -> F32;
   auto CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect;
   auto KeepCursorInViewport(ResourcePack &res) -> void;
 
   // Per-frame caches (computed lazily, valid for the lifetime of this struct)
-  mutable std::optional<std::vector<WrapRow>> _wrap_cache;
-  mutable std::optional<F32> _max_line_width_cache;
+  mutable std::optional<std::vector<WrapRow>> _wrap_cache = std::nullopt;
+  mutable std::optional<F32> _max_line_width_cache = std::nullopt;
 
   auto GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&;
   auto GetMaxLineWidth(ResourcePack &res) -> F32;
 };
-
-Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

@@ -2,11 +2,15 @@
 #include "DAP/DapClient.hpp"
 #include "DAP/DapService.hpp"
 #include "DAP/DapTypes.hpp"
-#include "Redactor/CommandRegistry.hpp"
+#include "SDL3/SDL_timer.h"
+#include "Services/CommandRegistry.hpp"
 #include "cJSON.h"
 #include <cassert>
 #include <string>
 #include <vector>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 
 void test_dap_types_and_adapter_detection()
 {
@@ -280,3 +284,96 @@ void test_dap_debug_console_and_hover_inspection()
 REGISTER_TEST(test_dap_debug_console_and_hover_inspection);
 
 
+
+// An adapter that can't be launched shows as not running, Stop() ends the session
+// either way, and the client can be started again after it.
+void test_dap_client_adapter_that_never_starts()
+{
+  DapClient client({"/nonexistent/redactor-test-debug-adapter"});
+  assert(client.Start());
+  assert(!client.Start());  // already started
+  for (int i = 0; i < 200 && client.IsRunning(); i++) SDL_Delay(10);
+  assert(!client.IsRunning());
+  client.Stop();
+  assert(!client.rpc && !client.IsRunning());
+  assert(client.Start());
+}  // the destructor stops it
+REGISTER_TEST(test_dap_client_adapter_that_never_starts);
+
+// DAP messages go through JsonRpc's Content-Length framing both ways: `cat` echoes
+// the framed event back, and Update() hands it to the event handler.
+void test_dap_client_talks_through_json_rpc()
+{
+  DapClient client({"cat"});
+  std::string output;
+  client.on_output = [&output](const DapOutputEvent &event) { output += event.output; };
+  assert(client.Start());
+  client.SendRawJson(R"({"seq":1,"type":"event","event":"output","body":{"category":"console","output":"hello"}})");
+  for (int i = 0; i < 200 && output.empty(); i++) {
+    client.Update();
+    SDL_Delay(10);
+  }
+  assert(output == "hello");
+  assert(client.IsRunning());
+}
+REGISTER_TEST(test_dap_client_talks_through_json_rpc);
+
+// Stopping the debug adapter kills it and waits for it to exit (in the background),
+// so it doesn't linger as a zombie.
+void test_dap_client_reaps_adapter_process()
+{
+#ifdef __linux__
+  int before = TestZombieChildren("sleep");
+  DapClient client({"sleep", "30"});
+  assert(client.Start());
+  SDL_Delay(50);
+  assert(client.IsRunning());
+  RefCnt<JsonRpcShared> kept = client.rpc->shared;
+  client.Stop();
+  for (int i = 0; i < 500 && kept.cb->count.load() > 1; i++) SDL_Delay(10);
+  assert(kept.cb->count.load() == 1);  // the I/O thread is done with it
+  assert(TestZombieChildren("sleep") == before);
+#endif
+}
+REGISTER_TEST(test_dap_client_reaps_adapter_process);
+
+// A real session against GDB's built-in DAP server (gdb -i dap, GDB 14+): launch a
+// program with a breakpoint, stop on it, continue, and see the program exit.
+void test_dap_session_with_gdb()
+{
+  if (std::system("gdb -i dap --version > /dev/null 2>&1") != 0 ||
+      std::system("cc --version > /dev/null 2>&1") != 0) {
+    TestSkip("gdb with DAP or a C compiler not installed");
+  }
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor dap gdb";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path source = dir / "main.c";
+  std::ofstream(source) << "int main(void) {\n  int x = 1;\n  x += 2;\n  return x - 3;\n}\n";
+  fs::path program = dir / "main";
+  std::string compile = "cc -g -O0 -o '" + program.string() + "' '" + source.string() + "'";
+  assert(std::system(compile.c_str()) == 0);
+
+  DapService dap;
+  dap.ToggleBreakpoint(source.string(), 3);
+  assert(dap.StartDebugging({"gdb", "-i", "dap"}, program.string(), {}, dir.string()));
+  auto pump = [&dap](auto done) {
+    for (int i = 0; i < 1000 && !done(); i++) {
+      dap.Update();
+      SDL_Delay(10);
+    }
+    return done();
+  };
+  // The location comes with the stack trace, which is requested after the stop.
+  assert(pump([&] { return dap.state == DapSessionState::PAUSED && dap.stopped_line != 0; }));
+  assert(dap.stopped_reason == "breakpoint");
+  assert(dap.stopped_line == 3);
+  assert(fs::path(dap.stopped_file).filename() == "main.c");
+
+  dap.Continue();
+  assert(pump([&] { return dap.state != DapSessionState::PAUSED && dap.state != DapSessionState::RUNNING; }));
+  dap.StopDebugging();
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_dap_session_with_gdb);

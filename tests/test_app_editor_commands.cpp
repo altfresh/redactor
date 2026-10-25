@@ -1,0 +1,237 @@
+#include "test_app.hpp"
+
+// The editor, LSP and AI-edit commands, run by id as shortcuts and the
+// palette run them. No language server runs for a .txt file, so the LSP
+// requests are checked to be accepted and harmless.
+
+static Editor *_OpenText(TestApp &t, const std::string &text = "hello world\nsecond line\n")
+{
+  t.Window();
+  Editor *ed = nullptr;
+  assert(t.FramesUntil([&] { return (ed = t.Window().GetEditor()) != nullptr; }));
+  assert(TestApp::Text(*ed) == text);
+  return ed;
+}
+
+// Find and Replace open the search bar in their mode; Find again, with the
+// box focused, closes it.
+void test_app_editor_commands_find_and_replace()
+{
+  TestApp t({{"a.txt", "hello world\nsecond line\n"}}, "a.txt");
+  _OpenText(t);
+  RedactorWindow &w = t.Window();
+  assert(!w.search.show);
+
+  assert(t.Command("editor.action.find"));
+  assert(w.search.show && !w.search.replace_mode && w.search.buf.focused);
+  assert(t.Command("editor.action.find"));
+  assert(!w.search.show && !w.search.buf.focused);
+
+  assert(t.Command("editor.action.replace"));
+  assert(w.search.show && w.search.replace_mode);
+  // Find again while the box is focused closes it, in replace mode too.
+  assert(t.Command("editor.action.find"));
+  assert(!w.search.show && !w.search.replace_mode);
+}
+REGISTER_TEST(test_app_editor_commands_find_and_replace);
+
+// The find bar's whole-word and regex toggles narrow the matches, an invalid
+// pattern says so, and Replace All uses the groups of a regex match (#460).
+void test_app_editor_commands_find_regex_and_whole_word()
+{
+  TestApp t({{"a.txt", "foo Foo food\nname=value other=thing\n"}}, "a.txt");
+  _OpenText(t, "foo Foo food\nname=value other=thing\n");
+  RedactorWindow &w = t.Window();
+
+  w.search.buf.buf = "foo";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);  // foo, Foo, and the one inside food
+  w.search.whole_word = true;
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 2);
+  w.search.match_case = true;
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 1);
+  w.search.whole_word = w.search.match_case = false;
+
+  w.search.use_regex = true;
+  w.search.buf.buf = "fo+d?";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3 && w.search.error.empty());
+
+  w.search.buf.buf = "(";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.empty() && !w.search.error.empty());
+  w.search.buf.buf = "foo";
+  w.UpdateSearchMatches();
+  assert(w.search.error.empty());
+
+  // Replace All with groups swaps each name=value into value=name.
+  w.search.buf.buf = "(\\w+)=(\\w+)";
+  w.search.replace_buf.buf = "$2=$1";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 2);
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nvalue=name thing=other\n");
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nname=value other=thing\n");
+
+  // Replace (one) too, and a plain search takes $1 literally.
+  w.search.buf.buf = "(\\w+)=(\\w+)";
+  w.UpdateSearchMatches();
+  w.ReplaceCurrentMatch();
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nvalue=name other=thing\n");
+  w.search.use_regex = false;
+  w.search.buf.buf = "other";
+  w.search.replace_buf.buf = "$1";
+  w.UpdateSearchMatches();
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nvalue=name $1=thing\n");
+}
+REGISTER_TEST(test_app_editor_commands_find_regex_and_whole_word);
+
+// A regex match can run over line breaks: it is found, selected whole and
+// replaced, as one undo step.
+void test_app_editor_commands_find_regex_across_lines()
+{
+  const std::string text = "foo\nbar\nfoo\nbaz\nfoo\nbar\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+
+  w.search.use_regex = true;
+  w.search.buf.buf = "foo\\nba(.)";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+  assert(w.search.matches[0].from.line == 0 && w.search.matches[0].from.column == 0);
+  assert(w.search.matches[0].to.line == 1 && w.search.matches[0].to.column == 3);
+  assert(w.search.matches[1].from.line == 2 && w.search.matches[1].to.line == 3);
+  // The match is what is selected.
+  Editor *ed = t.Window().GetEditor();
+  assert(ed->cursor_b.line == 0 && ed->cursor_a.line == 1 && ed->cursor_a.column == 3);
+
+  w.search.replace_buf.buf = "[$1]";
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "[r]\n[z]\n[r]\n");
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*ed) == text);
+
+  // A pattern that never finishes is cut off, and says so.
+  w.search.buf.buf = "(a+)+$";
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\n");
+  w.UpdateSearchMatches();
+  assert(w.search.timed_out && w.search.matches.empty());
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), text);
+
+  // ^ and $ work per line.
+  w.search.buf.buf = "^ba";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+  w.search.buf.buf = "o$";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+}
+REGISTER_TEST(test_app_editor_commands_find_regex_across_lines);
+
+// Rename opens its box with the word under the cursor.
+void test_app_editor_commands_rename_prefills_word()
+{
+  TestApp t({{"a.txt", "hello world\n"}}, "a.txt");
+  Editor *ed = _OpenText(t, "hello world\n");
+  RedactorWindow &w = t.Window();
+  ed->cursor_a = ed->cursor_b = {0, 7};  // inside "world"
+  assert(!w.lsp_rename.open);
+  assert(t.Command("editor.action.rename"));
+  assert(w.lsp_rename.open);
+  assert(w.lsp_rename.new_name_input.buf == "world");
+  assert(w.lsp_rename.new_name_input.cursor == 5);
+  assert(w.lsp_rename.new_name_input.focused);
+}
+REGISTER_TEST(test_app_editor_commands_rename_prefills_word);
+
+// The LSP commands need an editor, and with one they leave the text alone
+// when no server answers.
+void test_app_editor_commands_lsp_requests()
+{
+  const char *ids[] = {
+    "editor.action.format",         "editor.action.hover",         "editor.action.signatureHelp",
+    "editor.action.goToDefinition", "editor.action.goToDeclaration", "editor.action.goToImplementation",
+    "editor.action.goToTypeDefinition", "editor.action.findReferences", "editor.action.codeActions",
+  };
+  TestApp t({{"a.txt", "hello world\nsecond line\n"}}, "a.txt");
+  Editor *ed = _OpenText(t);
+  RedactorWindow &w = t.Window();
+  assert(w.EditorHasKeys());
+  for (const char *id : ids) {
+    assert(t.Command(id));
+    assert(TestApp::Text(*ed) == "hello world\nsecond line\n");
+  }
+  // Hover is a toggle: with the popup showing, the command hides it.
+  ed->show_hover = true;
+  assert(t.Command("editor.action.hover"));
+  assert(!ed->show_hover);
+}
+REGISTER_TEST(test_app_editor_commands_lsp_requests);
+
+// With no editor open the editor commands are refused.
+void test_app_editor_commands_need_an_editor()
+{
+  TestApp t;
+  assert(!t.Window().GetEditor());
+  for (const char *id : {"editor.action.format", "editor.action.hover", "editor.action.rename",
+                         "editor.action.goToDefinition", "editor.action.codeActions", "editor.action.acceptGhostText",
+                         "editor.action.acceptGhostWord"}) {
+    assert(!t.Command(id));
+  }
+  assert(!t.Window().lsp_rename.open);
+}
+REGISTER_TEST(test_app_editor_commands_need_an_editor);
+
+// Accepting an inline suggestion inserts it, whole or a word at a time, and
+// does nothing (and says so) when there is none. Trigger asks for a new one.
+void test_app_editor_commands_ghost_text()
+{
+  TestApp t({{"a.txt", "x\n"}}, "a.txt");
+  Editor *ed = _OpenText(t, "x\n");
+  ed->cursor_a = ed->cursor_b = {0, 1};
+  assert(!t.Command("editor.action.acceptGhostText"));
+  assert(!t.Command("editor.action.acceptGhostWord"));
+
+  ed->ghost_text = " foo bar";
+  assert(t.Command("editor.action.acceptGhostWord"));
+  assert(TestApp::Text(*ed) == "x foo\n");
+  assert(ed->ghost_text == " bar");
+  assert(t.Command("editor.action.acceptGhostText") );
+  assert(TestApp::Text(*ed) == "x foo bar\n");
+  assert(ed->ghost_text.empty());
+
+  // Trigger asks for a suggestion: pending until the next frame sends the
+  // request (when the LLM is on), so either shows it was asked for.
+  auto request_before = ed->ghost_request_id;
+  assert(t.Command("llm.triggerCompletion"));
+  assert(ed->ghost_pending || ed->ghost_request_id != request_before);
+}
+REGISTER_TEST(test_app_editor_commands_ghost_text);
+
+// Back and Forward go to where the cursor was before a jump, and are harmless
+// when there is nowhere to go.
+void test_app_editor_commands_navigate_back_and_forward()
+{
+  TestApp t({{"a.txt", "one\n"}, {"b.txt", "two\n"}}, "a.txt");
+  _OpenText(t, "one\n");
+  RedactorWindow &w = t.Window();
+  assert(t.Command("workbench.action.navigateBack"));     // nothing to go back to
+  assert(t.Command("workbench.action.navigateForward"));  // nor forward
+  assert(w.GetEditor()->file_target.filename == (t.workspace / "a.txt").string());
+
+  w.PushNavLocation();
+  OpenFile(w, (t.workspace / "b.txt").string());
+  assert(t.FramesUntil([&] {
+    return w.GetEditor() && w.GetEditor()->file_target.filename == (t.workspace / "b.txt").string();
+  }));
+  assert(t.Command("workbench.action.navigateBack"));
+  assert(w.GetEditor()->file_target.filename == (t.workspace / "a.txt").string());
+  assert(t.Command("workbench.action.navigateForward"));
+  assert(w.GetEditor()->file_target.filename == (t.workspace / "b.txt").string());
+}
+REGISTER_TEST(test_app_editor_commands_navigate_back_and_forward);

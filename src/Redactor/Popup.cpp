@@ -52,11 +52,20 @@ auto Popup::Display(UiBuilder &ui, ResourcePack &/*res*/, IZ &focused, bool conf
         ui.SetPadding(10, 5);
         ui.MediaText("font.ui", title, 0xFFFFFFFF);
       ui.End();
-      ui.BeginRow();
+      // Text is drawn a line at a time: a newline in `msg` starts a new row.
+      ui.BeginColumn();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPadding(10, 5);
         ui.SetColor(0x222222FF);
-        ui.MediaText("font.ui", msg, 0xFFFFFFFF);
+        size_t line_start = 0;
+        while (line_start <= msg.size()) {
+          size_t line_end = msg.find('\n', line_start);
+          if (line_end == std::string::npos) line_end = msg.size();
+          std::string_view line = std::string_view(msg).substr(line_start, line_end - line_start);
+          if (line.empty()) ui.InsertGap(0, 8);
+          else ui.MediaText("font.ui", line, 0xFFFFFFFF);
+          line_start = line_end + 1;
+        }
       ui.End();
       ui.BeginRow();
         ui.SetColor(0x222222FF);

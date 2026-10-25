@@ -1,11 +1,13 @@
 #include "JsonRpc.hpp"
 #include "Basics/ScratchArena.hpp"
 #include "Basics/MsgQue.hpp"
+#include "Basics/Defer.hpp"
 #include "Doctor/Doctor.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "SDL3/SDL_iostream.h"
 #include "SDL3/SDL_thread.h"
+#include "Basics/Box.hpp"
 #include "SDL3/SDL_timer.h"
 #include "SDL3/SDL_process.h"
 #include "cJSON.h"
@@ -46,8 +48,14 @@ static auto _VectorToCStrParams(ScratchArena &arena, const std::vector<std::stri
   return params;
 }
 
-static auto JsonRpcFmtPayload(std::string_view data) -> std::string
+static auto JsonRpcFmtPayload(JsonRpcFraming framing, std::string_view data) -> std::string
 {
+  if (framing == JsonRpcFraming::NEWLINE) {
+    // cJSON escapes newlines inside strings, so the message is one line.
+    std::string line(data);
+    line += '\n';
+    return line;
+  }
   std::stringstream str;
   str << "Content-Length: " << data.size() << "\r\n\r\n" << data;
   return str.str();
@@ -206,10 +214,93 @@ auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8>
   return true;
 }
 
+// One message per line; blank lines between messages are skipped.
+static inline
+auto JsonRpcReadLine(SDL_IOStream *stream, std::vector<U8> &data) -> bool
+{
+  for (;;) {
+    if (!IoReadUntil(stream, "\n", data)) {
+      return false;
+    }
+    while (!data.empty() && (data.back() == '\n' || data.back() == '\r')) {
+      data.pop_back();
+    }
+    if (!data.empty()) {
+      return true;
+    }
+  }
+}
+
+static inline
+auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vector<U8> &data) -> bool
+{
+  if (framing == JsonRpcFraming::NEWLINE) {
+    return JsonRpcReadLine(stream, data);
+  }
+  JsonRpcHdr hdr;
+  return JsonRpcReadPacket(stream, hdr, data);
+}
+
+auto JsonRpcShared::PushStderr(std::string_view bytes) -> void
+{
+  std::lock_guard<std::mutex> lock(this->stderr_mux);
+  auto finish_line = [this]() {
+    while (!this->stderr_partial.empty() && this->stderr_partial.back() == '\r') {
+      this->stderr_partial.pop_back();
+    }
+    if (this->stderr_skipping) {
+      this->stderr_partial += "...";
+    }
+    if (!this->stderr_partial.empty()) {
+      if (this->stderr_lines.size() >= STDERR_MAX_LINES) {
+        this->stderr_lines.pop_front();
+        this->stderr_dropped++;
+      }
+      this->stderr_lines.push_back(std::move(this->stderr_partial));
+    }
+    this->stderr_partial.clear();
+    this->stderr_skipping = false;
+  };
+  for (char c : bytes) {
+    if (c == '\n') {
+      finish_line();
+    } else if (this->stderr_partial.size() < STDERR_MAX_LINE) {
+      this->stderr_partial += c;
+    } else {
+      this->stderr_skipping = true;
+    }
+  }
+}
+
+auto JsonRpcShared::TakeStderr(std::vector<std::string> &lines) -> UZ
+{
+  std::lock_guard<std::mutex> lock(this->stderr_mux);
+  for (std::string &line : this->stderr_lines) {
+    lines.push_back(std::move(line));
+  }
+  this->stderr_lines.clear();
+  UZ dropped = this->stderr_dropped;
+  this->stderr_dropped = 0;
+  return dropped;
+}
+
 #ifndef REDACTOR_WEB
+// Kills the process if it's still running and waits for it to exit (SDL_DestroyProcess
+// doesn't), so it isn't left a zombie until we quit, then frees it.
+static void JsonRpcEndProcess(SDL_Process *proc)
+{
+  SDL_KillProcess(proc, true);
+  SDL_WaitProcess(proc, true, nullptr);
+  SDL_DestroyProcess(proc);
+}
+
 static auto JsonRpcThreadHandler(void *data) -> int
 {
-  JsonRpcShared *rpc = (JsonRpcShared*)data;
+  // This thread's reference to the shared state, dropped on every way out.
+  Box<RefCnt<JsonRpcShared>> owner((RefCnt<JsonRpcShared> *)data);
+  JsonRpcShared *rpc = owner->get();
+  // Last thing before letting go of `shared`: after the process is gone (see ~JsonRpc).
+  Defer mark_done([&] { rpc->thread_done = true; });
 #ifdef __EMSCRIPTEN__
   rpc->is_thread_alive = false;
   rpc->is_command_valid = false;
@@ -217,50 +308,72 @@ static auto JsonRpcThreadHandler(void *data) -> int
   return 0;
 #else
   ScratchArena arena(1<<16);
-  SDL_PropertiesID propid=SDL_CreateProperties();
+  SDL_PropertiesID propid = SDL_CreateProperties();
+  Defer free_props([&] { SDL_DestroyProperties(propid); });
 
   {
-    char **args = _VectorToCStrParams(arena, rpc->args);
+    static const std::vector<std::string> empty_args;
+    const std::vector<std::string> &v = rpc->args ? *rpc->args : empty_args;
+    char **args = _VectorToCStrParams(arena, v);
     SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
-    // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    if (!rpc->cwd.empty()) {
+      SDL_SetStringProperty(propid, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, rpc->cwd.c_str());
+    }
+    SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
   }
 
   SDL_Process *proc = SDL_CreateProcessWithProperties(propid);
-  if (proc==nullptr) {
+  if (proc == nullptr) {
     rpc->is_thread_alive = false;
     rpc->is_command_valid = false;
+    rpc->has_exited = true; // never started: as good as ended, for whoever waits on it
     _RPCAt().Error("Can't create IO process: %s", SDL_GetError());
     return 1;
   }
+  Defer end_proc([&] { JsonRpcEndProcess(proc); });
 
-  SDL_IOStream *in_stream=SDL_GetProcessInput(proc);
-  if (in_stream==nullptr) {
-    SDL_KillProcess(proc, true);
-    SDL_DestroyProcess(proc);
+  SDL_IOStream *in_stream = SDL_GetProcessInput(proc);
+  if (in_stream == nullptr) {
     rpc->is_thread_alive = false;
+    rpc->has_exited = true;
     _RPCAt().Error("Can't open IO in-stream: %s", SDL_GetError());
     return 1;
   }
 
-  SDL_IOStream *out_stream=SDL_GetProcessOutput(proc);
-  if (out_stream==nullptr) {
-    SDL_KillProcess(proc, true);
-    SDL_DestroyProcess(proc);
+  SDL_IOStream *out_stream = SDL_GetProcessOutput(proc);
+  if (out_stream == nullptr) {
     rpc->is_thread_alive = false;
+    rpc->has_exited = true;
     _RPCAt().Error("Can't open IO out-stream: %s", SDL_GetError());
     return 1;
   }
 
+  // Not fatal if missing: the process just runs without anyone reading its stderr.
+  SDL_IOStream *err_stream = (SDL_IOStream *)SDL_GetPointerProperty(
+    SDL_GetProcessProperties(proc), SDL_PROP_PROCESS_STDERR_POINTER, nullptr);
+  // Reads what's there on stderr, without waiting for more.
+  auto drain_stderr = [&]() {
+    if (!err_stream) return;
+    char chunk[4096];
+    for (;;) {
+      UZ n = SDL_ReadIO(err_stream, chunk, sizeof(chunk));
+      if (n == 0) break;
+      rpc->PushStderr({chunk, n});
+    }
+  };
+
   _RPCAt().Info("JsonRpc: starting");
 
-  while(rpc->msg_in.IsAlive()) {
+  while(!rpc->should_stop) {
     MsgQue::Packet packet;
-    while (rpc->msg_in.Peek(packet)) {
+    while (!rpc->should_stop && rpc->msg_in.Peek(packet)) {
       UZ bytes_written = 0;
 
-      while (bytes_written<  packet.size()) {
+      // A server that stops reading fills the pipe (NOT_READY): keep trying, but
+      // not after the JsonRpc is gone.
+      while (bytes_written < packet.size() && !rpc->should_stop) {
         bytes_written += SDL_WriteIO(in_stream, packet.data()+bytes_written, packet.size()-bytes_written);
         auto io_status = SDL_GetIOStatus(in_stream);
         if (io_status != SDL_IO_STATUS_READY && io_status != SDL_IO_STATUS_NOT_READY) {
@@ -271,21 +384,24 @@ static auto JsonRpcThreadHandler(void *data) -> int
       }
     }
 
+    drain_stderr();
+
     std::vector<U8> packet_data;
-    JsonRpcHdr hdr;
-    while (JsonRpcReadPacket(out_stream, hdr, packet_data)) {
-      rpc->msg_out.Send({packet_data.data(), hdr.content_length});
+    while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) {
+      rpc->msg_out.Send({packet_data.data(), packet_data.size()});
+    }
+
+    int exit_code = 0;
+    if (!rpc->has_exited && SDL_WaitProcess(proc, false, &exit_code)) {
+      drain_stderr(); // its last words, before anyone is told it's gone
+      rpc->has_exited = true;
+      _RPCAt().Info("JsonRpc: process exited with code %d", exit_code);
     }
 
     SDL_Delay(1);
   }
 
   _RPCAt().Info("JsonRpc: ending");
-
-  // is this really enough?
-  SDL_KillProcess(proc, true);
-  SDL_DestroyProcess(proc);
-  delete rpc;
 
   return 0;
 #endif
@@ -308,7 +424,12 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
   SDL_DetachThread(json_rpc.thread);
   _RPCAt().Info("JsonRpc: restarting thread");
   json_rpc.shared->is_thread_alive = true;
-  json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", json_rpc.shared);
+  json_rpc.shared->thread_done = false;
+  RefCnt<JsonRpcShared> *thread_ref = Box<RefCnt<JsonRpcShared>>::Make(json_rpc.shared).Release();
+  json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", thread_ref);
+  if (!json_rpc.thread) {
+    Box<RefCnt<JsonRpcShared>> unused(thread_ref); // never reached the thread
+  }
 #endif
 }
 
@@ -345,16 +466,18 @@ auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string met
   }
   rpc_info_writer.EndObject();
 
-  std::string payload = JsonRpcFmtPayload(rpc_info_writer.ToString());
+  std::string payload = JsonRpcFmtPayload(json_rpc.shared->framing, rpc_info_writer.ToString());
   _RPCAt().Info("Packet payload: %s\n", payload.c_str());
   return payload;
 }
 
-JsonRpc::JsonRpc(std::vector<std::string> args)
+JsonRpc::JsonRpc(RefCnt<std::vector<std::string>> args, JsonRpcFraming framing, std::string cwd)
 {
   this->id_last = 0;
-  this->shared = new JsonRpcShared;
-  this->shared->is_command_valid = true;
+  this->shared = RefCnt<JsonRpcShared>::Make();
+  this->shared->framing = framing;
+  this->shared->cwd = std::move(cwd);
+  this->shared->is_command_valid = args && !args->empty();
   this->shared->is_thread_alive = false;
   this->shared->args = std::move(args);
   JsonRpcRestartThread(*this);
@@ -362,19 +485,30 @@ JsonRpc::JsonRpc(std::vector<std::string> args)
 
 JsonRpc::~JsonRpc()
 {
+  // The I/O thread holds its own reference to `shared` and drops it when it
+  // ends, so it's freed by whichever of us lets go last.
   if (this->shared) {
-    this->shared->msg_in.Del();
-    this->shared->msg_out.Del();
+    this->shared->should_stop = true;
   }
-  if (this->thread) {
+  if (!this->thread) return;
+  // The thread notices within a pass of its loop (a millisecond or two), kills
+  // and reaps the process, and returns: wait for that, so the process is gone
+  // when we are, even if the app quits next. A thread stuck mid-read on a
+  // server that stalled is left to end on its own rather than hang the UI.
+  Uint64 deadline = SDL_GetTicks() + 500;
+  while (!this->shared->thread_done && SDL_GetTicks() < deadline) SDL_Delay(1);
+  if (this->shared->thread_done) {
+    SDL_WaitThread(this->thread, nullptr);
+  } else {
     SDL_DetachThread(this->thread);
   }
 }
 
-auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
+auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ
 {
   this->pending.push_back({method, JsonRpcMakePacket(*this, kind, method, writer)});
   JsonRpcFlush(*this);
+  return kind == JsonRpcMsg::Kind::REQUEST ? this->id_last : 0;
 }
 
 auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
@@ -396,28 +530,52 @@ auto JsonRpc::Unlock() -> void
   JsonRpcFlush(*this);
 }
 
+auto JsonRpc::SendRaw(std::string_view json) -> void
+{
+  JsonRpcRestartThread(*this);
+  std::string payload = JsonRpcFmtPayload(this->shared->framing, json);
+  this->shared->msg_in.Send({(U8 *)payload.data(), payload.size()});
+}
+
+auto JsonRpc::RecvRaw(std::string &json) -> bool
+{
+  JsonRpcRestartThread(*this);
+  MsgQue::Packet packet;
+  if (!this->shared->msg_out.Peek(packet)) {
+    return false;
+  }
+  json.assign((const char *)packet.data(), packet.size());
+  return true;
+}
+
 auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 {
   JsonRpcRestartThread(*this);
 
   cJSON *json;
  
-  {
+  for (;;) {
     MsgQue::Packet packet;
     if (!this->shared->msg_out.Peek(packet)) {
       return false;
     }
-    
+    if (this->raw_tap && this->raw_tap(std::string_view((const char*)packet.data(), packet.size()))) {
+      continue;
+    }
+
     json = cJSON_ParseWithLength((const char*)packet.data(), packet.size());
     if (!json) {
       return false;
     }
+    break;
   }
 
   req.doc = RefCnt<JsonDocument>::Make(json);
   req.json = json;
   req.params = nullptr;
   req.error = nullptr;
+  req.id = nullptr;
+  req.request_id = 0;
   req.method = "";
   req.kind = JsonRpcMsg::Kind::REQUEST;
 
@@ -433,6 +591,7 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     } 
 
     if (obj.HasKey("error")) {
+      req.kind = JsonRpcMsg::Kind::RESPONSE; // even when its id is unknown, it's never a request
       req.error = cJSON_GetObjectItemCaseSensitive(obj.root, "error");
       // An error answers a request too: resolve its id like a result so the
       // caller knows which request failed (and the id doesn't stay pending
@@ -445,17 +604,25 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
         if (removed != this->ids.end()) {
           req.kind = JsonRpcMsg::Kind::RESPONSE;
           req.method = removed->method;
+          req.request_id = id;
           this->ids.erase(removed);
         }
       }
     } else if (obj.HasKey("method")) {
-      req.kind = JsonRpcMsg::Kind::NOTIFICATION;
+      // With an id it's a request the other side waits on (e.g. ACP's
+      // fs/read_text_file); answer it with Respond().
+      req.id = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+      req.kind = req.id ? JsonRpcMsg::Kind::REQUEST : JsonRpcMsg::Kind::NOTIFICATION;
       obj.Key("method").GetString(req.method);
       req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "params");
     } else {
       req.kind = JsonRpcMsg::Kind::RESPONSE;
-      UZ id;
-      obj.Key("id").GetUZ(id);
+      cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+      if (!cJSON_IsNumber(id_item)) {
+        errors.push_back("Response without a numeric id");
+        return;
+      }
+      UZ id = (UZ)id_item->valuedouble;
       if (obj.HasKey("result")) {
         req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "result");
       }
@@ -469,7 +636,8 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
       }
       
       req.method = removed->method;
-      
+      req.request_id = id;
+
       this->ids.erase(removed);
     }
   });
@@ -479,4 +647,38 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
   }
 
   return true;
+}
+
+static void JsonRpcSendReply(JsonRpc &json_rpc, const cJSON *id, const char *key, cJSON *value)
+{
+  cJSON *reply = cJSON_CreateObject();
+  cJSON_AddStringToObject(reply, "jsonrpc", "2.0");
+  cJSON_AddItemToObject(reply, "id", id ? cJSON_Duplicate(id, cJSON_True) : cJSON_CreateNull());
+  cJSON_AddItemToObject(reply, key, value);
+  std::string json = JsonPrint(reply).value_or("{}");
+  cJSON_Delete(reply);
+
+  JsonRpcPendingMsg msg;
+  msg.method = "(reply)";
+  msg.message = JsonRpcFmtPayload(json_rpc.shared->framing, json);
+  json_rpc.pending.push_back(std::move(msg));
+  JsonRpcFlush(json_rpc);
+}
+
+auto JsonRpc::Respond(const cJSON *id, JsonWriter &result) -> void
+{
+  JsonRpcSendReply(*this, id, "result", result.IsEmpty() ? cJSON_CreateObject() : result.ToCJson());
+}
+
+auto JsonRpc::RespondJson(const cJSON *id, cJSON *result) -> void
+{
+  JsonRpcSendReply(*this, id, "result", result ? result : cJSON_CreateNull());
+}
+
+auto JsonRpc::RespondError(const cJSON *id, int code, std::string_view message) -> void
+{
+  cJSON *error = cJSON_CreateObject();
+  cJSON_AddNumberToObject(error, "code", code);
+  cJSON_AddStringToObject(error, "message", std::string(message).c_str());
+  JsonRpcSendReply(*this, id, "error", error);
 }

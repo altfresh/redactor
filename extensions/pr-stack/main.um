@@ -1,0 +1,167 @@
+// Plans the merge order for a stack of GitHub PRs. With the "github"
+// permission (plugin.toml; Redactor asks the user the first time) the PR list
+// is read through github.um. Without it the sandbox can't reach GitHub, so the
+// input is pasted into the focused buffer instead:
+//
+//   repo owner/name
+//   <number>	<head branch>	<base branch>	<draft: true|false>
+//   ...
+//
+// Produce those lines with, for example:
+//   gh pr list --state open --json number,headRefName,baseRefName,isDraft \
+//     --jq '.[] | "\(.number)\t\(.headRefName)\t\(.baseRefName)\t\(.isDraft)"'
+// Output goes to a new buffer: merge the PRs in the order listed, bottom first,
+// running each command from a shell. Nothing is executed here.
+
+import (
+  "commands.um"
+  "editor.um"
+  "github.um"
+)
+
+fn splitLines(s: str): []str {
+  var lines: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if s[i] == '\n' {
+      lines = append(lines, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  lines = append(lines, slice(s, start))
+  return lines
+}
+
+fn splitTabs(s: str): []str {
+  var fields: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if s[i] == '\t' {
+      fields = append(fields, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  fields = append(fields, slice(s, start))
+  return fields
+}
+
+fn trimSpace(s: str): str {
+  start := 0
+  end := len(s)
+  for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r') {
+    start++
+  }
+  for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\r') {
+    end--
+  }
+  return slice(s, start, end)
+}
+
+fn joinWith(items: []str, sep: str): str {
+  result := ""
+  for i := 0; i < len(items); i++ {
+    if i > 0 {
+      result += sep
+    }
+    result += items[i]
+  }
+  return result
+}
+
+fn buildPlan(input: str) {
+  repo := ""
+  var numbers, heads, bases, drafts: []str
+  lines := splitLines(input)
+  for i := 0; i < len(lines); i++ {
+    line := trimSpace(lines[i])
+    if line == "" {
+      continue
+    }
+    if len(line) > 5 && slice(line, 0, 5) == "repo " {
+      repo = trimSpace(slice(line, 5))
+      continue
+    }
+    fields := splitTabs(line)
+    if len(fields) != 4 {
+      commands::notifyWarning("PR Stack", sprintf("Skipped line %d: expected 4 tab-separated fields", i+1))
+      continue
+    }
+    numbers = append(numbers, trimSpace(fields[0]))
+    heads = append(heads, trimSpace(fields[1]))
+    bases = append(bases, trimSpace(fields[2]))
+    drafts = append(drafts, trimSpace(fields[3]))
+  }
+
+  if repo == "" {
+    commands::notifyError("PR Stack", "Add a 'repo owner/name' line first")
+    return
+  }
+
+  // Walk outward from main, breadth first: a PR comes after the PR whose head
+  // is its base, so every stack merges bottom first.
+  used := make([]bool, len(numbers))
+  var order: []int
+  queue := []str{"main"}
+  for q := 0; q < len(queue); q++ {
+    for i := 0; i < len(numbers); i++ {
+      if !used[i] && bases[i] == queue[q] {
+        used[i] = true
+        order = append(order, i)
+        queue = append(queue, heads[i])
+      }
+    }
+  }
+
+  if len(order) == 0 {
+    commands::notifyWarning("PR Stack", "No PR is based on main")
+    return
+  }
+
+  text := sprintf("Merge plan for %s\n\n", repo)
+  for k := 0; k < len(order); k++ {
+    i := order[k]
+    text += sprintf("%d. #%s  %s -> %s\n", k+1, numbers[i], heads[i], bases[i])
+  }
+  text += "\nRun these in order. Each call returns a uuid; poll repos/<repo>/pulls/<n>/merge-async/<uuid> until status is not pending.\n"
+  for k := 0; k < len(order); k++ {
+    i := order[k]
+    text += sprintf("\n# #%s\n", numbers[i])
+    if drafts[i] == "true" {
+      text += sprintf("gh pr ready %s\n", numbers[i])
+    }
+    text += sprintf("gh api -X PUT repos/%s/pulls/%s/merge-async -f merge_method=merge -f merge_action=direct_merge\n", repo, numbers[i])
+  }
+
+  var unplaced: []str
+  for i := 0; i < len(numbers); i++ {
+    if !used[i] {
+      unplaced = append(unplaced, numbers[i])
+    }
+  }
+  if len(unplaced) > 0 {
+    text += sprintf("\nNot in the stack from main (check their bases): #%s\n", joinWith(unplaced, " #"))
+    commands::notifyWarning("PR Stack", "Some PRs are not in the stack from main")
+  }
+
+  editor::newBuffer(text)
+}
+
+// The command. Reads from GitHub when allowed (the answer arrives in
+// onGithubResult), otherwise from the pasted text in the focused buffer.
+fn planMerge*() {
+  if github::permitted() && github::listPulls(1) {
+    commands::notifyInfo("PR Stack", "Reading pull requests from GitHub...")
+    return
+  }
+  buildPlan(editor::getText())
+}
+
+fn onGithubResult*(kind: str, reqId: int, payload: str) {
+  if kind == "pulls" {
+    buildPlan(payload)
+  } else if kind == "denied" {
+    commands::notifyWarning("PR Stack", "GitHub access was refused: paste the PR list into a buffer and run the command again")
+  } else {
+    commands::notifyError("PR Stack", payload)
+  }
+}

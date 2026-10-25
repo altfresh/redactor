@@ -1,9 +1,14 @@
 #include "TerminalUI.hpp"
+#include "Services/RemoteClient.hpp"
+#include <algorithm>
+#include <cmath>
+#include "UI/Theme.hpp"
 #include "Basics/Types.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
+#include "Basics/Clipboard.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "Terminal/Teletype.hpp"
 #include "Terminal/TermColor.hpp"
@@ -25,8 +30,25 @@ auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
   return TerminalKey::Translate(key);
 }
 
-TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &cwd) : m_tty(cmd, cwd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y), colorscheme(c)
+TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &dir) : m_tty(cmd, dir, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y), colorscheme(c), cwd(dir)
 {
+}
+
+TerminalUI::TerminalUI(RemoteClient *client, const std::string &session_id, TermColorscheme c, int cols, int rows)
+  : m_tty({}, "", cols, rows), m_vt(cols, rows), colorscheme(c), remote_client(client), remote_session_id(session_id)
+{
+}
+
+void TerminalUI::OnRemoteOutput(std::string_view bytes)
+{
+  std::span<U8> span((U8*)bytes.data(), bytes.size());
+  m_vt.Write(span);
+}
+
+void TerminalUI::OnRemoteExit(int code)
+{
+  is_process_exited = true;
+  exit_code = code;
 }
 
 template <UZ N>
@@ -35,17 +57,27 @@ auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
   tui.Write(data);
 }
 
+static const char *_TermFont(ResourcePack &res)
+{
+  return res.GetFont("font.terminal") ? "font.terminal" : "font.code";
+}
+
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
-  Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, "font.code", "m");
-  Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
+  const char *font_id = _TermFont(res);
+  Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, font_id, "m");
+  Vector2i prev_chars = remote_client ? m_vt.screen_size : m_tty.Size();
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
   if (prev_chars == curr_chars || curr_chars.x <= 0 || curr_chars.y <= 0) {
     return;
   }
 
-  this->m_tty.Resize(curr_chars.x, curr_chars.y);
+  if (remote_client && !remote_session_id.empty()) {
+    remote_client->TermResize(remote_session_id, (int)curr_chars.x, (int)curr_chars.y);
+  } else {
+    this->m_tty.Resize(curr_chars.x, curr_chars.y);
+  }
   this->m_vt.Resize(curr_chars.x, curr_chars.y);
 }
 
@@ -105,18 +137,22 @@ auto TerminalUI::CopyToClipboard() -> void
 
 auto TerminalUI::PasteFromClipboard() -> void
 {
-  if (SDL_HasClipboardText()) {
-    char *text = SDL_GetClipboardText();
-    if (text) {
-      if (m_vt.bracketed_paste) {
-        std::string wrapped = "\x1b[200~" + std::string(text) + "\x1b[201~";
-        Write({(U8*)wrapped.data(), wrapped.size()});
-      } else {
-        Write({(U8*)text, strlen(text)});
-      }
-      SDL_free(text);
-    }
+  std::string text = Clipboard::GetText();
+  if (!text.empty()) {
+    Paste(text);
   }
+}
+
+auto TerminalUI::Paste(std::string_view text) -> void
+{
+  std::string bytes = m_vt.bracketed_paste ? "\x1b[200~" + std::string(text) + "\x1b[201~" : std::string(text);
+  Write({(U8*)bytes.data(), bytes.size()});
+}
+
+auto TerminalUI::PasteWhenReady(std::string text) -> void
+{
+  this->pending_paste = std::move(text);
+  this->pending_paste_since = SDL_GetTicks();
 }
 
 void TerminalUI::UpdateSearchMatches()
@@ -224,8 +260,38 @@ void TerminalUI::Restart()
   search_selected_match = -1;
 }
 
+// A press on the scrollbar, and the drag it starts. The scrollbar takes the
+// mouse even from a program that reads it, and before the press focuses the
+// terminal.
+auto TerminalUI::ScrollbarEvent(SDL_Event &event) -> bool
+{
+  auto scroll_to = [&](F32 offset) {
+    I64 scrollback = m_vt.scrollback.size();
+    scroll_offset = std::clamp<I64>(scrollback - (I64)std::lround(offset), 0, scrollback);
+  };
+  switch (event.type) {
+  case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+    F32 offset = 0;
+    if (event.button.button != SDL_BUTTON_LEFT || !this->scrollbar.Press(event.button.x, event.button.y, &offset)) return false;
+    scroll_to(offset);
+    return true;
+  }
+  case SDL_EVENT_MOUSE_MOTION:
+    if (!this->scrollbar.Dragging()) return false;
+    scroll_to(this->scrollbar.DragTo(event.motion.x, event.motion.y));
+    return true;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (!this->scrollbar.Dragging()) return false;
+    this->scrollbar.Release();
+    return true;
+  default:
+    return false;
+  }
+}
+
 auto TerminalUI::Event(SDL_Event &event) -> bool
 {
+  if (this->ScrollbarEvent(event)) return true;
   if (!is_focused) {
     return false;
   }
@@ -346,7 +412,10 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       }
       return true;
     } else {
-      scroll_offset -= event.wheel.y * 3;
+      // Positive is a scroll up (away from the user), which goes back into the
+      // history; a flipped (natural scrolling) wheel reports it negated.
+      float wy = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+      scroll_offset += (I64)(wy * 3);
       if (scroll_offset < 0) scroll_offset = 0;
       if (scroll_offset > (I64)m_vt.scrollback.size()) scroll_offset = m_vt.scrollback.size();
       return true;
@@ -486,27 +555,55 @@ int _EncodeUtf8(Rune r, char *buf)
 
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
-  Vector2f chr_dims = GetTextSize(res, "font.code", "m");
-  Vector2i tty_size = m_tty.Size();
+  const char *font_id = _TermFont(res);
+  Vector2f chr_dims = GetTextSize(res, font_id, "m");
+  Vector2i tty_size = remote_client ? m_vt.screen_size : m_tty.Size();
 
   gfx.AddRect(colorscheme.background, m_viewport);
 
-  for (;;) {
-    auto buf = std::array<U8, 1024>();
-    auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
+  if (remote_client) {
+    auto response = m_vt.Flush();
+    if (!response.empty()) {
+      Write(response);
+    }
+  } else {
+    for (;;) {
+      auto buf = std::array<U8, 1024>();
+      auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
 
-    if (ok && bytes_read>0) {
-      std::span span = buf;
-      m_vt.Write(span.subspan(0, bytes_read));
-      auto response = m_vt.Flush();
-      if (!response.empty()) {
-        auto [write_ok, _] = m_tty.Write(response.size(), response.data());
-        if (!write_ok) {
-          Doctor::LogWarning("TerminalUI: failed to write response to tty");
+      if (ok && bytes_read>0) {
+        std::span span = buf;
+        m_vt.Write(span.subspan(0, bytes_read));
+        auto response = m_vt.Flush();
+        if (!response.empty()) {
+          auto [write_ok, _] = m_tty.Write(response.size(), response.data());
+          if (!write_ok) {
+            Doctor::LogWarning("TerminalUI: failed to write response to tty");
+          }
         }
+      } else {
+        break;
       }
-    } else {
-      break;
+    }
+    // Here, not only in Event: otherwise the "Process completed" banner waited
+    // for the next key press after the shell exited.
+    if (!is_process_exited && m_tty.HasExited(&exit_code)) {
+      is_process_exited = true;
+    }
+  }
+
+  if (!this->pending_paste.empty()) {
+    static constexpr Uint64 PASTE_WAIT_MS = 2000;
+    if (m_vt.bracketed_paste) {
+      Paste(this->pending_paste);
+      this->pending_paste.clear();
+    } else if (SDL_GetTicks() - this->pending_paste_since > PASTE_WAIT_MS) {
+      if (this->pending_paste.find('\n') == std::string::npos) {
+        Paste(this->pending_paste);
+      } else {
+        SDL_SetClipboardText(this->pending_paste.c_str());
+      }
+      this->pending_paste.clear();
     }
   }
 
@@ -544,6 +641,22 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
     }
 
+    std::string run_text;
+    I64 run_start_x = -1;
+    I64 run_cols = 0;
+    Rgba run_color = 0;
+
+    auto FlushRun = [&]() {
+      if (run_start_x >= 0 && !run_text.empty()) {
+        Rect r_run = {run_start_x * chr_dims.x + m_viewport.x, y * chr_dims.y + m_viewport.y,
+                      (F32)run_cols * chr_dims.x, chr_dims.y};
+        gfx.AddText(font_id, run_text, run_color, r_run);
+        run_text.clear();
+        run_start_x = -1;
+        run_cols = 0;
+      }
+    };
+
     for (I64 x=0; x<tty_size.x; x++) {
       VtWindow::Cell cell = {};
       if (logical_y < 0) {
@@ -561,8 +674,23 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
 
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
-      char buf[5] = {};
-      _EncodeUtf8(cell.rune ? cell.rune : ' ', buf);
+      bool is_continuation = (cell.rune == 0);
+      bool is_wide = false;
+      if (!is_continuation && x + 1 < tty_size.x) {
+        VtWindow::Cell next_cell = {};
+        if (logical_y < 0) {
+          int sb_idx = m_vt.scrollback.size() + logical_y;
+          if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+            if (x + 1 < (I64)m_vt.scrollback[sb_idx].size()) next_cell = m_vt.scrollback[sb_idx][x + 1];
+          }
+        } else {
+          I64 next_idx = (x + 1) + logical_y * tty_size.x;
+          if (next_idx >= 0 && next_idx < (I64)m_vt.screen.size()) next_cell = m_vt.screen[next_idx];
+        }
+        if (next_cell.rune == 0 && cell.rune != 0 && cell.rune != ' ') {
+          is_wide = true;
+        }
+      }
 
       bool selected = false;
       if (selecting || sel_start != sel_end) {
@@ -582,19 +710,20 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       }
 
+      Rgba text_color = colorscheme.Get(cell.fg);
+
       bool is_cursor_cell = (x == m_vt.cursor.x && logical_y == m_vt.cursor.y);
       if (is_cursor_cell && (m_vt.show_cursor || is_focused)) {
         if (m_vt.show_cursor) {
           switch (m_vt.cursor_style) {
           case VtWindow::CursorStyle::Block:
             gfx.AddRect(colorscheme.default_text, r);
-            gfx.AddText("font.code", buf, colorscheme.background, r);
+            text_color = colorscheme.background;
             break;
           case VtWindow::CursorStyle::Bar: {
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
             Rect bar = {r.x, r.y, 3.0f, r.h};
             gfx.AddRect(colorscheme.default_text, bar);
             break;
@@ -603,7 +732,6 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
             Rect underline = {r.x, r.y + r.h - 2.0f, r.w, 2.0f};
             gfx.AddRect(colorscheme.default_text, underline);
             break;
@@ -615,7 +743,6 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
           F32 bw = 1.0f;
           gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
           gfx.AddRect(colorscheme.default_text, {r.x, r.y + r.h - bw, r.w, bw});
@@ -654,20 +781,19 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
         if (in_selected_search_match) {
           gfx.AddRect(0xFF8800EE, r);
-          gfx.AddText("font.code", buf, 0x000000FF, r);
+          text_color = 0x000000FF;
         } else if (in_search_match) {
           gfx.AddRect(0xAA7700AA, r);
-          gfx.AddText("font.code", buf, 0xFFFFFFFF, r);
+          text_color = 0xFFFFFFFF;
         } else if (selected) {
           gfx.AddRect(colorscheme.default_text, r);
-          gfx.AddText("font.code", buf, colorscheme.background, r);
+          text_color = colorscheme.background;
         } else {
           if (is_url_hovered) {
-             gfx.AddRect(0x444444FF, r);
+             gfx.AddRect(Th(0x444444FF), r);
           } else if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
           
           if (is_url_hovered) {
              Rect underline = {r.x, r.y + r.h - 1.0f, r.w, 1.0f};
@@ -675,37 +801,53 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           }
         }
       }
+
+      // Text rendering: batch non-wide, non-space glyphs into runs for HarfBuzz ligature shaping
+      if (is_continuation || cell.rune == 0 || cell.rune == ' ') {
+        FlushRun();
+      } else if (is_wide) {
+        FlushRun();
+        char buf[5] = {};
+        _EncodeUtf8(cell.rune, buf);
+        Rect r_wide = {r.x, r.y, chr_dims.x * 2.0f, chr_dims.y};
+        gfx.AddText(font_id, buf, text_color, r_wide);
+      } else {
+        if (run_start_x >= 0 && run_color == text_color && run_start_x + run_cols == x) {
+          char buf[5] = {};
+          int n = _EncodeUtf8(cell.rune, buf);
+          run_text.append(buf, n);
+          run_cols++;
+        } else {
+          FlushRun();
+          char buf[5] = {};
+          int n = _EncodeUtf8(cell.rune, buf);
+          run_text.append(buf, n);
+          run_start_x = x;
+          run_cols = 1;
+          run_color = text_color;
+        }
+      }
     }
+    FlushRun();
   }
 
-  // Draw scrollbar if there is scrollback
-  I64 total_lines = m_vt.scrollback.size() + m_vt.screen_size.y;
-  if (total_lines > m_vt.screen_size.y) {
-    float scroll_ratio = (float)m_vt.screen_size.y / (float)total_lines;
-    float handle_height = m_viewport.h * scroll_ratio;
-    if (handle_height < 10.0f) handle_height = 10.0f;
-    float max_scroll_offset = m_vt.scrollback.size();
-    float scroll_y = 0.0f;
-    if (max_scroll_offset > 0) {
-      float p = (max_scroll_offset - scroll_offset) / max_scroll_offset;
-      scroll_y = p * (m_viewport.h - handle_height);
-    }
-    Rect scroll_rect = {
-      m_viewport.x + m_viewport.w - 6,
-      m_viewport.y + scroll_y,
-      6,
-      handle_height
-    };
-    gfx.AddRect(0x888888AA, scroll_rect); // Semi-transparent scrollbar handle
+  // The scrollbar, over the scrollback: its offset counts lines from the top.
+  I64 scrollback = m_vt.scrollback.size();
+  if (scrollback > 0) {
+    this->scrollbar.Place(m_viewport, ScrollAxis::VERTICAL, (F32)m_vt.screen_size.y, (F32)scrollback,
+                          (F32)(scrollback - scroll_offset));
+  } else {
+    this->scrollbar.Hide();
   }
+  this->scrollbar.Draw(gfx);
 
   // Process completed banner
   if (is_process_exited) {
     char banner_buf[128];
     snprintf(banner_buf, sizeof(banner_buf), "[Process completed (exit code %d) - Press Enter to restart]", exit_code);
     Rect banner_rect = {m_viewport.x + 8, m_viewport.y + m_viewport.h - chr_dims.y * 1.8f - 4, m_viewport.w - 16, chr_dims.y * 1.6f};
-    gfx.AddRect(0x331111EE, banner_rect);
-    gfx.AddText("font.code", banner_buf, 0xFFAAAAFF, banner_rect);
+    gfx.AddRect(Th(0x331111EE), banner_rect);
+    gfx.AddText(font_id, banner_buf, Th(0xFFAAAAFF), banner_rect);
   }
 
   // Search Bar Overlay
@@ -715,18 +857,24 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     F32 bar_x = m_viewport.x + m_viewport.w - bar_w - 15;
     F32 bar_y = m_viewport.y + 6;
     Rect bar_rect = {bar_x, bar_y, bar_w, bar_h};
-    gfx.AddRect(0x22252BEE, bar_rect);
+    gfx.AddRect(Th(0x22252BEE), bar_rect);
 
     std::string match_info = (search_selected_match >= 0 && !search_matches.empty())
       ? TempStringBuf::Fmt(" (%d/%d)", search_selected_match + 1, (int)search_matches.size()).c_str()
       : (!search_query.empty() ? " (0/0)" : "");
 
     std::string text_to_draw = "Find: " + search_query + match_info;
-    gfx.AddText("font.code", text_to_draw, 0xEEEEEEFF, {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
+    gfx.AddText(font_id, text_to_draw, Th(0xEEEEEEFF), {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
   }
 }
 
 auto TerminalUI::Write(std::span<U8> bytes) -> void
 {
+  has_input = true;
+  if (remote_client && !remote_session_id.empty()) {
+    std::string data((const char*)bytes.data(), bytes.size());
+    remote_client->TermWrite(remote_session_id, data);
+    return;
+  }
   this->m_tty.Write(bytes.size(), bytes.data());
 }

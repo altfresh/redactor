@@ -2,9 +2,11 @@
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "TextEngine/Tabs.hpp"
 #include "LSP/LspClient.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
+#include "UI/Theme.hpp"
 #include <optional>
 #include <cassert>
 #include <cmath>
@@ -37,22 +39,6 @@ int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
   TTF_GetGlyphMetrics(font, chr, &min_x, &max_x, &min_y, &max_y, &advance);
 
   return advance;
-}
-
-Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_view text)
-{
-  TTF_Font *font = res.GetFont(font_id);
-  if (!font) {
-    return {(float)(text.size() * 8), 16.0f};
-  }
-
-  if (text.size() == 0) {
-    return {0, TTF_GetFontSize(font)};
-  }
-
-  int w;
-  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-  return {(float)w, TTF_GetFontSize(font)};
 }
 
 #include "TextEngine/FoldDetector.hpp"
@@ -196,34 +182,21 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
       continue;
     }
 
+    // The expanded line: a row's width is a slice of it, and stops stay
+    // counted from the line's start on every row.
+    std::vector<UZ> starts;
+    std::string shown = TabsExpand(info.buffer.lines[l].data, 0, res.tab_width, &starts);
+    std::string_view shown_sv = shown;
+
     I32 start_col = 0;
     while (start_col < len) {
       I32 end_col = start_col;
       I32 last_break_col = -1;
 
-      TTF_Font *wrap_font = res.GetFont(info.font_id);
-      if (!wrap_font) {
-        F32 char_w = 8.0f;
-        int max_chars = std::max(1, (int)(max_w / char_w));
-        while (start_col < len) {
-          I32 wrapped_end_col = std::min((I32)len, start_col + max_chars);
-          rows.push_back(WrapRow{
-            .logical_line = l,
-            .start_col = start_col,
-            .end_col = wrapped_end_col,
-            .y = current_y,
-          });
-          current_y += line_height;
-          start_col = wrapped_end_col;
-        }
-        break;
-      }
-
-      const char *wrap_ld = info.buffer.lines[l].data.c_str() + start_col;
       while (end_col < len) {
-        int w = 0;
-        TTF_MeasureString(wrap_font, wrap_ld, end_col - start_col + 1, 0, &w, nullptr);
-        if ((F32)w > max_w && end_col > start_col) {
+        UZ from = starts[start_col];
+        F32 w = GetTextSize(res, info.font_id, shown_sv.substr(from, starts[end_col + 1] - from)).x;
+        if (w > max_w && end_col > start_col) {
           break;
         }
         int ch = info.buffer.GetChar({l, end_col});
@@ -254,6 +227,18 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
   return rows;
 }
 
+// Columns [from, to) of line `l` as drawn: tabs expanded to the stops they
+// reach on the line. Measuring this gives the range's width on screen.
+static auto TxtShownText(const Buffer &buf, I32 tab_width, I32 l, I32 from, I32 to) -> std::string
+{
+  if (l < 0 || l >= (I32)buf.lines.size()) return {};
+  std::string text = buf.GetRange({BufferCurs{l, from}, BufferCurs{l, to}});
+  const std::string &line = buf.lines[l].data;
+  // Most lines have no tab: skip walking the line up to `from`.
+  if (line.find('\t') == std::string::npos) return text;
+  return TabsExpand(text, TabsVisualColumn(line, from, tab_width), tab_width);
+}
+
 static
 CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, BufferCurs cursor)
 {
@@ -264,8 +249,7 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
     result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
     result.y1 = result.y0 + draw_info.line_height;
 
-    std::string text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
-    result.x += GetTextSize(res, info.font_id, text).x;
+    result.x += GetTextSize(res, info.font_id, TxtShownText(info.buffer, res.tab_width, cursor.line, 0, cursor.column)).x;
     return result;
   }
 
@@ -274,7 +258,7 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
     if (row.logical_line == cursor.line && cursor.column >= row.start_col && cursor.column <= row.end_col) {
       result.y0 = row.y - info.scroll + draw_info.text_view_box.y;
       result.y1 = result.y0 + draw_info.line_height;
-      std::string text = info.buffer.GetRange({BufferCurs{cursor.line, row.start_col}, cursor});
+      std::string text = TxtShownText(info.buffer, res.tab_width, cursor.line, row.start_col, cursor.column);
       result.x = draw_info.text_view_box.x + GetTextSize(res, info.font_id, text).x;
       return result;
     }
@@ -302,17 +286,18 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
 
     for (const auto &row : rows) {
       if (target_y >= row.y && target_y < row.y + draw_info.line_height) {
-        TTF_Font *font = res.GetFont(info.font_id);
-        const char *ld = info.buffer.lines[row.logical_line].data.c_str() + row.start_col;
+        std::vector<UZ> starts;
+        std::string shown = TabsExpand(info.buffer.lines[row.logical_line].data, 0, res.tab_width, &starts);
+        std::string_view shown_sv = shown;
+        UZ row_from = starts[row.start_col];
         I32 seg_len = row.end_col - row.start_col;
         F32 prev_w = 0;
         for (I32 i = 0; i < seg_len; i++) {
-          int w = 0;
-          TTF_MeasureString(font, ld, i + 1, 0, &w, nullptr);
-          if (prev_w + ((F32)w - prev_w) / 2.0f >= target_x) {
+          F32 w = GetTextSize(res, info.font_id, shown_sv.substr(row_from, starts[row.start_col + i + 1] - row_from)).x;
+          if (prev_w + (w - prev_w) / 2.0f >= target_x) {
             return {is_out_of_bounds, BufferCurs{row.logical_line, row.start_col + i}};
           }
-          prev_w = (F32)w;
+          prev_w = w;
         }
         return {is_out_of_bounds, BufferCurs{row.logical_line, row.end_col}};
       }
@@ -349,15 +334,16 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   }
 
   {
-    TTF_Font *font = res.GetFont(info.font_id);
-    const char *ld = info.buffer.lines[line_y].data.c_str();
-    I32 len = info.buffer.LineLength(line_y);
+    // Measure prefixes of the expanded line: the column i ends at starts[i + 1].
+    std::vector<UZ> starts;
+    std::string shown = TabsExpand(info.buffer.lines[line_y].data, 0, res.tab_width, &starts);
+    std::string_view shown_sv = shown;
+    I32 len = (I32)starts.size() - 1;
     F32 prev_w = 0;
     while (line_x < len) {
-      int w = 0;
-      TTF_MeasureString(font, ld, line_x + 1, 0, &w, nullptr);
-      if (prev_w + ((F32)w - prev_w) / 2.0f >= point.x) break;
-      prev_w = (F32)w;
+      F32 w = GetTextSize(res, info.font_id, shown_sv.substr(0, starts[line_x + 1])).x;
+      if (prev_w + (w - prev_w) / 2.0f >= point.x) break;
+      prev_w = w;
       line_x++;
     }
   }
@@ -378,7 +364,9 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
 
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
 {
-  std::string seg_str = info.buffer.GetRange(seg.range);
+  I32 l = seg.range.from.line;
+  I32 to = seg.range.to.line == l ? seg.range.to.column : (I32)info.buffer.LineLength(l);
+  std::string seg_str = TxtShownText(info.buffer, res.tab_width, l, seg.range.from.column, to);
   Vector2f seg_dm = GetTextSize(res, info.font_id, seg_str);
   line_rect.x += x;
   DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
@@ -398,8 +386,7 @@ auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
 
 auto GetPretextSize(std::string_view font_id, ResourcePack &res, Buffer &buf, BufferCurs at) -> Vector2f
 {
-  auto text_before = buf.GetRange(buf.GetPreRange(at));
-  return GetTextSize(res, font_id, text_before);
+  return GetTextSize(res, font_id, TxtShownText(buf, res.tab_width, at.line, 0, at.column));
 }
 
 // Measure column widths for an embedded MD table
@@ -420,6 +407,32 @@ static auto MdTableMeasureCols(
   return col_widths;
 }
 
+// The tables drawn as tables, by line: line -> index into md_tables. A
+// table the cursor or selection is in shows as its source instead, to edit.
+static auto MdDrawnTableLines(const TextViewInfo &info) -> std::unordered_map<I32, int>
+{
+  std::unordered_map<I32, int> result;
+  if (!info.md_tables) return result;
+  auto touches = [](const MdTableBlock &tb, BufferCurs a, BufferCurs b) {
+    I32 from = std::min(a.line, b.line), to = std::max(a.line, b.line);
+    return from <= tb.end_line && to >= tb.start_line;
+  };
+  for (int ti = 0; ti < (int)info.md_tables->size(); ti++) {
+    const MdTableBlock &tb = (*info.md_tables)[ti];
+    bool editing = touches(tb, info.cursor_a, info.cursor_b);
+    if (info.extra_cursors) {
+      for (const CursorPair &cp : *info.extra_cursors) {
+        editing = editing || touches(tb, cp.active, cp.anchor);
+      }
+    }
+    if (editing) continue;
+    for (I32 tl = tb.start_line; tl <= tb.end_line; tl++) {
+      result[tl] = ti;
+    }
+  }
+  return result;
+}
+
 // Draw an embedded MD table starting at (x, y) within the text clip area
 static auto DrawMdTable(
   GfxBuilder &gfx,
@@ -431,20 +444,23 @@ static auto DrawMdTable(
   F32 line_height) -> void
 {
   const F32 cell_pad        = 8.0f;
-  const Rgba col_border     = 0x444444FF;
-  const Rgba col_header_bg  = 0x2A3A4AFF;
-  const Rgba col_cell_bg    = 0x1E2A34FF;
-  const Rgba col_alt_bg     = 0x223040FF;
-  const Rgba col_header_txt = 0xFFFFFFFF;
-  const Rgba col_cell_txt   = 0xEEEEEEFF;
+  const Rgba col_border     = Th(0x444444FF);
+  const Rgba col_header_bg  = Th(0x2A3A4AFF);
+  const Rgba col_cell_bg    = Th(0x1E2A34FF);
+  const Rgba col_alt_bg     = Th(0x223040FF);
+  const Rgba col_header_txt = Th(0xFFFFFFFF);
+  const Rgba col_cell_txt   = Th(0xEEEEEEFF);
 
   auto col_widths = MdTableMeasureCols(block, res, font_id, cell_pad);
-  F32 row_h = line_height;
 
+  // One line slot per source line, so the lines around the table, the
+  // gutter and the cursor keep their places: the header row spans its own
+  // line and the |---| separator's, each data row sits on its own line.
   for (int row = 0; row < block.table.rows; row++) {
     bool is_header = (row == 0);
     F32 cx = x;
-    F32 cy = y + row * row_h;
+    F32 cy = is_header ? y : y + (row + 1) * line_height;
+    F32 row_h = is_header ? 2 * line_height : line_height;
 
     for (int col = 0; col < block.table.cols; col++) {
       F32 cw = col_widths[col];
@@ -543,25 +559,25 @@ static auto DrawMdLineDecor(
   switch (decor) {
   case MdLineDecor::HEADING:
     // Amber left accent bar
-    gfx.AddRect(0xFF7777AA, {text_area_x, line_rect.y, 3, line_rect.h});
+    gfx.AddRect(Th(0xFF7777AA), {text_area_x, line_rect.y, 3, line_rect.h});
     // Subtle heading background
     gfx.AddRect(0xFF777716, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
     break;
   case MdLineDecor::BLOCKQUOTE:
     // Amber left bar
-    gfx.AddRect(0xFFAA33FF, {text_area_x, line_rect.y, 3, line_rect.h});
+    gfx.AddRect(Th(0xFFAA33FF), {text_area_x, line_rect.y, 3, line_rect.h});
     // Tinted background
     gfx.AddRect(0xFFAA3318, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
     break;
   case MdLineDecor::CODE_BLOCK:
     // Subtle dark background
-    gfx.AddRect(0x00000044, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    gfx.AddRect(Th(0x00000044), {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
     // Left border
-    gfx.AddRect(0x75e15C88, {text_area_x, line_rect.y, 2, line_rect.h});
+    gfx.AddRect(Th(0x75e15C88), {text_area_x, line_rect.y, 2, line_rect.h});
     break;
   case MdLineDecor::THEMATIC_BREAK:
     // Draw nothing for the text, draw a full-width separator line instead
-    gfx.AddRect(0xFFFFFF33, {line_rect.x, line_rect.y + line_rect.h * 0.5f - 1, line_rect.w, 2});
+    gfx.AddRect(Th(0xFFFFFF33), {line_rect.x, line_rect.y + line_rect.h * 0.5f - 1, line_rect.w, 2});
     break;
   default:
     break;
@@ -637,19 +653,112 @@ static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack
   // Bottom-left: the window's zoom controls float over the bottom-right. An
   // opaque strip under it, so the text line beneath doesn't show through.
   F32 bar_y = box.y + box.h - draw_info.line_height - 16.0f;
-  gfx.AddRect(0x262626FF, {box.x, bar_y - 6.0f, box.w, box.y + box.h - (bar_y - 6.0f)});
+  gfx.AddRect(Th(0x262626FF), {box.x, bar_y - 6.0f, box.w, box.y + box.h - (bar_y - 6.0f)});
   size_t n = info.review_hunks->size();
   std::string status = n == 0 ? "All changes reviewed"
                               : std::to_string(n) + (n == 1 ? " change to review" : " changes to review");
   F32 status_w = GetTextSize(res, "font.ui", status).x + 16.0f;
   Rect status_rect = {box.x + 12.0f, bar_y, status_w, draw_info.line_height};
-  gfx.AddRect(0x2A2A2AF0, status_rect);
-  DrawTextAligned(gfx, res, "font.ui", status, 0xDDDDDDFF, status_rect, 0.5, 0.5);
+  gfx.AddRect(Th(0x2A2A2AF0), status_rect);
+  DrawTextAligned(gfx, res, "font.ui", status, Th(0xDDDDDDFF), status_rect, 0.5, 0.5);
   F32 buttons_w = GetTextSize(res, "font.ui", "Save").x + GetTextSize(res, "font.ui", "Discard").x + 16.0f * 2 + 4.0f;
   DrawReviewButtons(info, gfx, res, status_rect.x + status_w + 4.0f + buttons_w, bar_y, draw_info.line_height, -1, {
     {"Save", 0x2D8A46FF, ReviewAction::SAVE},
     {"Discard", 0xB0413EFF, ReviewAction::DISCARD},
   });
+}
+
+// ----------------------------------------------------- whitespace marks and indent guides
+
+// How a line's columns map to pixels, for placing marks over its text: in a
+// fixed-width font a column is a fixed width and a mark's place is arithmetic;
+// in a proportional one the text up to it is measured.
+struct MarkMetrics
+{
+  F32 cell_w = 0;
+  bool fixed_width = true;
+};
+
+static MarkMetrics GetMarkMetrics(const TextViewInfo &info, ResourcePack &res)
+{
+  // Measured over many characters: one is rounded to a whole pixel, and a
+  // column count times that drifts from where the text really is.
+  MarkMetrics m;
+  m.cell_w = GetTextSize(res, info.font_id, std::string(64, 'M')).x / 64.0f;
+  F32 narrow = GetTextSize(res, info.font_id, std::string(64, 'i')).x / 64.0f;
+  m.fixed_width = std::fabs(narrow - m.cell_w) < 0.05f;
+  return m;
+}
+
+// The x of byte `col` of `line` from that of byte `from`.
+static F32 MarkX(const TextViewInfo &info, ResourcePack &res, const MarkMetrics &m, I32 line, I32 from, I32 col)
+{
+  if (m.fixed_width) {
+    const std::string &text = info.buffer.lines[line].data;
+    return (TabsVisualColumn(text, col, res.tab_width) - TabsVisualColumn(text, from, res.tab_width)) * m.cell_w;
+  }
+  return GetTextSize(res, info.font_id, TxtShownText(info.buffer, res.tab_width, line, from, col)).x;
+}
+
+// The columns of leading whitespace of `line`, or -1 if it is empty or only whitespace.
+static I32 LeadingIndentColumns(const TextViewInfo &info, ResourcePack &res, I32 line)
+{
+  const std::string &text = info.buffer.lines[line].data;
+  size_t end = text.find_first_not_of(" \t");
+  if (end == std::string::npos) return -1;
+  return TabsVisualColumn(text, (I32)end, res.tab_width);
+}
+
+// How deep the guides run on `line`: its own indentation, or for an empty one
+// the lesser of the nearest text lines around it, so a guide runs through a
+// gap inside a block and stops at the block's end.
+static I32 GuideColumns(const TextViewInfo &info, ResourcePack &res, I32 line)
+{
+  I32 own = LeadingIndentColumns(info, res, line);
+  if (own >= 0) return own;
+  const I32 reach = 200;
+  I32 above = -1, below = -1;
+  for (I32 l = line - 1; l >= 0 && l >= line - reach && above < 0; l--) above = LeadingIndentColumns(info, res, l);
+  for (I32 l = line + 1; l < (I32)info.buffer.lines.size() && l <= line + reach && below < 0; l++) below = LeadingIndentColumns(info, res, l);
+  if (above < 0 || below < 0) return 0;
+  return Math::Min(above, below);
+}
+
+// Marks for bytes [from, to) of `line`, drawn from `line_x` (where byte `from` is) at row `y`.
+static void DrawLineMarks(const TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, const MarkMetrics &m,
+                          F32 line_x, F32 y, F32 h, I32 line, I32 from, I32 to)
+{
+  const std::string &text = info.buffer.lines[line].data;
+  to = Math::Min(to, (I32)text.size());
+
+  if (info.show_whitespace) {
+    const Rgba color = Th(0x8A8A8A66);
+    const F32 dot = Math::Max(2.0f, std::round(h * 0.11f));
+    const F32 stroke = Math::Max(1.0f, std::round(h / 18.0f));
+    for (I32 c = from; c < to; c++) {
+      if (text[c] != ' ' && text[c] != '\t') continue;
+      F32 x0 = line_x + MarkX(info, res, m, line, from, c);
+      F32 x1 = line_x + MarkX(info, res, m, line, from, c + 1);
+      if (text[c] == ' ') {
+        gfx.AddRect(color, {(x0 + x1) * 0.5f - dot * 0.5f, y + h * 0.5f - dot * 0.5f, dot, dot});
+      } else if (x1 - x0 > 6.0f) {
+        // A tab: a line across its width ending in a short upright tick.
+        gfx.AddRect(color, {x0 + 2.0f, y + h * 0.5f - stroke * 0.5f, x1 - x0 - 4.0f, stroke});
+        gfx.AddRect(color, {x1 - 2.0f - stroke, y + h * 0.5f - h * 0.15f, stroke, h * 0.3f});
+      }
+    }
+  }
+
+  if (info.show_indent_guides && from == 0) {
+    I32 columns = GuideColumns(info, res, line);
+    I32 unit = Math::Max(info.indent_unit, 1);
+    const Rgba color = Th(0x8A8A8A33);
+    for (I32 level = 0; (level + 1) * unit <= columns; level++) {
+      F32 x = line_x + (m.fixed_width ? level * unit * m.cell_w
+                                      : GetTextSize(res, info.font_id, std::string(level * unit, ' ')).x);
+      gfx.AddRect(color, {x, y, 1.0f, h});
+    }
+  }
 }
 
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
@@ -663,6 +772,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   cursor_b = range.to;
 
   DrawInfo draw_info = GetDrawInfo(*this, res);
+  MarkMetrics marks = (show_whitespace || show_indent_guides) ? GetMarkMetrics(*this, res) : MarkMetrics{};
 
   auto style_current_line     = this->hl.GetOr(this->hl.Map("editor.current_line"), { 0x333333FF });
   auto style_border           = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
@@ -671,8 +781,6 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   auto style_cursor           = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
   auto style_cursor_unfocused = this->hl.GetOr(this->hl.Map("editor.cursor_unfocused"), { 0x444444FF });
   auto style_line_highlight   = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
-  auto style_scrollbar_track  = this->hl.GetOr(this->hl.Map("editor.scrollbar.track"), { 0xFFFFFF22 });
-  auto style_scrollbar_thumb  = this->hl.GetOr(this->hl.Map("editor.scrollbar.thumb"), { 0xFFFFFF66 });
 
   // -- Full view clip for current-line highlight and gutter --
   gfx.BeginClip(this->view_box);
@@ -682,27 +790,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   if (!word_wrap) {
     I32 visual_row = 0; // counts only visible lines from line_from
-    // Build line->table-block index for O(1) lookup
-    // md_line_map[l] = index into md_tables, or -1 if not a table line
-    // This avoids O(N*T) work in the loop
-    std::unordered_map<I32, int> md_line_map;
-    if (md_tables) {
-      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
-        const auto &tb = (*md_tables)[ti];
-        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
-          md_line_map[tl] = ti;
-        }
-      }
-    }
 
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (IsLineFolded(*this, l)) continue;
-      // Skip non-start table lines in gutter
-      auto it = md_line_map.find(l);
-      if (it != md_line_map.end()) {
-        const auto &tb = (*md_tables)[it->second];
-        if (l != tb.start_line) continue;
-      }
 
       F32 x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + LINE_NUMBER_PADDING;
       F32 y = visual_row * draw_info.line_height + draw_info.offset_y + this->view_box.y;
@@ -727,7 +817,19 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       // Draw DAP execution pointer (yellow arrow)
       if (this->execution_line == l + 1) {
         F32 arrow_x = this->view_box.x;
-        DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", 0xE0AF68FF, {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+        DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", Th(0xE0AF68FF), {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+      }
+
+      // Draw extension gutter icon decoration
+      if (this->decorations) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::GUTTER_ICON && dec.line == l && !dec.text.empty()) {
+            F32 icon_x = this->view_box.x;
+            Rgba icon_col = dec.color ? dec.color : 0xFFFFFFFF;
+            DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), icon_col, {icon_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+            break;
+          }
+        }
       }
       
       // Draw LSP diagnostic indicator in gutter
@@ -741,10 +843,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         if (max_sev <= 4) {
           const char* icon = "";
           Rgba color = 0xFFFFFFFF;
-          if (max_sev == 1) { icon = "✕"; color = 0xFF6666FF; }
-          else if (max_sev == 2) { icon = "⚠"; color = 0xFFCC66FF; }
-          else if (max_sev == 3) { icon = "ℹ"; color = 0x66CCFFFF; }
-          else if (max_sev == 4) { icon = "💡"; color = 0xAAAAAAFF; }
+          if (max_sev == 1) { icon = "✕"; color = Th(0xFF6666FF); }
+          else if (max_sev == 2) { icon = "⚠"; color = Th(0xFFCC66FF); }
+          else if (max_sev == 3) { icon = "ℹ"; color = Th(0x66CCFFFF); }
+          else if (max_sev == 4) { icon = "💡"; color = Th(0xAAAAAAFF); }
           F32 diag_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING - 12.0f;
           DrawTextAligned(gfx, res, this->font_id, icon, color, {diag_x, y, 12.0f, h}, 1.0, 0.5);
         }
@@ -777,7 +879,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (IsFoldStart(*this, l)) {
         bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
         const char *chevron = is_folded ? "\xe2\x96\xb8" : "\xe2\x96\xbe"; // ▸ or ▾
-        Rgba chevron_color = is_folded ? 0xFFAA44FF : 0x888888FF;
+        Rgba chevron_color = Th(is_folded ? 0xFFAA44FF : 0x888888FF);
         F32 fold_x = this->view_box.x + BREAKPOINT_COLUMN_W;
         DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {fold_x, y, FOLD_COLUMN_W, h}, 0.5, 0.5);
       }
@@ -801,6 +903,18 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         SDL_itoa(row.logical_line + 1, line_num_buf, 10);
 
         DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+
+        // Draw extension gutter icon decoration
+        if (this->decorations) {
+          for (const auto &dec : *this->decorations) {
+            if (dec.kind == DecorationKind::GUTTER_ICON && dec.line == row.logical_line && !dec.text.empty()) {
+              F32 icon_x = this->view_box.x;
+              Rgba icon_col = dec.color ? dec.color : 0xFFFFFFFF;
+              DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), icon_col, {icon_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+              break;
+            }
+          }
+        }
 
         // Draw git diff change indicator in gutter (conflict markers take
         // priority, see the non-wrapped branch above for why).
@@ -835,19 +949,30 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   // -- Text area clip (excludes gutter so text doesn't overlap line numbers) --
   gfx.BeginClip(draw_info.text_view_box);
 
+  // Uses of the symbol under the cursor, before the text so it draws over
+  // them; writes (assignments) in their own color.
+  if (this->symbol_highlights && !this->symbol_highlights->empty()) {
+    auto style_symbol = this->hl.GetOr(this->hl.Map("editor.symbol_highlight"), { 0xFFFFFF26 });
+    auto style_symbol_write = this->hl.GetOr(this->hl.Map("editor.symbol_highlight.write"), { 0xFFAA5540 });
+    for (const LspHighlight &h : *this->symbol_highlights) {
+      // A symbol's name is on one line.
+      if (h.start_line != h.end_line || h.end_col <= h.start_col) continue;
+      I32 l = (I32)h.start_line;
+      if (l < 0 || l >= (I32)buffer.lines.size() || IsLineFolded(*this, l)) continue;
+      if (!word_wrap && (l < draw_info.line_from || l > draw_info.line_to)) continue;
+      Rect from = CursorRect(res, {l, (I32)h.start_col});
+      Rect to = CursorRect(res, {l, (I32)h.end_col});
+      if (from.y != to.y) continue; // wrapped onto two rows
+      if (from.y + from.h < view_box.y || from.y > view_box.y + view_box.h) continue;
+      Rgba color = h.kind == LspHighlight::Kind::WRITE ? style_symbol_write.color : style_symbol.color;
+      gfx.AddRect(color, {from.x, from.y, to.x - from.x, from.h});
+    }
+  }
+
   if (!word_wrap) {
     // Selection highlights — skip hidden lines
     I32 vr = 0;
-    // Build md_line_map for text area too
-    std::unordered_map<I32, int> md_line_map;
-    if (md_tables) {
-      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
-        const auto &tb = (*md_tables)[ti];
-        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
-          md_line_map[tl] = ti;
-        }
-      }
-    }
+    std::unordered_map<I32, int> md_line_map = MdDrawnTableLines(*this);
 
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (IsLineFolded(*this, l)) continue;
@@ -864,16 +989,29 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         gfx.AddRect(tint, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
       }
 
+      // Extension line background decorations
+      if (this->decorations) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::LINE_BACKGROUND && dec.line == l) {
+            Rgba bg_col = dec.color ? dec.color : (dec.background ? dec.background : 0x3399FF20);
+            gfx.AddRect(bg_col, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+          }
+        }
+      }
+
       // Check if this line belongs to a table block
       auto it = md_line_map.find(l);
       if (it != md_line_map.end()) {
         const auto &tb = (*md_tables)[it->second];
-        if (l == tb.start_line) {
-          // Draw the whole table here
+        // The whole table, from its first line on screen (the ones scrolled
+        // above it are clipped).
+        if (l == std::max(tb.start_line, draw_info.line_from)) {
           F32 table_x = draw_info.text_view_box.x - scroll_x;
-          DrawMdTable(gfx, res, font_id, tb, table_x, y, draw_info.line_height);
+          F32 table_y = y - (l - tb.start_line) * draw_info.line_height;
+          DrawMdTable(gfx, res, font_id, tb, table_x, table_y, draw_info.line_height);
         }
-        // Skip raw rendering for all table lines
+        // Its lines' slots stay taken, no source text drawn over it.
+        vr++;
         continue;
       }
 
@@ -924,8 +1062,11 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (l >= (I32)this->lines.size()) break;
       if (IsLineFolded(*this, l)) continue;
 
-      // Skip table lines for raw text rendering
-      if (md_line_map.count(l)) continue;
+      // A drawn table's lines: no source text, but keep their slots
+      if (md_line_map.count(l)) {
+        vr++;
+        continue;
+      }
 
       F32 x = 0;
       F32 y = vr * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
@@ -937,7 +1078,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       switch (line.style) {
       case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
       case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
-      case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+      case TextLine::Style::FILE_HEADER: gfx.AddRect(0x0055FF33, line_rect); break;
       default: break;
       }
 
@@ -951,6 +1092,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       for (auto &seg : line.segments) {
         x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
       }
+      if (show_whitespace || show_indent_guides) {
+        DrawLineMarks(*this, gfx, res, marks, line_rect.x, y, h, l, 0, buffer.LineLength(l));
+      }
 
       // If this line is a fold start that is collapsed, draw a placeholder
       if (fold_ranges && folded_lines && folded_lines->count(l)) {
@@ -959,8 +1103,21 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
             char placeholder[64];
             snprintf(placeholder, sizeof(placeholder), "  … %d lines", fr.end_line - fr.start_line);
             F32 px = draw_info.text_view_box.x - this->scroll_x + x;
-            DrawTextAligned(gfx, res, this->font_id, placeholder, 0x888888FF, {px, y, w, h}, 0.0, 0.5);
+            DrawTextAligned(gfx, res, this->font_id, placeholder, Th(0x888888FF), {px, y, w, h}, 0.0, 0.5);
             break;
+          }
+        }
+      }
+
+      // Extension EOL virtual text decorations
+      if (this->decorations) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::EOL_TEXT && dec.line == l && !dec.text.empty()) {
+            F32 eol_x = draw_info.text_view_box.x - this->scroll_x + x + 16.0f;
+            Rgba eol_col = dec.color ? dec.color : Th(0x888888AA);
+            Vector2f ts = GetTextSize(res, this->font_id, dec.text);
+            DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), eol_col, {eol_x, y, ts.x, h}, 0.0, 0.5);
+            x += ts.x + 8.0f;
           }
         }
       }
@@ -983,8 +1140,18 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         switch (line.style) {
         case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
         case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
-        case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+        case TextLine::Style::FILE_HEADER: gfx.AddRect(0x0055FF33, line_rect); break;
         default: break;
+        }
+
+        // Extension line background decorations
+        if (this->decorations) {
+          for (const auto &dec : *this->decorations) {
+            if (dec.kind == DecorationKind::LINE_BACKGROUND && dec.line == row.logical_line) {
+              Rgba bg_col = dec.color ? dec.color : (dec.background ? dec.background : 0x3399FF20);
+              gfx.AddRect(bg_col, line_rect);
+            }
+          }
         }
       }
 
@@ -997,8 +1164,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 sel_start = (row.logical_line == sel_min.line) ? Math::Max(row.start_col, sel_min.column) : row.start_col;
           I32 sel_end = (row.logical_line == sel_max.line) ? Math::Min(row.end_col, sel_max.column) : row.end_col;
           if (sel_start < sel_end) {
-            std::string pre_text = buffer.GetRange({BufferCurs{row.logical_line, row.start_col}, BufferCurs{row.logical_line, sel_start}});
-            std::string sel_text = buffer.GetRange({BufferCurs{row.logical_line, sel_start}, BufferCurs{row.logical_line, sel_end}});
+            std::string pre_text = TxtShownText(buffer, res.tab_width, row.logical_line, row.start_col, sel_start);
+            std::string sel_text = TxtShownText(buffer, res.tab_width, row.logical_line, sel_start, sel_end);
             F32 pre_w = GetTextSize(res, font_id, pre_text).x;
             F32 sel_w = GetTextSize(res, font_id, sel_text).x;
             gfx.AddRect(style_line_highlight.color, {line_rect.x + pre_w, y, sel_w, h});
@@ -1025,14 +1192,14 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 seg_to = Math::Min(seg.range.to.column, row.end_col);
 
           if (seg_from > cur_col) {
-            std::string gap_part = buffer.GetRange({BufferCurs{row.logical_line, cur_col}, BufferCurs{row.logical_line, seg_from}});
+            std::string gap_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, seg_from);
             Vector2f gap_size = GetTextSize(res, font_id, gap_part);
             DrawTextAligned(gfx, res, font_id, gap_part, style_text.color, {line_rect.x + x, y, gap_size.x, h}, 0.0, 0.5);
             x += gap_size.x;
             cur_col = seg_from;
           }
 
-          std::string seg_part = buffer.GetRange({BufferCurs{row.logical_line, seg_from}, BufferCurs{row.logical_line, seg_to}});
+          std::string seg_part = TxtShownText(buffer, res.tab_width, row.logical_line, seg_from, seg_to);
           Vector2f part_size = GetTextSize(res, font_id, seg_part);
           DrawTextAligned(gfx, res, font_id, seg_part, seg.color, {line_rect.x + x, y, part_size.x, h}, 0.0, 0.5);
           x += part_size.x;
@@ -1041,9 +1208,28 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       }
 
       if (cur_col < row.end_col) {
-        std::string rem_part = buffer.GetRange({BufferCurs{row.logical_line, cur_col}, BufferCurs{row.logical_line, row.end_col}});
+        std::string rem_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, row.end_col);
         Vector2f rem_size = GetTextSize(res, font_id, rem_part);
         DrawTextAligned(gfx, res, font_id, rem_part, style_text.color, {line_rect.x + x, y, rem_size.x, h}, 0.0, 0.5);
+        x += rem_size.x;
+      }
+
+      if ((show_whitespace || show_indent_guides) && row.logical_line < (I32)buffer.lines.size()) {
+        DrawLineMarks(*this, gfx, res, marks, line_rect.x, y, h, row.logical_line, row.start_col, row.end_col);
+      }
+
+      // Extension EOL virtual text on the last row of logical line
+      if (this->decorations && row.logical_line >= 0 && row.logical_line < (I32)buffer.lines.size() &&
+          row.end_col >= (I32)buffer.lines[row.logical_line].data.size()) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::EOL_TEXT && dec.line == row.logical_line && !dec.text.empty()) {
+            F32 eol_x = line_rect.x + x + 16.0f;
+            Rgba eol_col = dec.color ? dec.color : Th(0x888888AA);
+            Vector2f ts = GetTextSize(res, this->font_id, dec.text);
+            DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), eol_col, {eol_x, y, ts.x, h}, 0.0, 0.5);
+            x += ts.x + 8.0f;
+          }
+        }
       }
     }
   }
@@ -1092,12 +1278,65 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         F32 underline_w = std::max(r_end.x - r_start.x, 8.0f);
         F32 underline_y = r_start.y + r_start.h - 2;
 
-        Rgba diag_color = 0xFF3333DD; // Error
-        if (diag.severity == 2) diag_color = 0xFFCC00DD; // Warning
-        else if (diag.severity >= 3) diag_color = 0x3399FFDD; // Info/Hint
+        Rgba diag_color = Th(0xFF3333DD); // Error
+        if (diag.severity == 2) diag_color = Th(0xFFCC00DD); // Warning
+        else if (diag.severity >= 3) diag_color = Th(0x3399FFDD); // Info/Hint
 
         gfx.AddRect(diag_color, {underline_x, underline_y, underline_w, 2});
       }
+    }
+  }
+
+  // Render LSP Inlay Hints
+  if (this->inlay_hints && !this->inlay_hints->empty()) {
+    auto style_hint_fg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.text"), { 0x888888FF });
+    auto style_hint_bg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.background"), { 0x33333388 });
+    const char *hfont = res.GetFont("font.ui") ? "font.ui" : this->font_id.data();
+    for (const auto &hint : *this->inlay_hints) {
+      if (hint.line < 0 || hint.line >= (I32)buffer.lines.size() || IsLineFolded(*this, (I32)hint.line)) continue;
+      if (!word_wrap && (hint.line < draw_info.line_from || hint.line > draw_info.line_to)) continue;
+
+      Rect cur_r = CursorRect(res, {(int)hint.line, (int)hint.column});
+      if (cur_r.y + cur_r.h < this->view_box.y || cur_r.y > this->view_box.y + this->view_box.h) continue;
+
+      std::string label = (hint.padding_left ? " " : "") + hint.label + (hint.padding_right ? " " : "");
+      Vector2f hint_size = GetTextSize(res, hfont, label);
+      F32 badge_w = hint_size.x + 6.0f;
+      F32 badge_h = cur_r.h - 4.0f;
+      F32 badge_x = cur_r.x;
+      F32 badge_y = cur_r.y + 2.0f;
+
+      gfx.AddRect(style_hint_bg.color, {badge_x, badge_y, badge_w, badge_h});
+      DrawTextAligned(gfx, res, hfont, label, style_hint_fg.color,
+                      {badge_x + 3.0f, badge_y, hint_size.x, badge_h}, 0.0f, 0.5f);
+    }
+  }
+
+  // Render Extension Inlay Hint Decorations
+  if (this->decorations && !this->decorations->empty()) {
+    auto style_hint_fg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.text"), { 0x888888FF });
+    auto style_hint_bg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.background"), { 0x33333388 });
+    const char *hfont = res.GetFont("font.ui") ? "font.ui" : this->font_id.data();
+    for (const auto &dec : *this->decorations) {
+      if (dec.kind != DecorationKind::INLAY_HINT || dec.text.empty()) continue;
+      if (dec.line < 0 || dec.line >= (I32)buffer.lines.size() || IsLineFolded(*this, (I32)dec.line)) continue;
+      if (!word_wrap && (dec.line < draw_info.line_from || dec.line > draw_info.line_to)) continue;
+
+      Rect cur_r = CursorRect(res, {(int)dec.line, (int)dec.column});
+      if (cur_r.y + cur_r.h < this->view_box.y || cur_r.y > this->view_box.y + this->view_box.h) continue;
+
+      Vector2f hint_size = GetTextSize(res, hfont, dec.text);
+      F32 badge_w = hint_size.x + 6.0f;
+      F32 badge_h = cur_r.h - 4.0f;
+      F32 badge_x = cur_r.x;
+      F32 badge_y = cur_r.y + 2.0f;
+
+      Rgba bg_col = dec.background ? dec.background : style_hint_bg.color;
+      Rgba fg_col = dec.color ? dec.color : style_hint_fg.color;
+
+      gfx.AddRect(bg_col, {badge_x, badge_y, badge_w, badge_h});
+      DrawTextAligned(gfx, res, hfont, dec.text.c_str(), fg_col,
+                      {badge_x + 3.0f, badge_y, hint_size.x, badge_h}, 0.0f, 0.5f);
     }
   }
 
@@ -1111,29 +1350,34 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     } else {
       first_line = std::string(this->ghost_text);
     }
+    // The suggestion continues the line at the cursor, so its tabs reach the
+    // line's stops.
+    if (orig_cursor_a.line >= 0 && orig_cursor_a.line < (I32)buffer.lines.size()) {
+      I32 ghost_vcol = TabsVisualColumn(buffer.lines[orig_cursor_a.line].data, orig_cursor_a.column, res.tab_width);
+      first_line = TabsExpand(first_line, ghost_vcol, res.tab_width);
+    }
     Vector2f ghost_size = GetTextSize(res, this->font_id, first_line);
-    DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), 0x888888AA,
+    DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), Th(0x888888AA),
                     {cur_r.x + cur_r.w, cur_r.y, ghost_size.x, cur_r.h}, 0.0, 0.5);
   }
 
   DrawReviewControls(*this, gfx, res, draw_info);
 
-  // -- Horizontal scrollbar (only when not wrapping) --
-  if (!word_wrap) {
-    F32 max_line_w = this->MaxLineWidth(res);
-    F32 text_area_w = draw_info.text_view_box.w;
-    if (max_line_w > text_area_w) {
-      F32 scrollbar_h = 8.0f;
-      F32 scrollbar_y = draw_info.text_view_box.y + draw_info.text_view_box.h - scrollbar_h;
-      F32 content_w = max_line_w + text_area_w * 0.1f;
-      F32 thumb_w = Math::Max(text_area_w * (text_area_w / content_w), 20.0f);
-      F32 max_scroll = content_w - text_area_w;
-      F32 thumb_x = draw_info.text_view_box.x + (text_area_w - thumb_w) * (scroll_x / max_scroll);
-
-      // Track
-      gfx.AddRect(style_scrollbar_track.color, {draw_info.text_view_box.x, scrollbar_y, text_area_w, scrollbar_h});
-      // Thumb
-      gfx.AddRect(style_scrollbar_thumb.color, {thumb_x, scrollbar_y, thumb_w, scrollbar_h});
+  // -- Scrollbars --
+  {
+    Rect box = draw_info.text_view_box;
+    bool v_shown = this->vscrollbar && this->Height(res) > box.h;
+    bool h_shown = this->hscrollbar && !word_wrap && this->MaxLineWidth(res) > box.w;
+    F32 thickness = ScrollbarThickness();
+    if (this->vscrollbar) {
+      if (v_shown) this->vscrollbar->Place(box, ScrollAxis::VERTICAL, box.h, this->MaxScrollY(res), scroll, h_shown ? thickness : 0);
+      else this->vscrollbar->Hide();
+      this->vscrollbar->Draw(gfx);
+    }
+    if (this->hscrollbar) {
+      if (h_shown) this->hscrollbar->Place(box, ScrollAxis::HORIZONTAL, box.w, this->MaxScrollX(res), scroll_x, v_shown ? thickness : 0);
+      else this->hscrollbar->Hide();
+      this->hscrollbar->Draw(gfx);
     }
   }
 
@@ -1173,7 +1417,7 @@ auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
     MaxLineWidthCache *shared = max_line_width_cache;
 
     if (shared && shared->valid && shared->buffer_revision == buffer.revision &&
-        shared->font == font && shared->font_size == font_size) {
+        shared->font == font && shared->font_size == font_size && shared->tab_width == res.tab_width) {
       _max_line_width_cache = shared->width;
       return shared->width;
     }
@@ -1183,16 +1427,22 @@ auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
     F32 max_w = 0;
     for (IZ l = 0; l < (IZ)buffer.lines.size(); l++) {
       BufferLine &line = buffer.lines[l];
-      if (line.width < 0 || line.width_font != font || line.width_font_size != font_size) {
-        line.width = GetTextSize(res, font_id, line.data).x;
+      if (line.width < 0 || line.width_font != font || line.width_font_size != font_size ||
+          line.width_tab_width != res.tab_width) {
+        if (line.data.find('\t') == std::string::npos) {
+          line.width = GetTextSize(res, font_id, line.data).x;
+        } else {
+          line.width = GetTextSize(res, font_id, TabsExpand(line.data, 0, res.tab_width)).x;
+        }
         line.width_font = font;
         line.width_font_size = font_size;
+        line.width_tab_width = res.tab_width;
       }
       if (line.width > max_w) max_w = line.width;
     }
     _max_line_width_cache = max_w;
     if (shared) {
-      *shared = MaxLineWidthCache{true, buffer.revision, font, font_size, max_w};
+      *shared = MaxLineWidthCache{true, buffer.revision, font, font_size, max_w, res.tab_width};
     }
   }
   return *_max_line_width_cache;
@@ -1212,11 +1462,21 @@ auto TextViewInfo::MaxScrollX(ResourcePack &res) -> F32
   return max_sx < 0 ? 0 : max_sx;
 }
 
+auto TextViewInfo::MaxScrollY(ResourcePack &res) -> F32
+{
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+  return Math::Max(this->Height(res) - draw_info.line_height, 0.0f);
+}
+
 auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
   CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, cursor);
   F32 cur_w = is_block_cursor ? (F32)GetTextSize(res, font_id, "W").x : 2.0f;
+  // A block cursor on a tab covers the tab's span.
+  if (is_block_cursor && buffer.GetChar(cursor) == '\t') {
+    cur_w = GetTextSize(res, font_id, TxtShownText(buffer, res.tab_width, cursor.line, cursor.column, cursor.column + 1)).x;
+  }
 
   return {cursor_scr.x, cursor_scr.y0, cur_w, cursor_scr.y1 - cursor_scr.y0};
 }

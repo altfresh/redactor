@@ -51,6 +51,15 @@ DeclarativeWidget DeclarativeWidget::Text(const std::string &content, Rgba color
   return w;
 }
 
+DeclarativeWidget DeclarativeWidget::Markdown(const std::string &source, Rgba color)
+{
+  DeclarativeWidget w;
+  w.kind = WidgetKind::MARKDOWN;
+  w.text = source;
+  w.style.text_color = color;
+  return w;
+}
+
 DeclarativeWidget DeclarativeWidget::TextInput(const std::string &id, const std::string &placeholder, const std::string &val, WidgetCallback on_change)
 {
   DeclarativeWidget w;
@@ -100,8 +109,84 @@ static UiDimension ToUiDim(UiBuilder &ui, const Dimension &d)
   }
 }
 
-void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, std::unordered_map<std::string, std::string> *state)
+TextInput *DeclarativeUiState::GetTextInput(const std::string &id)
 {
+  auto it = text_inputs.find(id);
+  return it != text_inputs.end() ? &it->second : nullptr;
+}
+
+const TextInput *DeclarativeUiState::GetTextInput(const std::string &id) const
+{
+  auto it = text_inputs.find(id);
+  return it != text_inputs.end() ? &it->second : nullptr;
+}
+
+bool DeclarativeUiState::HasFocus() const
+{
+  if (focused_input_id.empty()) return false;
+  auto it = text_inputs.find(focused_input_id);
+  return it != text_inputs.end() && it->second.focused;
+}
+
+std::string DeclarativeUiState::GetText(const std::string &id) const
+{
+  auto it = text_inputs.find(id);
+  if (it != text_inputs.end()) {
+    return it->second.buf;
+  }
+  return "";
+}
+
+void DeclarativeUiState::SetText(const std::string &id, const std::string &text)
+{
+  TextInput &input = text_inputs[id];
+  input.buf = text;
+  input.cursor = text.size();
+  input.sel_start = (size_t)-1;
+  initialized_inputs.insert(id);
+}
+
+bool DeclarativeUiState::HandleEvent(SDL_Event &event)
+{
+  if (focused_input_id.empty()) return false;
+  auto it = text_inputs.find(focused_input_id);
+  if (it == text_inputs.end()) {
+    focused_input_id.clear();
+    return false;
+  }
+  if (!it->second.focused) {
+    focused_input_id.clear();
+    return false;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.key.key == SDLK_ESCAPE) {
+      it->second.focused = false;
+      focused_input_id.clear();
+      return true;
+    }
+    if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+      if (on_submit) {
+        on_submit(focused_input_id);
+      }
+      return true;
+    }
+  }
+
+  return it->second.HandleEvent(event);
+}
+
+void DeclarativeUiState::Clear()
+{
+  text_inputs.clear();
+  initialized_inputs.clear();
+  focused_input_id.clear();
+}
+
+void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, DeclarativeUiState *state, int depth)
+{
+  if (depth >= MAX_NESTING_DEPTH) return;
+
   switch (w.kind) {
     case WidgetKind::ROW: {
       ui.BeginRow();
@@ -113,7 +198,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, st
       if (w.style.border_color != 0) ui.SetBorder(w.style.border_color);
 
       for (const auto &child : w.children) {
-        Render(ui, child, state);
+        Render(ui, child, state, depth + 1);
       }
       ui.End();
       break;
@@ -130,7 +215,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, st
       if (w.style.border_color != 0) ui.SetBorder(w.style.border_color);
 
       for (const auto &child : w.children) {
-        Render(ui, child, state);
+        Render(ui, child, state, depth + 1);
       }
       ui.End();
       break;
@@ -168,6 +253,11 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, st
       break;
     }
 
+    case WidgetKind::MARKDOWN: {
+      ui.Markdown(w.text, w.style.text_color);
+      break;
+    }
+
     case WidgetKind::ICON: {
       ui.MediaImage(w.icon, w.style.font_size, w.style.text_color);
       break;
@@ -184,17 +274,40 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, st
     }
 
     case WidgetKind::TEXT_INPUT: {
-      ui.BeginRow();
-      if (!w.id.empty()) ui.SetID(w.id);
-      ui.SetInteractive(true);
-      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-      ui.SetPadding(6, 4);
-      ui.SetColor(0x1a1b26FF);
-      ui.SetBorder(0x3b4261FF);
-      std::string display_text = w.value.empty() ? w.placeholder : w.value;
-      Rgba text_col = w.value.empty() ? 0x787c99FF : 0xc0caf5FF;
-      ui.MediaText("font.ui", display_text, text_col);
-      ui.End();
+      if (state && !w.id.empty()) {
+        TextInput &input = state->text_inputs[w.id];
+        if (state->initialized_inputs.find(w.id) == state->initialized_inputs.end()) {
+          input.buf = w.value;
+          input.cursor = w.value.size();
+          state->initialized_inputs.insert(w.id);
+        }
+
+        std::string prev_val = input.buf;
+        const char *ph = w.placeholder.empty() ? "" : w.placeholder.c_str();
+        input.Render(ui, ph, true);
+
+        if (input.focused) {
+          state->focused_input_id = w.id;
+        } else if (state->focused_input_id == w.id) {
+          state->focused_input_id.clear();
+        }
+
+        if (w.on_change && input.buf != prev_val) {
+          w.on_change(w.id, input.buf);
+        }
+      } else {
+        ui.BeginRow();
+        if (!w.id.empty()) ui.SetID(w.id);
+        ui.SetInteractive(true);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 4);
+        ui.SetColor(0x1a1b26FF);
+        ui.SetBorder(0x3b4261FF);
+        std::string display_text = w.value.empty() ? w.placeholder : w.value;
+        Rgba text_col = w.value.empty() ? 0x787c99FF : 0xc0caf5FF;
+        ui.MediaText("font.ui", display_text, text_col);
+        ui.End();
+      }
       break;
     }
 
@@ -202,7 +315,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, st
     default: {
       ui.BeginColumn();
       for (const auto &child : w.children) {
-        Render(ui, child, state);
+        Render(ui, child, state, depth + 1);
       }
       ui.End();
       break;

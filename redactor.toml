@@ -1,6 +1,17 @@
+# Redactor's default settings. Don't edit this file to change yours: put
+# them in your own redactor.toml (Settings > "Edit in redactor.toml" opens
+# it), which is read over this one and is where the app saves settings:
+#   Linux: $XDG_CONFIG_HOME/redactor/, else ~/.config/redactor/
+#   macOS: ~/Library/Application Support/Redactor/
+#   Windows: %APPDATA%\Redactor\
+
 ui_scale = 1.25
 # you can put a custom terminal command
 # terminal_cmd = ["powershell"]
+# npm package (with version) npx runs for the built-in Claude Code agent
+# claude_acp_package = "@agentclientprotocol/claude-agent-acp@0.90.0"
+# the Agent panel (Claude Code, OpenCode over ACP); false removes it entirely
+agent_enabled = true
 font_ui = "assets/uifont.ttf"
 font_code = "assets/d2coding.ttf"
 
@@ -62,6 +73,10 @@ temperature = 0.2
 "editor.scope.punctuation.special"   = "#FF77FF"
 "editor.scope.punctuation.delimiter" = "#888888"
 "editor.scope.string.escape"         = "#FFFF77"
+
+"editor.scope.diff.plus"             = "#75e15c"
+"editor.scope.diff.minus"            = "#FF7777"
+"editor.scope.diff.delta"            = "#FFCC77"
 
 "editor.gutter.border"       = "#444444"
 "editor.gutter.text"         = "#BBBBBB"

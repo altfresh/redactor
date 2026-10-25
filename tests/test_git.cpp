@@ -1,9 +1,10 @@
 #include "test_common.hpp"
+#include "test_git_repo.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/MergeConflict.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <iterator>
@@ -11,6 +12,14 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+#endif
 
 void test_diff()
 {
@@ -75,7 +84,7 @@ void test_diff()
   auto [diff_buf, text_lines] = DiffVisualize(git_parsed);
   assert(diff_buf.lines.size() > 0);
   assert(text_lines.size() == diff_buf.lines.size());
-  assert(text_lines[0].style == TextLine::Style::FILE);
+  assert(text_lines[0].style == TextLine::Style::FILE_HEADER);
 
   // 5a. Every non-empty line's segment must be a same-line span covering the
   // whole line. Minimap.cpp (and any other segment consumer that reads
@@ -158,6 +167,92 @@ void test_diff()
 }
 REGISTER_TEST(test_diff);
 
+// Applies parsed hunks to the old text. The result must equal the new text.
+static std::string ApplyParsedDiff(std::string_view old_text, const DiffParsed &parsed)
+{
+  std::vector<std::string> old_lines;
+  for (size_t pos = 0; pos < old_text.size();) {
+    size_t nl = old_text.find('\n', pos);
+    size_t end = (nl == std::string_view::npos) ? old_text.size() : nl + 1;
+    old_lines.emplace_back(old_text.substr(pos, end - pos));
+    pos = end;
+  }
+
+  std::string out;
+  size_t pos = 0;
+  for (const auto &hunk : parsed.diff) {
+    // A hunk with no old lines names the line before it, so its start is the insertion index.
+    IZ start = (hunk.line_to_a - hunk.line_from_a) > 0 ? hunk.line_from_a - 1 : hunk.line_from_a;
+    while ((IZ)pos < start) {
+      out += old_lines[pos++];
+    }
+    for (const auto &line : hunk.lines) {
+      if (line.kind == DiffLine::Kind::ORIGINAL) {
+        out += line.value + "\n";
+        pos++;
+      } else if (line.kind == DiffLine::Kind::REMOVE) {
+        pos++;
+      } else {
+        out += line.value + "\n";
+      }
+    }
+  }
+  while (pos < old_lines.size()) {
+    out += old_lines[pos++];
+  }
+  return out;
+}
+
+void test_diff_roundtrip()
+{
+  // Deterministic LCG so failures reproduce.
+  uint32_t seed = 12345;
+  auto next = [&](uint32_t n) {
+    seed = seed * 1664525u + 1013904223u;
+    return (seed >> 8) % n;
+  };
+
+  const char *words[] = {"alpha", "beta", "gamma", "delta", "", "eps"};
+  auto make_text = [&](size_t lines) {
+    std::string text;
+    for (size_t i = 0; i < lines; i++) {
+      text += words[next(6)];
+      text += '\n';
+    }
+    return text;
+  };
+
+  for (int iter = 0; iter < 400; iter++) {
+    std::string a = make_text(next(30));
+    std::string b = make_text(next(30));
+    long ctx = (long)next(4);
+
+    std::string unified = DiffComputeUnified(a, b, "a", "b", ctx);
+    if (a == b) {
+      assert(unified.empty());
+      continue;
+    }
+    DiffParsed parsed = DiffParse(unified);
+    assert(ApplyParsedDiff(a, parsed) == b);
+  }
+
+  // Edits in the middle of a large file, past the cap on edit distance.
+  std::string big_a, big_b;
+  for (int i = 0; i < 3000; i++) {
+    big_a += "old " + std::to_string(i) + "\n";
+    big_b += "new " + std::to_string(i) + "\n";
+  }
+  DiffParsed big = DiffParse(DiffComputeUnified(big_a, big_b));
+  assert(ApplyParsedDiff(big_a, big) == big_b);
+
+  // Missing trailing newline on either side.
+  std::string no_nl_a = "one\ntwo";
+  std::string no_nl_b = "one\ntwo\nthree\n";
+  DiffParsed no_nl = DiffParse(DiffComputeUnified(no_nl_a, no_nl_b));
+  assert(ApplyParsedDiff(no_nl_a, no_nl) == no_nl_b);
+}
+REGISTER_TEST(test_diff_roundtrip);
+
 void test_git_service()
 {
   // 1. Detect current repository
@@ -210,27 +305,46 @@ void test_git_service()
   assert(!current_branch_commits.empty());
   assert(current_branch_commits[0].hash == info.recent_commits[0].hash);
 
-  if (info.recent_commits.size() >= 2) {
+  // HEAD~1 is HEAD's first parent, which isn't always the second-newest
+  // commit: after a merge, the merged branch's last commit can be newer
+  // than the first parent. So take the hash git itself gives HEAD~1
+  // (`git show` starts with "commit <hash>").
+  std::string parent_show = GitService::GetCommitDiff(*repo, "HEAD~1");
+  if (parent_show.rfind("commit ", 0) == 0) {
+    std::string parent_hash = parent_show.substr(7, parent_show.find_first_of(" \n", 7) - 7);
+    assert(!parent_hash.empty());
+
     auto parent_ref_commits = GitService::GetCommits(*repo, 5, "HEAD~1");
     assert(!parent_ref_commits.empty());
-    assert(parent_ref_commits[0].hash == info.recent_commits[1].hash);
+    assert(parent_ref_commits[0].hash == parent_hash);
 
     GitRepoInfo parent_ref_info = GitService::GetRepoInfo(*repo, "HEAD~1");
     assert(!parent_ref_info.recent_commits.empty());
-    assert(parent_ref_info.recent_commits[0].hash == info.recent_commits[1].hash);
+    assert(parent_ref_info.recent_commits[0].hash == parent_hash);
   }
+
+  // 6-7 change and revert files, so they get a scratch repo of their own:
+  // reverting in this one would throw away whatever uncommitted edits the
+  // file had.
+  namespace fs = std::filesystem;
+  fs::path scratch = TestGitInit("redactor git test revert");
+  auto sh = [&](const std::string &args) { TestGit(scratch, args); };
+  std::ofstream(scratch / "notes.md", std::ios::binary) << "first line\nsecond line\n";
+  sh("add notes.md");
+  sh("commit -q -m notes");
+  std::string scratch_root = scratch.string();
 
   // 6. Test RevertFile on untracked file
   std::string test_tmp = "test_revert_tmp.txt";
-  std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;
+  fs::path full_tmp = scratch / test_tmp;
   {
     std::ofstream ofs(full_tmp);
     ofs << "temporary content for revert test\n";
   }
-  assert(std::filesystem::exists(full_tmp));
-  bool rev_ok = GitService::RevertFile(*repo, test_tmp);
+  assert(fs::exists(full_tmp));
+  bool rev_ok = GitService::RevertFile(scratch_root, test_tmp);
   assert(rev_ok);
-  assert(!std::filesystem::exists(full_tmp));
+  assert(!fs::exists(full_tmp));
 
   // 7. Test GetBlame's "uncommitted" flag. git blame refuses to run at all
   // on a file with no history ("fatal: no such path in HEAD"), so this
@@ -238,24 +352,24 @@ void test_git_service()
   // line to one, confirm blame flags exactly that line as git's synthetic
   // "Not Committed Yet" entry, then restore it via RevertFile (also
   // exercises RevertFile's primary tracked-file path, unlike step 6 above).
-  std::string blame_target = "CHANGELOG.md";
-  std::filesystem::path blame_target_full = std::filesystem::path(*repo) / blame_target;
-  size_t original_line_count = GitService::GetBlame(*repo, blame_target).size();
+  std::string blame_target = "notes.md";
+  size_t original_line_count = GitService::GetBlame(scratch_root, blame_target).size();
+  assert(original_line_count == 2);
   {
-    std::ofstream ofs(blame_target_full, std::ios::app);
-    ofs << "test_git_service scratch line - reverted at the end of this test\n";
+    std::ofstream ofs(scratch / blame_target, std::ios::app);
+    ofs << "scratch line - reverted below\n";
   }
 
-  auto blame_with_local_edit = GitService::GetBlame(*repo, blame_target);
+  auto blame_with_local_edit = GitService::GetBlame(scratch_root, blame_target);
   assert(blame_with_local_edit.size() == original_line_count + 1);
   assert(blame_with_local_edit.back().uncommitted);
-  if (original_line_count > 0) {
-    assert(!blame_with_local_edit.front().uncommitted);
-  }
+  assert(!blame_with_local_edit.front().uncommitted);
 
-  bool blame_revert_ok = GitService::RevertFile(*repo, blame_target);
+  bool blame_revert_ok = GitService::RevertFile(scratch_root, blame_target);
   assert(blame_revert_ok);
-  assert(GitService::GetBlame(*repo, blame_target).size() == original_line_count);
+  assert(GitService::GetBlame(scratch_root, blame_target).size() == original_line_count);
+
+  fs::remove_all(scratch);
 }
 REGISTER_TEST(test_git_service);
 
@@ -266,18 +380,7 @@ REGISTER_TEST(test_git_service);
 void test_git_service_hostile_input()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor git test";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
+  fs::path repo = TestGitInit("redactor git test");
   auto write = [&](const fs::path &rel, const std::string &content) {
     fs::create_directories((repo / rel).parent_path());
     std::ofstream(repo / rel, std::ios::binary) << content;
@@ -286,11 +389,6 @@ void test_git_service_hostile_input()
     std::ifstream in(repo / rel, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
-
-  sh("init -q");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
 
   // A repo root containing a space
   auto detected = GitService::DetectRepo(repo.string());
@@ -368,6 +466,42 @@ void test_git_service_hostile_input()
 }
 REGISTER_TEST(test_git_service_hostile_input);
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// A process another thread spawns while git runs (a language server, say)
+// mustn't inherit the pipe git's output comes through: git's reader waits for
+// every write end to close, so it would block until that process exits. That
+// froze the UI when clangd started as a file opened.
+void test_git_pipe_not_inherited()
+{
+  std::atomic<bool> stop = false;
+  std::thread spawner([&] {
+    // Children that keep whatever fds they inherit for a while, spawned
+    // without closing any, as fast as git calls are made.
+    std::vector<pid_t> children;
+    char sleep_arg[] = "sleep", secs[] = "0.4";
+    char *argv[] = {sleep_arg, secs, nullptr};
+    while (!stop) {
+      pid_t pid;
+      if (posix_spawnp(&pid, "sleep", nullptr, nullptr, argv, environ) == 0) children.push_back(pid);
+      std::erase_if(children, [](pid_t p) { return waitpid(p, nullptr, WNOHANG) == p; });
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (pid_t p : children) waitpid(p, nullptr, 0);
+  });
+
+  auto slowest = std::chrono::steady_clock::duration::zero();
+  for (int i = 0; i < 30; i++) {
+    auto start = std::chrono::steady_clock::now();
+    assert(GitService::DetectRepo(".").has_value());
+    slowest = std::max(slowest, std::chrono::steady_clock::now() - start);
+  }
+  stop = true;
+  spawner.join();
+  assert(slowest < std::chrono::milliseconds(250));
+}
+REGISTER_TEST(test_git_pipe_not_inherited);
+#endif
+
 // git status --porcelain's unmerged codes (UU/AA/DD/AU/UA/DU/UD) used to fall
 // through to plain MODIFIED. GetStatus must report CONFLICTED instead, and
 // the markers git actually leaves in the working tree must be exactly what
@@ -375,21 +509,9 @@ REGISTER_TEST(test_git_service_hostile_input);
 void test_git_conflict_status()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor git test conflict";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
-  auto sh_allow_fail = [&](const std::string &args) {
-    return std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-  };
+  fs::path repo = TestGitInit("redactor git test conflict");
+  auto sh = [&](const std::string &args) { TestGit(repo, args); };
+  auto sh_allow_fail = [&](const std::string &args) { return TestGitStatus(repo, args); };
   auto write = [&](const std::string &rel, const std::string &content) {
     std::ofstream(repo / rel, std::ios::binary) << content;
   };
@@ -397,11 +519,6 @@ void test_git_conflict_status()
     std::ifstream in(repo / rel, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
-
-  sh("init -q -b main");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
 
   // A textbook "both modified" (UU) conflict: same line changed differently
   // on two branches.
@@ -453,21 +570,9 @@ REGISTER_TEST(test_git_conflict_status);
 void test_git_conflict_status_diff3()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor git test conflict diff3";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
-  auto sh_allow_fail = [&](const std::string &args) {
-    return std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-  };
+  fs::path repo = TestGitInit("redactor git test conflict diff3");
+  auto sh = [&](const std::string &args) { TestGit(repo, args); };
+  auto sh_allow_fail = [&](const std::string &args) { return TestGitStatus(repo, args); };
   auto write = [&](const std::string &rel, const std::string &content) {
     std::ofstream(repo / rel, std::ios::binary) << content;
   };
@@ -476,10 +581,6 @@ void test_git_conflict_status_diff3()
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
 
-  sh("init -q -b main");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
   sh("config merge.conflictStyle diff3");
 
   write("shared.txt", "one\ntwo\nthree\n");
@@ -517,3 +618,223 @@ void test_git_conflict_status_diff3()
   fs::remove_all(repo);
 }
 REGISTER_TEST(test_git_conflict_status_diff3);
+
+void test_git_stash()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = TestGitInit("redactor_git_test_stash");
+  auto sh = [&](const std::string &args) { TestGit(repo, args); };
+  auto write = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(repo / rel, std::ios::binary) << content;
+  };
+  auto read = [&](const std::string &rel) {
+    std::ifstream in(repo / rel, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+
+  std::string root = repo.string();
+
+  write("hello.txt", "initial\n");
+  sh("add hello.txt");
+  sh("commit -q -m init");
+
+  auto stashes = GitService::GetStashes(root);
+  assert(stashes.empty());
+
+  // Modify file and stash
+  write("hello.txt", "modified\n");
+  auto [stash_ok, stash_out] = GitService::Stash(root, "my WIP stash");
+  assert(stash_ok);
+  assert(read("hello.txt") == "initial\n");
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.size() == 1);
+  assert(stashes[0].index_str == "stash@{0}");
+  assert(stashes[0].message.find("my WIP stash") != std::string::npos);
+
+  // Stash another change
+  write("hello.txt", "second mod\n");
+  auto [stash_ok2, stash_out2] = GitService::Stash(root, "second stash");
+  assert(stash_ok2);
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.size() == 2);
+
+  // Pop latest stash
+  auto [pop_ok, pop_out] = GitService::StashPop(root, "");
+  assert(pop_ok);
+  assert(read("hello.txt") == "second mod\n");
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.size() == 1);
+  assert(stashes[0].message.find("my WIP stash") != std::string::npos);
+
+  // Drop remaining stash
+  auto [drop_ok, drop_out] = GitService::StashDrop(root, "stash@{0}");
+  assert(drop_ok);
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.empty());
+
+  fs::remove_all(repo);
+}
+REGISTER_TEST(test_git_stash);
+
+void test_git_ahead_behind_and_sync()
+{
+  namespace fs = std::filesystem;
+  fs::path remote = fs::temp_directory_path() / "redactor_git_test_remote.git";
+  fs::path local1 = fs::temp_directory_path() / "redactor_git_test_local1";
+  fs::path local2 = fs::temp_directory_path() / "redactor_git_test_local2";
+
+  fs::remove_all(remote);
+  fs::remove_all(local1);
+  fs::remove_all(local2);
+
+  fs::create_directories(remote);
+  fs::create_directories(local1);
+
+  auto sh_cmd = [&](const std::string &cmd) {
+    int rc = TestRun(cmd);
+    assert(rc == 0);
+  };
+
+  sh_cmd("git -C \"" + remote.string() + "\" init -q --bare -b main");
+  sh_cmd("git -C \"" + local1.string() + "\" init -q -b main");
+  sh_cmd("git -C \"" + local1.string() + "\" config user.email test@example.com");
+  sh_cmd("git -C \"" + local1.string() + "\" config user.name Test");
+  sh_cmd("git -C \"" + local1.string() + "\" config commit.gpgsign false");
+
+  auto write1 = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(local1 / rel, std::ios::binary) << content;
+  };
+
+  write1("f.txt", "v1\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v1");
+
+  // Before upstream is set: no upstream
+  auto ab = GitService::GetAheadBehind(local1.string());
+  assert(!ab.has_upstream);
+  assert(ab.ahead == 0);
+  assert(ab.behind == 0);
+
+  // Add remote and set upstream
+  sh_cmd("git -C \"" + local1.string() + "\" remote add origin \"" + remote.string() + "\"");
+  sh_cmd("git -C \"" + local1.string() + "\" push -q -u origin main");
+
+  ab = GitService::GetAheadBehind(local1.string());
+  assert(ab.has_upstream);
+  assert(ab.ahead == 0);
+  assert(ab.behind == 0);
+  assert(ab.upstream_branch.find("origin/main") != std::string::npos);
+
+  // Commit locally in local1: ahead = 1
+  write1("f.txt", "v2\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v2");
+
+  ab = GitService::GetAheadBehind(local1.string());
+  assert(ab.has_upstream);
+  assert(ab.ahead == 1);
+  assert(ab.behind == 0);
+
+  // Push to remote
+  auto [push_ok, push_out] = GitService::Push(local1.string());
+  assert(push_ok);
+
+  ab = GitService::GetAheadBehind(local1.string());
+  assert(ab.has_upstream);
+  assert(ab.ahead == 0);
+  assert(ab.behind == 0);
+
+  // Clone to local2
+  sh_cmd("git clone -q -b main \"" + remote.string() + "\" \"" + local2.string() + "\"");
+  sh_cmd("git -C \"" + local2.string() + "\" config user.email test@example.com");
+  sh_cmd("git -C \"" + local2.string() + "\" config user.name Test");
+  sh_cmd("git -C \"" + local2.string() + "\" config commit.gpgsign false");
+
+  auto ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 0);
+  assert(ab2.behind == 0);
+
+  // In local1, make 2 more commits and push
+  write1("f.txt", "v3\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v3");
+
+  write1("f.txt", "v4\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v4");
+
+  auto [push_ok2, push_out2] = GitService::Push(local1.string());
+  assert(push_ok2);
+
+  // local2 before fetch still thinks behind is 0
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.behind == 0);
+
+  // Fetch in local2
+  auto [fetch_ok, fetch_out] = GitService::Fetch(local2.string());
+  assert(fetch_ok);
+
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 0);
+  assert(ab2.behind == 2);
+
+  // Pull in local2
+  auto [pull_ok, pull_out] = GitService::Pull(local2.string());
+  assert(pull_ok);
+
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 0);
+  assert(ab2.behind == 0);
+
+  // Test both ahead and behind simultaneously
+  auto write2 = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(local2 / rel, std::ios::binary) << content;
+  };
+
+  write2("local2_only.txt", "hello\n");
+  sh_cmd("git -C \"" + local2.string() + "\" add local2_only.txt");
+  sh_cmd("git -C \"" + local2.string() + "\" commit -q -m local2_commit");
+
+  write1("local1_only.txt", "world\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add local1_only.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m local1_commit");
+  auto [push_ok3, push_out3] = GitService::Push(local1.string());
+  assert(push_ok3);
+
+  // Fetch in local2: should now be ahead 1 (local2_commit) and behind 1 (local1_commit)
+  auto [fetch_ok2, fetch_out2] = GitService::Fetch(local2.string());
+  assert(fetch_ok2);
+
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 1);
+  assert(ab2.behind == 1);
+
+  fs::remove_all(remote);
+  fs::remove_all(local1);
+  fs::remove_all(local2);
+}
+REGISTER_TEST(test_git_ahead_behind_and_sync);
+
+// The test runner lets git reach local repositories only (test_runner.cpp's
+// sandbox), so a test that ends up in a real checkout can't push or pull.
+void test_git_network_blocked_in_tests()
+{
+#ifdef _WIN32
+  TestSkip("no sandbox on Windows");
+#endif
+  std::filesystem::path dir = TestTempDir("git network");
+  auto start = std::chrono::steady_clock::now();
+  assert(TestGitStatus(dir, "ls-remote https://github.com/git/git.git") != 0);
+  assert(TestGitStatus(dir, "ls-remote git@github.com:git/git.git") != 0);
+  // Refused outright, not timed out on a network that isn't there.
+  assert(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+}
+REGISTER_TEST(test_git_network_blocked_in_tests);

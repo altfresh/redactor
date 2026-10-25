@@ -1,0 +1,688 @@
+// SQLite database explorer and query extension: schema introspection,
+// query execution, TableView export, and query history.
+
+import (
+  "commands.um"
+  "editor.um"
+  "panel.um"
+  "sqlite.um"
+  "storage.um"
+  "ui.um"
+  "window.um"
+  "workspace.um"
+)
+
+var (
+  activeDb: int = -1
+  activePath: str = ""
+  dbStatus: str = ""
+  dbError: str = ""
+  filterText: str = ""
+  tables: []str
+  expandedTables: []str
+  discoveredDbs: []str
+  recentDbs: []str
+  historyQueries: []str
+  historyRows: []int
+  historyOk: []bool
+  historyExpanded: bool = false
+  initialized: bool = false
+)
+
+// Helper: split string by character delimiter
+fn splitBy(s: str, sep: char): []str {
+  var parts: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if s[i] == sep {
+      parts = append(parts, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  parts = append(parts, slice(s, start))
+  return parts
+}
+
+fn parseNumber(s: str): int {
+  n := 0
+  for i := 0; i < len(s); i++ {
+    if s[i] >= '0' && s[i] <= '9' {
+      n = n*10 + int(s[i]) - int('0')
+    }
+  }
+  return n
+}
+
+fn trim(s: str): str {
+  start := 0
+  for start < len(s) && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') {
+    start++
+  }
+  end := len(s)
+  for end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n') {
+    end--
+  }
+  return slice(s, start, end)
+}
+
+fn toLower(s: str): str {
+  res := ""
+  for i := 0; i < len(s); i++ {
+    c := s[i]
+    if c >= 'A' && c <= 'Z' {
+      c = char(int(c) + 32)
+    }
+    res += sprintf("%c", c)
+  }
+  return res
+}
+
+fn findSubstring(s: str, sub: str): int {
+  if len(sub) == 0 { return 0 }
+  if len(s) < len(sub) { return -1 }
+  for i := 0; i <= len(s) - len(sub); i++ {
+    match := true
+    for j := 0; j < len(sub); j++ {
+      if s[i + j] != sub[j] {
+        match = false
+        break
+      }
+    }
+    if match { return i }
+  }
+  return -1
+}
+
+fn contains(haystack: str, needle: str): bool {
+  return findSubstring(haystack, needle) >= 0
+}
+
+fn startsWith(s: str, prefix: str): bool {
+  if len(s) < len(prefix) { return false }
+  return slice(s, 0, len(prefix)) == prefix
+}
+
+fn baseName(path: str): str {
+  for i := len(path) - 1; i >= 0; i-- {
+    if path[i] == '/' || path[i] == '\\' {
+      return slice(path, i + 1)
+    }
+  }
+  return path
+}
+
+fn extractTableName(sql: str): str {
+  lower := toLower(sql)
+  pos := findSubstring(lower, "from ")
+  if pos < 0 { return "" }
+  start := pos + 5
+  for start < len(sql) && (sql[start] == ' ' || sql[start] == '\t' || sql[start] == '"' || sql[start] == '`' || sql[start] == '[') {
+    start++
+  }
+  end := start
+  for end < len(sql) && sql[end] != ' ' && sql[end] != '\t' && sql[end] != '\r' && sql[end] != '\n' && sql[end] != ';' && sql[end] != '"' && sql[end] != '`' && sql[end] != ']' {
+    end++
+  }
+  if end > start {
+    return slice(sql, start, end)
+  }
+  return ""
+}
+
+fn escapeHistorySql(sql: str): str {
+  out := ""
+  for i := 0; i < len(sql); i++ {
+    if sql[i] == '\n' {
+      out += "\\n"
+    } else if sql[i] == '\t' {
+      out += " "
+    } else {
+      out += sprintf("%c", sql[i])
+    }
+  }
+  return out
+}
+
+fn unescapeHistorySql(sql: str): str {
+  out := ""
+  i := 0
+  for i < len(sql) {
+    if i + 1 < len(sql) && sql[i] == '\\' && sql[i + 1] == 'n' {
+      out += "\n"
+      i += 2
+    } else {
+      out += sprintf("%c", sql[i])
+      i++
+    }
+  }
+  return out
+}
+
+fn saveRecentDbs() {
+  content := ""
+  for i := 0; i < len(recentDbs) && i < 8; i++ {
+    if i > 0 { content += "\n" }
+    content += recentDbs[i]
+  }
+  storage::set("recent_dbs", content)
+}
+
+fn loadRecentDbs() {
+  raw := storage::get("recent_dbs", "")
+  if raw == "" { return }
+  lines := splitBy(raw, '\n')
+  recentDbs = []str{}
+  for i := 0; i < len(lines); i++ {
+    t := trim(lines[i])
+    if t != "" {
+      recentDbs = append(recentDbs, t)
+    }
+  }
+}
+
+fn addRecentDb(path: str) {
+  var fresh: []str
+  fresh = append(fresh, path)
+  for i := 0; i < len(recentDbs); i++ {
+    if recentDbs[i] != path && len(fresh) < 8 {
+      fresh = append(fresh, recentDbs[i])
+    }
+  }
+  recentDbs = fresh
+  saveRecentDbs()
+}
+
+fn saveHistory() {
+  content := ""
+  for i := 0; i < len(historyQueries) && i < 30; i++ {
+    okStr := "0"
+    if historyOk[i] { okStr = "1" }
+    esc := escapeHistorySql(historyQueries[i])
+    content += sprintf("%s\t%d\t%s\n", esc, historyRows[i], okStr)
+  }
+  storage::set("history", content)
+}
+
+fn loadHistory() {
+  raw := storage::get("history", "")
+  if raw == "" { return }
+  lines := splitBy(raw, '\n')
+  historyQueries = []str{}
+  historyRows = []int{}
+  historyOk = []bool{}
+  for i := 0; i < len(lines); i++ {
+    line := trim(lines[i])
+    if line == "" { continue }
+    parts := splitBy(line, '\t')
+    if len(parts) >= 3 {
+      q := unescapeHistorySql(parts[0])
+      historyQueries = append(historyQueries, q)
+      historyRows = append(historyRows, parseNumber(parts[1]))
+      historyOk = append(historyOk, parts[2] == "1")
+    }
+  }
+}
+
+fn addHistory(sql: str, rows: int, ok: bool) {
+  var freshQ: []str
+  var freshR: []int
+  var freshOk: []bool
+
+  freshQ = append(freshQ, sql)
+  freshR = append(freshR, rows)
+  freshOk = append(freshOk, ok)
+
+  for i := 0; i < len(historyQueries) && i < 30; i++ {
+    freshQ = append(freshQ, historyQueries[i])
+    freshR = append(freshR, historyRows[i])
+    freshOk = append(freshOk, historyOk[i])
+  }
+
+  historyQueries = freshQ
+  historyRows = freshR
+  historyOk = freshOk
+  saveHistory()
+}
+
+fn scanDatabases() {
+  discoveredDbs = []str{}
+  dbs := workspace::findFiles("*.db")
+  for i := 0; i < len(dbs); i++ {
+    discoveredDbs = append(discoveredDbs, dbs[i])
+  }
+  sqlites := workspace::findFiles("*.sqlite")
+  for i := 0; i < len(sqlites); i++ {
+    discoveredDbs = append(discoveredDbs, sqlites[i])
+  }
+  sqlite3s := workspace::findFiles("*.sqlite3")
+  for i := 0; i < len(sqlite3s); i++ {
+    discoveredDbs = append(discoveredDbs, sqlite3s[i])
+  }
+}
+
+fn isTableExpanded(name: str): bool {
+  for i := 0; i < len(expandedTables); i++ {
+    if expandedTables[i] == name { return true }
+  }
+  return false
+}
+
+fn toggleTableExpanded(name: str) {
+  for i := 0; i < len(expandedTables); i++ {
+    if expandedTables[i] == name {
+      var fresh: []str
+      for j := 0; j < len(expandedTables); j++ {
+        if j != i { fresh = append(fresh, expandedTables[j]) }
+      }
+      expandedTables = fresh
+      return
+    }
+  }
+  expandedTables = append(expandedTables, name)
+}
+
+fn refreshSchema*() {
+  if activeDb >= 0 && sqlite::isOpen(activeDb) {
+    tables = sqlite::getTables(activeDb)
+    dbStatus = sprintf("Connected (%d tables/views)", len(tables))
+  } else {
+    tables = []str{}
+  }
+  scanDatabases()
+}
+
+fn connectDb(path: str) {
+  if activeDb >= 0 {
+    sqlite::close(activeDb)
+    activeDb = -1
+  }
+
+  dbError = ""
+  dbStatus = "Connecting..."
+  trimmedPath := trim(path)
+  if trimmedPath == "" {
+    dbError = "Database path cannot be empty."
+    dbStatus = ""
+    return
+  }
+
+  handle := sqlite::open(trimmedPath)
+  if handle < 0 || !sqlite::isOpen(handle) {
+    dbError = sqlite::lastError(handle)
+    if dbError == "" { dbError = "Failed to open database" }
+    dbStatus = ""
+    return
+  }
+
+  activeDb = handle
+  activePath = trimmedPath
+  dbError = ""
+  addRecentDb(trimmedPath)
+  storage::set("last_db", trimmedPath)
+  refreshSchema()
+}
+
+fn connect*(path: str) {
+  connectDb(path)
+}
+
+fn disconnectCurrent*() {
+  if activeDb >= 0 {
+    sqlite::close(activeDb)
+    activeDb = -1
+  }
+  activePath = ""
+  tables = []str{}
+  expandedTables = []str{}
+  dbStatus = "Disconnected"
+  dbError = ""
+}
+
+fn runQueryString(sql: str) {
+  if activeDb < 0 || !sqlite::isOpen(activeDb) {
+    dbError = "No SQLite database connected. Connect or open a database first."
+    commands::notifyWarning("SQLite", dbError)
+    return
+  }
+
+  dbError = ""
+  dbStatus = "Executing..."
+
+  res := sqlite::query(activeDb, sql)
+  if res.error != "" {
+    dbError = res.error
+    dbStatus = ""
+    commands::notifyError("SQLite Error", res.error)
+    addHistory(sql, 0, false)
+    return
+  }
+
+  if res.columns > 0 {
+    tabTitle := "[SQL Result]"
+    tblName := extractTableName(sql)
+    if tblName != "" {
+      tabTitle = "[SQL] " + tblName
+    }
+    editor::openTable(tabTitle, res.csv)
+    dbStatus = sprintf("✓ %d rows returned (%d cols)", res.rows, res.columns)
+    addHistory(sql, res.rows, true)
+  } else {
+    dbStatus = sprintf("✓ %d rows affected", res.rows)
+    addHistory(sql, res.rows, true)
+    refreshSchema()
+  }
+}
+
+fn newQueryEditor*() {
+  defTbl := "sqlite_master"
+  if len(tables) > 0 {
+    defTbl = tables[0]
+  }
+  content := "-- SQLite Query Scratchpad\n-- Press Ctrl+Enter to execute\n\nSELECT * FROM " + defTbl + " LIMIT 100;\n"
+  editor::newBuffer(content)
+}
+
+fn runActiveQuery*() {
+  if activeDb < 0 || !sqlite::isOpen(activeDb) {
+    commands::notifyWarning("SQLite", "No database connected. Connect or open a database first.")
+    return
+  }
+
+  var sql: str
+  if editor::hasSelection() {
+    sql = editor::getSelectionText()
+  } else {
+    sql = editor::getText()
+  }
+
+  sql = trim(sql)
+  if sql == "" {
+    commands::notifyWarning("SQLite", "No SQL query to execute. Type a query or select text.")
+    return
+  }
+
+  runQueryString(sql)
+}
+
+fn openDatabasePrompt*() {
+  scanDatabases()
+  var items: []str
+  for i := 0; i < len(discoveredDbs); i++ {
+    items = append(items, discoveredDbs[i])
+  }
+  for i := 0; i < len(recentDbs); i++ {
+    already := false
+    for j := 0; j < len(items); j++ {
+      if items[j] == recentDbs[i] { already = true; break }
+    }
+    if !already { items = append(items, recentDbs[i]) }
+  }
+  if len(items) > 0 {
+    window::showQuickPick(items, "Select database to open", "onQuickPickResult")
+  } else {
+    commands::notifyInfo("SQLite", "Enter the database path in the SQLite Explorer panel.")
+  }
+}
+
+fn onQuickPickResult*(chosen: str) {
+  if chosen != "" {
+    connectDb(chosen)
+  }
+}
+
+fn addLine(root: int, text: str) {
+  row := ui::newRow()
+  ui::addChild(row, ui::newGap(6.0, 0.0))
+  ui::addChild(row, ui::newText(text))
+  ui::addChild(root, row)
+}
+
+fn renderSqlitePanel*(panel: str) {
+  if !initialized {
+    initialized = true
+    loadRecentDbs()
+    loadHistory()
+    scanDatabases()
+    lastDb := storage::get("last_db", "")
+    if lastDb != "" {
+      connectDb(lastDb)
+    }
+  }
+
+  root := ui::newColumn()
+
+  // 1. Database Path Input Row
+  ui::addChild(root, ui::newTextInput("db_path", "Enter database path...", activePath))
+  ui::addChild(root, ui::newGap(0.0, 4.0))
+
+  // 2. Action Buttons Row
+  btnRow := ui::newRow()
+  ui::addChild(btnRow, ui::newGap(6.0, 0.0))
+  if activeDb < 0 || !sqlite::isOpen(activeDb) {
+    ui::addChild(btnRow, ui::newButton("btn_connect", "Connect"))
+    ui::addChild(btnRow, ui::newGap(6.0, 0.0))
+    ui::addChild(btnRow, ui::newButton("btn_browse", "Browse..."))
+  } else {
+    ui::addChild(btnRow, ui::newButton("btn_new_query", "+ New Query"))
+    ui::addChild(btnRow, ui::newGap(6.0, 0.0))
+    ui::addChild(btnRow, ui::newButton("btn_refresh", "Refresh"))
+    ui::addChild(btnRow, ui::newGap(6.0, 0.0))
+    ui::addChild(btnRow, ui::newButton("btn_disconnect", "Disconnect"))
+  }
+  ui::addChild(root, btnRow)
+  ui::addChild(root, ui::newGap(0.0, 6.0))
+
+  // 3. Error Banner
+  if dbError != "" {
+    addLine(root, "Error: " + dbError)
+    ui::addChild(root, ui::newGap(0.0, 4.0))
+  }
+
+  // 4. Status Banner
+  if dbStatus != "" {
+    addLine(root, dbStatus)
+    ui::addChild(root, ui::newGap(0.0, 4.0))
+  }
+
+  // 5. Not Connected: Discovered and Recent Databases
+  if activeDb < 0 || !sqlite::isOpen(activeDb) {
+    if len(discoveredDbs) > 0 {
+      ui::addChild(root, ui::newGap(0.0, 4.0))
+      addLine(root, "Discovered in Workspace:")
+      for i := 0; i < len(discoveredDbs); i++ {
+        row := ui::newRow()
+        ui::addChild(row, ui::newGap(10.0, 0.0))
+        ui::addChild(row, ui::newButton("disc:" + discoveredDbs[i], baseName(discoveredDbs[i])))
+        ui::addChild(root, row)
+        ui::addChild(root, ui::newGap(0.0, 2.0))
+      }
+    }
+
+    if len(recentDbs) > 0 {
+      ui::addChild(root, ui::newGap(0.0, 4.0))
+      addLine(root, "Recent Databases:")
+      for i := 0; i < len(recentDbs); i++ {
+        row := ui::newRow()
+        ui::addChild(row, ui::newGap(10.0, 0.0))
+        ui::addChild(row, ui::newButton("rec:" + recentDbs[i], baseName(recentDbs[i])))
+        ui::addChild(root, row)
+        ui::addChild(root, ui::newGap(0.0, 2.0))
+      }
+    }
+
+    panel::setRoot(root)
+    return
+  }
+
+  // 6. Query History Section (Collapsible)
+  if len(historyQueries) > 0 {
+    histChev := "> "
+    if historyExpanded { histChev = "v " }
+    histHdrRow := ui::newRow()
+    ui::addChild(histHdrRow, ui::newGap(6.0, 0.0))
+    ui::addChild(histHdrRow, ui::newButton("tog_hist", sprintf("%sRecent Queries (%d)", histChev, len(historyQueries))))
+    ui::addChild(histHdrRow, ui::newGap(8.0, 0.0))
+    if historyExpanded {
+      ui::addChild(histHdrRow, ui::newButton("clear_hist", "Clear"))
+    }
+    ui::addChild(root, histHdrRow)
+    ui::addChild(root, ui::newGap(0.0, 4.0))
+
+    if historyExpanded {
+      for h := 0; h < len(historyQueries) && h < 8; h++ {
+        hRow := ui::newRow()
+        ui::addChild(hRow, ui::newGap(12.0, 0.0))
+        icon := "✗"
+        if historyOk[h] { icon = "✓" }
+        ui::addChild(hRow, ui::newText(icon))
+        ui::addChild(hRow, ui::newGap(4.0, 0.0))
+        ui::addChild(hRow, ui::newButton("hrun:" + sprintf("%d", h), "▶"))
+        ui::addChild(hRow, ui::newGap(4.0, 0.0))
+
+        preview := historyQueries[h]
+        if len(preview) > 20 {
+          preview = slice(preview, 0, 20) + "..."
+        }
+        ui::addChild(hRow, ui::newButton("hload:" + sprintf("%d", h), preview))
+        ui::addChild(root, hRow)
+        ui::addChild(root, ui::newGap(0.0, 2.0))
+      }
+      ui::addChild(root, ui::newGap(0.0, 4.0))
+    }
+  }
+
+  // 7. Table Filter Input
+  ui::addChild(root, ui::newTextInput("tbl_filter", "Filter tables & views...", filterText))
+  ui::addChild(root, ui::newGap(0.0, 4.0))
+
+  // 8. Tables / Views Tree
+  tblHdrRow := ui::newRow()
+  ui::addChild(tblHdrRow, ui::newGap(6.0, 0.0))
+  ui::addChild(tblHdrRow, ui::newText(sprintf("Objects (%d):", len(tables))))
+  ui::addChild(root, tblHdrRow)
+  ui::addChild(root, ui::newGap(0.0, 4.0))
+
+  lowerFilter := toLower(filterText)
+
+  for t := 0; t < len(tables); t++ {
+    tbl := tables[t]
+    if lowerFilter != "" && !contains(toLower(tbl), lowerFilter) {
+      continue
+    }
+
+    tRow := ui::newRow()
+    ui::addChild(tRow, ui::newGap(6.0, 0.0))
+    chev := "> "
+    if isTableExpanded(tbl) { chev = "v " }
+    ui::addChild(tRow, ui::newButton("tog_tbl:" + tbl, chev))
+    ui::addChild(tRow, ui::newGap(4.0, 0.0))
+    ui::addChild(tRow, ui::newButton("sel1000:" + tbl, tbl))
+    ui::addChild(root, tRow)
+
+    if isTableExpanded(tbl) {
+      // Table Quick Actions Bar
+      actRow := ui::newRow()
+      ui::addChild(actRow, ui::newGap(16.0, 0.0))
+      ui::addChild(actRow, ui::newButton("sel100:" + tbl, "Select 100"))
+      ui::addChild(actRow, ui::newGap(4.0, 0.0))
+      ui::addChild(actRow, ui::newButton("schema:" + tbl, "Schema"))
+      ui::addChild(actRow, ui::newGap(4.0, 0.0))
+      ui::addChild(actRow, ui::newButton("ddl:" + tbl, "DDL"))
+      ui::addChild(actRow, ui::newGap(4.0, 0.0))
+      ui::addChild(actRow, ui::newButton("cnt:" + tbl, "Count"))
+      ui::addChild(root, actRow)
+      ui::addChild(root, ui::newGap(0.0, 4.0))
+
+      // Columns List
+      cols := sqlite::getTableColumns(activeDb, tbl)
+      for c := 0; c < len(cols); c++ {
+        col := cols[c]
+        cRow := ui::newRow()
+        ui::addChild(cRow, ui::newGap(20.0, 0.0))
+        badge := ""
+        if col.isPk != 0 { badge += " [PK]" }
+        if col.notNull != 0 { badge += " [NN]" }
+        if col.defaultVal != "" { badge += " =" + col.defaultVal }
+        ui::addChild(cRow, ui::newText(col.name + " (" + col.typeName + ")" + badge))
+        ui::addChild(root, cRow)
+      }
+      ui::addChild(root, ui::newGap(0.0, 4.0))
+    }
+
+    ui::addChild(root, ui::newGap(0.0, 2.0))
+  }
+
+  panel::setRoot(root)
+}
+
+fn onPanelEvent*(panel: str, id: str) {
+  if id == "btn_connect" || id == "submit:db_path" {
+    entered := ui::getInputText("db_path")
+    if entered == "" { entered = activePath }
+    connectDb(entered)
+  } else if startsWith(id, "connect:") {
+    connectDb(slice(id, 8))
+  } else if startsWith(id, "open_db:") {
+    connectDb(slice(id, 8))
+  } else if id == "btn_browse" {
+    openDatabasePrompt()
+  } else if id == "btn_disconnect" {
+    disconnectCurrent()
+  } else if id == "btn_refresh" {
+    refreshSchema()
+  } else if id == "btn_new_query" {
+    newQueryEditor()
+  } else if id == "submit:tbl_filter" {
+    filterText = ui::getInputText("tbl_filter")
+  } else if id == "tog_hist" {
+    historyExpanded = !historyExpanded
+  } else if id == "clear_hist" {
+    historyQueries = []str{}
+    historyRows = []int{}
+    historyOk = []bool{}
+    saveHistory()
+  } else if startsWith(id, "disc:") {
+    path := slice(id, 5)
+    connectDb(path)
+  } else if startsWith(id, "rec:") {
+    path := slice(id, 4)
+    connectDb(path)
+  } else if startsWith(id, "tog_tbl:") {
+    tbl := slice(id, 8)
+    toggleTableExpanded(tbl)
+  } else if startsWith(id, "sel1000:") {
+    tbl := slice(id, 8)
+    runQueryString("SELECT * FROM \"" + tbl + "\" LIMIT 1000;")
+  } else if startsWith(id, "sel100:") {
+    tbl := slice(id, 7)
+    runQueryString("SELECT * FROM \"" + tbl + "\" LIMIT 100;")
+  } else if startsWith(id, "schema:") {
+    tbl := slice(id, 7)
+    runQueryString("PRAGMA table_info(\"" + tbl + "\");")
+  } else if startsWith(id, "ddl:") {
+    tbl := slice(id, 4)
+    ddl := sqlite::getTableSchema(activeDb, tbl)
+    if ddl != "" {
+      editor::newBuffer("-- Schema for " + tbl + "\n" + ddl + ";\n")
+    }
+  } else if startsWith(id, "cnt:") {
+    tbl := slice(id, 4)
+    res := sqlite::query(activeDb, "SELECT COUNT(*) FROM \"" + tbl + "\";")
+    if res.error == "" && res.csv != "" {
+      lines := splitBy(res.csv, '\n')
+      if len(lines) >= 2 {
+        dbStatus = sprintf("Table \"%s\" has %s rows", tbl, lines[1])
+      }
+    }
+  } else if startsWith(id, "hrun:") {
+    idx := parseNumber(slice(id, 5))
+    if idx >= 0 && idx < len(historyQueries) {
+      runQueryString(historyQueries[idx])
+    }
+  } else if startsWith(id, "hload:") {
+    idx := parseNumber(slice(id, 6))
+    if idx >= 0 && idx < len(historyQueries) {
+      editor::newBuffer(historyQueries[idx])
+    }
+  }
+}

@@ -1,4 +1,5 @@
 #include "MergeView.hpp"
+#include "UI/Theme.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/ResourcePack.hpp"
 
@@ -58,6 +59,8 @@ MergeView::MergeView(Editor &result, ExtensionRegistry &ext_registry)
   incoming_text = BuildSideText(result.buffer, result.Hunks(), HunkChoice::INCOMING);
   current.LoadReadOnly(ext, path, current_text);
   incoming.LoadReadOnly(ext, path, incoming_text);
+  // The sides follow the result's scroll: its scrollbars scroll them all.
+  for (Editor *side : {&current, &incoming}) side->show_vscrollbar = side->show_hscrollbar = false;
 
   if (is_review) {
     current_label = "Original";
@@ -163,13 +166,13 @@ void MergeView::Draw(Editor &result, GfxBuilder &gfx, ResourcePack &res)
   TTF_Font *font = res.GetFont("font.code");
   F32 line_height = font ? TTF_GetFontSize(font) * 1.5f : 0.0f;
 
-  gfx.AddRect(kBackground, full);
-  gfx.AddRect(kChrome, header);
-  gfx.AddRect(kChrome, bar);
+  gfx.AddRect(Th(kBackground), full);
+  gfx.AddRect(Th(kChrome), header);
+  gfx.AddRect(Th(kChrome), bar);
 
   // Header: what each pane is, and a way out.
   _MvText(gfx, res, current_label, _MvSideColor(is_review, true), {left.x + 8, header.y, left.w - 16, header.h}, 0.0f);
-  _MvText(gfx, res, "Result", kLabel, {mid.x + 8, header.y, mid.w - 16, header.h}, 0.0f);
+  _MvText(gfx, res, "Result", Th(kLabel), {mid.x + 8, header.y, mid.w - 16, header.h}, 0.0f);
   _MvText(gfx, res, incoming_label, _MvSideColor(is_review, false), {right.x + 8, header.y, right.w - 16, header.h}, 0.0f);
 
   // Result first: it settles its own scroll this frame, the sides follow it.
@@ -217,7 +220,7 @@ void MergeView::Draw(Editor &result, GfxBuilder &gfx, ResourcePack &res)
     status = std::to_string(left_count) + (is_review ? (left_count == 1 ? " change" : " changes")
                                                      : (left_count == 1 ? " conflict" : " conflicts")) + " left";
   }
-  _MvText(gfx, res, status, kLabel, {x, bar.y, std::max(0.0f, bar.x + bar.w - x - 8), bar.h}, 0.0f);
+  _MvText(gfx, res, status, Th(kLabel), {x, bar.y, std::max(0.0f, bar.x + bar.w - x - 8), bar.h}, 0.0f);
 }
 
 void MergeView::Take(Editor &result, HitKind kind, int chunk_index)

@@ -1,5 +1,22 @@
 #pragma once
+#include "RedactorWindow.hpp"
 
 struct RedactorApp;
+struct CommandContext;
+
+inline bool _EditorHasKeys(const CommandContext &ctx)
+{
+  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->table_view;
+}
+
+#include "AgentFeature.hpp"
 
 void RegisterBuiltinCommands(RedactorApp &app);
+void RegisterWorkbenchCommands(RedactorApp &app);
+void RegisterLayoutCommands(RedactorApp &app);
+void RegisterGitCommands(RedactorApp &app);
+void RegisterEditorCommands(RedactorApp &app);
+void RegisterAiCommands(RedactorApp &app);
+void RegisterDapCommands(RedactorApp &app);
+void RegisterSqliteCommands(RedactorApp &app);
+void RegisterWindowCommands(RedactorApp &app);

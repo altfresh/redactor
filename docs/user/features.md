@@ -1,0 +1,59 @@
+# Editor Features
+
+Redactor is designed to be a blazingly fast, lightweight, and extensible text editor. Here is an overview of its core capabilities and how to use them.
+
+## Core Editing
+- **High Performance:** Custom immediate-mode UI rendering ensures 60+ FPS, minimal latency, and instant startup times.
+- **Multiple Cursors:** Edit multiple lines at once. (Use `Ctrl+D` to select next occurrence, or `Ctrl+Shift+L` to select all occurrences).
+- **Line Editing:** Move a line with `Alt+Up/Down`, copy it with `Shift+Alt+Up/Down`, delete it with `Ctrl+Shift+K`, and open a new line below or above with `Ctrl+Enter` / `Ctrl+Shift+Enter`. `Ctrl+Backspace` and `Ctrl+Delete` delete a word. Enter keeps the line's indentation in every file.
+- **Indent, Brackets and Folding:** `Ctrl+]` / `Ctrl+[` indent and outdent whole lines; `Ctrl+Shift+\` jumps to the matching bracket; `Ctrl+Shift+[` / `Ctrl+Shift+]` fold and unfold the block at the cursor, and `Ctrl+K Ctrl+0` / `Ctrl+K Ctrl+J` fold and unfold everything.
+- **Whitespace and Indent Guides:** Settings (or `show_whitespace` and `indent_guides` under `[editor]` in `redactor.toml`) can draw faint marks over spaces and tabs, and a guide at each level of indentation. The commands **Toggle Show Whitespace** and **Toggle Indent Guides** switch them for one editor. Word wrap, auto-close pairs and these now also apply to editors opened later, not just the ones open when you changed them.
+- **Go to Line:** `Ctrl+G`, then a number (`42`) or a line and column (`42:5`).
+- **Find and Replace:** `Ctrl+F` / `Ctrl+H`, with toggles for match case (`Aa`), whole word (`W`) and regular expressions (`.*`). Regular expressions use JavaScript syntax and can match across lines (`\n`; `^` and `$` match at each line's edge; `.` stops at the end of a line, so use `[\s\S]` to cross it). A replacement can use `$1`, `$<name>` and `$&`.
+- **Replace in Files:** In Search in Files (`Ctrl+Shift+F`) with a folder set, type a replacement and choose **Preview Replace** to see every changed line before and after, then **Apply**. Files open in an editor are changed there as one undo step and left unsaved; other files are written, unless they changed since the preview.
+- **Saving:** Settings can trim trailing whitespace and add a final newline on save, and **Autosave** can write files after a pause or when the window loses focus (`editor.autosave` in `redactor.toml`: `off`, `after_delay`, `on_focus_change`). Autosave writes the text as it is and never overwrites a file that changed on disk.
+- **EditorConfig:** A `.editorconfig` file is read for `indent_style`, `indent_size`, `end_of_line`, `trim_trailing_whitespace` and `insert_final_newline`, and takes priority over the settings for the files it covers.
+- **Vim Mode:** Toggle Vim emulation in the settings to use standard Vim keybindings for movement and editing.
+- **Tree-sitter Highlighting:** Accurate, syntax-aware code highlighting for over 15 languages, including C/C++, JS/TS, Python, Rust, Go, and more.
+- **File Management:** Split panes, drag-and-drop file moving, fuzzy file switcher (`Ctrl+P`), and a command palette (`Ctrl+Shift+P`).
+
+## Learning to Code: Umka Lessons
+The **Lessons** panel turns an Umka course into rustlings-style lessons. **Start the Umka course** copies the one that comes with the editor to `~/redactor-courses/umka` and opens it (run it again later and it opens what you left); or open the folder of any course (one with an `exercises.json`). Each exercise is a small program with work left in it: the panel shows the task, **Open** takes you to the file, and saving it (or **Check**) runs it with the Umka interpreter that ships with the editor and compares the output with what the exercise expects. **Hint**, **Explain** and **Show the solution** (after a failed check) are there when you are stuck, and what you have finished is remembered. Nothing needs to be installed.
+
+## Language Server Protocol (LSP)
+Redactor provides rich IDE features out of the box via LSP:
+- Auto-completion
+- Go to Definition / Declaration / Implementation
+- Hover for Documentation (`Ctrl+K Ctrl+I`)
+- Rename and Code Actions
+- Inline Diagnostics and Error Highlighting
+
+Language servers (like `clangd`, `vtsls`, `pyright`, `rust-analyzer`) are automatically launched based on your project files. You can configure them in `redactor.toml`.
+
+## Built-in Terminal
+No need to switch to another window! Redactor includes a fully featured terminal emulator:
+- Supports 24-bit RGB colors, mouse reporting, and scrollback search.
+- Tab management with drag-to-reorder.
+- Can be launched standalone via `redactor --terminal`.
+
+## AI Integration
+Redactor is built for the AI era:
+- **Inline Completions:** Get ghost-text suggestions from local or cloud LLMs.
+- **Agent Panel:** Chat with a coding agent (like Claude) directly in the editor. The agent can read your files, understand the context, and propose changes.
+- **Diff & Review:** AI edits are presented in a beautiful 3-pane merge editor or review tab. Accept or reject changes hunk-by-hunk.
+- **Semantic Code Search:** Fast embedding-based code search using fast hash projection and SQLite FTS5.
+
+## Debugging (DAP)
+A built-in Debug Adapter Protocol client allows you to step through code, set breakpoints (`F9`), and inspect variables directly in the editor. (Supports `lldb-dap`, `debugpy`, `dlv`, etc.)
+
+## Git Integration
+A source control sidebar allows you to easily stage/unstage files, commit changes, view diffs, and check file history and blame without leaving the editor.
+
+## SQLite Database Explorer
+Redactor includes a built-in SQLite client and interactive SQL query scratchpad:
+- **Automatic File Association:** Opening any `.db`, `.sqlite`, `.sqlite3`, or SQLite-header file from the file tree, quick-open picker (`Ctrl+P`), or drag-and-drop seamlessly connects to the database, opens the SQLite sidebar, and launches a query tab instead of opening binary data.
+- **Standalone Mode:** Launch directly as a dedicated database tool via `redactor --sqlite [optional_db_file]`.
+- **Database Explorer:** Browse tables, schema definitions, columns, primary keys, and indices directly in the sidebar.
+- **Interactive Query Scratchpad:** Execute SQL queries with `Ctrl+Enter`, view tabular results with column sorting, and check execution performance.
+- **Data Export:** Export query results to CSV, JSON, or SQL INSERT scripts with a single click.
+

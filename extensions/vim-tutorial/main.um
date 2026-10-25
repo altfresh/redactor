@@ -3,50 +3,613 @@ import (
   "editor.um"
 )
 
+// Every ---> exercise here is played through the vim engine by
+// tests/test_vim_keys.cpp; change them together.
 fn startTutorial*() {
-  tutorialText := "===============================================================================\n" +
-"=    W E L C O M E   T O   T H E   V I M   T U T O R I A L                    =\n" +
-"===============================================================================\n\n" +
-"Vim is a very powerful editor that has many commands, too many to\n" +
-"explain in a tutor such as this. This tutor is designed to describe\n" +
-"enough of the commands that you will be able to easily use Vim as\n" +
-"an all-purpose editor.\n\n" +
-"Lesson 1: MOVING THE CURSOR\n\n" +
-"  To move the cursor, press the h,j,k,l keys as indicated.\n" +
-"             ^\n" +
-"             k              Hint:  The h key is at the left and moves left.\n" +
-"       < h       l >               The l key is at the right and moves right.\n" +
-"             j                     The j key looks like a drop arrow.\n" +
-"             v\n\n" +
-"  1. Move the cursor around the screen until you are comfortable.\n\n" +
-"Lesson 2: DELETING CHARACTERS\n\n" +
-"  1. Move the cursor to the line below marked --->.\n" +
-"  2. To fix the errors, move the cursor until it is on top of the\n" +
-"     character to be deleted.\n" +
-"  3. Press the  x  key to delete the unwanted character.\n\n" +
-"---> The ccow jumpedd overr the mooon.\n\n" +
-"Lesson 3: TEXT EDITING - DELETION\n\n" +
-"  1. Move the cursor to the line below marked --->.\n" +
-"  2. Move the cursor to the first word that needs to be deleted.\n" +
-"  3. Press  dw  to make the word disappear.\n\n" +
-"---> There are a some words fun that don't belong paper in this sentence.\n\n" +
-"Lesson 4: TEXT EDITING - INSERTION\n\n" +
-"  1. Move the cursor to the first line below marked --->.\n" +
-"  2. To make the first line the same as the second, move the cursor on top\n" +
-"     of the first character AFTER where the text is to be inserted.\n" +
-"  3. Press  i  and type in the necessary additions.\n" +
-"  4. As each error is fixed press <ESC> to return to Normal mode.\n\n" +
-"---> There is text mis this .\n" +
-"---> There is some text missing from this line.\n\n" +
-"Lesson 5: TEXT EDITING - APPENDING\n\n" +
-"  1. Move the cursor to the first line below marked --->.\n" +
-"  2. Move the cursor to the end of the line.\n" +
-"  3. Press  a  and type in the necessary additions.\n" +
-"  4. Press <ESC> to return to Normal mode.\n\n" +
-"---> This line is not complete\n" +
-"---> This line is not complete. Please append this text.\n\n" +
-"===============================================================================\n" +
-"This concludes the brief tutorial. Enjoy using Vim!\n"
+  tutorialText := `===============================================================================
+=      W E L C O M E   T O   T H E   R E D A C T O R   V I M   T U T O R      =
+===============================================================================
+
+Vim mode gives the editor Vim's keys: you move, delete and change text with
+short commands typed in Normal mode, and type text in Insert mode. This tutor
+walks through every command Redactor's Vim mode has, one lesson at a time.
+
+This buffer is a scratch copy. Edit it as much as you like, and close it
+without saving when you're done. Run "Vim Tutorial: Start" for a fresh copy.
+
+Lines marked ---> are for practice. When an indented line follows one, it
+shows what the ---> line should look like when you're done.
+
+The status bar shows the mode you're in: -- NORMAL --, -- INSERT --,
+-- VISUAL --, -- V-LINE --, or the : / ? line you're typing.
+
+NOTE: <ESC> means the Escape key; Ctrl+[ does the same. Whenever you're not
+      sure what mode you're in, press <ESC>: it always takes you back to
+      Normal mode and cancels a half-typed command.
+
+===============================================================================
+CHAPTER 1: MOVING AND EDITING
+===============================================================================
+
+Lesson 1.1: MOVING THE CURSOR
+
+  ** To move the cursor, press the h, j, k, l keys as indicated. **
+             ^
+             k              Hint:  The h key is at the left and moves left.
+       < h       l >               The l key is at the right and moves right.
+             j                     The j key looks like a down arrow.
+             v
+  1. Move the cursor around the screen until you are comfortable.
+  2. Type a number first to move that many times:  5j  moves 5 lines down.
+  3. Hold down  j  until you reach Lesson 1.2.
+
+  The arrow keys work too.
+
+Lesson 1.2: DELETING CHARACTERS
+
+  ** In Normal mode, press  x  to delete the character under the cursor. **
+
+  1. Move the cursor to the line below marked --->.
+  2. To fix the errors, move the cursor until it is on top of the
+     character to be deleted.
+  3. Press the  x  key to delete the unwanted character.
+  4. Repeat steps 2 and 3 until the sentence is correct.
+
+---> The ccow jumpedd overr the mooon.
+     The cow jumped over the moon.
+
+  A count works here too:  3x  deletes three characters.
+
+Lesson 1.3: INSERTING TEXT
+
+  ** In Normal mode, press  i  to insert text before the cursor. **
+
+  1. Move the cursor to the line below marked --->.
+  2. Move the cursor on top of the first character AFTER where the text
+     is to be inserted.
+  3. Press  i  and type in the necessary additions.
+  4. As each error is fixed, press <ESC> to return to Normal mode.
+
+---> There is text mis this .
+     There is some text missing from this line.
+
+Lesson 1.4: APPENDING TEXT
+
+  ** Press  A  to append text at the end of the line. **
+
+  1. Move the cursor to the first line below marked --->.
+     It doesn't matter where on the line the cursor is.
+  2. Press  A  and type in the necessary additions.
+  3. Press <ESC> when the text has been appended.
+  4. Do the same for the second ---> line.
+
+---> There is some text missing fro
+     There is some text missing from this line.
+---> There is also some text miss
+     There is also some text missing here.
+
+  ** Press  a  to append text after the character under the cursor. **
+
+  5. Move to the line below. Put the cursor on the "T" of "Tis", press  a ,
+     type  h  and press <ESC>. Fix the other two words the same way.
+
+---> Tis line neds a few lettrs.
+     This line needs a few letters.
+
+  I  inserts at the start of the line, before its first non-blank character.
+
+===============================================================================
+CHAPTER 2: DELETING
+===============================================================================
+
+Lesson 2.1: DELETING WORDS
+
+  ** Type  dw  to delete a word. **
+
+  1. Move the cursor to the line below marked --->.
+  2. Move the cursor to the beginning of a word that needs to be deleted.
+  3. Type  dw  to make the word disappear, with the space after it.
+  4. Repeat steps 2 and 3 until the sentence is correct.
+
+---> There are a some words fun that don't belong paper in this sentence.
+     There are some words that don't belong in this sentence.
+
+Lesson 2.2: DELETING TO THE END OF THE LINE
+
+  ** Type  d$  (or  D ) to delete to the end of the line. **
+
+  1. Move the cursor to the line below marked --->.
+  2. Move the cursor to the end of the correct line (after the first . ).
+  3. Type  d$  to delete to the end of the line.
+
+---> Somebody typed the end of this line twice. end of this line twice.
+     Somebody typed the end of this line twice.
+
+Lesson 2.3: OPERATORS AND MOTIONS
+
+  Many commands that change text are made from an operator and a motion.
+  d  is the delete operator, and  dw  is  d  with the motion  w .
+
+  Motions also move the cursor on their own. Try each on the line below:
+    w   to the start of the next word
+    b   back to the start of the previous word
+    e   to the end of the word
+    0   to the start of the line
+    ^   to the first non-blank character of the line
+    $   to the end of the line
+
+---> This line has   several words, some_with_underscores and (punctuation)!
+
+  d  takes these motions:  w  $  0  and  G  (Lesson 4.1).  d0  deletes from
+  the start of the line up to the cursor.
+
+Lesson 2.4: USING A COUNT FOR A MOTION
+
+  ** Typing a number before a motion repeats it that many times. **
+
+  1. Move the cursor to the start of the line below marked --->.
+  2. Type  2w  to move the cursor two words forward.
+  3. Type  3e  to move the cursor to the end of the third word forward.
+  4. Type  0  to move to the start of the line.
+  5. Repeat steps 2 to 4 with different numbers.
+
+---> This is just a line with words you can move around in.
+
+Lesson 2.5: USING A COUNT TO DELETE MORE
+
+  ** Typing a number with an operator repeats it that many times. **
+
+  d2w  deletes two words;  2dw  does the same.
+
+  1. Move the cursor to the first UPPER CASE word in the line marked --->.
+  2. Type  d2w  to delete the two UPPER CASE words.
+  3. Repeat for the other runs of UPPER CASE words, with the right count.
+
+---> this ABC DE line FGHI JK LMN OP of words is Q RS TUV cleaned up.
+     this line of words is cleaned up.
+
+Lesson 2.6: OPERATING ON LINES
+
+  ** Type  dd  to delete a whole line. **
+
+  1. Move the cursor to the second line in the phrase below.
+  2. Type  dd  to delete the line.
+  3. Now move to the fourth line.
+  4. Type  2dd  to delete two lines.
+
+--->  1)  Roses are red,
+--->  2)  Mud is fun,
+--->  3)  Violets are blue,
+--->  4)  I have a car,
+--->  5)  Clocks tell time,
+--->  6)  Sugar is sweet
+--->  7)  And so are you.
+
+Lesson 2.7: THE UNDO COMMAND
+
+  ** Press  u  to undo the last command, Ctrl+R to redo it. **
+
+  1. Move the cursor to the line below marked ---> and place it on the
+     first error.
+  2. Type  x  to delete the first unwanted character.
+  3. Now type  u  to undo the last command executed.
+  4. This time fix all the errors on the line using the  x  command.
+  5. Type  u  a few times to undo them one at a time.
+  6. Press Ctrl+R a few times to redo the commands (undo the undos).
+
+---> Fiix the errors oon thhis line and reeplace them witth undo.
+     Fix the errors on this line and replace them with undo.
+
+  Text typed in one go in Insert mode undoes as one change, together with
+  the command that started it.
+
+===============================================================================
+CHAPTER 3: PUTTING, REPLACING AND CHANGING
+===============================================================================
+
+Lesson 3.1: THE PUT COMMAND
+
+  ** Type  p  to put previously deleted text after the cursor. **
+
+  1. Move the cursor to the first ---> line below.
+  2. Type  dd  to delete the line and store it.
+  3. Move the cursor to the c) line, ABOVE where the deleted line should go.
+  4. Type  p  to put the line below the cursor.
+  5. Repeat steps 2 to 4 to put all the lines in the correct order.
+
+---> d) can you learn too?
+---> b) violets are blue,
+---> c) intelligence is learned,
+---> a) roses are red,
+
+  P  (capital) puts the text before the cursor, or above the current line.
+  Deleted and copied text also goes to the system clipboard.
+
+Lesson 3.2: THE REPLACE COMMAND
+
+  ** Type  rx  to replace the character under the cursor with  x . **
+
+  1. Move the cursor to the line below marked --->.
+  2. Move the cursor so that it is on top of the first error.
+  3. Type  r  and then the character which should be there.
+  4. Repeat steps 2 and 3 until the line is correct.
+
+---> Whan this lime was tuoed in, someone presswd some wrojg keys!
+     When this line was typed in, someone pressed some wrong keys!
+
+Lesson 3.3: THE CHANGE OPERATOR
+
+  ** To change until the end of a word, type  cw . **
+
+  1. Move the cursor to the line below marked --->.
+  2. Place the cursor on the "u" in "lubw".
+  3. Type  cw  and the correct word (in this case, type "ine"), then <ESC>.
+  4. Repeat steps 2 and 3 for the other wrong words.
+
+---> This lubw has a few wptfd that mrrf changing usf the change operator.
+     This line has a few words that need changing using the change operator.
+
+  cw  deletes the rest of the word and puts you in Insert mode. Like in Vim,
+  it doesn't take the space after the word, as  dw  does.
+
+Lesson 3.4: MORE CHANGES USING c
+
+  ** c$  (or  C ) changes to the end of the line;  cc  (or  S ) the whole
+     line;  s  the character under the cursor. **
+
+  1. Move the cursor to the first line below marked --->.
+  2. Move the cursor to the "s" of "some help".
+  3. Type  c$  and type the rest of the line like the second one, then <ESC>.
+
+---> The end of this line needs some help to make it like the second.
+     The end of this line needs to be corrected using the  c$  command.
+
+  4. Move to the next ---> line, type  cc , type your name, then <ESC>.
+
+---> Replace this whole line with your name.
+
+  5. On the last ---> line below, put the cursor on the "b", type  s ,
+     then type  c  and <ESC>.
+
+---> A bat sat on the mat.
+     A cat sat on the mat.
+
+  A count with  s  replaces that many characters:  3s .
+
+Lesson 3.5: SWITCHING CASE AND JOINING LINES
+
+  ** Type  ~  to switch the case of the character under the cursor. **
+
+  1. Move the cursor to the "v" of "vim" on the line below marked --->.
+  2. Type  ~  to make it upper case.
+  3. Move to "MAKES" and type  5~  to switch all five letters.
+  4. Fix "FAST" the same way.
+
+---> vim mode MAKES editing FAST.
+     Vim mode makes editing fast.
+
+  ** Type  J  to join the line below to the current one. **
+
+  5. Move the cursor to the line below marked ---> and type  J .
+
+---> This sentence was split
+         across two lines.
+     This sentence was split across two lines.
+
+===============================================================================
+CHAPTER 4: MOVING AROUND AND SEARCHING
+===============================================================================
+
+Lesson 4.1: JUMPING THROUGH THE FILE
+
+  ** Type  G  to move to the last line,  gg  to the first. **
+
+  NOTE: Read this entire lesson before doing any of the steps!
+
+  1. Look at the status bar: the Ln number is the line the cursor is on.
+  2. Type  G  to move to the end of the file.
+     Type  gg  to move to the start of the file.
+  3. Type the line number you were on and then  G . This returns you to
+     the line you were on: 123G goes to line 123.  :123  and pressing
+     <ENTER> does the same.
+  4. Ctrl+D moves half a page down, Ctrl+U half a page up.
+
+  Now do steps 1 to 4.
+
+Lesson 4.2: THE SEARCH COMMAND
+
+  ** Type  /  followed by a phrase to search for it. **
+
+  1. In Normal mode type the  /  character. The status bar shows it, as
+     with the  :  command.
+  2. Now type "errroor" and press <ENTER>. This is the word you want to
+     search for.
+  3. To search for the same phrase again, simply type  n .
+     To search for the same phrase in the opposite direction, type  N .
+  4. To search for a phrase backward, use  ?  instead of  / .
+  5. Type  :noh  and <ENTER> to forget the search.
+
+---> "errroor" is not the way to spell error;  errroor is an error.
+
+  The search looks for the plain text you type, ignoring upper and lower
+  case. When it reaches the end of the file, it goes on from the start.
+
+  ** Type  *  to search for the word under the cursor,  #  to search back. **
+
+  6. Put the cursor on "apple" below and press  *  a few times, then  # .
+
+---> apple pear apple plum apple
+
+Lesson 4.3: MATCHING PARENTHESES
+
+  ** Type  %  to find a matching ),], or } . **
+
+  1. Place the cursor on any (, [, or { in the line below marked --->.
+  2. Now type the  %  character.
+  3. The cursor moves to the matching parenthesis or bracket.
+  4. Type  %  to move the cursor back to the other bracket.
+
+---> This ( is a test line with ('s, ['s ] and {'s } in it. ))
+
+  This is very useful when debugging a program with unmatched parentheses!
+
+Lesson 4.4: FINDING A CHARACTER ON THE LINE
+
+  ** Type  f  and a character to move to it on the current line. **
+
+  1. Move the cursor to the start of the line below marked --->.
+  2. Type  f,  to jump to the comma.
+  3. Type  f;  to jump to the semicolon.
+  4. Type  F,  to jump back to the comma.
+  5. t  and  T  do the same, but stop just before the character.
+
+---> Jump to the comma, then the semicolon; then back to the start.
+
+===============================================================================
+CHAPTER 5: OPENING LINES, COPYING AND REPEATING
+===============================================================================
+
+Lesson 5.1: THE OPEN COMMAND
+
+  ** Type  o  to open a line below the cursor and go into Insert mode. **
+
+  1. Move the cursor to the first line below marked --->.
+  2. Type the lowercase letter  o  to open up a line BELOW the cursor.
+  3. Now type some text and press <ESC> to exit Insert mode.
+  4. On the second ---> line, type  O  (capital) to open a line ABOVE it.
+
+---> After typing  o  the cursor is placed on the open line in Insert mode.
+---> Open up a line above this by typing O, then your text, then <ESC>.
+
+Lesson 5.2: COPYING (YANKING) TEXT
+
+  ** Use the  y  operator to copy text and  p  to put it. **
+
+  1. Move the cursor to "two" in the line below marked --->.
+  2. Type  yw  to copy the word (with the space after it).
+  3. Type  P  to put it before the cursor.
+
+---> one two three
+     one two two three
+
+  4. Now type  yy  (or  Y ) to copy the whole line, then  p  to put a copy
+     below it.
+
+  y$  copies to the end of the line.
+
+Lesson 5.3: INDENTING
+
+  ** Type  >>  to indent a line,  <<  to unindent it. **
+
+  1. Move the cursor to the line below marked --->.
+  2. Type  >>  to indent it, then  <<  to take the indent back.
+  3. A count indents several lines:  3>>  indents this line and two more.
+
+---> Indent this line and then take the indent back.
+
+Lesson 5.4: REPEATING A CHANGE
+
+  ** Type  .  to repeat the last change. **
+
+  1. Move the cursor to the first "bad" on the line below marked --->.
+  2. Type  dw  to delete it.
+  3. Type  w  to move to the next "bad", and  .  to delete it too.
+  4. Repeat step 3 for the rest.
+
+---> bad one bad two bad three bad four
+     one two three four
+
+  5. On the next ---> line, search for "old" with  /old <ENTER>.
+  6. Type  cw  then "new" and <ESC>.
+  7. Type  n  to find the next "old", and  .  to change it the same way.
+
+---> old car, old house, old shoes
+     new car, new house, new shoes
+
+  .  repeats  x  dd  dw  D  cw  cc  C  s  r  ~  J  >>  <<  p  P  and the
+  text object commands of Chapter 6, with the text you typed after a change.
+
+===============================================================================
+CHAPTER 6: TEXT OBJECTS
+===============================================================================
+
+Lesson 6.1: WORDS
+
+  ** After an operator,  iw  is the word under the cursor, aw  the word
+     with the space after it. **
+
+  With text objects, the cursor can be anywhere in the word.
+
+  1. Move the cursor to the second "extra" on the line below marked --->.
+  2. Type  daw  to delete it with its space.
+  3. Move the cursor anywhere in "WORD" and type  ciw , type "one", <ESC>.
+
+---> Delete the extra extra word with daw, and change this WORD with ciw.
+     Delete the extra word with daw, and change this one with ciw.
+
+  iW  and  aW  take a WORD instead: everything between spaces, punctuation
+  included.
+
+Lesson 6.2: QUOTES
+
+  ** i"  is the text inside double quotes,  a"  with the quotes. **
+
+  1. Move the cursor to the line below marked --->.
+  2. Type  ci"  then "hello" and <ESC>. The cursor can be before the quotes.
+
+---> message = "replace everything in these quotes";
+     message = "hello";
+
+  The same works with single quotes:  i'  a' , and with backticks.
+
+Lesson 6.3: BRACKETS
+
+  ** i(  is the text inside parentheses,  a(  with the parentheses. **
+
+  1. Move the cursor inside the parentheses on the first ---> line below.
+  2. Type  di(  to delete everything inside them.
+  3. Move inside the braces on the second ---> line and type  di{ .
+
+---> print(remove these arguments, 42)
+     print()
+---> if (ready) { delete everything in the braces }
+     if (ready) {}
+
+  Brackets:  i( i)  or  ib ,  i{ i}  or  iB ,  i[ i] ,  i< i> , and the
+  same with  a . They work across lines too.
+
+Lesson 6.4: OPERATORS WITH TEXT OBJECTS
+
+  d ,  c  and  y  all take text objects. For example,  yiw  copies the word
+  under the cursor wherever the cursor is in it.
+
+  1. Move the cursor anywhere in "copy" on the line below marked --->.
+  2. Type  yiw  to copy the word.
+  3. Move to the end of the line with  $  and type  p .
+
+---> copy me:
+     copy me:copy
+
+===============================================================================
+CHAPTER 7: VISUAL MODE
+===============================================================================
+
+Lesson 7.1: SELECTING TEXT
+
+  ** Type  v  to start selecting, move to extend the selection, then type an
+     operator. **
+
+  1. Move the cursor to "some" on the line below marked --->.
+  2. Type  v  to start Visual mode. The selection starts at the cursor.
+  3. Move to the space before "words" (for example with  ww  then  h ).
+     The selection includes the character under the cursor.
+  4. Type  d  to delete the selection.
+
+---> This sentence has some unwanted words in it.
+     This sentence has words in it.
+
+  In Visual mode,  d  or  x  deletes,  y  copies,  c  changes (deletes and
+  goes into Insert mode),  >  and  <  indent. All the motions of Chapter 2
+  move the cursor, and so do  G  and  % . <ESC> leaves Visual mode.
+
+Lesson 7.2: SELECTING LINES
+
+  ** Type  V  to select whole lines. **
+
+  1. Move the cursor to the first line below marked --->.
+  2. Type  V , then  jj  to select all three lines.
+  3. Type  >  to indent them all at once.
+  4. Type  V  and  jj  again, then  d  to delete them.
+
+---> Indent these three lines
+---> with V, j and >,
+---> then delete them all.
+
+Lesson 7.3: SELECTING TEXT OBJECTS
+
+  ** In Visual mode,  iw ,  i( ,  a"  and the rest select a text object. **
+
+  1. Move the cursor inside the parentheses on the line below marked --->.
+  2. Type  vi(  to select their contents, then  y  to copy them.
+  3. Move to "words" and type  viw  then  d .
+
+---> call(these words) and delete words
+
+===============================================================================
+CHAPTER 8: MACROS
+===============================================================================
+
+Lesson 8.1: RECORDING AND PLAYING BACK
+
+  ** Type  qa  to record keys into register  a ,  q  to stop, and  @a  to
+     play them back. **
+
+  1. Move the cursor to the first line below marked --->.
+  2. Type  qa  to start recording.
+  3. Type  A;  then <ESC> to add a semicolon, and  j  to go down a line.
+  4. Type  q  to stop recording.
+  5. Type  3@a  to play the macro three times, for the other three lines.
+
+---> int a = 1
+---> int b = 2
+---> int c = 3
+---> int d = 4
+
+  Any letter or digit names a register:  qb ... q , then  @b .
+
+===============================================================================
+CHAPTER 9: COMMANDS
+===============================================================================
+
+Lesson 9.1: THE : COMMANDS
+
+  ** Type  :  to enter a command, then <ENTER> to run it. **
+
+     :w      save the file (:write)
+     :q      close the file (:quit)
+     :wq     save and close (:x does the same)
+     :e FILE open FILE (:edit)
+     :sp     split the editor down (:split)
+     :vsp    split the editor right (:vsplit)
+     :123    go to line 123
+     :noh    forget the search (:nohlsearch)
+
+  <BACKSPACE> on an empty command line, or <ESC>, cancels it.
+
+  NOTE: this tutor is a scratch buffer, so don't try  :w  here.
+
+Lesson 9.2: WINDOW KEYS
+
+  Choose the Vim keybinding preset (in Settings or Keybindings) for Vim's
+  Ctrl+W window keys:
+
+     Ctrl+W V   split right          Ctrl+W S   split down
+     Ctrl+W W   next split           Ctrl+W L   next split
+     Ctrl+W H   previous split       Ctrl+W C   close the split
+     Ctrl+W Q   close the tab
+
+===============================================================================
+SUMMARY
+===============================================================================
+
+  Modes      i a I A o O  insert      v V  visual      : / ?  command line
+             <ESC> or Ctrl+[  back to Normal mode
+  Moving     h j k l  w b e  0 ^ $  gg G 123G  f F t T  %  Ctrl+D Ctrl+U
+  Searching  /text ?text  n N  * #  :noh
+  Deleting   x  dw d$ D d0 dG dd  d + text object
+  Changing   r  cw c$ C cc S s  ~  J  >> <<  c + text object
+  Copying    yy Y yw y$  y + text object  p P
+  Text obj.  iw aw iW aW  i" a" i' a'  i( ib i{ iB i[ i<  (and a...)
+  Undo       u  Ctrl+R  .  repeats the last change
+  Macros     qa ... q  @a  3@a
+  Counts     go before a command or motion: 3j 2dd d3w 5x 3@a
+
+  Not in Redactor's Vim mode yet: named registers ("a), marks, regular
+  expressions in searches, :s, Ctrl+V block selection, R, ; and , ,
+  and operators with other motions (de, db, dt).
+
+This concludes the Vim tutor. Enjoy using Vim mode!
+`
 
   editor::newBuffer(tutorialText)
   commands::notifyInfo("Vim Tutorial", "Tutorial opened! Practice the lessons below.")

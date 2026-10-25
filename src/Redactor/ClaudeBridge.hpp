@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include "Basics/Box.hpp"
 #include <mutex>
 #include <functional>
 #include <optional>
@@ -39,6 +40,12 @@ struct ClaudeBridgeDelegates {
   std::function<std::string(const std::string &path)> formatDocument;
   std::function<std::string(const std::string &path, int line, int col, const std::string &new_name)> renameSymbol;
   std::function<std::string(const std::string &path, int line, int col)> getSignatureHelp;
+  // Pull requests, read-only: gh runs on a worker thread and the reply carries
+  // one text (JSON) when it has answered. There is deliberately no merge tool;
+  // merging is the user's, from the Pull Requests sidebar.
+  std::function<void(ClaudeToolReply reply)> getPullRequests;
+  // The commands that would merge the stack up to PR number `upto`; runs none.
+  std::function<void(int upto, ClaudeToolReply reply)> planPrMerge;
 };
 
 struct ClaudeBridge {
@@ -51,7 +58,7 @@ struct ClaudeBridge {
   ClaudeBridgeDelegates delegates;
 
 #if !defined(REDACTOR_WEB)
-  std::unique_ptr<ix::WebSocketServer> server;
+  Box<ix::WebSocketServer> server;
   std::weak_ptr<ix::WebSocket> active_client;
 #endif
   mutable std::mutex mtx;

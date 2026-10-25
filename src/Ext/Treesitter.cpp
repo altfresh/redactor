@@ -1,5 +1,6 @@
 #include "Treesitter.hpp"
 #include "Basics/Paths.hpp"
+#include "Basics/Defer.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
@@ -8,9 +9,118 @@
 #include "TextEngine/Segmenter.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
+#include <cctype>
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <regex>
+#include <tuple>
+#include <unordered_map>
+
+// RAII wrapper for TSQueryCursor
+struct TsQueryCursor
+{
+  TSQueryCursor *ptr = nullptr;
+
+  TsQueryCursor() : ptr(ts_query_cursor_new()) {}
+  ~TsQueryCursor() { if (ptr) ts_query_cursor_delete(ptr); }
+
+  TsQueryCursor(const TsQueryCursor &) = delete;
+  TsQueryCursor &operator=(const TsQueryCursor &) = delete;
+
+  TsQueryCursor(TsQueryCursor &&other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  TsQueryCursor &operator=(TsQueryCursor &&other) noexcept {
+    if (this != &other) {
+      if (ptr) ts_query_cursor_delete(ptr);
+      ptr = other.ptr;
+      other.ptr = nullptr;
+    }
+    return *this;
+  }
+
+  TSQueryCursor *get() const { return ptr; }
+  operator TSQueryCursor *() const { return ptr; }
+  explicit operator bool() const { return ptr != nullptr; }
+};
+
+// RAII wrapper for TSTree
+struct TsTree
+{
+  TSTree *ptr = nullptr;
+
+  TsTree() = default;
+  explicit TsTree(TSTree *p) : ptr(p) {}
+  ~TsTree() { if (ptr) ts_tree_delete(ptr); }
+
+  TsTree(const TsTree &) = delete;
+  TsTree &operator=(const TsTree &) = delete;
+
+  TsTree(TsTree &&other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  TsTree &operator=(TsTree &&other) noexcept {
+    if (this != &other) {
+      if (ptr) ts_tree_delete(ptr);
+      ptr = other.ptr;
+      other.ptr = nullptr;
+    }
+    return *this;
+  }
+
+  TSTree *get() const { return ptr; }
+  operator TSTree *() const { return ptr; }
+  explicit operator bool() const { return ptr != nullptr; }
+
+  TSTree *Release() {
+    TSTree *p = ptr;
+    ptr = nullptr;
+    return p;
+  }
+
+  void Reset(TSTree *p = nullptr) {
+    if (ptr) ts_tree_delete(ptr);
+    ptr = p;
+  }
+};
+
+// RAII wrapper for TSRange buffer returned by ts_tree_get_changed_ranges
+struct TsChangedRanges
+{
+  TSRange *ranges = nullptr;
+  uint32_t count = 0;
+
+  TsChangedRanges(const TSTree *old_tree, const TSTree *new_tree) {
+    ranges = ts_tree_get_changed_ranges(old_tree, new_tree, &count);
+  }
+  ~TsChangedRanges() {
+    if (ranges) free(ranges);
+  }
+
+  TsChangedRanges(const TsChangedRanges &) = delete;
+  TsChangedRanges &operator=(const TsChangedRanges &) = delete;
+
+  TsChangedRanges(TsChangedRanges &&other) noexcept : ranges(other.ranges), count(other.count) {
+    other.ranges = nullptr;
+    other.count = 0;
+  }
+  TsChangedRanges &operator=(TsChangedRanges &&other) noexcept {
+    if (this != &other) {
+      if (ranges) free(ranges);
+      ranges = other.ranges;
+      count = other.count;
+      other.ranges = nullptr;
+      other.count = 0;
+    }
+    return *this;
+  }
+
+  const TSRange *get() const { return ranges; }
+  const TSRange &operator[](size_t i) const { return ranges[i]; }
+  uint32_t size() const { return count; }
+  explicit operator bool() const { return ranges != nullptr; }
+};
 #include <regex>
 #include <tuple>
 #include <unordered_map>
@@ -41,16 +151,15 @@ extern "C"
 const TSLanguage *tree_sitter_css(void);
 extern "C"
 const TSLanguage *tree_sitter_scss(void);
+extern "C"
+const TSLanguage *tree_sitter_bash(void);
+extern "C"
+const TSLanguage *tree_sitter_rust(void);
+extern "C"
+const TSLanguage *tree_sitter_go(void);
+extern "C"
+const TSLanguage *tree_sitter_diff(void);
 
-
-static
-auto _TS_TypeToColor(const TreeSitter &/*ts*/, const HighlightScopes &hl, std::string_view node_type) -> Rgba
-{
-  std::string scope = "editor.scope."+std::string(node_type);
-  Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
-
-  return hl.GetOr(hl.Map(scope), { default_color }).color;
-}
 
 static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, std::string_view data, std::string_view *fixed_language);
 
@@ -59,11 +168,20 @@ static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, 
 // parsed from, for predicates like (#match? @type "^[A-Z]") that look at it.
 //
 // Where captures overlap, the later pattern in the query wins: highlights.scm files
+// Paints every capture of `query` over `root` into `seg`, shifted by `offset` bytes
+// (non-zero when `root` is a slice of the document). `data` is the text `root` was
+// parsed from, for predicates like (#match? @type "^[A-Z]") that look at it.
+// When range_start / range_end are specified, only captures intersecting that range
+// are queried and painted, and seg is indexed relative to range_start.
+//
+// Where captures overlap, the later pattern in the query wins: highlights.scm files
 // put a general pattern like (identifier) @variable first and more specific ones
 // (function names, calls) after it. Matches come back ordered by where they start,
 // so painting them as they come let the general match, starting at the name,
 // override a specific one starting earlier (at `def`/`function`).
-static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba default_color, Segmenter &seg, TSNode root, U32 offset, std::string_view data)
+static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba default_color, Segmenter &seg,
+                              TSNode root, U32 offset, std::string_view data,
+                              uint32_t range_start = 0, uint32_t range_end = UINT32_MAX)
 {
   struct CapturePaint
   {
@@ -83,7 +201,14 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
     if (map_id != 0) capture_colors[i] = hl.GetOr(map_id, { default_color }).color;
   }
 
-  TSQueryCursor *query_cursor = ts_query_cursor_new();
+  TsQueryCursor query_cursor;
+  if (range_start > 0 || range_end < UINT32_MAX) {
+    uint32_t q_start = (range_start > offset) ? range_start - offset : 0;
+    uint32_t q_end = (range_end > offset) ? std::min((uint32_t)(range_end - offset), (uint32_t)data.size()) : 0;
+    if (q_start < q_end) {
+      ts_query_cursor_set_byte_range(query_cursor, q_start, q_end);
+    }
+  }
   ts_query_cursor_exec(query_cursor, query, root);
   TSQueryMatch match;
   while (ts_query_cursor_next_match(query_cursor, &match)) {
@@ -95,21 +220,30 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
       const std::optional<Rgba> &color = capture_colors[match.captures[i].index];
       if (!color) continue;
 
+      uint32_t start = offset + ts_node_start_byte(match.captures[i].node);
+      uint32_t end   = offset + ts_node_end_byte(match.captures[i].node);
+      if (range_start > 0 || range_end < UINT32_MAX) {
+        if (end <= range_start || start >= range_end) continue;
+      }
+
       paints.push_back({
-        offset + ts_node_start_byte(match.captures[i].node),
-        offset + ts_node_end_byte(match.captures[i].node),
+        start,
+        end,
         *color,
         match.pattern_index
       });
     }
   }
-  ts_query_cursor_delete(query_cursor);
 
   // Stable: within one pattern, matches keep their document order.
   std::stable_sort(paints.begin(), paints.end(),
                    [](const CapturePaint &a, const CapturePaint &b) { return a.pattern < b.pattern; });
   for (const CapturePaint &p : paints) {
-    seg.Paint(p.start, p.end, p.color);
+    int64_t s = std::max((int64_t)p.start, (int64_t)range_start) - (int64_t)range_start;
+    int64_t e = std::min((int64_t)p.end, (int64_t)range_end) - (int64_t)range_start;
+    if (e > s) {
+      seg.Paint(s, e, p.color);
+    }
   }
 }
 
@@ -244,7 +378,9 @@ static void _TS_WarnAboutPredicates(const TSQuery *query, std::string_view where
 // <style> and one with lang="scss"): a language named by a capture wins over a fixed one,
 // and between equals the later pattern wins. A name that isn't in the language table
 // drops that match.
-static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, TSNode root, std::vector<_TS_Injection> &out)
+static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, TSNode root,
+                                  std::vector<_TS_Injection> &out,
+                                  uint32_t range_start = 0, uint32_t range_end = UINT32_MAX)
 {
   const TSQuery *query = ts.injection_query;
 
@@ -261,7 +397,10 @@ static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, T
   }
   if (content_id == UINT32_MAX) return;
 
-  TSQueryCursor *cursor = ts_query_cursor_new();
+  TsQueryCursor cursor;
+  if (range_start > 0 || range_end < UINT32_MAX) {
+    ts_query_cursor_set_byte_range(cursor, range_start, range_end);
+  }
   ts_query_cursor_exec(cursor, query, root);
   TSQueryMatch match;
   while (ts_query_cursor_next_match(cursor, &match)) {
@@ -288,6 +427,9 @@ static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, T
     U32 start = ts_node_start_byte(content);
     U32 end   = ts_node_end_byte(content);
     if (start >= end || end > data.size()) continue;
+    if (range_start > 0 || range_end < UINT32_MAX) {
+      if (end <= range_start || start >= range_end) continue;
+    }
 
     _TS_Injection candidate = {start, end, language, from_capture, match.pattern_index};
     bool claimed = false;
@@ -301,45 +443,72 @@ static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, T
     }
     if (!claimed) out.push_back(candidate);
   }
-  ts_query_cursor_delete(cursor);
 }
 
 // Parses each injected range with its own language and paints the captures over the
 // outer ones, so the two share one Segmenter and no line has to be split. `data` is the
 // text `tree` was parsed from, which starts `offset` bytes into the document.
-static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl, Rgba default_color, std::string_view data, Segmenter &seg, TSTree *tree, U32 offset)
+static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl, Rgba default_color,
+                                std::string_view data, Segmenter &seg, TSTree *tree, U32 offset,
+                                uint32_t range_start = 0, uint32_t range_end = UINT32_MAX)
 {
   if (!ts.injection_query) return;
 
   std::vector<_TS_Injection> injections;
-  _TS_CollectInjections(ts, data, ts_tree_root_node(tree), injections);
+  _TS_CollectInjections(ts, data, ts_tree_root_node(tree), injections, range_start, range_end);
 
   for (const _TS_Injection &injection : injections) {
+    if (range_start > 0 || range_end < UINT32_MAX) {
+      if (offset + injection.end <= range_start || offset + injection.start >= range_end) continue;
+    }
     TreeSitter *inner = ts.GetInjected(injection.language->language);
     std::string_view text = data.substr(injection.start, injection.end - injection.start);
 
-    TSTree *inner_tree = ts_parser_parse_string(inner->parser, nullptr, text.data(), (U32)text.size());
+    TsTree inner_tree(ts_parser_parse_string(inner->parser, nullptr, text.data(), (U32)text.size()));
     if (!inner_tree) continue;
-    _TS_PaintCaptures(inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree), offset + injection.start, text);
-    _TS_PaintInjections(*inner, hl, default_color, text, seg, inner_tree, offset + injection.start);
-    ts_tree_delete(inner_tree);
+    _TS_PaintCaptures(inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree),
+                      offset + injection.start, text, range_start, range_end);
+    _TS_PaintInjections(*inner, hl, default_color, text, seg, inner_tree,
+                        offset + injection.start, range_start, range_end);
   }
 }
 
-auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, std::string_view data, std::vector<TextLine> &lines, TSTree *tree) -> void
+// Highlights a range of whole lines [start_line, end_line] within buf.
+static bool _TS_TokenizeRange(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf,
+                              std::string_view data, int start_line, int end_line,
+                              std::vector<TextLine> &out_lines, TSTree *tree)
 {
-  Segmenter seg(data.size());
+  if (start_line < 0 || end_line >= (int)buf.lines.size() || start_line > end_line) {
+    return false;
+  }
+
+  uint32_t range_start = (uint32_t)buf.CursorToByteOffset({start_line, 0});
+  uint32_t range_end = (end_line + 1 < (int)buf.lines.size())
+    ? (uint32_t)buf.CursorToByteOffset({end_line + 1, 0})
+    : (uint32_t)data.size();
+
+  if (range_end <= range_start) {
+    out_lines.assign(end_line - start_line + 1, {});
+    return true;
+  }
+
+  uint32_t range_size = range_end - range_start;
+  Segmenter seg(range_size);
   Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
 
-  _TS_PaintCaptures(ts.query, hl, default_color, seg, ts_tree_root_node(tree), 0, data);
-  _TS_PaintInjections(ts, hl, default_color, data, seg, tree, 0);
+  _TS_PaintCaptures(ts.query, hl, default_color, seg, ts_tree_root_node(tree), 0, data, range_start, range_end);
+  _TS_PaintInjections(ts, hl, default_color, data, seg, tree, 0, range_start, range_end);
 
-  lines.clear();
+  out_lines.clear();
+  out_lines.push_back({});
+
   std::vector<Segmenter::Segment> segmenter_segments = seg.GetSegments();
 
   BufferByteIter bit{};
-
-  lines.push_back({});
+  bit.cursor = { start_line, 0 };
+  bit.started = false;
+  bit.index_for_line = 0;
+  bit.remaining_for_column = 0;
 
   for (auto &segment : segmenter_segments) {
     if (segment.id == 0) {
@@ -347,21 +516,45 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
     }
 
     BufferCurs from = bit.cursor;
-    for (UZ i=0; i<segment.size; i++)
+    for (UZ i = 0; i < segment.size; i++) {
       buf.NextByteIter(bit);
+    }
     BufferCurs to = bit.cursor;
 
     BufferRangeIter bri({from, to}, buf);
     while (bri.Going()) {
-      lines[lines.size()-1].segments.push_back(TextSeg{
-        .range = bri.Next(),
-        .color = Rgba(segment.id),
-      });
+      BufferRange r = bri.Next();
+      if (out_lines.empty()) out_lines.push_back({});
+      if (r.from.line >= start_line && r.from.line <= end_line) {
+        if (r.from.line != r.to.line || r.from.column != r.to.column) {
+          out_lines.back().segments.push_back(TextSeg{
+            .range = r,
+            .color = Rgba(segment.id),
+          });
+        }
+      }
       if (bri.Going()) {
-        lines.push_back({});
+        if (out_lines.size() < (size_t)(end_line - start_line + 1)) {
+          out_lines.push_back({});
+        }
       }
     }
   }
+
+  while (out_lines.size() < (size_t)(end_line - start_line + 1)) {
+    out_lines.push_back({});
+  }
+
+  return true;
+}
+
+auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, std::string_view data, std::vector<TextLine> &lines, TSTree *tree) -> void
+{
+  if (buf.lines.empty()) {
+    lines.clear();
+    return;
+  }
+  _TS_TokenizeRange(ts, hl, buf, data, 0, (int)buf.lines.size() - 1, lines, tree);
 }
 
 // One row per language. JS/TS reuse the C++ grammar and query (there is no
@@ -381,10 +574,40 @@ auto TreeSitter::Languages() -> const std::vector<LanguageInfo> &
     {Language::ASTRO,           "astro",           tree_sitter_astro,           "astro",           {".astro"}},
     {Language::CSS,             "css",             tree_sitter_css,             "css",             {".css"}},
     {Language::SCSS,            "scss",            tree_sitter_scss,            "scss",            {".scss"}},
+    {Language::BASH,            "bash",            tree_sitter_bash,            "bash",            {".sh", ".bash"}},
+    {Language::RUST,            "rust",            tree_sitter_rust,            "rust",            {".rs"}},
+    {Language::GO,              "go",              tree_sitter_go,              "go",              {".go"}},
+    {Language::DIFF,            "diff",            tree_sitter_diff,            "diff",            {".patch"}}, // .diff files open in the built-in diff viewer
     {Language::MARKDOWN,        "markdown",        tree_sitter_markdown,        "markdown",        {".md", ".markdown"}},
     {Language::MARKDOWN_INLINE, "markdown-inline", tree_sitter_markdown_inline, "markdown-inline", {}},
   };
   return languages;
+}
+
+auto TreeSitter::FindLanguageForFence(std::string_view tag) -> Language
+{
+  std::string name;
+  for (char c : tag) {
+    if (c == ' ' || c == '{' || c == ',') break; // "python title=x", "js{1,3}"
+    name += (char)tolower((unsigned char)c);
+  }
+  if (name.empty()) return Language::NONE;
+  static const std::pair<const char *, const char *> aliases[] = {
+    {"c++", "cpp"}, {"javascript", "typescript"}, {"python3", "python"}, {"py3", "python"},
+    {"shell", "bash"}, {"zsh", "bash"}, {"golang", "go"},
+  };
+  for (auto [alias, real] : aliases) {
+    if (name == alias) name = real;
+  }
+  if (const auto *info = FindLanguageByName(name)) {
+    return info->language == Language::MARKDOWN_INLINE ? Language::NONE : info->language;
+  }
+  for (const auto &info : Languages()) {
+    for (std::string_view ext : info.extensions) {
+      if (ext.size() == name.size() + 1 && ext.substr(1) == name) return info.language;
+    }
+  }
+  return Language::NONE;
 }
 
 auto TreeSitter::FindLanguage(Language lang) -> const LanguageInfo *
@@ -425,8 +648,8 @@ static std::optional<std::string> _TS_ReadBundledFile(std::string_view path)
 // not without limit.
 static constexpr int MAX_INJECTION_DEPTH = 2;
 
-TreeSitter::TreeSitter(Language lang, int injection_depth)
-  : injection_depth(injection_depth)
+TreeSitter::TreeSitter(Language lang, int depth)
+  : injection_depth(depth)
 {
   trace_log("Init treesitter");
 
@@ -501,6 +724,44 @@ auto TreeSitter::Reparse(const HighlightScopes &hl, const Buffer &buf) -> void
   }
 }
 
+// TSPoint columns are bytes within the row, where BufferCurs columns are
+// characters. The buffer already holds the edit: an insert's text is in it, a
+// removal's text is gone and only edit.value says what it was.
+auto TreeSitter::InputEdit(const Buffer &buf, const TextEdit &edit) -> TSInputEdit
+{
+  auto point_at = [&](BufferCurs curs, U64 byte) -> TSPoint {
+    return { (uint32_t)curs.line, (uint32_t)(byte - buf.CursorToByteOffset({curs.line, 0})) };
+  };
+
+  TSInputEdit ts_edit;
+  uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
+  ts_edit.start_byte = start_byte;
+  ts_edit.start_point = point_at(edit.range.from, start_byte);
+
+  if (edit.kind == TextEdit::Kind::INSERT) {
+    uint32_t new_end_byte = (uint32_t)buf.CursorToByteOffset(edit.range.to);
+    ts_edit.old_end_byte = start_byte;
+    ts_edit.new_end_byte = new_end_byte;
+    ts_edit.old_end_point = ts_edit.start_point;
+    ts_edit.new_end_point = point_at(edit.range.to, new_end_byte);
+  } else {
+    // REMOVE: the old end point is where the removed text ended.
+    ts_edit.old_end_byte = start_byte + (uint32_t)edit.value.size();
+    ts_edit.new_end_byte = start_byte;
+    ts_edit.old_end_point = ts_edit.start_point;
+    for (char c : edit.value) {
+      if (c == '\n') {
+        ts_edit.old_end_point.row++;
+        ts_edit.old_end_point.column = 0;
+      } else {
+        ts_edit.old_end_point.column++;
+      }
+    }
+    ts_edit.new_end_point = ts_edit.start_point;
+  }
+  return ts_edit;
+}
+
 auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void
 {
   if (!tree) {
@@ -508,144 +769,78 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
     return;
   }
 
-  TSInputEdit ts_edit;
-  
-  if (edit.kind == TextEdit::Kind::INSERT) {
-    uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
-    uint32_t new_end_byte = (uint32_t)buf.CursorToByteOffset(edit.range.to);
-
-    ts_edit.start_byte = start_byte;
-    ts_edit.old_end_byte = start_byte;
-    ts_edit.new_end_byte = new_end_byte;
-    
-    ts_edit.start_point = { (uint32_t)edit.range.from.line, (uint32_t)edit.range.from.column };
-    ts_edit.old_end_point = ts_edit.start_point;
-    ts_edit.new_end_point = { (uint32_t)edit.range.to.line, (uint32_t)edit.range.to.column };
-  } else {
-    // REMOVE
-    uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
-    
-    ts_edit.start_byte = start_byte;
-    ts_edit.old_end_byte = start_byte + (uint32_t)edit.value.size();
-    ts_edit.new_end_byte = start_byte;
-    
-    ts_edit.start_point = { (uint32_t)edit.range.from.line, (uint32_t)edit.range.from.column };
-    ts_edit.old_end_point = { (uint32_t)edit.range.to.line, (uint32_t)edit.range.to.column };
-    ts_edit.new_end_point = ts_edit.start_point;
-  }
-
+  TSInputEdit ts_edit = InputEdit(buf, edit);
   ts_tree_edit(tree, &ts_edit);
 
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
-  TSTree *new_tree = ts_parser_parse_string(parser, tree, buf_data.data(), buf_data.size());
-  
-  if (new_tree) {
-    ts_tree_delete(tree);
-    tree = new_tree;
-    _TS_Tokenize(*this, hl, buf, buf_data, lines, tree);
-  } else {
+  TsTree new_tree(ts_parser_parse_string(parser, tree, buf_data.data(), buf_data.size()));
+  if (!new_tree) {
     Reparse(hl, buf);
+    return;
   }
+
+  TsChangedRanges ts_ranges(tree, new_tree);
+
+  uint32_t min_start = ts_edit.start_byte;
+  uint32_t max_end = std::max(ts_edit.start_byte, ts_edit.new_end_byte);
+  for (uint32_t i = 0; i < ts_ranges.size(); i++) {
+    min_start = std::min(min_start, ts_ranges[i].start_byte);
+    max_end = std::max(max_end, ts_ranges[i].end_byte);
+  }
+
+  ts_tree_delete(tree);
+  tree = new_tree.Release();
+
+  int old_lines_count = (int)this->lines.size();
+  int new_lines_count = (int)buf.lines.size();
+  int line_delta = new_lines_count - old_lines_count;
+
+  int start_line = buf.ByteOffsetToCursor(min_start).line;
+  int end_line = buf.ByteOffsetToCursor(max_end).line;
+
+  start_line = std::clamp(start_line, 0, std::max(0, new_lines_count - 1));
+  end_line = std::clamp(end_line, start_line, std::max(0, new_lines_count - 1));
+
+  int old_resume_line = (end_line + 1) - line_delta;
+
+  if (old_resume_line < 0 || old_resume_line > old_lines_count || old_lines_count == 0) {
+    _TS_Tokenize(*this, hl, buf, buf_data, this->lines, tree);
+    return;
+  }
+
+  std::vector<TextLine> rehighlighted;
+  if (!_TS_TokenizeRange(*this, hl, buf, buf_data, start_line, end_line, rehighlighted, tree) ||
+      rehighlighted.size() != (size_t)(end_line - start_line + 1)) {
+    _TS_Tokenize(*this, hl, buf, buf_data, this->lines, tree);
+    return;
+  }
+
+  std::vector<TextLine> result;
+  result.reserve(new_lines_count);
+
+  for (int i = 0; i < start_line && i < old_lines_count; i++) {
+    result.push_back(std::move(this->lines[i]));
+  }
+
+  for (auto &tl : rehighlighted) {
+    result.push_back(std::move(tl));
+  }
+
+  for (int i = old_resume_line; i < old_lines_count; i++) {
+    if (line_delta != 0) {
+      for (auto &seg : this->lines[i].segments) {
+        seg.range.from.line += line_delta;
+        seg.range.to.line += line_delta;
+      }
+    }
+    result.push_back(std::move(this->lines[i]));
+  }
+
+  this->lines = std::move(result);
 }
 
 auto TreeSitter::GetSegments() const -> const std::vector<TextLine> &
 {
   return this->lines;
-}
-
-// Walk a TSNode tree, collecting all nodes whose type == "inline"
-static void _TS_CollectInlineNodes(TSNode node, std::vector<TSNode> &out)
-{
-  const char *type = ts_node_type(node);
-  if (strcmp(type, "inline") == 0) {
-    out.push_back(node);
-    return; // don't recurse into inline (all children are inline content)
-  }
-  uint32_t count = ts_node_child_count(node);
-  for (uint32_t i = 0; i < count; i++) {
-    _TS_CollectInlineNodes(ts_node_child(node, i), out);
-  }
-}
-
-// Overlay inline highlights onto the block-level lines array.
-// For each segment in `lines`, if it falls within an inline byte range and
-// the inline parser gives it a more specific color, replace the segment's color.
-auto TreeSitter::MergeInlineHighlights(const HighlightScopes &hl, const Buffer &buf, TreeSitter &inline_ts) -> void
-{
-  if (!tree) return;
-
-  std::string buf_data = buf.GetRange(buf.GetWholeRange());
-
-  // 1. Collect all inline nodes from the block tree
-  std::vector<TSNode> inline_nodes;
-  _TS_CollectInlineNodes(ts_tree_root_node(tree), inline_nodes);
-
-  // 2. For each inline node: parse its text with the inline parser,
-  //    run highlights query, map captures back to absolute byte offsets,
-  //    and overlay into lines.
-  for (const TSNode &inode : inline_nodes) {
-    uint32_t start_byte = ts_node_start_byte(inode);
-    uint32_t end_byte   = ts_node_end_byte(inode);
-    if (start_byte >= end_byte) continue;
-
-    std::string_view inline_text(buf_data.data() + start_byte, end_byte - start_byte);
-
-    // Parse the inline substring
-    TSTree *itree = ts_parser_parse_string(inline_ts.parser, nullptr,
-                                           inline_text.data(), (uint32_t)inline_text.size());
-    if (!itree) continue;
-
-    // Build a Segmenter over just this inline range
-    uint32_t len = end_byte - start_byte;
-    Segmenter seg(len);
-
-    TSQueryCursor *qc = ts_query_cursor_new();
-    ts_query_cursor_exec(qc, inline_ts.query, ts_tree_root_node(itree));
-    TSQueryMatch match;
-    while (ts_query_cursor_next_match(qc, &match)) {
-      for (uint32_t i = 0; i < match.capture_count; i++) {
-        U32 name_len;
-        auto name = ts_query_capture_name_for_id(inline_ts.query, match.captures[i].index, &name_len);
-        Rgba color = _TS_TypeToColor(inline_ts, hl, {name, name_len});
-        uint32_t nb = ts_node_start_byte(match.captures[i].node);
-        uint32_t ne = ts_node_end_byte(match.captures[i].node);
-        if (ne > len) ne = len;
-        seg.Paint(nb, ne, (U64)color);
-      }
-    }
-    ts_query_cursor_delete(qc);
-    ts_tree_delete(itree);
-
-    // Now walk the segmenter result and overlay onto `lines`
-    // We convert local byte offsets → absolute byte offset → BufferCurs
-    std::vector<Segmenter::Segment> segs = seg.GetSegments();
-    uint32_t local_byte = 0;
-    for (auto &s : segs) {
-      if (s.id == 0) { local_byte += (uint32_t)s.size; continue; } // default color, skip
-
-      uint32_t abs_start = start_byte + local_byte;
-      uint32_t abs_end   = abs_start + (uint32_t)s.size;
-      Rgba color = Rgba(s.id);
-
-      // Convert abs bytes → BufferCurs via buf helper
-      BufferCurs from_c = buf.ByteOffsetToCursor(abs_start);
-      BufferCurs to_c   = buf.ByteOffsetToCursor(abs_end);
-
-      // Overlay: find segments in `lines` in the range [from_c, to_c) and recolor
-      for (int li = from_c.line; li <= to_c.line && li < (int)lines.size(); li++) {
-        auto &line_segs = lines[li].segments;
-        for (auto &seg_entry : line_segs) {
-          int sr_from = seg_entry.range.from.column;
-          int sr_to   = seg_entry.range.to.column;
-          int ov_from = (li == from_c.line) ? from_c.column : 0;
-          int ov_to   = (li == to_c.line)   ? to_c.column   : (int)buf.lines[li].length;
-          if (sr_to > ov_from && sr_from < ov_to) {
-            seg_entry.color = color;
-          }
-        }
-      }
-      local_byte += (uint32_t)s.size;
-    }
-  }
 }
 

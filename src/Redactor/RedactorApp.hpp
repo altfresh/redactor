@@ -1,44 +1,75 @@
 #pragma once
 
+#include "Acp/AcpClient.hpp"
 #include "Basics/AsyncJobPool.hpp"
+#include "Basics/Box.hpp"
 #include "Basics/Types.hpp"
 #include "DAP/DapService.hpp"
 #include "Ext/Extension.hpp"
 #include "Ext/ExtensionRegistry.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
+#include "Redactor/AutoSave.hpp"
 #include "Redactor/ClaudeBridge.hpp"
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "Redactor/Config.hpp"
+#include "Redactor/SessionStorage.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Redactor/LlmService.hpp"
+#include "Services/RemoteClient.hpp"
+#include "Redactor/RemoteVfs.hpp"
 #include "Ext/HighlightScopes.hpp"
+#include "Gfx/SystemFonts.hpp"
+#include "SDL3/SDL_events.h"
+#include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
-#include <memory>
 #include <span>
 #include <vector>
 
 struct RedactorWindow;
 
+// The fonts installed, for choosing the UI and code fonts: scanned on a
+// worker the first time they're asked for (RedactorApp::FontFamilies).
+struct FontCatalog
+{
+  enum class State { NOT_SCANNED, SCANNING, SCANNED };
+  State state = State::NOT_SCANNED;
+  std::vector<FontFamily> families;
+  std::vector<FontFamily> scanned; // the worker's, until handed over on the main thread
+};
+
 // Global application state shared across all windows
 struct RedactorApp
 {
   // Shared services and resources
+  // The shipped settings (Paths::DefaultConfigFile) with the user's own
+  // (Paths::UserConfigFile) over them.
   Config config;
+  // The shipped settings alone: SaveConfig writes what differs from them.
+  Config config_defaults;
   ExtHost ext_host;
   ExtensionRegistry ext_registry;
   CommandRegistry commands;
   EditorController editor_controller;
-  LspService *lsp_service = nullptr;
+  Box<LspService> lsp_service;
+  // Before job_pool: a scan still running when the app closes writes to it
+  // until the pool's workers are joined.
+  FontCatalog font_catalog;
   AsyncJobPool job_pool;
   ClaudeBridge claude_bridge;
+  // The agent last chosen (AgentChoice::name): new sessions start with it.
+  // The sessions themselves live on each window (agent_views).
+  std::string agent_choice;
+  // Config picks (model, mode, effort) by "agent/option id": a new session of that agent starts with them.
+  std::map<std::string, std::string> agent_option_prefs;
   LlmService llm_service;
   DapService dap;
   HighlightScopes hl;
   CrashRecovery crash_recovery;
+  Sessions::SessionStorage session_storage;
 
   // Window management
-  std::vector<std::unique_ptr<RedactorWindow>> windows;
+  std::vector<Box<RedactorWindow>> windows;
   bool quit = false;
 
   // Set by "--smoke-test[=N]" (used by the CI GUI smoke test, which needs
@@ -58,19 +89,76 @@ struct RedactorApp
   bool terminal_only = false;
   std::string terminal_dir;
 
-  // Autosave tracking (global)
+  // Set by "--agent [dir]": the window is only the agent panel, its tab bar
+  // doubling as the title bar. Every agent runs in `agent_dir` (else the
+  // working directory), and the window closes with its last agent tab.
+  bool agent_only = false;
+  std::string agent_dir;
+
+  // Set by "--sqlite [path]": the window launches in SQLite database explorer
+  // mode, connected to `sqlite_db_path` if given (else discovering in the working
+  // directory) and opens a new query tab.
+  bool sqlite_mode = false;
+  std::string sqlite_db_path;
+
+  // Remote editing support
+  Box<RemoteClient> remote_client;
+  Box<RemoteVfs> remote_vfs;
+  bool ConnectRemote(const std::string &url);
+
+  // Crash-recovery snapshots (global)
   Uint64 last_autosave_time = 0;
+  // Files written without being asked: the `autosave` setting
+  AutoSaver autosaver;
 
   // Plugin hot-reload polling (global) — see ExtHost::PollForChanges
   Uint64 last_plugin_poll_time = 0;
 
+  // Bumped by FilesChanged(); a window whose file tree was read at an older
+  // one re-reads it at its next frame.
+  U64 files_generation = 0;
+
   // Constructor
   RedactorApp(std::span<char*> args);
   ~RedactorApp();
+
+  // The main loop, shared by Boot's SDL callbacks and the tests that drive a
+  // real app (RedactorApp_Loop.cpp).
+  // Routes an event to the window it's for.
+  auto HandleEvent(SDL_Event &event) -> SDL_AppResult;
+  // One frame: reloads changed plugins, looks at open files on disk, carries
+  // out the editors' requests, draws every window, then drops the closed
+  // ones. SDL_APP_SUCCESS once quit was asked for or no window is left.
+  auto Iterate() -> SDL_AppResult;
 
   // Window management methods
   RedactorWindow* CreateWindow(const char* title, int w, int h);
   void CloseWindow(SDL_WindowID window_id);
   RedactorWindow* GetWindowByID(SDL_WindowID window_id);
   RedactorWindow* FindWindowAtGlobal(float global_x, float global_y);
+
+  // The installed fonts; null while they're being scanned (the first call
+  // starts that).
+  auto FontFamilies() -> const std::vector<FontFamily> *;
+  // After config.font_ui or font_code changed: opens them in every window.
+  void ApplyFonts();
+  // Files or folders were made, moved or removed on disk: every window's file
+  // tree re-reads its folder, once, at its next frame.
+  void FilesChanged() { this->files_generation++; }
+  // Carries out what the editors queued (EditorEvent), once per frame.
+  void DrainEditorEvents();
+
+  // Open files written by something else (an agent, a terminal, git): every
+  // editor looks at its file (Editor::CheckDisk) once a second, and at the
+  // next frame after disk_check_due is set (window focus, the file watcher).
+  // The watcher alone isn't enough: it sees names change, not contents, and
+  // only in the file tree's folders.
+  static constexpr Uint64 DISK_CHECK_INTERVAL_MS = 1000;
+  bool disk_check_due = false;
+  Uint64 last_disk_check_time = 0;
+  void CheckFilesOnDisk(Uint64 now);
+  // Writes the settings changed from the defaults to the user's config file.
+  void SaveConfig();
+  // The user's config file for editing by hand; made if it isn't there yet.
+  auto UserConfigForEditing() -> std::string;
 };
