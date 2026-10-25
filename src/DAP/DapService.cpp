@@ -194,14 +194,14 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
     this->state = DapSessionState::STOPPED;
   };
 
-  client->on_threads_response = [this](const std::vector<DapThread> &t_list) {
-    this->threads = t_list;
+  client->on_threads_response = [this](std::vector<DapThread> t_list) {
+    this->threads = std::move(t_list);
   };
 
-  client->on_stack_trace_response = [this](const std::vector<DapStackFrame> &frames) {
-    this->stack_frames = frames;
-    if (!frames.empty()) {
-      const auto &top = frames.front();
+  client->on_stack_trace_response = [this](std::vector<DapStackFrame> frames) {
+    this->stack_frames = std::move(frames);
+    if (!this->stack_frames.empty()) {
+      const auto &top = this->stack_frames.front();
       this->active_frame_id = top.id;
       this->stopped_file = top.file;
       this->stopped_line = top.line;
@@ -211,20 +211,18 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
     }
   };
 
-  client->on_scopes_response = [this](const std::vector<DapScope> &s_list) {
-    this->scopes = s_list;
+  client->on_scopes_response = [this](std::vector<DapScope> s_list) {
+    this->scopes = std::move(s_list);
     this->variables.clear();
-    for (const auto &scope : s_list) {
+    for (const auto &scope : this->scopes) {
       if (scope.variables_reference > 0) {
         client->RequestVariables(scope.variables_reference);
       }
     }
   };
 
-  client->on_variables_response = [this](int /*ref*/, const std::vector<DapVariable> &v_list) {
-    for (const auto &v : v_list) {
-      variables.push_back(v);
-    }
+  client->on_variables_response = [this](int /*ref*/, std::vector<DapVariable> v_list) {
+    variables.insert(variables.end(), std::make_move_iterator(v_list.begin()), std::make_move_iterator(v_list.end()));
   };
 
   if (!client->Start()) {
@@ -393,7 +391,7 @@ void DapService::EvaluateExpression(const std::string &expr, std::function<void(
     return;
   }
   if (client && state == DapSessionState::PAUSED) {
-    client->on_evaluate_response = on_result;
+    client->on_evaluate_response = std::move(on_result);
     client->Evaluate(expr, active_frame_id);
   }
 }

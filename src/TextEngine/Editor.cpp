@@ -1092,8 +1092,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
 bool Editor::Save()
 {
   if (this->file_target.is_file) {
-    std::string buf = buffer.GetRange(buffer.GetWholeRange());
-    std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
+    auto text = RefCnt<const std::string>::Make(buffer.GetRange(buffer.GetWholeRange()));
+    std::string buf_conv = DocConvToStr(*text, DocConvDir::WRITE, this->doc_info);
     bool existed = FS::GetFileModTime(this->file_target.filename).has_value();
     if (!FS::WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()})) {
       return false;
@@ -1103,10 +1103,10 @@ bool Editor::Save()
     this->disk_notice = DiskNotice::NONE;
     if (!existed) this->Raise(EditorEvent::Kind::CreatedFile);
     if (LspClient *lsp_client = this->GetLSP()) {
-      lsp_client->SendSaveFile({.path = this->file_target.filename, .file = buf});
+      lsp_client->SendSaveFile({.path = this->file_target.filename, .file = *text});
     }
     if (this->git_repo_root.empty()) {
-      this->git_baseline_text = buf;
+      this->git_baseline_text = text;
       this->has_git_baseline = true;
     }
     this->gutter_diff_dirty = true;
@@ -2232,7 +2232,7 @@ bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_l
 void Editor::RefreshGitBaseline()
 {
   this->has_git_baseline = false;
-  this->git_baseline_text.clear();
+  this->git_baseline_text.Release();
   this->git_repo_root.clear();
   this->gutter_diff_dirty = true;
 
@@ -2252,7 +2252,7 @@ void Editor::RefreshGitBaseline()
     if (!ec && !rel_p.empty()) {
       std::string head_content = GitService::GetFileAtHead(this->git_repo_root, rel_p);
       if (!head_content.empty()) {
-        this->git_baseline_text = std::move(head_content);
+        this->git_baseline_text = RefCnt<const std::string>::Make(std::move(head_content));
         this->has_git_baseline = true;
         return;
       }
@@ -2262,7 +2262,7 @@ void Editor::RefreshGitBaseline()
   // Non-git or untracked: fallback to disk content if available
   auto disk_str = FS::ReadRawFileString(this->file_target.filename);
   if (disk_str.has_value()) {
-    this->git_baseline_text = *disk_str;
+    this->git_baseline_text = RefCnt<const std::string>::Make(std::move(*disk_str));
     this->has_git_baseline = true;
   }
 }
@@ -2293,7 +2293,8 @@ void Editor::UpdateGutterDiff()
 
   if (this->has_git_baseline) {
     std::string current_text = this->buffer.GetRange(this->buffer.GetWholeRange());
-    this->gutter_diffs = ComputeGutterDiff(this->git_baseline_text, current_text, this->buffer.lines.size());
+    std::string_view baseline_text = this->git_baseline_text ? std::string_view(*this->git_baseline_text) : std::string_view();
+    this->gutter_diffs = ComputeGutterDiff(baseline_text, current_text, this->buffer.lines.size());
   } else {
     this->gutter_diffs.assign(this->buffer.lines.size(), GutterDiffKind::NONE);
   }

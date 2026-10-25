@@ -266,7 +266,7 @@ void DapClient::HandleResponse(cJSON *root)
           result.push_back(dt);
         }
       }
-      if (on_threads_response) on_threads_response(result);
+      if (on_threads_response) on_threads_response(std::move(result));
     }
   } else if (command == "stackTrace" && body) {
     cJSON *frames_arr = cJSON_GetObjectItem(body, "stackFrames");
@@ -296,7 +296,7 @@ void DapClient::HandleResponse(cJSON *root)
           result.push_back(dsf);
         }
       }
-      if (on_stack_trace_response) on_stack_trace_response(result);
+      if (on_stack_trace_response) on_stack_trace_response(std::move(result));
     }
   } else if (command == "scopes" && body) {
     cJSON *scopes_arr = cJSON_GetObjectItem(body, "scopes");
@@ -317,7 +317,7 @@ void DapClient::HandleResponse(cJSON *root)
           result.push_back(ds);
         }
       }
-      if (on_scopes_response) on_scopes_response(result);
+      if (on_scopes_response) on_scopes_response(std::move(result));
     }
   } else if (command == "variables" && body) {
     cJSON *vars_arr = cJSON_GetObjectItem(body, "variables");
@@ -342,12 +342,12 @@ void DapClient::HandleResponse(cJSON *root)
       }
       cJSON *req_seq_i = cJSON_GetObjectItem(root, "request_seq");
       int req_seq = req_seq_i ? req_seq_i->valueint : 0;
-      if (on_variables_response) on_variables_response(req_seq, result);
+      if (on_variables_response) on_variables_response(req_seq, std::move(result));
     }
   } else if (command == "evaluate" && body) {
     cJSON *res_i = cJSON_GetObjectItem(body, "result");
     std::string res_str = res_i && res_i->valuestring ? res_i->valuestring : "";
-    if (on_evaluate_response) on_evaluate_response(res_str);
+    if (on_evaluate_response) on_evaluate_response(std::move(res_str));
   }
 }
 

@@ -769,7 +769,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       obj.Key("uri").GetString(uri);
       _LSPAt().Info("Received diagnostics for %s", uri.c_str());
       obj.Key("diagnostics").GetArray([&](JsonReader diagnostics_obj) {
-        std::string json = index < sent.size() ? sent[index] : "";
+        std::string json = index < sent.size() ? std::move(sent[index]) : "";
         index++;
         diagnostics_obj.GetObject([&](JsonReader diag) {
           std::string msg;
@@ -788,14 +788,14 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           }
 
           LspDiagnostic diagnostic = {};
-          diagnostic.msg = msg;
+          diagnostic.msg = std::move(msg);
           diagnostic.line_start = line_start;
           diagnostic.line_end = line_end;
           diagnostic.col_start = col_start;
           diagnostic.col_end = col_end;
           diagnostic.severity = (int)severity;
           diagnostic.uri = uri;
-          diagnostic.json = json;
+          diagnostic.json = std::move(json);
           if (diag.HasKey("source")) {
             diag.Key("source").GetString(diagnostic.source);
           }
@@ -809,7 +809,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
               }
             }
           }
-          client.diagnostics.push_back(diagnostic);
+          client.diagnostics.push_back(std::move(diagnostic));
         });       
 
         return false;

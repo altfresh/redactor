@@ -149,7 +149,9 @@ struct JsonRpc
   // Stops the I/O thread and its process (what the destructor does).
   auto _Shutdown() -> void;
 
-  // Returns a REQUEST's id (what its response comes back with), else 0.
+  // Returns a REQUEST's id (what its response comes back with), else 0. Send,
+  // SendNow and Respond take the writer's tree as the params/result, leaving
+  // the writer empty.
   auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ;
   auto SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
   auto Recv(JsonRpcMsg &req) -> bool;

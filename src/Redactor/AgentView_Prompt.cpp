@@ -133,7 +133,8 @@ void AgentView::UnqueuePrompt(AcpClient &agent)
   if (!this->prompt_input.buf.empty()) text += "\n\n" + this->prompt_input.buf;
   this->prompt_input.SetText(text);
   this->prompt_input.cursor = text.size();
-  this->attachments.insert(this->attachments.begin(), agent.queued_attachments.begin(), agent.queued_attachments.end());
+  this->attachments.insert(this->attachments.begin(), std::make_move_iterator(agent.queued_attachments.begin()),
+                           std::make_move_iterator(agent.queued_attachments.end()));
   agent.DropQueuedPrompt();
   this->queue_note.clear();
 }
@@ -199,12 +200,12 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       ui.SetPadding(6, 1);
       ui.SetColor(AGENT_CARD_BG);
-      if (!this->attachments[i].data.empty()) {
+      if (this->attachments[i].data && !this->attachments[i].data->empty()) {
         U64 key = this->attachments[i].id;
         auto it = this->thumbnails.find(key);
         if (it == this->thumbnails.end()) {
           Thumbnail thumbnail;
-          const std::string &bytes = this->attachments[i].data;
+          const std::string &bytes = *this->attachments[i].data;
           if (SDL_Texture *texture = LoadTextureFromMemory(window.sdl_renderer, bytes.data(), bytes.size())) {
             thumbnail.res_id = TempStringBuf::Fmt("agent.thumb.%016llx", (unsigned long long)key).data;
             SDL_GetTextureSize(texture, &thumbnail.w, &thumbnail.h);
@@ -229,11 +230,11 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
       }
       const AcpAttachment &attachment = this->attachments[i];
       std::string label = attachment.Label(agent.cwd);
-      if (!attachment.data.empty()) {
+      if (attachment.data && !attachment.data->empty()) {
         std::string type = attachment.mime_type.substr(attachment.mime_type.find('/') + 1);
         for (char &c : type) c = (char)toupper((unsigned char)c);
-        label += TempStringBuf::Fmt("  (%s, %zu KB)", type.c_str(), (attachment.data.size() + 1023) / 1024).data;
-      } else if (attachment.text.empty()) {
+        label += TempStringBuf::Fmt("  (%s, %zu KB)", type.c_str(), (attachment.data->size() + 1023) / 1024).data;
+      } else if (!attachment.text || attachment.text->empty()) {
         label += "  (link)";
       }
       ui.BeginColumn();
