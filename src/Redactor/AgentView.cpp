@@ -4,7 +4,7 @@
 #include "Acp/ClaudeCodeConfig.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/Clipboard.hpp"
-#include "Basics/Defer.hpp"
+#include "Basics/Owned.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
 #include "Basics/StringSearch.hpp"
@@ -1180,14 +1180,13 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
     for (const char *mime : {"image/png", "image/jpeg", "image/gif", "image/webp"}) {
       if (!SDL_HasClipboardData(mime)) continue;
       size_t size = 0;
-      void *bytes = SDL_GetClipboardData(mime, &size);
+      Owned<void *, SDL_free> bytes(SDL_GetClipboardData(mime, &size));
       if (!bytes) continue;
-      Defer free_bytes([&]{ SDL_free(bytes); });
       if (size > 0 && size <= MAX_IMAGE_BYTES) {
         AcpAttachment image;
         image.name = "Pasted image";
         image.mime_type = mime;
-        image.data.assign((const char *)bytes, size);
+        image.data.assign((const char *)bytes.get(), size);
         image.id = this->next_attachment_id++;
 
         const char *ext = ".png";
@@ -1200,7 +1199,7 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
         if (!ec) {
           auto saved_path = tmp_dir / TempStringBuf::Fmt("redactor_pasted_%llu%s",
             (unsigned long long)std::chrono::system_clock::now().time_since_epoch().count(), ext).data;
-          if (FS::WriteRawFile(saved_path.string(), {(const U8 *)bytes, size})) {
+          if (FS::WriteRawFile(saved_path.string(), {(const U8 *)bytes.get(), size})) {
             image.path = saved_path.string();
           }
         }

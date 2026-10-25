@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/CmdBuf.hpp"
+#include "Basics/Owned.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
@@ -446,11 +447,11 @@ struct RedactorWindow
   std::vector<uint64_t> pending_close_leaves;
 
   // Cursors
-  SDL_Cursor *cursor_default = nullptr;
-  SDL_Cursor *cursor_ew_resize = nullptr;
-  SDL_Cursor *cursor_ns_resize = nullptr;
-  SDL_Cursor *cursor_text = nullptr;
-  SDL_Cursor *cursor_pointer = nullptr;
+  Owned<SDL_Cursor *, SDL_DestroyCursor> cursor_default;
+  Owned<SDL_Cursor *, SDL_DestroyCursor> cursor_ew_resize;
+  Owned<SDL_Cursor *, SDL_DestroyCursor> cursor_ns_resize;
+  Owned<SDL_Cursor *, SDL_DestroyCursor> cursor_text;
+  Owned<SDL_Cursor *, SDL_DestroyCursor> cursor_pointer;
 
   CmdBuf cmd_buf;
   GfxBuffer gfx_buffer = {};

@@ -1,6 +1,10 @@
 #pragma once
 
+#include "Basics/Owned.hpp"
 #include "sqlite3.h"
+
+// Owns an SQLite database connection (sqlite3*) and closes it.
+using SqliteDb = Owned<sqlite3 *, sqlite3_close>;
 
 // RAII wrapper for an SQLite prepared statement (sqlite3_stmt*).
 // Ensures sqlite3_finalize is always called upon scope exit, preventing statement leaks.

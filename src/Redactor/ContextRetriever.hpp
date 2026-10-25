@@ -7,8 +7,7 @@
 #include <algorithm>
 #include <mutex>
 #include "EmbeddingEngine.hpp"
-
-struct sqlite3;
+#include "Redactor/SqliteStmt.hpp"
 
 struct CodeChunk {
   std::string file_path;
@@ -79,7 +78,7 @@ private:
   std::vector<CodeChunk> chunks;
 
   // FTS5 backing store
-  sqlite3 *fts_db = nullptr;
+  SqliteDb fts_db;
   void InsertChunkFts(const CodeChunk &chunk, int chunk_id);
   void DeleteFileFts(const std::string &file_path);
 };

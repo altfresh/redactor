@@ -13,10 +13,7 @@ CrashRecovery::~CrashRecovery() {
 }
 
 void CrashRecovery::Close() {
-  if (sqlite_db) {
-    sqlite3_close((sqlite3*)sqlite_db);
-    sqlite_db = nullptr;
-  }
+  sqlite_db.Reset();
 }
 
 bool CrashRecovery::Init(const std::string &project_root) {
@@ -29,10 +26,10 @@ bool CrashRecovery::InitWithDbPath(const std::string &explicit_db_path) {
   Close();
 
   db_path = explicit_db_path;
-  int rc = sqlite3_open(db_path.c_str(), (sqlite3**)&sqlite_db);
+  int rc = sqlite3_open(db_path.c_str(), sqlite_db.Out());
   if (rc != SQLITE_OK) {
-    Doctor::LogError("Cannot open history DB: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
-    sqlite_db = nullptr;
+    Doctor::LogError("Cannot open history DB: %s", sqlite3_errmsg(sqlite_db));
+    sqlite_db.Reset();
     return false;
   }
 
@@ -60,16 +57,16 @@ bool CrashRecovery::InitWithDbPath(const std::string &explicit_db_path) {
     ");";
 
   SqliteErrMsg err_msg;
-  rc = sqlite3_exec((sqlite3*)sqlite_db, sql, nullptr, nullptr, err_msg.ptr());
+  rc = sqlite3_exec(sqlite_db, sql, nullptr, nullptr, err_msg.ptr());
   if (rc != SQLITE_OK) {
     Doctor::LogError("Failed to create history tables: %s", err_msg.get());
     return false;
   }
 
   // Migrate older databases missing disk tracking columns
-  sqlite3_exec((sqlite3*)sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_mtime INTEGER;", nullptr, nullptr, nullptr);
-  sqlite3_exec((sqlite3*)sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_size INTEGER;", nullptr, nullptr, nullptr);
-  sqlite3_exec((sqlite3*)sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_hash INTEGER;", nullptr, nullptr, nullptr);
+  sqlite3_exec(sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_mtime INTEGER;", nullptr, nullptr, nullptr);
+  sqlite3_exec(sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_size INTEGER;", nullptr, nullptr, nullptr);
+  sqlite3_exec(sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_hash INTEGER;", nullptr, nullptr, nullptr);
 
   return true;
 }
@@ -83,7 +80,7 @@ void CrashRecovery::SaveBufferSnapshot(const std::string &filepath, const std::s
   const char *sql = "INSERT OR REPLACE INTO unsaved_files (filepath, contents, cursor_line, cursor_col, "
                     "disk_mtime, disk_size, disk_hash) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?);";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, contents.c_str(), -1, SQLITE_TRANSIENT);
@@ -124,7 +121,7 @@ void CrashRecovery::ClearBuffer(const std::string &filepath) {
   if (!sqlite_db || filepath.empty()) return;
 
   const char *sql = "DELETE FROM unsaved_files WHERE filepath = ?;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     stmt.Step();
@@ -133,14 +130,14 @@ void CrashRecovery::ClearBuffer(const std::string &filepath) {
 
 void CrashRecovery::ClearAllUnsaved() {
   if (!sqlite_db) return;
-  sqlite3_exec((sqlite3*)sqlite_db, "DELETE FROM unsaved_files;", nullptr, nullptr, nullptr);
+  sqlite3_exec(sqlite_db, "DELETE FROM unsaved_files;", nullptr, nullptr, nullptr);
 }
 
 std::optional<CrashRecovery::UnsavedData> CrashRecovery::LoadBuffer(const std::string &filepath) {
   if (!sqlite_db || filepath.empty()) return std::nullopt;
 
   const char *sql = "SELECT filepath, contents, cursor_line, cursor_col, disk_mtime, disk_size, disk_hash FROM unsaved_files WHERE filepath = ?;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   std::optional<UnsavedData> result;
 
   if (stmt) {
@@ -182,7 +179,7 @@ std::vector<CrashRecovery::UnsavedData> CrashRecovery::GetUnsavedFiles() {
   if (!sqlite_db) return list;
 
   const char *sql = "SELECT filepath, contents, cursor_line, cursor_col, disk_mtime, disk_size, disk_hash FROM unsaved_files ORDER BY filepath ASC;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   if (stmt) {
     while (stmt.Step() == SQLITE_ROW) {
       UnsavedData data;
@@ -222,7 +219,7 @@ bool CrashRecovery::RecordHistory(const std::string &filepath, const std::string
     std::chrono::system_clock::now().time_since_epoch()).count();
 
   const char *sql = "INSERT INTO file_history (filepath, timestamp, contents, change_summary) VALUES (?, ?, ?, ?);";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   bool ok = false;
   if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
@@ -232,10 +229,10 @@ bool CrashRecovery::RecordHistory(const std::string &filepath, const std::string
     if (stmt.Step() == SQLITE_DONE) {
       ok = true;
     } else {
-      Doctor::LogError("RecordHistory step failed: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
+      Doctor::LogError("RecordHistory step failed: %s", sqlite3_errmsg(sqlite_db));
     }
   } else {
-    Doctor::LogError("RecordHistory prepare error: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
+    Doctor::LogError("RecordHistory prepare error: %s", sqlite3_errmsg(sqlite_db));
   }
 
   if (ok) {
@@ -250,7 +247,7 @@ std::vector<CrashRecovery::HistoryEntry> CrashRecovery::GetHistory(const std::st
 
   const char *sql = "SELECT id, filepath, timestamp, contents, change_summary FROM file_history "
                     "WHERE filepath = ? ORDER BY timestamp DESC, id DESC LIMIT ?;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 2, limit > 0 ? limit : 50);
@@ -277,7 +274,7 @@ std::optional<CrashRecovery::HistoryEntry> CrashRecovery::GetHistoryEntry(int64_
   if (!sqlite_db || id <= 0) return std::nullopt;
 
   const char *sql = "SELECT id, filepath, timestamp, contents, change_summary FROM file_history WHERE id = ?;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   std::optional<HistoryEntry> result;
 
   if (stmt) {
@@ -307,7 +304,7 @@ bool CrashRecovery::PruneHistory(const std::string &filepath, int keep_count) {
                     "    SELECT id FROM file_history WHERE filepath = ? ORDER BY timestamp DESC, id DESC LIMIT ?"
                     "  )"
                     ");";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   bool ok = false;
   if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
@@ -317,7 +314,7 @@ bool CrashRecovery::PruneHistory(const std::string &filepath, int keep_count) {
       ok = true;
     }
   } else {
-    Doctor::LogError("PruneHistory error: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
+    Doctor::LogError("PruneHistory error: %s", sqlite3_errmsg(sqlite_db));
   }
   return ok;
 }
@@ -326,7 +323,7 @@ bool CrashRecovery::SetSessionState(const std::string &key, const std::string &v
   if (!sqlite_db || key.empty()) return false;
 
   const char *sql = "INSERT OR REPLACE INTO session_state (key, value) VALUES (?, ?);";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   bool ok = false;
   if (stmt) {
     sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
@@ -342,7 +339,7 @@ std::optional<std::string> CrashRecovery::GetSessionState(const std::string &key
   if (!sqlite_db || key.empty()) return std::nullopt;
 
   const char *sql = "SELECT value FROM session_state WHERE key = ?;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   std::optional<std::string> result;
   if (stmt) {
     sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
@@ -360,7 +357,7 @@ bool CrashRecovery::RemoveSessionState(const std::string &key) {
   if (!sqlite_db || key.empty()) return false;
 
   const char *sql = "DELETE FROM session_state WHERE key = ?;";
-  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  SqliteStmt stmt = SqliteStmt::Prepare(sqlite_db, sql);
   bool ok = false;
   if (stmt) {
     sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
