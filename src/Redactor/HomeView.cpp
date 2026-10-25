@@ -53,6 +53,16 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
         }
       }
       ui.InsertGap(10, 0);
+      if (Button(ui, "Roadmap")) {
+        window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::ROADMAP);
+        for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {
+          if (window.app->editor_controller.editors[i]->is_roadmap) {
+            EnsureEditorInTabs(window, i);
+            break;
+          }
+        }
+      }
+      ui.InsertGap(10, 0);
       if (Button(ui, "Save Session")) {
         auto captured = CaptureSession(window);
         window.app->session_storage.SaveSession(captured);

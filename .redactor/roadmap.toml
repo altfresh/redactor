@@ -1,0 +1,112 @@
+# Redactor Feature Tracking & Roadmap
+title = "Redactor IDE Roadmap"
+version = "1.0.0"
+
+[[milestone]]
+id = "m-mvp"
+title = "Phase 1: Core Reliability & MVP"
+description = "Baseline functional MVP, syntax highlighting, LSP navigation, and custom RAII primitives"
+target_version = "v1.0.0"
+target_date = "2026-12-01"
+
+[[milestone]]
+id = "m-ext-web"
+title = "Phase 2: Extensibility & Web"
+description = "WebAssembly browser build and Umka/WASM3 plugin ecosystem"
+target_version = "v1.1.0"
+target_date = "2027-03-01"
+
+[[milestone]]
+id = "m-pro"
+title = "Phase 3: Professional IDE Features"
+description = "AI assistant integration, advanced terminal, and feature roadmap tracking"
+target_version = "v1.2.0"
+target_date = "2027-06-01"
+
+[[feature]]
+id = "feat-raii"
+title = "Custom RAII Memory Primitives"
+description = "RefCnt, Box, and StrBuf/StrBuilder primitives replacing manual memory management"
+status = "complete"
+priority = "critical"
+milestone = "m-mvp"
+tags = ["core", "memory", "raii"]
+depends_on = []
+links = ["src/Basics/RefCnt.hpp:1", "src/Basics/Box.hpp:1", "src/Basics/StrBuilder.hpp:1"]
+
+[[feature]]
+id = "feat-treesitter"
+title = "Tree-sitter Multi-Language Highlighting"
+description = "Syntax highlighting for C++, Markdown, TypeScript, Python, HTML, CSS, SQL, JSON, and TOML"
+status = "complete"
+priority = "high"
+milestone = "m-mvp"
+tags = ["syntax", "treesitter", "editor"]
+depends_on = ["feat-raii"]
+links = ["src/Ext/Treesitter.cpp:1", "src/Ext/TreeSitterExtension.cpp:1"]
+
+[[feature]]
+id = "feat-lsp"
+title = "LSP Go-to-Definition & Diagnostics"
+description = "Language Server Protocol client supporting hover, go-to-definition, references, and rename"
+status = "complete"
+priority = "high"
+milestone = "m-mvp"
+tags = ["lsp", "editor", "navigation"]
+depends_on = ["feat-raii"]
+links = ["src/LSP/LspClient.cpp:1", "src/LSP/LspService.cpp:1"]
+
+[[feature]]
+id = "feat-umka"
+title = "Umka Scripting & Declarative UI Plugins"
+description = "Embedded Umka scripting host API with custom commands and declarative UI modals"
+status = "complete"
+priority = "medium"
+milestone = "m-ext-web"
+tags = ["plugins", "umka", "ui"]
+depends_on = ["feat-raii"]
+links = ["src/Ext/UmkaRunner.cpp:1", "src/Ext/UmkaHostApi.cpp:1"]
+
+[[feature]]
+id = "feat-wasm-web"
+title = "Emscripten WebAssembly Build"
+description = "Run Redactor in the browser with IndexedDB-backed virtual workspace"
+status = "in_progress"
+priority = "high"
+milestone = "m-ext-web"
+tags = ["web", "wasm", "emscripten"]
+depends_on = ["feat-treesitter"]
+links = ["CMakeLists.txt:389", "misc/shell_web.html:1"]
+
+[[feature]]
+id = "feat-roadmap"
+title = "Feature Tracking System & Roadmap View"
+description = "Built-in IDE sidebar and tab view for tracking project features, milestones, dependencies, and source links"
+status = "complete"
+priority = "high"
+milestone = "m-pro"
+tags = ["roadmap", "ui", "workflow"]
+depends_on = ["feat-raii"]
+links = ["src/Redactor/RoadmapView.hpp:1", "src/Redactor/RoadmapView.cpp:1"]
+
+[[feature]]
+id = "feat-ai-assist"
+title = "AI Inline Edit & Ghost Text Completion"
+description = "LLM-powered inline code editing, diff review, and semantic context retrieval"
+status = "in_progress"
+priority = "medium"
+milestone = "m-pro"
+tags = ["ai", "llm", "editor"]
+depends_on = ["feat-lsp"]
+links = ["src/Redactor/LlmService.cpp:1", "src/Redactor/ContextRetriever.cpp:1"]
+
+[[feature]]
+id = "feat-dap-debug"
+title = "DAP Debugger Integration"
+description = "Debug Adapter Protocol integration with breakpoints, call stack, variables, and REPL"
+status = "planned"
+priority = "medium"
+milestone = "m-pro"
+tags = ["debugger", "dap"]
+depends_on = ["feat-lsp"]
+links = ["src/DAP/DapClient.cpp:1", "src/DAP/DapService.cpp:1"]

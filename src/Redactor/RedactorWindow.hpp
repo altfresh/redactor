@@ -21,6 +21,7 @@
 #include "Redactor/SearchView.hpp"
 #include "Redactor/SettingsView.hpp"
 #include "Redactor/KeybindingsView.hpp"
+#include "Redactor/RoadmapView.hpp"
 #include "Redactor/Keymap.hpp"
 #include "Redactor/PrView.hpp"
 #include "Redactor/ShortcutView.hpp"
@@ -78,6 +79,7 @@ struct RedactorWindow
   HomeView home_view;
   SettingsView settings_view;
   KeybindingsView keybindings_view;
+  RoadmapView roadmap_view;
   ExtensionView extension_view;
   SearchView search_view;
   // Agent sessions, one tab each. Never empty after the first ActiveAgentView().

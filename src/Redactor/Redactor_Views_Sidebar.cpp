@@ -157,6 +157,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
         {"img.icons.info",        "agent",        SidebarViewKind::AGENT,       "Agent"},
         {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
+        {"img.icons.expand",      "roadmap_tab",  SidebarViewKind::ROADMAP,     "Roadmap & Features"},
       };
       const std::string git_key = GitPanelKey(window);
       const std::string sqlite_key = SqlitePanelKey(window);
@@ -292,6 +293,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           case SidebarViewKind::PULLS:
             ui.MediaText("font.ui", "Pull Requests", header_text_color);
             break;
+          case SidebarViewKind::ROADMAP:
+            ui.MediaText("font.ui", "Roadmap", header_text_color);
+            break;
           case SidebarViewKind::SETTINGS:
             ui.MediaText("font.ui", "Settings", header_text_color);
             break;
@@ -326,7 +330,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 }
 
 // Helper button for sidebar views
-static bool PutTextBtn(UiBuilder &ui, const char *label, const char *id)
+static bool PutTextBtn(UiBuilder &ui, std::string_view label, std::string_view id)
 {
   bool clicked = false;
   ui.BeginRow();
@@ -1036,6 +1040,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.End();
     break;
   }
+  case SidebarViewKind::ROADMAP:
+    PutRoadmapSidebar(window, ui);
+    break;
   case SidebarViewKind::SETTINGS: {
     // Settings can be open in a tab at the same time.
     UiIdScope scope(ui, "sidebar");

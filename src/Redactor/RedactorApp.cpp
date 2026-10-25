@@ -69,6 +69,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
       screenshot_path = args[++i];
     } else if (a.rfind("--screenshot-and-exit=", 0) == 0) {
       screenshot_path = std::string(a.substr(22));
+    } else if (a == "--command" && i + 1 < args.size()) {
+      startup_commands.emplace_back(args[++i]);
+    } else if (a.rfind("--command=", 0) == 0) {
+      startup_commands.emplace_back(a.substr(10));
     } else if (!a.empty() && a[0] != '-') {
       target_path = a;
     }

@@ -413,6 +413,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->search.replace_buf.focused = false;
     this->keybindings_view.filter_input.focused = false;
     this->outline.filter.focused = false;
+    this->roadmap_view.UnfocusAllInputs();
   }
 
   if (HandleMenuBarEvent(event)) return SDL_APP_CONTINUE;
@@ -945,6 +946,40 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Route events to plugin sidebar panel text inputs when focused
   if (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL) {
     if (this->app->ext_host.HandlePanelInputEvent(this->plugin_panel, event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route events to roadmap inputs when focused
+  if (this->roadmap_view.HasFocusedInput()) {
+    if (this->roadmap_view.HandleInputEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RETURN) {
+      if (this->roadmap_view.new_feature_input.focused && !this->roadmap_view.new_feature_input.buf.empty()) {
+        std::string ms_id = (this->roadmap_view.milestone_filter == "__unassigned__") ? "" : this->roadmap_view.milestone_filter;
+        this->roadmap_view.AddFeature(this->roadmap_view.new_feature_input.buf, ms_id);
+        this->roadmap_view.new_feature_input.buf.clear();
+        this->roadmap_view.new_feature_input.cursor = 0;
+        this->roadmap_view.SaveToFile();
+      } else if (this->roadmap_view.new_tag_input.focused && !this->roadmap_view.new_tag_input.buf.empty()) {
+        if (!this->roadmap_view.selected_feature_id.empty()) {
+          this->roadmap_view.AddTag(this->roadmap_view.selected_feature_id, this->roadmap_view.new_tag_input.buf);
+          this->roadmap_view.new_tag_input.buf.clear();
+          this->roadmap_view.new_tag_input.cursor = 0;
+          this->roadmap_view.SaveToFile();
+        }
+      } else if (this->roadmap_view.new_link_input.focused && !this->roadmap_view.new_link_input.buf.empty()) {
+        if (!this->roadmap_view.selected_feature_id.empty()) {
+          SourceLink sl = SourceLink::Parse(this->roadmap_view.new_link_input.buf);
+          if (!sl.file.empty()) {
+            this->roadmap_view.AddSourceLink(this->roadmap_view.selected_feature_id, sl.file, sl.line);
+            this->roadmap_view.new_link_input.buf.clear();
+            this->roadmap_view.new_link_input.cursor = 0;
+            this->roadmap_view.SaveToFile();
+          }
+        }
+      }
       return SDL_APP_CONTINUE;
     }
   }
