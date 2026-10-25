@@ -202,7 +202,8 @@ static void BenchMarkdownFrame(BenchmarkState &state, int lines)
     ui.End();
     ui.End();
     UiBuilderResult built = ui.Leak();
-    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    LayoutResult layout;
+    Layout(&built, &focus, 1.0f, &layout);
     total += layout.md_lines.size();
   }
   if (total == 0) state.SetMetric("empty", 1);

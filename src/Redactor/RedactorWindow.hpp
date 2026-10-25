@@ -24,6 +24,7 @@
 #include "Redactor/PrView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SessionStorage.hpp"
+#include "UI/Layout.hpp"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -62,6 +63,7 @@ struct RedactorWindow
 
   // UI state
   FocusManager focus;
+  LayoutResult layout_result; // each frame's layout, reusing its buffers from the last one
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL

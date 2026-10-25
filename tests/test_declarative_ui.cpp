@@ -253,7 +253,8 @@ void test_markdown_element_lays_out_at_the_width_it_is_given()
     ui.End();
     ui.End();
     UiBuilderResult built = ui.Leak();
-    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    LayoutResult layout;
+    Layout(&built, &focus, 1.0f, &layout);
 
     for (UZ i = 0; i < layout.count; i++) {
       LayoutResultObj *obj = &layout.results[i];
@@ -327,7 +328,8 @@ static size_t WrapLinesAt(ResLoader &loader, F32 root_width, const std::string &
   ui.End();
   ui.End();
   UiBuilderResult built = ui.Leak();
-  LayoutResult layout = Layout(&built, &focus, 1.0f);
+  LayoutResult layout;
+  Layout(&built, &focus, 1.0f, &layout);
 
   size_t lines = 0;
   for (UZ i = 0; i < layout.count; i++) {
@@ -401,7 +403,8 @@ void test_nested_text_takes_the_width_left_to_it()
     ui.End();
     ui.End();
     UiBuilderResult built = ui.Leak();
-    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    LayoutResult layout;
+    Layout(&built, &focus, 1.0f, &layout);
     bool found = false;
     for (UZ i = 0; i < layout.count; i++) {
       LayoutResultObj *obj = &layout.results[i];
@@ -428,7 +431,8 @@ void test_nested_text_takes_the_width_left_to_it()
     ui.End();
     ui.End();
     UiBuilderResult built = ui.Leak();
-    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    LayoutResult layout;
+    Layout(&built, &focus, 1.0f, &layout);
     bool found = false;
     for (UZ i = 0; i < layout.count; i++) {
       LayoutResultObj *obj = &layout.results[i];
@@ -468,7 +472,8 @@ void test_markdown_table_fits_the_width_it_is_given()
   ui.End();
   ui.End();
   UiBuilderResult built = ui.Leak();
-  LayoutResult layout = Layout(&built, &focus, 1.0f);
+  LayoutResult layout;
+  Layout(&built, &focus, 1.0f, &layout);
 
   bool found = false;
   for (UZ i = 0; i < layout.count; i++) {
@@ -504,7 +509,8 @@ static std::vector<std::string> MarkdownLinesAt(ResourcePack &res, const std::st
   ui.End();
   ui.End();
   UiBuilderResult built = ui.Leak();
-  LayoutResult layout = Layout(&built, &focus, 1.0f);
+  LayoutResult layout;
+  Layout(&built, &focus, 1.0f, &layout);
 
   std::vector<std::string> lines;
   for (UZ i = 0; i < layout.count; i++) {

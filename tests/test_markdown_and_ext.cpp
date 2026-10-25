@@ -1363,7 +1363,8 @@ size_t _MdDraw(RedactorWindow &w, MarkdownView &md, U64 key, const std::string &
   w.res.pack.SetFontPhase(FontPhase::RENDER);
   UiBuilderResult result = ui.Leak();
   // The window's frame adds each element's rect to the focus, as here.
-  LayoutResult layout = Layout(&result, &w.focus, w.scale);
+  LayoutResult layout;
+  Layout(&result, &w.focus, w.scale, &layout);
   for (UZ i = 0; i < layout.count; i++) {
     LayoutResultObj *obj = &layout.results[i];
     if (obj->element->hash != 0) w.focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect, i);

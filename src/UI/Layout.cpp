@@ -133,7 +133,9 @@ auto LayoutTable::GetRects() -> std::vector<Tracked<Rect>>
 
 static LayoutResultObj *_AddResultObj(LayoutResult *Result)
 {
-  return &Result->results[Result->count++];
+  LayoutResultObj *obj = &Result->results[Result->count++];
+  *obj = {}; // the buffer is reused, so start from zero like a fresh one
+  return obj;
 }
 
 UZ ChildCount(UiBuilderElement *element)
@@ -479,9 +481,11 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
   return obj;
 }
 
-void LayoutFitProportions(LayoutResultObj *obj)
+// The children's sizes are kept in `scratch` while their own children are fitted,
+// so each node takes its own slice and nothing is reused until the next pass.
+void LayoutFitProportions(LayoutResultObj *obj, ScratchArena &scratch)
 {
-  ArrayBox<FlexDimension> dimensions = ArrayBox<FlexDimension>::Make(ChildCount(obj->element));
+  FlexDimension *dimensions = (FlexDimension *)scratch.Alloc(sizeof(FlexDimension) * ChildCount(obj->element));
   UZ index = 0;
 
   F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
@@ -494,12 +498,12 @@ void LayoutFitProportions(LayoutResultObj *obj)
       dimensions[index++] = child->size.x;
     }
 
-    FitLayoutDimensions(dimensions.get(), index, inner_width);
+    FitLayoutDimensions(dimensions, index, inner_width);
 
     index = 0;
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       child->size.x = dimensions[index++];
-      LayoutFitProportions(child);
+      LayoutFitProportions(child, scratch);
     }
     break;
   case UiLayoutType::COLUMN:
@@ -508,19 +512,19 @@ void LayoutFitProportions(LayoutResultObj *obj)
       dimensions[index++] = child->size.y;
     }
 
-    FitLayoutDimensions(dimensions.get(), index, inner_height);
+    FitLayoutDimensions(dimensions, index, inner_height);
 
     index = 0;
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       child->size.y = dimensions[index++];
-      LayoutFitProportions(child);
+      LayoutFitProportions(child, scratch);
     }
     break;
   case UiLayoutType::SCREEN:
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       FitLayoutDimensions(&child->size.x, 1, inner_width);
       FitLayoutDimensions(&child->size.y, 1, inner_height);
-      LayoutFitProportions(child);
+      LayoutFitProportions(child, scratch);
     }
     break;
   case UiLayoutType::TABLE:
@@ -529,11 +533,11 @@ void LayoutFitProportions(LayoutResultObj *obj)
       FitLayoutDimensions(&child->size.x, 1, inner_width);
       dimensions[index++] = child->size.y;
     }
-    FitLayoutDimensions(dimensions.get(), index, inner_height);
+    FitLayoutDimensions(dimensions, index, inner_height);
     index = 0;
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       child->size.y = dimensions[index++];
-      LayoutFitProportions(child);
+      LayoutFitProportions(child, scratch);
     }
     break;
   }
@@ -647,19 +651,23 @@ static bool LayoutSettleWrapWidths(LayoutResultObj *obj)
   return changed;
 }
 
-LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 scale)
+void Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 scale, LayoutResult *out)
 {
   // The fit pass gives the widths, and a width doesn't depend on the lines, so
   // a second pass is normally the last one.
   constexpr int MAX_LAYOUT_PASSES = 4;
-  LayoutResult result = {};
+  LayoutResult &result = *out;
   result.res = builder_result->res;
   result.scale = scale;
   result.markdown_docs = &builder_result->markdown_docs;
+  if (builder_result->element_count > result.results_capacity) {
+    result.results = ArrayBox<LayoutResultObj>::Make(builder_result->element_count);
+    result.results_capacity = builder_result->element_count;
+  }
   LayoutResultObj *root = nullptr;
   for (int pass = 0; pass < MAX_LAYOUT_PASSES; pass++) {
-    result.results = ArrayBox<LayoutResultObj>::Make(builder_result->element_count);
     result.count = 0;
+    result.fit_scratch.Reset();
     result.wrap_lines.clear();
     result.md_lines.clear();
     result.md_tops.clear();
@@ -667,12 +675,10 @@ LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 sc
     root = LayoutCalcAutoSize(&result, builder_result->root);
     root->size.x.size = root->size.x.min_size;
     root->size.y.size = root->size.y.min_size;
-    LayoutFitProportions(root);
+    LayoutFitProportions(root, result.fit_scratch);
     if (!LayoutSettleWrapWidths(root)) break;
   }
   LayoutPosition(root, focus, {0, 0});
   LayoutScale(root, scale);
   LayoutClip(root, {0, 0, 100000000, 100000000}, false);
-
-  return result;
 }

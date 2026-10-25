@@ -560,7 +560,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetFontPhase(FontPhase::RENDER);
 
   UiBuilderResult ui_result = ui.Leak();
-  LayoutResult layout_result = Layout(&ui_result, &window.focus, window.scale);
+  LayoutResult &layout_result = window.layout_result;
+  Layout(&ui_result, &window.focus, window.scale, &layout_result);
 
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
