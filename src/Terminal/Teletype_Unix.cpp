@@ -1,5 +1,6 @@
 #include "Terminal/Teletype.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Owned.hpp"
 
 #if defined(__APPLE__)
   #include <util.h>  // macOS/BSD
@@ -79,8 +80,8 @@ static void CloseInheritedFds()
 
 struct TeletypeImpl
 {
-  int master_fd = -1;
-  int slave_fd = -1;
+  Owned<int, close, -1> master_fd;
+  Owned<int, close, -1> slave_fd;
   pid_t child_pid = -1;
   std::vector<std::string> saved_args;
   std::string saved_cwd;
@@ -94,7 +95,7 @@ struct TeletypeImpl
     process_exited = false;
     exit_code = 0;
     struct winsize ws = {(U16)std::max((int)saved_h, 0), (U16)std::max((int)saved_w, 0), 0, 0};
-    if (openpty(&master_fd, &slave_fd, nullptr, nullptr, &ws) < 0) {
+    if (openpty(master_fd.Out(), slave_fd.Out(), nullptr, nullptr, &ws) < 0) {
       Doctor::Fatal("TeletypeImpl[Unix]: Failed to open PTY");
     }
 
@@ -113,16 +114,16 @@ struct TeletypeImpl
 
     pid_t p = fork();
     if (p == 0) {  // child
-      close(master_fd);
+      close(master_fd.get());
       setsid();
-      if (ioctl(slave_fd, TIOCSCTTY, NULL) == -1) {
+      if (ioctl(slave_fd.get(), TIOCSCTTY, NULL) == -1) {
         Doctor::Fatal("TeletypeImpl[Unix] ioctl(TIOCSCTTY) failed");
       }
 
-      dup2(slave_fd, 0);
-      dup2(slave_fd, 1);
-      dup2(slave_fd, 2);
-      close(slave_fd);
+      dup2(slave_fd.get(), 0);
+      dup2(slave_fd.get(), 1);
+      dup2(slave_fd.get(), 2);
+      close(slave_fd.get());
 
       // Close all inherited file descriptors above stderr (#247).
       CloseInheritedFds();
@@ -136,8 +137,7 @@ struct TeletypeImpl
     }
 
     child_pid = p;
-    close(slave_fd);
-    slave_fd = -1;
+    slave_fd.Reset();
   }
 
   TeletypeImpl(const std::vector<std::string> &args__, const std::string &cwd, I16 w, I16 h)
@@ -165,10 +165,7 @@ struct TeletypeImpl
     // Close the master before waiting: on macOS a child with output nobody
     // has read yet blocks in exit until it drains, even after SIGKILL, so
     // waiting with the master open could hang forever (#155).
-    if (master_fd >= 0) {
-      close(master_fd);
-      master_fd = -1;
-    }
+    master_fd.Reset();
     if (child_pid > 0) {
       kill(-child_pid, SIGHUP);
       kill(-child_pid, SIGTERM);
@@ -183,10 +180,7 @@ struct TeletypeImpl
 
   auto Restart() -> void
   {
-    if (master_fd >= 0) {
-      close(master_fd);
-      master_fd = -1;
-    }
+    master_fd.Reset();
     if (child_pid > 0) {
       kill(child_pid, SIGHUP);
       waitpid(child_pid, nullptr, WNOHANG);
@@ -223,18 +217,18 @@ struct TeletypeImpl
   {
     saved_w = w;
     saved_h = h;
-    if (master_fd < 0) return;
+    if (master_fd.get() < 0) return;
     struct winsize ws = {(U16)std::max(h, I16(0)), (U16)std::max(w, I16(0)), 0, 0};
-    ioctl(master_fd, TIOCSWINSZ, &ws);
+    ioctl(master_fd.get(), TIOCSWINSZ, &ws);
   }
 
   auto Read(UZ n, U8 *b) -> std::pair<bool, UZ>
   {
-    if (master_fd < 0) return {false, 0};
-    struct pollfd fds[1] = {{ master_fd, POLLIN, 0 }};
+    if (master_fd.get() < 0) return {false, 0};
+    struct pollfd fds[1] = {{ master_fd.get(), POLLIN, 0 }};
     if (poll(fds, 1, 0) != 1) return {true, 0};
 
-    ssize_t size = read(master_fd, b, n);
+    ssize_t size = read(master_fd.get(), b, n);
     if (size <= 0) {
       HasExited(nullptr);
       return {false, 0};
@@ -244,8 +238,8 @@ struct TeletypeImpl
 
   auto Write(UZ n, U8 *b) -> std::pair<bool, UZ>
   {
-    if (master_fd < 0) return {false, 0};
-    ssize_t size = write(master_fd, b, n);
+    if (master_fd.get() < 0) return {false, 0};
+    ssize_t size = write(master_fd.get(), b, n);
     if (size == -1) {
       HasExited(nullptr);
       return {false, 0};

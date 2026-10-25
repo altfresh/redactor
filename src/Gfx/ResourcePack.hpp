@@ -10,6 +10,9 @@
 #include "Basics/Math.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/Owned.hpp"
+
+using TtfFont = Owned<TTF_Font *, TTF_CloseFont>;
 
 struct ResourceImage
 {
@@ -53,14 +56,14 @@ struct ResPackFile
   // to AddFont. They are separate because resizing a TTF_Font flushes its glyph
   // cache, and a single handle flipped between the two sizes every frame made
   // SDL_ttf re-rasterize and re-upload every glyph on screen, twice per frame.
-  TTF_Font *font;
-  TTF_Font *layout_font;
+  TtfFont font;
+  TtfFont layout_font;
 
   // For the glyphs the font doesn't have, tried in order (see FontFallback.hpp).
   // Each handle above has its own copies, at its size and style.
   std::vector<std::string_view> fallback_paths;
-  std::vector<TTF_Font *> fallbacks;
-  std::vector<TTF_Font *> layout_fallbacks;
+  std::vector<TtfFont> fallbacks;
+  std::vector<TtfFont> layout_fallbacks;
 };
 
 struct ResourcePack

@@ -131,26 +131,24 @@ static void _AddFallbacks(ResPackFile *file)
 {
   for (std::string_view fallback_path : file->fallback_paths) {
     std::string path{fallback_path};
-    TTF_Font *fallback = TTF_OpenFont(path.c_str(), file->size);
+    TtfFont fallback(TTF_OpenFont(path.c_str(), file->size));
     if (!fallback) {
       Doctor::LogWarning("Couldn't open fallback font %s: %s", path.c_str(), SDL_GetError());
       continue;
     }
     // A bitmap-only font (color emoji) comes at its own fixed size.
-    if (!TTF_FontIsScalable(fallback)) {
-      TTF_CloseFont(fallback);
-      continue;
-    }
+    if (!TTF_FontIsScalable(fallback)) continue;
     _SetUpFont(fallback, file->style);
     TTF_AddFallbackFont(file->font, fallback);
-    file->fallbacks.push_back(fallback);
     if (file->layout_font) {
-      if (TTF_Font *layout = TTF_CopyFont(fallback)) {
+      TtfFont layout(TTF_CopyFont(fallback));
+      if (layout) {
         _SetUpFont(layout, file->style);
         TTF_AddFallbackFont(file->layout_font, layout);
-        file->layout_fallbacks.push_back(layout);
+        file->layout_fallbacks.push_back(std::move(layout));
       }
     }
+    file->fallbacks.push_back(std::move(fallback));
   }
 }
 
@@ -159,31 +157,27 @@ static void _AddFallbacks(ResPackFile *file)
 static void _OpenFont(ResPackFile *file)
 {
   std::string path{file->path};
-  TTF_Font *font = TTF_OpenFont(path.c_str(), (int)file->size);
-  if (font) {
-    _SetUpFont(font, file->style);
+  file->font.Reset(TTF_OpenFont(path.c_str(), (int)file->size));
+  if (file->font) {
+    _SetUpFont(file->font, file->style);
 
     // The layout handle shares the font file and starts at the same size,
     // but has its own glyph cache and is never resized (see ResPackFile).
-    file->layout_font = TTF_CopyFont(font);
+    file->layout_font.Reset(TTF_CopyFont(file->font));
     if (file->layout_font) {
       _SetUpFont(file->layout_font, file->style);
     } else {
       Doctor::LogWarning("Couldn't create a layout handle for a font (%s); layout will use the render handle", SDL_GetError());
     }
+    _AddFallbacks(file);
   }
-  file->font = font;
-  if (font) _AddFallbacks(file);
 }
 
+// The handles close in this order: the fonts, then the fallbacks they use.
 static void _CloseFont(ResPackFile *file)
 {
-  if (file->layout_font) TTF_CloseFont(file->layout_font);
-  if (file->font) TTF_CloseFont(file->font);
-  for (TTF_Font *fallback : file->fallbacks) TTF_CloseFont(fallback);
-  for (TTF_Font *fallback : file->layout_fallbacks) TTF_CloseFont(fallback);
-  file->layout_font = nullptr;
-  file->font = nullptr;
+  file->layout_font.Reset();
+  file->font.Reset();
   file->fallbacks.clear();
   file->layout_fallbacks.clear();
 }
@@ -366,8 +360,8 @@ TTF_Font *ResourcePack::GetFont(std::string_view id)
 {
   auto* file = GetFileFromPack(this, id, ResPackFile::Type::FONT);
   if (!file) return nullptr;
-  if (font_phase == FontPhase::LAYOUT && file->layout_font) return file->layout_font;
-  return file->font;
+  if (font_phase == FontPhase::LAYOUT && file->layout_font) return file->layout_font.get();
+  return file->font.get();
 }
 
 void ResourcePack::SetFontPhase(FontPhase phase)
@@ -412,7 +406,6 @@ auto ResourcePack::ReplaceFont(std::string_view id, std::string_view path, U32 s
   _OpenFont(&replacement);
   if (!replacement.font) {
     Doctor::LogError("Couldn't open font %.*s: %s", (int)replacement.path.size(), replacement.path.data(), SDL_GetError());
-    _CloseFont(&replacement);
     return false;
   }
 
@@ -422,8 +415,8 @@ auto ResourcePack::ReplaceFont(std::string_view id, std::string_view path, U32 s
   file->path = replacement.path;
   file->style = replacement.style;
   file->fallback_paths = std::move(replacement.fallback_paths);
-  file->font = replacement.font;
-  file->layout_font = replacement.layout_font;
+  file->font = std::move(replacement.font);
+  file->layout_font = std::move(replacement.layout_font);
   file->fallbacks = std::move(replacement.fallbacks);
   file->layout_fallbacks = std::move(replacement.layout_fallbacks);
   SetRenderFontSize(id, render_size);
@@ -436,9 +429,9 @@ void ResourcePack::SetLigatures(bool enable)
   ligatures = enable;
   for (UZ i = 0; i < files.size(); i++) {
     if (files[i].type != ResPackFile::Type::FONT) continue;
-    std::vector<TTF_Font *> fonts = {files[i].font, files[i].layout_font};
-    fonts.insert(fonts.end(), files[i].fallbacks.begin(), files[i].fallbacks.end());
-    fonts.insert(fonts.end(), files[i].layout_fallbacks.begin(), files[i].layout_fallbacks.end());
+    std::vector<TTF_Font *> fonts = {files[i].font.get(), files[i].layout_font.get()};
+    for (const TtfFont &fallback : files[i].fallbacks) fonts.push_back(fallback.get());
+    for (const TtfFont &fallback : files[i].layout_fallbacks) fonts.push_back(fallback.get());
     for (TTF_Font *font : fonts) {
       if (!font) continue;
       if (enable) {
