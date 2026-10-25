@@ -154,6 +154,17 @@ struct RedactorWindow
     bool execute = false;
     bool hovered = false;
     TextInput search;
+    // Reused every frame: the commands matching the search (see PutActionMenu).
+    std::vector<const Command *> matching;
+    // The rows' labels, rebuilt only when `matching` or the registry or
+    // keymap generation they were built from changes.
+    struct Labels {
+      bool built = false;
+      U64 registry_generation = 0;
+      U64 keymap_generation = 0;
+      std::vector<const Command *> commands;
+      std::vector<std::string> text;
+    } labels;
   } action_menu;
 
   // A dialog shown by a plugin command via ui::showModal (see

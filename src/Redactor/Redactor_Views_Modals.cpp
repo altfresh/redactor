@@ -775,9 +775,28 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
 void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.action_menu.open) {
-    std::string query = window.action_menu.search.buf;
+    std::string_view query = window.action_menu.search.buf;
     CommandContext ctx{window};
-    auto matching_cmds = window.app->commands.FindMatching(query, ctx);
+    auto &matching_cmds = window.action_menu.matching;
+    window.app->commands.FindMatching(query, ctx, matching_cmds);
+
+    // The labels only change with the matches, the commands or the keymap, so
+    // an idle palette reuses them.
+    auto &labels = window.action_menu.labels;
+    Keymap &keymap = window.Keys();
+    if (!labels.built || labels.registry_generation != window.app->commands.generation || labels.keymap_generation != keymap.generation || labels.commands != matching_cmds) {
+      labels.built = true;
+      labels.registry_generation = window.app->commands.generation;
+      labels.keymap_generation = keymap.generation;
+      labels.commands = matching_cmds;
+      labels.text.clear();
+      for (const auto *cmd : matching_cmds) {
+        std::string label = cmd->category.empty() ? cmd->title : cmd->category + ": " + cmd->title;
+        std::string shortcut = keymap.ShortcutText(cmd->id);
+        if (!shortcut.empty()) label += " (" + shortcut + ")";
+        labels.text.push_back(std::move(label));
+      }
+    }
 
 
     auto [out_w, out_h] = window.GetOutputSize();
@@ -808,6 +827,7 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
     } else {
       IZ item_idx = 0;
       for (const auto *cmd : matching_cmds) {
+        const std::string &label = labels.text[item_idx];
         bool is_sel = (item_idx == window.action_menu.selected);
         if (is_sel) {
           if (auto *elem = window.focus.Get(ui.current->hash)) {
@@ -821,12 +841,13 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
             }
           }
         }
-        std::string label = cmd->category.empty() ? cmd->title : cmd->category + ": " + cmd->title;
-        std::string shortcut = window.Keys().ShortcutText(cmd->id);
-        if (!shortcut.empty()) label += " (" + shortcut + ")";
-        if (action_menu.PutAction(label, [&window, cmd_id = cmd->id]() {
+        // Captures the command's pointer, not a copy of its id: small enough
+        // for std::function to hold without allocating. The id is copied on a
+        // click, as a command may register others and move the registry's.
+        if (action_menu.PutAction(label, [&window, cmd]() {
           CommandContext c{window};
-          window.app->commands.Execute(cmd_id, c);
+          std::string id = cmd->id;
+          window.app->commands.Execute(id, c);
         }, is_sel, exec_trigger)) {
           any_hovered = true;
         }

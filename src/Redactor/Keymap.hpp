@@ -62,6 +62,9 @@ struct Keymap
   // shortcut, the first that is willing (its `when` holds, its execute
   // returns true) gets the key.
   std::vector<Binding> bindings;
+  // Bumped by Build, so whatever shows the shortcuts (the palette's rows) can
+  // tell they changed.
+  U64 generation = 0;
 
   // Rebuilds the bindings: `overrides` (command id to shortcut text; empty
   // text: no shortcut) replace a command's default. Also clears any pending
