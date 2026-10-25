@@ -57,8 +57,8 @@ static cJSON *MakeError(int code, const std::string &message)
 
 static I64 FileTimeToEpochMillis(fs::file_time_type ft)
 {
-#if defined(__ANDROID__) && __ANDROID_API__ < 34
-  // NDK 26's libc++ has no std::chrono::clock_cast. Estimate the offset
+#if (defined(__ANDROID__) && __ANDROID_API__ < 34) || defined(__APPLE__)
+  // NDK 26's and Apple's libc++ have no std::chrono::clock_cast. Estimate the offset
   // between the file clock and the system clock, and apply it.
   auto offset = fs::file_time_type::clock::now().time_since_epoch() - std::chrono::system_clock::now().time_since_epoch();
   auto since_epoch = ft.time_since_epoch() - offset;
