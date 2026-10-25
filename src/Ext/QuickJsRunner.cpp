@@ -12,25 +12,21 @@ static int QuickJsInterrupt(JSRuntime *, void *opaque)
 // has one); clears it.
 static std::string TakeException(JSContext *ctx)
 {
-  JSValue exception = JS_GetException(ctx);
+  JsValue exception(ctx, JS_GetException(ctx));
   std::string text;
-  const char *message = JS_ToCString(ctx, exception);
-  if (message) text = message;
-  JS_FreeCString(ctx, message);
-  if (JS_IsError(ctx, exception)) {
-    JSValue stack = JS_GetPropertyStr(ctx, exception, "stack");
-    if (JS_IsString(stack)) {
-      const char *frames = JS_ToCString(ctx, stack);
-      if (frames && *frames) {
+  JsCString message(ctx, exception.get());
+  if (message) text = message.view();
+  if (JS_IsError(ctx, exception.get())) {
+    JsValue stack(ctx, JS_GetPropertyStr(ctx, exception.get(), "stack"));
+    if (JS_IsString(stack.get())) {
+      JsCString frames(ctx, stack.get());
+      if (frames && !frames.view().empty()) {
         text += '\n';
-        text += frames;
+        text += frames.view();
       }
-      JS_FreeCString(ctx, frames);
     }
-    JS_FreeValue(ctx, stack);
   }
   if (text.empty()) text = "runtime error";
-  JS_FreeValue(ctx, exception);
   return text;
 }
 
@@ -40,18 +36,11 @@ static JSValue ConsoleLog(JSContext *ctx, JSValueConst, int argc, JSValueConst *
   std::string line;
   for (int i = 0; i < argc; i++) {
     if (i > 0) line += ' ';
-    const char *s = JS_ToCString(ctx, argv[i]);
-    if (s) line += s;
-    JS_FreeCString(ctx, s);
+    JsCString s(ctx, argv[i]);
+    line += s.view();
   }
   Doctor::LogInfo("%s", line.c_str());
   return JS_UNDEFINED;
-}
-
-QuickJsRunner::~QuickJsRunner()
-{
-  if (ctx) JS_FreeContext(ctx);
-  if (rt) JS_FreeRuntime(rt);
 }
 
 void QuickJsRunner::ArmDeadline()
@@ -62,24 +51,23 @@ void QuickJsRunner::ArmDeadline()
 bool QuickJsRunner::Init(const std::string &name)
 {
   plugin_name = name;
-  rt = JS_NewRuntime();
+  rt.Reset(JS_NewRuntime());
   if (!rt) {
     last_error = "JS_NewRuntime failed";
     return false;
   }
   JS_SetMemoryLimit(rt, 64 * 1024 * 1024);
   JS_SetInterruptHandler(rt, QuickJsInterrupt, this);
-  ctx = JS_NewContext(rt);
+  ctx.Reset(JS_NewContext(rt));
   if (!ctx) {
     last_error = "JS_NewContext failed";
     return false;
   }
 
-  JSValue global = JS_GetGlobalObject(ctx);
-  JSValue console = JS_NewObject(ctx);
-  JS_SetPropertyStr(ctx, console, "log", JS_NewCFunction(ctx, ConsoleLog, "log", 1));
-  JS_SetPropertyStr(ctx, global, "console", console);
-  JS_FreeValue(ctx, global);
+  JsValue global(ctx, JS_GetGlobalObject(ctx));
+  JsValue console(ctx, JS_NewObject(ctx));
+  JS_SetPropertyStr(ctx, console.get(), "log", JS_NewCFunction(ctx, ConsoleLog, "log", 1));
+  JS_SetPropertyStr(ctx, global.get(), "console", console.Release());
   return true;
 }
 
@@ -90,24 +78,20 @@ bool QuickJsRunner::LoadScript(const std::string &file_name, const std::string &
     return false;
   }
   ArmDeadline();
-  JSValue result = JS_Eval(ctx, source.data(), source.size(), file_name.c_str(), JS_EVAL_TYPE_GLOBAL);
-  if (JS_IsException(result)) {
+  JsValue result(ctx, JS_Eval(ctx, source.data(), source.size(), file_name.c_str(), JS_EVAL_TYPE_GLOBAL));
+  if (result.IsException()) {
     last_error = TakeException(ctx);
     return false;
   }
-  JS_FreeValue(ctx, result);
   return RunPendingJobs();
 }
 
 bool QuickJsRunner::HasEntry(const std::string &fn_name) const
 {
   if (!ctx) return false;
-  JSValue global = JS_GetGlobalObject(ctx);
-  JSValue fn = JS_GetPropertyStr(ctx, global, fn_name.c_str());
-  bool is_fn = JS_IsFunction(ctx, fn);
-  JS_FreeValue(ctx, fn);
-  JS_FreeValue(ctx, global);
-  return is_fn;
+  JsValue global(ctx, JS_GetGlobalObject(ctx));
+  JsValue fn(ctx, JS_GetPropertyStr(ctx, global.get(), fn_name.c_str()));
+  return JS_IsFunction(ctx, fn.get());
 }
 
 bool QuickJsRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args)
@@ -116,26 +100,24 @@ bool QuickJsRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::
     last_error = "QuickJS context not initialized";
     return false;
   }
-  JSValue global = JS_GetGlobalObject(ctx);
-  JSValue fn = JS_GetPropertyStr(ctx, global, fn_name.c_str());
-  if (!JS_IsFunction(ctx, fn)) {
+  JsValue global(ctx, JS_GetGlobalObject(ctx));
+  JsValue fn(ctx, JS_GetPropertyStr(ctx, global.get(), fn_name.c_str()));
+  if (!JS_IsFunction(ctx, fn.get())) {
     last_error = "function not found: " + fn_name;
-    JS_FreeValue(ctx, fn);
-    JS_FreeValue(ctx, global);
     return false;
   }
 
+  std::vector<JsValue> arg_values;
   std::vector<JSValue> argv;
-  for (const std::string &arg : args) argv.push_back(JS_NewStringLen(ctx, arg.data(), arg.size()));
+  for (const std::string &arg : args) {
+    arg_values.emplace_back(ctx, JS_NewStringLen(ctx, arg.data(), arg.size()));
+    argv.push_back(arg_values.back().get());
+  }
 
   ArmDeadline();
-  JSValue result = JS_Call(ctx, fn, global, (int)argv.size(), argv.data());
-  bool ok = !JS_IsException(result);
+  JsValue result(ctx, JS_Call(ctx, fn.get(), global.get(), (int)argv.size(), argv.data()));
+  bool ok = !result.IsException();
   if (!ok) last_error = TakeException(ctx);
-  JS_FreeValue(ctx, result);
-  for (JSValue &v : argv) JS_FreeValue(ctx, v);
-  JS_FreeValue(ctx, fn);
-  JS_FreeValue(ctx, global);
   return ok && RunPendingJobs();
 }
 
@@ -160,15 +142,12 @@ bool QuickJsRunner::RunPendingJobs()
 std::string QuickJsRunner::GetGlobalString(const std::string &name) const
 {
   if (!ctx) return "";
-  JSValue global = JS_GetGlobalObject(ctx);
-  JSValue value = JS_GetPropertyStr(ctx, global, name.c_str());
+  JsValue global(ctx, JS_GetGlobalObject(ctx));
+  JsValue value(ctx, JS_GetPropertyStr(ctx, global.get(), name.c_str()));
   std::string text;
-  if (JS_IsString(value)) {
-    const char *s = JS_ToCString(ctx, value);
-    if (s) text = s;
-    JS_FreeCString(ctx, s);
+  if (JS_IsString(value.get())) {
+    JsCString s(ctx, value.get());
+    text = s.view();
   }
-  JS_FreeValue(ctx, value);
-  JS_FreeValue(ctx, global);
   return text;
 }

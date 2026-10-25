@@ -8,16 +8,15 @@
 // A call that runs past max_script_ms stops with an error instead of freezing
 // the UI.
 
+#include "Basics/JsValue.hpp"
 #include <chrono>
 #include <string>
 #include <vector>
 
-struct JSRuntime;
-struct JSContext;
-
 struct QuickJsRunner {
-  JSRuntime *rt = nullptr;
-  JSContext *ctx = nullptr;
+  // In this order, so the context is freed before the runtime.
+  JsRuntimeOwned rt;
+  JsContextOwned ctx;
   std::string plugin_name;
   std::vector<std::string> permissions;
   std::string last_error;
@@ -25,7 +24,6 @@ struct QuickJsRunner {
   std::chrono::steady_clock::time_point deadline;
 
   QuickJsRunner() = default;
-  ~QuickJsRunner();
   QuickJsRunner(const QuickJsRunner &) = delete;
   QuickJsRunner &operator=(const QuickJsRunner &) = delete;
 
