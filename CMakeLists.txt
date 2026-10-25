@@ -530,6 +530,7 @@ add_executable(unit_tests
   tests/test_bench_core.cpp
   tests/test_bench_extension.cpp
   tests/test_bench_editor.cpp
+  tests/prof_frame_allocs.cpp
   tests/test_quickjs_runner.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
