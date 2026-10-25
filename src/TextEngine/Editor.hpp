@@ -20,6 +20,7 @@
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/RefCnt.hpp"
 #include "TextEngine/VimEngine.hpp"
 #include <chrono>
 #include <set>
@@ -179,7 +180,7 @@ struct Editor
   bool AcceptGhostTextWord();
 
   // Live Git Diff Gutter Change Tracking
-  std::string                 git_baseline_text;
+  RefCnt<const std::string>   git_baseline_text;
   bool                        has_git_baseline = false;
   std::string                 git_repo_root;
   std::vector<GutterDiffKind> gutter_diffs;
