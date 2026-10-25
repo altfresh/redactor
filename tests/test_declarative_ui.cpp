@@ -524,11 +524,11 @@ static std::vector<std::string> MarkdownLinesAt(ResourcePack &res, const std::st
 void test_markdown_parse_cache_keeps_recent_documents()
 {
   auto first = MdParseCached("# One\n\ntext");
-  assert(MdParseCached("# One\n\ntext") == first);
+  assert(MdParseCached("# One\n\ntext").get() == first.get());
   auto changed = MdParseCached("# One\n\ntext!");
-  assert(changed != first && changed->blocks[1].runs[0].text == "text!");
+  assert(changed.get() != first.get() && changed->blocks[1].runs[0].text == "text!");
   assert(first->blocks[1].runs[0].text == "text");
-  assert(MdParseCached("# One\n\ntext") == first);
+  assert(MdParseCached("# One\n\ntext").get() == first.get());
 }
 REGISTER_TEST(test_markdown_parse_cache_keeps_recent_documents);
 

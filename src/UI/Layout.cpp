@@ -2,7 +2,6 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
-#include <memory>
 #include <vector>
 #include "UI/Layout.hpp"
 #include "UI/Builder.hpp"
@@ -267,7 +266,7 @@ static MdLineHeights MarkdownLineHeights(ResourcePack *res)
 // for another), the width, the scale and the line heights.
 struct MdLayoutEntry
 {
-  std::shared_ptr<const MdDoc> doc;
+  RefCnt<const MdDoc> doc;
   F32 width = 0;
   F32 scale = 0;
   MdLineHeights heights;
@@ -289,7 +288,7 @@ static bool SameLineHeights(const MdLineHeights &a, const MdLineHeights &b)
 constexpr size_t MD_LAYOUT_CACHE_ENTRIES = 8;
 constexpr size_t MD_LAYOUT_CACHE_LINES = 200000;
 
-static const MdLayoutEntry &MarkdownLayout(const std::shared_ptr<const MdDoc> &doc, F32 width,
+static const MdLayoutEntry &MarkdownLayout(const RefCnt<const MdDoc> &doc, F32 width,
                                            ResourcePack *res, F32 scale)
 {
   static std::vector<MdLayoutEntry> cache;
@@ -297,7 +296,7 @@ static const MdLayoutEntry &MarkdownLayout(const std::shared_ptr<const MdDoc> &d
   MdLineHeights heights = MarkdownLineHeights(res);
   for (size_t i = 0; i < cache.size(); i++) {
     const MdLayoutEntry &entry = cache[i];
-    if (entry.doc == doc && entry.width == width && entry.scale == scale && SameLineHeights(entry.heights, heights)) {
+    if (entry.doc.get() == doc.get() && entry.width == width && entry.scale == scale && SameLineHeights(entry.heights, heights)) {
       std::rotate(cache.begin(), cache.begin() + i, cache.begin() + i + 1);
       return cache.front();
     }
@@ -367,9 +366,9 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     LayoutResultObj *obj = _AddResultObj(result);
     obj->element = element;
     obj->end = result->count;
-    std::shared_ptr<const MdDoc> doc = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
+    RefCnt<const MdDoc> doc = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
       ? (*result->markdown_docs)[element->markdown_index]
-      : nullptr;
+      : RefCnt<const MdDoc>();
 
     // Laid out at the width it has been given so far (see LayoutSettleWrapWidths).
     F32 width = element->wrap_width > 0 ? element->wrap_width : LAYOUT_DIMENSION_MAX;

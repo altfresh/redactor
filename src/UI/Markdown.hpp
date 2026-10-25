@@ -5,9 +5,9 @@
 // positioned segments for a given width. Measuring is passed in, so layout
 // doesn't depend on fonts (or SDL) and tests can use a fixed-width measure.
 
+#include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include <functional>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,7 +75,7 @@ auto MdParse(std::string_view text) -> MdDoc;
 // MdParse, but recent sources are kept: the same text returns the same
 // document (the same pointer), so a view drawn every frame parses only when
 // its text changes. UI thread only.
-auto MdParseCached(std::string_view text) -> std::shared_ptr<const MdDoc>;
+auto MdParseCached(std::string_view text) -> RefCnt<const MdDoc>;
 
 // Width of `text` drawn in the font for `style`.
 using MdMeasure = std::function<F32(U8 style, std::string_view text)>;
