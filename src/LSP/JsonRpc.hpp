@@ -116,12 +116,14 @@ struct JsonRpc
       return *this; // Handle self-move
     }
 
+    this->_Shutdown(); // our own I/O thread, before taking over other's
     this->shared = std::move(other.shared);
     this->id_last = other.id_last;
     this->thread = other.thread;
     this->ids = std::move(other.ids);
     this->pending = std::move(other.pending);
     this->is_locked = other.is_locked;
+    this->raw_tap = std::move(other.raw_tap);
     other.thread = nullptr;
     return *this;
   }
@@ -133,7 +135,8 @@ struct JsonRpc
       thread(other.thread),
       ids(std::move(other.ids)),
       pending(std::move(other.pending)),
-      is_locked(other.is_locked)
+      is_locked(other.is_locked),
+      raw_tap(std::move(other.raw_tap))
   {
     if (this == &other) {
       return; // Handle self-move
@@ -143,6 +146,8 @@ struct JsonRpc
 
   auto Lock() -> void;
   auto Unlock() -> void;
+  // Stops the I/O thread and its process (what the destructor does).
+  auto _Shutdown() -> void;
 
   // Returns a REQUEST's id (what its response comes back with), else 0.
   auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ;
