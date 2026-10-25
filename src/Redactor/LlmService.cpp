@@ -170,8 +170,8 @@ std::string LlmService::FormatFimPrompt(const std::string &provider, const std::
 }
 
 std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest &req, bool stream) {
-  cJSON *root = cJSON_CreateObject();
-  cJSON_AddStringToObject(root, "model", cfg.model.c_str());
+  JsonDocument root(cJSON_CreateObject());
+  cJSON_AddStringToObject(root.root, "model", cfg.model.c_str());
 
   if (req.kind == LlmRequestKind::INSTRUCTION_EDIT) {
     std::string system_prompt =
@@ -190,13 +190,13 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
     user_prompt += "\nCode:\n" + req.prefix;
 
     if (cfg.provider == "ollama") {
-      cJSON_AddStringToObject(root, "prompt", (system_prompt + "\n\n" + user_prompt).c_str());
-      cJSON_AddBoolToObject(root, "stream", stream);
+      cJSON_AddStringToObject(root.root, "prompt", (system_prompt + "\n\n" + user_prompt).c_str());
+      cJSON_AddBoolToObject(root.root, "stream", stream);
 
       cJSON *options = cJSON_CreateObject();
       cJSON_AddNumberToObject(options, "num_predict", cfg.max_tokens > 128 ? cfg.max_tokens : 512);
       cJSON_AddNumberToObject(options, "temperature", cfg.temperature);
-      cJSON_AddItemToObject(root, "options", options);
+      cJSON_AddItemToObject(root.root, "options", options);
     } else {
       // OpenAI / Chat completions format
       cJSON *messages = cJSON_CreateArray();
@@ -211,10 +211,10 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
       cJSON_AddStringToObject(msg_user, "content", user_prompt.c_str());
       cJSON_AddItemToArray(messages, msg_user);
 
-      cJSON_AddItemToObject(root, "messages", messages);
-      cJSON_AddNumberToObject(root, "max_tokens", cfg.max_tokens > 128 ? cfg.max_tokens : 512);
-      cJSON_AddNumberToObject(root, "temperature", cfg.temperature);
-      cJSON_AddBoolToObject(root, "stream", stream);
+      cJSON_AddItemToObject(root.root, "messages", messages);
+      cJSON_AddNumberToObject(root.root, "max_tokens", cfg.max_tokens > 128 ? cfg.max_tokens : 512);
+      cJSON_AddNumberToObject(root.root, "temperature", cfg.temperature);
+      cJSON_AddBoolToObject(root.root, "stream", stream);
     }
   } else {
     // FIM Inline Completion
@@ -222,27 +222,26 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
 
     if (cfg.provider == "ollama") {
       std::string prompt = FormatFimPrompt(cfg.provider, prefix_with_ctx, req.suffix, cfg.model);
-      cJSON_AddStringToObject(root, "prompt", prompt.c_str());
-      cJSON_AddBoolToObject(root, "stream", stream);
+      cJSON_AddStringToObject(root.root, "prompt", prompt.c_str());
+      cJSON_AddBoolToObject(root.root, "stream", stream);
 
       cJSON *options = cJSON_CreateObject();
       cJSON_AddNumberToObject(options, "num_predict", cfg.max_tokens);
       cJSON_AddNumberToObject(options, "temperature", cfg.temperature);
-      cJSON_AddItemToObject(root, "options", options);
+      cJSON_AddItemToObject(root.root, "options", options);
     } else {
       // OpenAI-compatible completions
-      cJSON_AddStringToObject(root, "prompt", prefix_with_ctx.c_str());
+      cJSON_AddStringToObject(root.root, "prompt", prefix_with_ctx.c_str());
       if (!req.suffix.empty()) {
-        cJSON_AddStringToObject(root, "suffix", req.suffix.c_str());
+        cJSON_AddStringToObject(root.root, "suffix", req.suffix.c_str());
       }
-      cJSON_AddNumberToObject(root, "max_tokens", cfg.max_tokens);
-      cJSON_AddNumberToObject(root, "temperature", cfg.temperature);
-      cJSON_AddBoolToObject(root, "stream", stream);
+      cJSON_AddNumberToObject(root.root, "max_tokens", cfg.max_tokens);
+      cJSON_AddNumberToObject(root.root, "temperature", cfg.temperature);
+      cJSON_AddBoolToObject(root.root, "stream", stream);
     }
   }
 
-  std::string result = JsonPrint(root).value_or("{}");
-  cJSON_Delete(root);
+  std::string result = JsonPrint(root.root).value_or("{}");
   return result;
 }
 
@@ -262,17 +261,17 @@ static std::string StripCodeFences(std::string text)
 }
 
 std::string LlmService::ParseCompletionResponse(const std::string &provider, const std::string &raw_json) {
-  cJSON *json = cJSON_Parse(raw_json.c_str());
-  if (!json) return "";
+  JsonDocument json(cJSON_Parse(raw_json.c_str()));
+  if (!json.root) return "";
 
   std::string result;
 
   if (provider == "ollama") {
-    cJSON *resp_item = cJSON_GetObjectItem(json, "response");
+    cJSON *resp_item = cJSON_GetObjectItem(json.root, "response");
     if (resp_item && cJSON_IsString(resp_item)) {
       result = resp_item->valuestring;
     } else {
-      cJSON *msg_item = cJSON_GetObjectItem(json, "message");
+      cJSON *msg_item = cJSON_GetObjectItem(json.root, "message");
       if (msg_item) {
         cJSON *content = cJSON_GetObjectItem(msg_item, "content");
         if (content && cJSON_IsString(content)) {
@@ -281,7 +280,7 @@ std::string LlmService::ParseCompletionResponse(const std::string &provider, con
       }
     }
   } else if (provider == "anthropic") {
-    cJSON *content_arr = cJSON_GetObjectItem(json, "content");
+    cJSON *content_arr = cJSON_GetObjectItem(json.root, "content");
     if (content_arr && cJSON_IsArray(content_arr) && cJSON_GetArraySize(content_arr) > 0) {
       cJSON *b0 = cJSON_GetArrayItem(content_arr, 0);
       cJSON *t_item = cJSON_GetObjectItem(b0, "text");
@@ -291,7 +290,7 @@ std::string LlmService::ParseCompletionResponse(const std::string &provider, con
     }
   } else {
     // OpenAI / Generic choices
-    cJSON *choices = cJSON_GetObjectItem(json, "choices");
+    cJSON *choices = cJSON_GetObjectItem(json.root, "choices");
     if (choices && cJSON_IsArray(choices) && cJSON_GetArraySize(choices) > 0) {
       cJSON *c0 = cJSON_GetArrayItem(choices, 0);
       cJSON *text_item = cJSON_GetObjectItem(c0, "text");
@@ -309,7 +308,6 @@ std::string LlmService::ParseCompletionResponse(const std::string &provider, con
     }
   }
 
-  cJSON_Delete(json);
   return StripCodeFences(result);
 }
 
@@ -328,25 +326,25 @@ bool LlmService::ParseStreamChunk(const std::string &provider, const std::string
     return true;
   }
 
-  cJSON *json = cJSON_Parse(trimmed.c_str());
-  if (!json) return false;
+  JsonDocument json(cJSON_Parse(trimmed.c_str()));
+  if (!json.root) return false;
 
   if (provider == "ollama") {
-    cJSON *done_item = cJSON_GetObjectItem(json, "done");
+    cJSON *done_item = cJSON_GetObjectItem(json.root, "done");
     if (done_item && cJSON_IsBool(done_item)) {
       out_done = cJSON_IsTrue(done_item);
     }
-    cJSON *resp_item = cJSON_GetObjectItem(json, "response");
+    cJSON *resp_item = cJSON_GetObjectItem(json.root, "response");
     if (resp_item && cJSON_IsString(resp_item)) {
       out_delta = resp_item->valuestring;
     }
   } else if (provider == "anthropic") {
-    cJSON *type_item = cJSON_GetObjectItem(json, "type");
+    cJSON *type_item = cJSON_GetObjectItem(json.root, "type");
     if (type_item && cJSON_IsString(type_item)) {
       std::string t = type_item->valuestring;
       if (t == "message_stop") out_done = true;
       if (t == "content_block_delta") {
-        cJSON *delta = cJSON_GetObjectItem(json, "delta");
+        cJSON *delta = cJSON_GetObjectItem(json.root, "delta");
         if (delta) {
           cJSON *text_item = cJSON_GetObjectItem(delta, "text");
           if (text_item && cJSON_IsString(text_item)) {
@@ -357,7 +355,7 @@ bool LlmService::ParseStreamChunk(const std::string &provider, const std::string
     }
   } else {
     // OpenAI SSE format
-    cJSON *choices = cJSON_GetObjectItem(json, "choices");
+    cJSON *choices = cJSON_GetObjectItem(json.root, "choices");
     if (choices && cJSON_IsArray(choices) && cJSON_GetArraySize(choices) > 0) {
       cJSON *c0 = cJSON_GetArrayItem(choices, 0);
       cJSON *delta = cJSON_GetObjectItem(c0, "delta");
@@ -374,7 +372,6 @@ bool LlmService::ParseStreamChunk(const std::string &provider, const std::string
     }
   }
 
-  cJSON_Delete(json);
   return !out_delta.empty() || out_done;
 }
 
