@@ -1,5 +1,6 @@
 #include "TaskHost.hpp"
 #include "Basics/PosixSpawnShim.hpp"
+#include "Basics/Owned.hpp"
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
 #include <chrono>
@@ -198,6 +199,8 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
     return res;
   }
 #endif
+  Owned<int, close, -1> read_end(fds[0]);
+  Owned<int, close, -1> write_end(fds[1]);
 
   // What the program reads on stdin comes from a private file that goes when
   // the task ends. A pipe would have to be fed while the output is read (a
@@ -205,8 +208,6 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   // writing to one the program has closed raises SIGPIPE in the editor.
   StdinFile input;
   if (!req.input.empty() && !input.Create(req.input)) {
-    close(fds[0]);
-    close(fds[1]);
     res.exit_code = -1;
     res.output = "Failed to prepare the program's input";
     return res;
@@ -215,8 +216,8 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input.path.empty() ? "/dev/null" : input.path.c_str(), O_RDONLY, 0);
-  posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-  posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+  posix_spawn_file_actions_adddup2(&actions, write_end, STDOUT_FILENO);
+  posix_spawn_file_actions_adddup2(&actions, write_end, STDERR_FILENO);
 
   if (!req.cwd.empty()) {
 #if defined(__GLIBC__) || defined(__APPLE__)
@@ -227,10 +228,10 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   pid_t pid = -1;
   int spawned = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
   posix_spawn_file_actions_destroy(&actions);
-  close(fds[1]); // Close write end in parent process
+  write_end.Reset(); // Close write end in parent process
 
   if (spawned != 0) {
-    close(fds[0]);
+    read_end.Reset();
     res.exit_code = -1;
     res.output = "Failed to spawn command: " + req.command;
     return res;
@@ -257,12 +258,12 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
     }
     U64 left = deadline - now;
     int wait_ms = left > 100 ? 100 : (int)left;
-    pollfd pfd = {fds[0], POLLIN, 0};
+    pollfd pfd = {read_end, POLLIN, 0};
     int ready = poll(&pfd, 1, wait_ms);
     if (ready < 0 && errno != EINTR) break;
     if (ready <= 0) continue;
 
-    ssize_t n = read(fds[0], buf, sizeof(buf));
+    ssize_t n = read(read_end, buf, sizeof(buf));
     if (n > 0) {
       res.output.append(buf, (size_t)n);
     } else if (n < 0 && errno == EINTR) {
@@ -271,7 +272,7 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
       break; // EOF
     }
   }
-  close(fds[0]);
+  read_end.Reset();
 
   int status = 0;
   bool gone = false;

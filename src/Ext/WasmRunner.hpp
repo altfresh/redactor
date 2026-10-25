@@ -3,12 +3,13 @@
 #include <string>
 #include <vector>
 #include "Basics/Box.hpp"
+#include "Basics/Owned.hpp"
 struct WasmPlugin {
-  IM3Environment env = nullptr;
-  IM3Runtime runtime = nullptr;
+  // The environment is declared first so the runtime, which uses it, is freed before it.
+  Owned<IM3Environment, m3_FreeEnvironment> env;
+  Owned<IM3Runtime, m3_FreeRuntime> runtime;
   IM3Module module = nullptr;
   std::string name;
-  ~WasmPlugin();
 };
 
 struct WasmRunner {

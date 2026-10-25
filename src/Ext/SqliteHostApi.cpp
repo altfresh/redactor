@@ -3,6 +3,7 @@
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/Csv.hpp"
+#include "Basics/Owned.hpp"
 
 #include <filesystem>
 #include <mutex>
@@ -10,6 +11,8 @@
 #include <algorithm>
 
 namespace {
+  using SqliteStmtOwned = Owned<sqlite3_stmt *, sqlite3_finalize>;
+
   std::mutex g_sqlite_mutex;
   int g_next_handle = 1;
   std::unordered_map<int, RefCnt<SqliteDbConn>> g_connections;
@@ -70,17 +73,16 @@ int SqliteHostApi::Open(void *runner_ptr, const std::string &path, const std::st
     full_path = p.string();
   }
 
-  sqlite3 *db = nullptr;
-  int rc = sqlite3_open_v2(full_path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+  Owned<sqlite3 *, sqlite3_close> db;
+  int rc = sqlite3_open_v2(full_path.c_str(), db.Out(), SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
   if (rc != SQLITE_OK) {
     err_out = db ? sqlite3_errmsg(db) : "Failed to open sqlite database";
-    if (db) sqlite3_close(db);
     return -1;
   }
 
   std::lock_guard<std::mutex> lock(g_sqlite_mutex);
   int handle = g_next_handle++;
-  auto conn = RefCnt<SqliteDbConn>::Make(db, full_path);
+  auto conn = RefCnt<SqliteDbConn>::Make(db.Release(), full_path);
   g_connections[handle] = conn;
   if (runner_ptr) {
     g_runner_connections[runner_ptr].push_back(handle);
@@ -130,11 +132,10 @@ SqliteExecResult SqliteHostApi::Execute(int handle, const std::string &sql)
     return result;
   }
 
-  char *errmsg = nullptr;
-  int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &errmsg);
+  Owned<char *, [](char *msg) { sqlite3_free(msg); }> errmsg;
+  int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, errmsg.Out());
   if (rc != SQLITE_OK) {
-    result.error = errmsg ? errmsg : sqlite3_errmsg(db);
-    if (errmsg) sqlite3_free(errmsg);
+    result.error = errmsg ? errmsg.get() : sqlite3_errmsg(db);
     return result;
   }
 
@@ -152,8 +153,8 @@ std::string SqliteHostApi::QueryJson(int handle, const std::string &sql, std::st
     return "[]";
   }
 
-  sqlite3_stmt *stmt = nullptr;
-  int rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+  SqliteStmtOwned stmt;
+  int rc = sqlite3_prepare_v2(db, sql.c_str(), -1, stmt.Out(), nullptr);
   if (rc != SQLITE_OK) {
     err_out = sqlite3_errmsg(db);
     return "[]";
@@ -193,7 +194,6 @@ std::string SqliteHostApi::QueryJson(int handle, const std::string &sql, std::st
   }
   json += "\n]";
 
-  sqlite3_finalize(stmt);
   {
     std::lock_guard<std::mutex> lock(g_sqlite_mutex);
     g_last_query_json = json;
@@ -222,9 +222,9 @@ std::string SqliteHostApi::QueryCsv(int handle, const std::string &sql, std::str
     }
     if (!*tail) break;
 
-    sqlite3_stmt *stmt = nullptr;
+    SqliteStmtOwned stmt;
     const char *next_tail = nullptr;
-    int rc = sqlite3_prepare_v2(db, tail, -1, &stmt, &next_tail);
+    int rc = sqlite3_prepare_v2(db, tail, -1, stmt.Out(), &next_tail);
     if (rc != SQLITE_OK) {
       err_out = sqlite3_errmsg(db);
       return "";
@@ -235,7 +235,7 @@ std::string SqliteHostApi::QueryCsv(int handle, const std::string &sql, std::str
     int cols = sqlite3_column_count(stmt);
     if (cols == 0) {
       int step_rc = sqlite3_step(stmt);
-      sqlite3_finalize(stmt);
+      stmt.Reset();
       if (step_rc != SQLITE_DONE && step_rc != SQLITE_ROW && step_rc != SQLITE_OK) {
         err_out = sqlite3_errmsg(db);
         return "";
@@ -263,7 +263,6 @@ std::string SqliteHostApi::QueryCsv(int handle, const std::string &sql, std::str
         row_count++;
       }
       rows_out = row_count;
-      sqlite3_finalize(stmt);
     }
   }
 
@@ -295,14 +294,13 @@ std::vector<std::string> SqliteHostApi::GetTables(int handle)
   sqlite3 *db = GetDb(handle);
   if (!db) return list;
 
-  sqlite3_stmt *stmt = nullptr;
+  SqliteStmtOwned stmt;
   const char *q = "SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;";
-  if (sqlite3_prepare_v2(db, q, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (sqlite3_prepare_v2(db, q, -1, stmt.Out(), nullptr) == SQLITE_OK) {
     while (sqlite3_step(stmt) == SQLITE_ROW) {
       const unsigned char *name = sqlite3_column_text(stmt, 0);
       if (name) list.push_back((const char *)name);
     }
-    sqlite3_finalize(stmt);
   }
   return list;
 }
@@ -312,16 +310,15 @@ std::string SqliteHostApi::GetTableSchema(int handle, const std::string &table)
   sqlite3 *db = GetDb(handle);
   if (!db) return "";
 
-  sqlite3_stmt *stmt = nullptr;
+  SqliteStmtOwned stmt;
   const char *q = "SELECT sql FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ?;";
   std::string sql;
-  if (sqlite3_prepare_v2(db, q, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (sqlite3_prepare_v2(db, q, -1, stmt.Out(), nullptr) == SQLITE_OK) {
     sqlite3_bind_text(stmt, 1, table.c_str(), -1, SQLITE_TRANSIENT);
     if (sqlite3_step(stmt) == SQLITE_ROW) {
       const unsigned char *s = sqlite3_column_text(stmt, 0);
       if (s) sql = (const char *)s;
     }
-    sqlite3_finalize(stmt);
   }
   return sql;
 }
@@ -337,8 +334,8 @@ std::vector<SqliteColumnDef> SqliteHostApi::GetTableColumns(int handle, const st
   clean_table.erase(std::remove(clean_table.begin(), clean_table.end(), ';'), clean_table.end());
 
   std::string q = "PRAGMA table_info(\"" + clean_table + "\");";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2(db, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+  SqliteStmtOwned stmt;
+  if (sqlite3_prepare_v2(db, q.c_str(), -1, stmt.Out(), nullptr) == SQLITE_OK) {
     while (sqlite3_step(stmt) == SQLITE_ROW) {
       SqliteColumnDef col;
       const unsigned char *name = sqlite3_column_text(stmt, 1);
@@ -354,7 +351,6 @@ std::vector<SqliteColumnDef> SqliteHostApi::GetTableColumns(int handle, const st
       col.is_pk = pk > 0;
       cols.push_back(std::move(col));
     }
-    sqlite3_finalize(stmt);
   }
   return cols;
 }
@@ -391,16 +387,15 @@ std::vector<std::string> SqliteHostApi::GetAllOpenTables()
   std::unordered_set<std::string> seen;
   for (const auto &[h, conn] : g_connections) {
     if (!conn || !conn->is_open || !conn->db) continue;
-    sqlite3_stmt *stmt = nullptr;
+    SqliteStmtOwned stmt;
     const char *q = "SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;";
-    if (sqlite3_prepare_v2(conn->db, q, -1, &stmt, nullptr) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(conn->db, q, -1, stmt.Out(), nullptr) == SQLITE_OK) {
       while (sqlite3_step(stmt) == SQLITE_ROW) {
         const unsigned char *name = sqlite3_column_text(stmt, 0);
         if (name && seen.insert((const char *)name).second) {
           all_tables.push_back((const char *)name);
         }
       }
-      sqlite3_finalize(stmt);
     }
   }
   return all_tables;
@@ -414,26 +409,24 @@ std::vector<std::string> SqliteHostApi::GetAllOpenColumns()
   for (const auto &[h, conn] : g_connections) {
     if (!conn || !conn->is_open || !conn->db) continue;
     std::vector<std::string> tables;
-    sqlite3_stmt *tstmt = nullptr;
+    SqliteStmtOwned tstmt;
     const char *tq = "SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%';";
-    if (sqlite3_prepare_v2(conn->db, tq, -1, &tstmt, nullptr) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(conn->db, tq, -1, tstmt.Out(), nullptr) == SQLITE_OK) {
       while (sqlite3_step(tstmt) == SQLITE_ROW) {
         const unsigned char *name = sqlite3_column_text(tstmt, 0);
         if (name) tables.push_back((const char *)name);
       }
-      sqlite3_finalize(tstmt);
     }
     for (const auto &tbl : tables) {
       std::string pragma = "PRAGMA table_info(\"" + tbl + "\");";
-      sqlite3_stmt *cstmt = nullptr;
-      if (sqlite3_prepare_v2(conn->db, pragma.c_str(), -1, &cstmt, nullptr) == SQLITE_OK) {
+      SqliteStmtOwned cstmt;
+      if (sqlite3_prepare_v2(conn->db, pragma.c_str(), -1, cstmt.Out(), nullptr) == SQLITE_OK) {
         while (sqlite3_step(cstmt) == SQLITE_ROW) {
           const unsigned char *cname = sqlite3_column_text(cstmt, 1);
           if (cname && seen.insert((const char *)cname).second) {
             all_cols.push_back((const char *)cname);
           }
         }
-        sqlite3_finalize(cstmt);
       }
     }
   }

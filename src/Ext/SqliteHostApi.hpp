@@ -2,6 +2,7 @@
 
 #include "Basics/RefCnt.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/Owned.hpp"
 #include "sqlite3.h"
 
 #include <string>
@@ -12,36 +13,25 @@ struct UmkaRunner;
 struct LuaRunner;
 
 struct SqliteDbConn {
-  sqlite3 *db = nullptr;
+  Owned<sqlite3 *, sqlite3_close> db;
   std::string path;
   bool is_open = false;
 
   SqliteDbConn() = default;
   explicit SqliteDbConn(sqlite3 *d, std::string p) : db(d), path(std::move(p)), is_open(d != nullptr) {}
 
-  ~SqliteDbConn() {
-    if (db) {
-      sqlite3_close(db);
-      db = nullptr;
-      is_open = false;
-    }
-  }
-
   SqliteDbConn(const SqliteDbConn &) = delete;
   SqliteDbConn &operator=(const SqliteDbConn &) = delete;
 
-  SqliteDbConn(SqliteDbConn &&other) noexcept : db(other.db), path(std::move(other.path)), is_open(other.is_open) {
-    other.db = nullptr;
+  SqliteDbConn(SqliteDbConn &&other) noexcept : db(std::move(other.db)), path(std::move(other.path)), is_open(other.is_open) {
     other.is_open = false;
   }
 
   SqliteDbConn &operator=(SqliteDbConn &&other) noexcept {
     if (this != &other) {
-      if (db) sqlite3_close(db);
-      db = other.db;
+      db = std::move(other.db);
       path = std::move(other.path);
       is_open = other.is_open;
-      other.db = nullptr;
       other.is_open = false;
     }
     return *this;
