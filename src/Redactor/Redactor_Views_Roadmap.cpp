@@ -9,6 +9,20 @@ static void EnsureRoadmapLoaded(RedactorWindow &window)
   if (!window.roadmap_view.loaded || window.roadmap_view.workspace_root != root) {
     window.roadmap_view.LoadForWorkspace(root);
   }
+  window.roadmap_view.ReloadIfChangedOnDisk(SDL_GetTicks());
+}
+
+// Why the roadmap didn't load or save, if it didn't.
+static void PutRoadmapError(UiBuilder &ui, const RoadmapView &rv)
+{
+  if (rv.last_error.empty()) return;
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetPadding(8, 6);
+    ui.SetColor(0x3A2228FF);
+    ui.SetBorder(0xF7768EFF);
+    ui.WrapText("font.ui", rv.last_error, 0xF7768EFF);
+  ui.End();
 }
 
 static void OpenRoadmapTab(RedactorWindow &window)
@@ -169,6 +183,7 @@ void PutRoadmapSidebar(RedactorWindow &window, UiBuilder &ui)
         rv.LoadForWorkspace(GetProjectRoot(window));
       }
     ui.End();
+    PutRoadmapError(ui, rv);
 
     // Overall Progress Summary
     ui.BeginColumn();
@@ -459,15 +474,16 @@ static void PutRoadmapFeatureCard(RedactorWindow &window, UiBuilder &ui, int idx
         rv.CycleFeaturePriority(feat.id);
         rv.SaveToFile();
       }
-      ui.InsertGap(8, 0);
-      ui.MediaText("font.ui", feat.title, 0xFFFFFFFF);
       ui.Spring(1.0f);
       ui.MediaText("font.code", feat.id, 0x777777FF);
     ui.End();
 
+    // Wrapped, so a long title or a narrow column (Kanban) doesn't cut it off.
+    ui.InsertGap(0, 4);
+    ui.WrapText("font.ui", feat.title, 0xFFFFFFFF);
     if (!feat.description.empty()) {
       ui.InsertGap(0, 4);
-      ui.MediaText("font.ui", feat.description, 0xBBBBBBFF);
+      ui.WrapText("font.ui", feat.description, 0xBBBBBBFF);
     }
 
     // Metadata row: Tags, Dependencies, Source Links
@@ -532,8 +548,20 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
         std::string header_title = rv.doc.title + " (v" + rv.doc.version + ")";
         ui.MediaText("font.ui", header_title, 0xFFFFFFFF);
         ui.Spring(1.0f);
+        if (PutTextBtn(ui, "Reload", "rm_tab_reload")) {
+          rv.LoadForWorkspace(GetProjectRoot(window));
+        }
+        ui.InsertGap(4, 0);
+        if (PutTextBtn(ui, "Open TOML", "rm_tab_open_toml")) {
+          OpenRoadmapTomlFile(window);
+        }
+      ui.End();
 
-        // Layout Mode Switcher
+      // Layout modes, on their own row: with the title they don't fit a tab.
+      ui.InsertGap(0, 8);
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetAlign(0.0f, 0.5f);
         if (PutPillBtn(ui, "By Milestone", "rm_mode_ms", rv.layout_mode == RoadmapLayoutMode::BY_MILESTONE)) {
           rv.layout_mode = RoadmapLayoutMode::BY_MILESTONE;
         }
@@ -550,14 +578,6 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
         if (PutPillBtn(ui, "+ Milestone", "rm_toggle_new_ms", rv.show_new_milestone_form)) {
           rv.show_new_milestone_form = !rv.show_new_milestone_form;
         }
-        ui.InsertGap(4, 0);
-        if (PutTextBtn(ui, "Reload", "rm_tab_reload")) {
-          rv.LoadForWorkspace(GetProjectRoot(window));
-        }
-        ui.InsertGap(4, 0);
-        if (PutTextBtn(ui, "Open TOML", "rm_tab_open_toml")) {
-          OpenRoadmapTomlFile(window);
-        }
       ui.End();
 
       ui.InsertGap(0, 6);
@@ -568,11 +588,16 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
                               std::to_string(overall.in_progress) + " In Progress  •  " +
                               std::to_string(overall.planned) + " Planned  •  " +
                               std::to_string(overall.blocked) + " Blocked";
-        ui.MediaText("font.ui", summary, 0x9ECE6AFF);
+        ui.WrapText("font.ui", summary, 0x9ECE6AFF);
       ui.End();
 
       ui.InsertGap(0, 6);
       PutRoadmapProgressBar(ui, overall, 8.0f);
+
+      if (!rv.last_error.empty()) {
+        ui.InsertGap(0, 6);
+        PutRoadmapError(ui, rv);
+      }
 
       if (rv.HasDependencyCycle()) {
         ui.InsertGap(0, 6);
@@ -615,20 +640,22 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
       }
     ui.End();
 
-    // 2. Filter & Search Toolbar
-    ui.BeginRow();
+    // 2. Filter & Search Toolbar: one row each, as together they're wider than a tab
+    ui.BeginColumn();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       ui.SetPadding(16, 8);
       ui.SetColor(0x222222FF);
       ui.SetBorder(0, 0x333333FF, 0, 0);
-      ui.SetAlign(0.0f, 0.5f);
 
       ui.BeginRow();
-        ui.SetDims(ui.DimPx(260), ui.DimAuto());
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         rv.filter_input.Render(ui, "Search features, tags, files...", true);
       ui.End();
-      ui.InsertGap(12, 0);
+      ui.InsertGap(0, 6);
 
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetAlign(0.0f, 0.5f);
       ui.MediaText("font.ui", "Status:", 0x888888FF);
       ui.InsertGap(4, 0);
       if (PutPillBtn(ui, "All", "rm_flt_st_all", !rv.status_filter.has_value())) {
@@ -649,7 +676,12 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
         ui.InsertGap(3, 0);
       }
 
-      ui.InsertGap(8, 0);
+    ui.End();
+    ui.InsertGap(0, 4);
+
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetAlign(0.0f, 0.5f);
       ui.MediaText("font.ui", "Priority:", 0x888888FF);
       ui.InsertGap(4, 0);
       if (PutPillBtn(ui, "All", "rm_flt_pr_all", !rv.priority_filter.has_value())) {
@@ -678,6 +710,7 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
         }
       }
     ui.End();
+    ui.End();
 
     // 3. Main Split Body: Left (Milestones & Features) | Right (Feature Inspector)
     ui.BeginRow();
@@ -686,7 +719,11 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
       // LEFT MAIN AREA (65%)
       ui.BeginColumn();
         ui.SetID("roadmap_tab_main_scroll");
-        ui.SetDims(ui.DimProp(0.65f), ui.DimProp(1.0f));
+        // The board's four columns need the whole width; elsewhere the
+        // inspector takes 35%. Exactly that share: else wide content grows it.
+        bool show_inspector = rv.layout_mode != RoadmapLayoutMode::KANBAN;
+        ui.SetDims(ui.DimProp(show_inspector ? 0.65f : 1.0f), ui.DimProp(1.0f));
+        ui.IgnoreContentSize();
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
         ui.SetInteractive(false);
         ui.SetPadding(16, 14);
@@ -807,6 +844,7 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
               FeatureStatus col_st = cols[c];
               ui.BeginColumn();
                 ui.SetDims(ui.DimProp(0.25f), ui.DimAuto());
+                ui.IgnoreContentSize(); // equal columns, however long their cards' text
                 ui.SetOverflow(UiOverflow::CLIP, UiOverflow::NONE);
                 ui.SetPadding(6, 6);
                 ui.SetColor(0x232326FF);
@@ -836,9 +874,11 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
       ui.End();
 
       // RIGHT INSPECTOR PANEL (35%)
+      if (show_inspector) {
       ui.BeginColumn();
         ui.SetID("roadmap_tab_inspector_scroll");
         ui.SetDims(ui.DimProp(0.35f), ui.DimProp(1.0f));
+        ui.IgnoreContentSize();
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
         ui.SetInteractive(false);
         ui.SetPadding(16, 14);
@@ -850,25 +890,16 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
         } else {
           std::string sel_id = sel->id;
 
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-            ui.MediaText("font.ui", "FEATURE INSPECTOR", 0x88CCFFFF);
-            ui.Spring(1.0f);
-            if (PutPillBtn(ui, "Delete Feature", "rm_insp_del_feat", false, 0xF7768EFF)) {
-              rv.RemoveFeature(sel_id);
-              rv.SaveToFile();
-              sel = nullptr;
-            }
-          ui.End();
+          ui.MediaText("font.ui", "FEATURE INSPECTOR", 0x88CCFFFF);
 
           if (sel) {
             ui.InsertGap(0, 8);
-            ui.MediaText("font.ui", sel->title, 0xFFFFFFFF);
+            ui.WrapText("font.ui", sel->title, 0xFFFFFFFF);
             ui.InsertGap(0, 2);
             ui.MediaText("font.code", "ID: " + sel->id, 0x888888FF);
             if (!sel->description.empty()) {
               ui.InsertGap(0, 6);
-              ui.MediaText("font.ui", sel->description, 0xCCCCCCFF);
+              ui.WrapText("font.ui", sel->description, 0xCCCCCCFF);
             }
 
             // Status Selector
@@ -1064,9 +1095,17 @@ void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui)
                 }
               }
             ui.End();
+
+            // Last, away from the controls used often.
+            ui.InsertGap(0, 18);
+            if (PutPillBtn(ui, "Delete Feature", "rm_insp_del_feat", false, 0xF7768EFF)) {
+              rv.RemoveFeature(sel_id);
+              rv.SaveToFile();
+            }
           }
         }
       ui.End();
+      }
     ui.End();
   ui.End();
 }

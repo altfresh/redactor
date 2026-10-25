@@ -4,6 +4,7 @@
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
 #include "UI/TextInput.hpp"
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -95,6 +96,15 @@ struct RoadmapView
   bool loaded = false;
   bool dirty = false;
   std::string last_error;
+  // The file is there but couldn't be read or parsed. Saving would replace
+  // it with what's shown, so saves are refused until it loads.
+  bool load_failed = false;
+  // `loaded_path` as last loaded or saved. Saving over a file that changed
+  // since (edited by hand, or by another window) would lose those edits.
+  bool disk_exists = false;
+  std::filesystem::file_time_type disk_time{};
+  std::uintmax_t disk_size = 0;
+  U64 last_disk_check_ms = 0;
 
   // Selection & Layout state
   std::string selected_feature_id;
@@ -136,6 +146,10 @@ struct RoadmapView
   bool SaveToFile(std::string_view path = "");
   bool LoadForWorkspace(std::string_view root_dir);
   static std::string DefaultRoadmapPath(std::string_view root_dir);
+  // Whether `loaded_path` changed on disk since it was last loaded or saved.
+  bool ChangedOnDisk() const;
+  // Reloads if the file changed on disk; checks at most every half second.
+  void ReloadIfChangedOnDisk(U64 now_ms);
   RefCnt<RoadmapDocument> GetSnapshot() const;
 
   // Progress & Metrics

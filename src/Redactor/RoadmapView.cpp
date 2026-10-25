@@ -403,6 +403,7 @@ bool RoadmapView::ParseToml(std::string_view content, std::string *out_error)
     }
 
     std::string parse_err;
+    size_t value_start = pos;
     if (content[pos] == '[') {
       std::vector<std::string> arr;
       if (!ParseStringArray(content, pos, arr, &parse_err)) {
@@ -465,6 +466,8 @@ bool RoadmapView::ParseToml(std::string_view content, std::string *out_error)
         else if (key == "priority") feat.priority = PriorityFromString(val);
       }
     }
+    // An array (or string) can run over several lines.
+    line_num += (int)std::count(content.begin() + value_start, content.begin() + pos, '\n');
   }
 
   // Ensure every milestone and feature has a valid ID
@@ -590,9 +593,19 @@ std::string RoadmapView::DefaultRoadmapPath(std::string_view root_dir)
   return (root / ".redactor" / "roadmap.toml").string();
 }
 
+// What's on disk at `path` now, to tell later whether it changed.
+static void _StatFile(const std::string &path, bool &exists, std::filesystem::file_time_type &time, std::uintmax_t &size)
+{
+  std::error_code ec;
+  exists = std::filesystem::is_regular_file(path, ec);
+  time = exists ? std::filesystem::last_write_time(path, ec) : std::filesystem::file_time_type{};
+  size = exists ? std::filesystem::file_size(path, ec) : 0;
+}
+
 bool RoadmapView::LoadFromFile(std::string_view path)
 {
   loaded_path = std::string(path);
+  _StatFile(loaded_path, disk_exists, disk_time, disk_size);
   auto content = FS::ReadRawFileString(path);
   if (!content.has_value()) {
     last_error = "Could not open " + std::string(path);
@@ -604,8 +617,26 @@ bool RoadmapView::LoadFromFile(std::string_view path)
     return false;
   }
   loaded = true;
+  load_failed = false;
   dirty = false;
   return true;
+}
+
+bool RoadmapView::ChangedOnDisk() const
+{
+  if (loaded_path.empty()) return false;
+  bool exists;
+  std::filesystem::file_time_type time;
+  std::uintmax_t size;
+  _StatFile(loaded_path, exists, time, size);
+  return exists != disk_exists || time != disk_time || size != disk_size;
+}
+
+void RoadmapView::ReloadIfChangedOnDisk(U64 now_ms)
+{
+  if (!loaded || now_ms - last_disk_check_ms < 500) return;
+  last_disk_check_ms = now_ms;
+  if (ChangedOnDisk()) LoadForWorkspace(workspace_root);
 }
 
 bool RoadmapView::SaveToFile(std::string_view path)
@@ -613,6 +644,17 @@ bool RoadmapView::SaveToFile(std::string_view path)
   std::string target = path.empty() ? loaded_path : std::string(path);
   if (target.empty()) {
     target = DefaultRoadmapPath(workspace_root);
+  }
+  if (load_failed) {
+    last_error = "Not saved: " + target + " has errors. Fix it, then Reload.";
+    return false;
+  }
+  // Written by someone else since we read it: take theirs rather than
+  // overwrite it with our older copy plus this change.
+  if (target == loaded_path && ChangedOnDisk()) {
+    LoadForWorkspace(workspace_root);
+    if (!load_failed) last_error = "Not saved: " + target + " changed on disk, so it was reloaded. Make the change again.";
+    return false;
   }
   loaded_path = target;
 
@@ -628,6 +670,7 @@ bool RoadmapView::SaveToFile(std::string_view path)
     last_error = "Failed to write " + target;
     return false;
   }
+  _StatFile(loaded_path, disk_exists, disk_time, disk_size);
   loaded = true;
   dirty = false;
   last_error.clear();
@@ -641,10 +684,19 @@ bool RoadmapView::LoadForWorkspace(std::string_view root_dir)
   if (LoadFromFile(default_path)) {
     return true;
   }
-  // Initialize clean empty state ready for this workspace
   loaded_path = default_path;
   loaded = true;
   dirty = false;
+  if (disk_exists) {
+    // There but unreadable or broken: keep what's shown, keep the error, and
+    // don't save over it.
+    load_failed = true;
+    return false;
+  }
+  // No roadmap yet: start an empty one (not the last workspace's).
+  doc = RoadmapDocument{};
+  selected_feature_id.clear();
+  load_failed = false;
   last_error.clear();
   return false;
 }

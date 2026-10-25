@@ -2,6 +2,7 @@
 #include "Redactor/RoadmapView.hpp"
 #include <cassert>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -294,3 +295,117 @@ void test_roadmap_file_persistence_and_raii_snapshot()
   fs::remove_all(tmp_root);
 }
 REGISTER_TEST(test_roadmap_file_persistence_and_raii_snapshot);
+
+static void _WriteText(const std::filesystem::path &path, const std::string &text)
+{
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream(path, std::ios::binary) << text;
+}
+
+static std::string _ReadText(const std::filesystem::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// A roadmap.toml that doesn't parse is never replaced by the (empty) roadmap
+// shown in its place, and the error is kept to show.
+void test_roadmap_broken_file_is_not_overwritten()
+{
+  std::filesystem::path root = TestTempDir("roadmap_broken");
+  std::filesystem::path file = root / ".redactor" / "roadmap.toml";
+  std::string broken = "title = \"Mine\"\n[[feature]]\nid = \"a\"\ntitle = \"unterminated\n";
+  _WriteText(file, broken);
+
+  RoadmapView rv;
+  assert(!rv.LoadForWorkspace(root.string()));
+  assert(rv.load_failed);
+  assert(!rv.last_error.empty());
+
+  rv.AddFeature("Added while broken");
+  assert(!rv.SaveToFile());
+  assert(_ReadText(file) == broken);
+
+  // Fixed by hand: Reload loads it and saving works again.
+  _WriteText(file, "title = \"Mine\"\n[[feature]]\nid = \"a\"\ntitle = \"fixed\"\n");
+  assert(rv.LoadForWorkspace(root.string()));
+  assert(!rv.load_failed && rv.last_error.empty());
+  assert(rv.doc.features.size() == 1 && rv.doc.features[0].title == "fixed");
+  rv.AddFeature("Second");
+  assert(rv.SaveToFile());
+}
+REGISTER_TEST(test_roadmap_broken_file_is_not_overwritten);
+
+// Edited on disk since it was loaded ("Edit TOML", another window): a change
+// made in the view doesn't overwrite it; the file is reloaded instead.
+void test_roadmap_save_does_not_overwrite_changes_on_disk()
+{
+  std::filesystem::path root = TestTempDir("roadmap_changed");
+  std::filesystem::path file = root / ".redactor" / "roadmap.toml";
+  _WriteText(file, "title = \"T\"\n[[feature]]\nid = \"a\"\ntitle = \"A\"\n");
+
+  RoadmapView rv;
+  assert(rv.LoadForWorkspace(root.string()));
+  assert(!rv.ChangedOnDisk());
+
+  std::string by_hand = "title = \"T\"\n[[feature]]\nid = \"a\"\ntitle = \"A\"\n\n[[feature]]\nid = \"b\"\ntitle = \"Added by hand\"\n";
+  _WriteText(file, by_hand);
+  assert(rv.ChangedOnDisk());
+
+  rv.CycleFeatureStatus("a");
+  assert(!rv.SaveToFile());
+  assert(_ReadText(file) == by_hand);
+  assert(!rv.last_error.empty());
+  assert(rv.FindFeature("b") != nullptr);
+
+  // Now in step with the file: the next change saves.
+  assert(rv.CycleFeatureStatus("b"));
+  assert(rv.SaveToFile());
+  RoadmapView again;
+  assert(again.LoadForWorkspace(root.string()));
+  assert(again.FindFeature("b")->status == FeatureStatus::IN_PROGRESS);
+}
+REGISTER_TEST(test_roadmap_save_does_not_overwrite_changes_on_disk);
+
+// A workspace without a roadmap starts empty, not with the last one's.
+void test_roadmap_new_workspace_starts_empty()
+{
+  std::filesystem::path a = TestTempDir("roadmap_ws_a");
+  std::filesystem::path b = TestTempDir("roadmap_ws_b");
+  _WriteText(a / ".redactor" / "roadmap.toml", "[[feature]]\nid = \"a\"\ntitle = \"A\"\n");
+
+  RoadmapView rv;
+  assert(rv.LoadForWorkspace(a.string()));
+  assert(rv.doc.features.size() == 1);
+  assert(!rv.LoadForWorkspace(b.string()));
+  assert(rv.doc.features.empty() && !rv.load_failed && rv.last_error.empty());
+  assert(rv.SaveToFile());
+  assert(_ReadText(a / ".redactor" / "roadmap.toml").find("id = \"a\"") != std::string::npos);
+}
+REGISTER_TEST(test_roadmap_new_workspace_starts_empty);
+
+void test_roadmap_toml_round_trip_and_error_lines()
+{
+  RoadmapView rv;
+  rv.doc.title = "Quotes \" and \\ backslash";
+  RoadmapFeature &f = rv.AddFeature("Tab\there");
+  f.description = "Line one\nLine two \"quoted\"";
+  f.tags = {"a,b", "c]d"};
+  std::string once = rv.SerializeToml();
+
+  RoadmapView back;
+  assert(back.ParseToml(once));
+  assert(back.doc.title == rv.doc.title);
+  assert(back.doc.features.size() == 1);
+  assert(back.doc.features[0].title == "Tab\there");
+  assert(back.doc.features[0].description == f.description);
+  assert(back.doc.features[0].tags == f.tags);
+  assert(back.SerializeToml() == once);
+
+  // The line of an error after a multi-line array is still its own.
+  std::string err;
+  RoadmapView bad;
+  assert(!bad.ParseToml("[[feature]]\ntags = [\n  \"x\",\n  \"y\",\n]\noops\n", &err));
+  assert(err.rfind("Line 6:", 0) == 0);
+}
+REGISTER_TEST(test_roadmap_toml_round_trip_and_error_lines);
