@@ -165,7 +165,7 @@ struct JsRegex::Impl
 };
 
 JsRegex::JsRegex(std::string_view pattern, bool ignore_case, bool whole_word)
-  : impl_(new Impl)
+  : impl_(Box<Impl>::Make())
 {
   Impl &s = *impl_;
   s.rt = JS_NewRuntime();

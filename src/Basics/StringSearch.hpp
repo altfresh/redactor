@@ -1,7 +1,7 @@
 #pragma once
 
 #include "JsRegex.hpp"
-#include <memory>
+#include "Basics/Box.hpp"
 #include <string>
 #include <string_view>
 #include <utility>
@@ -48,7 +48,7 @@ private:
   std::string query_;
   SearchOptions options_;
   std::string error_;
-  std::unique_ptr<JsRegex> regex_;
+  Box<JsRegex> regex_;
 };
 
 // Indices of `paths` matching `query`, best first, at most `limit`: the file
