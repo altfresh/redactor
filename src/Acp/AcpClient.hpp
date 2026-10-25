@@ -140,7 +140,7 @@ struct AcpAttachment
   int last_line = 0;
   // The content to embed (the editor's, unsaved changes included); null or empty: send a link.
   // Shared, so copying an attachment doesn't copy its content.
-  RefCnt<const std::string> text;
+  RefCnt<const std::string> text; // the content to embed (the editor's, unsaved changes included); null or empty: send a link
   // An image: its bytes and type ("image/png"...), sent as an image block.
   // A pasted one has no path, only a name.
   std::string mime_type = {};
