@@ -7,6 +7,7 @@ These rules apply to any automated refactors or new features being implemented i
 When working on memory management tasks, strictly follow these constraints:
 
 1. **Avoid Standard Smart Pointers:** Do NOT use `std::shared_ptr` or `std::unique_ptr`. We are implementing custom RAII primitives to keep strict control over allocations and avoid full STL overhead.
+   - Exception: ixwebsocket's API hands out `std::shared_ptr<ix::WebSocket>` / `std::weak_ptr<ix::WebSocket>` and `std::shared_ptr<ix::ConnectionState>` (RedactorServer, ClaudeBridge). Keep them as the library gives them at that boundary; don't wrap them or spread them further.
 2. **Use Custom Primitives (To Be Implemented):**
    - Use `RefCnt<T>` for shared ownership.
    - Use `Box<T>` for unique ownership.
