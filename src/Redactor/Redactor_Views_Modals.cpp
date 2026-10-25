@@ -55,11 +55,14 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
 
       // Hover popup, as markdown: a debugger value, the diagnostics on the
-      // cursor's line, and the server's documentation.
+      // cursor's line, and the server's documentation. Only built while the
+      // popup is shown (it is drawn below under the same condition): this runs
+      // every frame, and the text would otherwise be rebuilt each time.
+      bool hover_shown = ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered);
       std::string hover_md;
 
       // 1. DAP Debugger variable inspection
-      if (window.app->dap.state == DapSessionState::PAUSED) {
+      if (hover_shown && window.app->dap.state == DapSessionState::PAUSED) {
         std::string var_name = ed->GetWordAtCursor();
         if (!var_name.empty()) {
           for (const auto &var : window.app->dap.variables) {
@@ -72,7 +75,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
 
       // 2. Diagnostics (LSP and plugin)
-      if (auto *diags = ed->GetDiagnostics()) {
+      if (auto *diags = hover_shown ? ed->GetDiagnostics() : nullptr) {
         for (const auto &diag : *diags) {
           if ((UZ)ed->cursor_a.line >= diag.line_start && (UZ)ed->cursor_a.line <= diag.line_end) {
             const char *prefix = diag.severity == 1 ? "**Error** " : diag.severity == 2 ? "**Warning** " : diag.severity == 4 ? "**Hint** " : "**Info** ";
@@ -91,7 +94,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
         if (!hover_md.empty()) hover_md += "\n\n---\n\n";
         hover_md += ed->lsp_hover->text;
       }
-      if (!hover_md.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
+      if (!hover_md.empty() && hover_shown) {
         constexpr F32 PAD_X = 10, PAD_Y = 8, MAX_W = 640;
         constexpr U64 KEY = 1;
         Rect cursor_rect = ed->GetCursorRect(window.res.pack);
