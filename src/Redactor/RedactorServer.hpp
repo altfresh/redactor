@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Box.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Services/LspService.hpp"
 #include "DAP/DapService.hpp"
 #include "Terminal/Teletype.hpp"
@@ -51,11 +52,10 @@ struct cJSON;
 // RedactorServer::LspRequestAndWait).
 struct LspAnswer
 {
-  cJSON *result = nullptr;
+  JsonDocument result;
   LspAnswer() = default;
   LspAnswer(const LspAnswer &) = delete;
   LspAnswer &operator=(const LspAnswer &) = delete;
-  ~LspAnswer();
 };
 using LspReply = std::function<void(cJSON *result)>;
 
