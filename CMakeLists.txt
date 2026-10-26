@@ -371,6 +371,9 @@ add_library(md4c STATIC
 target_include_directories(md4c PUBLIC
   vendored/md4c/src)
 
+if(APPLE AND NOT CMAKE_PREFIX_PATH)
+  set(SQLite3_ROOT "/opt/homebrew/opt/sqlite" "/usr/local/opt/sqlite")
+endif()
 find_package(SQLite3 QUIET)
 if(SQLite3_FOUND AND NOT EMSCRIPTEN)
   add_library(sqlite3 ALIAS SQLite::SQLite3)
