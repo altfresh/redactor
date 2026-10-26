@@ -163,6 +163,6 @@ numbers are not comparable to a release build's.
 ### Evaluating Migration Overhead
 
 When migrating native features into extensions, evaluate:
-1. **Throughput delta**: Extension query throughput should stay within reasonable bounds of native SQLite throughput (typically $\ge 2.5\text{M rows/s}$).
-2. **Frame budget**: Total execution time must not block the main event loop for $\ge 16.6\text{ ms}$.
+1. **Throughput delta**: Extension query throughput should stay within reasonable bounds of native SQLite throughput (typically $\ge 2.5\text\{M rows/s\}$).
+2. **Frame budget**: Total execution time must not block the main event loop for $\ge 16.6\text\{ ms\}$.
 3. **Memory churn**: Avoid excessive temporary table allocations in Lua / Umka.

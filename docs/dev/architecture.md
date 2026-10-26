@@ -1,6 +1,6 @@
 # Redactor Architecture Overview
 
-Redactor is a modern, lightweight IDE built from scratch in C++20. This guide provides a high-level map of the codebase for new contributors.
+Redactor is a modern, lightweight IDE built from scratch in C++20. This guide provides a high-level map of the codebase for new contributors. For a component diagram, see [Architecture Diagram](architecture-diagram.md).
 
 ## 1. Core Systems
 
@@ -10,7 +10,7 @@ The main entry point is `src/Boot/Boot_Redactor.cpp`. It initializes SDL3 and sp
 
 ## 2. Event Loop & UI (Immediate Mode)
 
-Redactor uses a custom **Immediate Mode GUI** (`src/Gfx/UiBuilder.cpp` and `src/Redactor/Redactor_Views.cpp`). 
+Redactor uses a custom **Immediate Mode GUI**. The UI toolkit lives in `src/UI/` (`Builder`, `Layout`, `Focus`), and the editor's views live in `src/Redactor/` (`Redactor_Views*.cpp`, `RedactorWindow*.cpp`). Rendering goes through `src/Gfx/`.
 Every frame, the UI is reconstructed from scratch based on the current state.
 
 - `RedactorApp::Iterate()` pumps the SDL event queue.
@@ -19,24 +19,32 @@ Every frame, the UI is reconstructed from scratch based on the current state.
 
 ## 3. Text Engine (`src/TextEngine/`)
 
-The `Editor` class (`src/TextEngine/Editor.cpp`) handles the core text editing experience. It relies on a high-performance gap buffer (or piece table) implementation to manage text mutations efficiently.
+The `Editor` class (`src/TextEngine/Editor.cpp`) handles the core text editing experience. `Buffer` (`src/TextEngine/Buffer.hpp`) stores the text as a `std::vector` of lines, and each line caches its pixel width so an edit only re-measures the lines it touched.
 
-- **Incremental Parsing**: The editor integrates directly with Tree-sitter for robust, real-time syntax highlighting (`src/Ext/Treesitter.cpp`).
+- **Incremental Parsing**: The editor integrates directly with Tree-sitter for real-time syntax highlighting (`src/Ext/Treesitter.cpp`).
 - **Undo/Redo**: Managed via a transactional action log (`src/TextEngine/TxtActionLog.cpp`).
+- **Modes and views**: Vim bindings (`VimEngine.cpp`), CSV editing, diff and merge views, and review hunks for agent edits.
 
 ## 4. Language Server Protocol (LSP)
 
-Redactor includes a fully-featured LSP client (`src/LSP/`).
+Redactor includes an LSP client (`src/LSP/`).
 
-- `LspService` spawns language servers (like `clangd` or `ts_server`) as background processes via pipes.
-- JSON-RPC messages are serialized/deserialized and handled asynchronously.
+- `LspService` (`src/Services/LspService.cpp`) spawns language servers (like `clangd` or `ts_server`) as background processes via pipes.
+- JSON-RPC messages are serialized/deserialized and handled asynchronously (`JsonRpc`, `JsonReader`, `JsonWriter`).
 - Features like Go-to-Definition, Hover, and Inline Diagnostics query the `LspService` and display results directly in the UI.
 
-## 5. Extensibility
+## 5. Debugging, Git, and Agents
 
-Redactor supports plugins via an embedded **Umka** runtime (statically typed scripting) and WebAssembly (`src/Ext/`). This allows the community to extend the editor without modifying the C++ core.
+- **DAP**: `DapService` (`src/DAP/`) drives debug adapters for breakpoints, stack frames, and variables.
+- **Git and PRs**: `GitService` (`src/Services/GitService.cpp`) backs the source control sidebar. `GitHost` and `GithubHost` (`src/Ext/`) back the Pull Requests view, which uses `gh`.
+- **Agent panel**: `AcpClient` (`src/Acp/`) speaks the Agent Client Protocol to a coding agent such as Claude Code or OpenCode. `ClaudeBridge` (`src/Redactor/ClaudeBridge.cpp`) connects the agent to the editor. Agent edits appear as accept/reject hunks.
 
-## 6. Cloud Daemon Mode
+## 6. Extensibility
 
-Redactor can run headlessly via `redactor --serve --port=9000 --workspace=/path/`. This spins up a WebSocket server (`src/Redactor/RedactorServer.cpp`) that exposes the File System, Git, LSP, and a PTY Terminal, allowing a browser-based frontend to connect and edit files remotely.
+Redactor supports plugins via embedded runtimes in `src/Ext/`: **Umka** (statically typed scripting), **Lua**, **QuickJS**, and **WebAssembly** (wasm3). Each runner has a host API that exposes editor features to plugins. Plugins can add commands, panels, and toasts without modifying the C++ core.
 
+## 7. Cloud Daemon Mode
+
+Redactor can run headlessly via `redactor --serve --port=9000 --workspace=/path/`. This spins up a WebSocket server (`src/Redactor/RedactorServer.cpp`) that exposes the File System, Git, LSP, DAP, and a PTY Terminal, allowing a browser-based frontend to connect and edit files remotely. Each connection gets its own `LspService`, and `RemoteClient` and `RemoteLspBridge` (`src/Services/`) handle the remote side.
+
+---
