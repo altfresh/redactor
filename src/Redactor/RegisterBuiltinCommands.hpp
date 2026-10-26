@@ -18,5 +18,6 @@ void RegisterGitCommands(RedactorApp &app);
 void RegisterEditorCommands(RedactorApp &app);
 void RegisterAiCommands(RedactorApp &app);
 void RegisterDapCommands(RedactorApp &app);
+void RegisterRoadmapCommands(RedactorApp &app);
 void RegisterSqliteCommands(RedactorApp &app);
 void RegisterWindowCommands(RedactorApp &app);

@@ -21,6 +21,7 @@ enum class SidebarViewKind
   AGENT,
   OUTLINE,
   PULLS,
+  ROADMAP,
   SETTINGS,
   PLUGIN_PANEL // a sidebar panel a plugin declared; RedactorWindow::plugin_panel says which
 };

@@ -7,6 +7,7 @@
 #include "RegisterAiCommands.cpp"
 #include "RegisterDapCommands.cpp"
 #include "RegisterSqliteCommands.cpp"
+#include "RegisterRoadmapCommands.cpp"
 #include "RegisterWindowCommands.cpp"
 
 void RegisterBuiltinCommands(RedactorApp &app)
@@ -19,4 +20,5 @@ void RegisterBuiltinCommands(RedactorApp &app)
   RegisterAiCommands(app);
   RegisterDapCommands(app);
   RegisterSqliteCommands(app);
+  RegisterRoadmapCommands(app);
 }

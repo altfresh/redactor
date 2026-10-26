@@ -4,7 +4,7 @@
 #include "TextEngine/Editor.hpp"
 #include "Basics/Box.hpp"
 
-enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS, EXTENSION_DETAIL };
+enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS, ROADMAP, EXTENSION_DETAIL };
 
 struct EditorController
 {

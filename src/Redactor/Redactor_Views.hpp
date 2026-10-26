@@ -41,6 +41,10 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui);
 void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui);
 
 // File Tree Rendering (implemented in Redactor_Views_FileTree.cpp)
+// Roadmap (implemented in Redactor_Views_Roadmap.cpp)
+void PutRoadmapSidebar(RedactorWindow &window, UiBuilder &ui);
+void PutRoadmapTabView(RedactorWindow &window, UiBuilder &ui);
+bool LinkActiveEditorCursorToFeature(RedactorWindow &window, std::string_view feature_id);
 void ClickFileTreeItem(RedactorWindow &window, const std::string &path);
 void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node);
 void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::ID node_id);

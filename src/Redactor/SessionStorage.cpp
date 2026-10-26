@@ -26,6 +26,7 @@ const char *SidebarKindToString(SidebarViewKind kind) {
     case SidebarViewKind::AGENT: return "agent";
     case SidebarViewKind::OUTLINE: return "outline";
     case SidebarViewKind::PULLS: return "pulls";
+    case SidebarViewKind::ROADMAP: return "roadmap";
     case SidebarViewKind::SETTINGS: return "settings";
     case SidebarViewKind::PLUGIN_PANEL: return "file_tree"; // plugin panels aren't restored
   }
@@ -47,6 +48,7 @@ static SidebarViewKind StringToSidebarKind(const std::string &str) {
   if (str == "agent") return SidebarViewKind::AGENT;
   if (str == "outline") return SidebarViewKind::OUTLINE;
   if (str == "pulls") return SidebarViewKind::PULLS;
+  if (str == "roadmap") return SidebarViewKind::ROADMAP;
   if (str == "settings") return SidebarViewKind::SETTINGS;
   return SidebarViewKind::FILE_TREE;
 }
