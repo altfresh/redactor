@@ -1195,6 +1195,15 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
+  // Commands given with --command, once the first frame is up.
+  if (!this->app->startup_commands.empty()) {
+    std::vector<std::string> cmds = std::move(this->app->startup_commands);
+    this->app->startup_commands.clear();
+    CommandContext ctx(*this);
+    for (const auto &cmd_id : cmds) {
+      this->app->commands.Execute(cmd_id, ctx);
+    }
+  }
   // Files made, moved or removed outside the editor: a terminal, an agent, git.
   if (this->file_watcher.Poll(SDL_GetTicks())) {
     this->app->FilesChanged();

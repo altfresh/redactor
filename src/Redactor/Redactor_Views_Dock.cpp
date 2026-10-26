@@ -867,6 +867,9 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
       } else if (editor->is_keybindings) {
         title = "Keybindings";
         icon_info = {"img.icons.expand", 0xFFFFFFFF};
+      } else if (editor->is_roadmap) {
+        title = "Roadmap";
+        icon_info = {"img.icons.expand", 0x7AA2F7FF};
       } else if (editor->review) {
         title = FS::GetFileName(editor->review->target_path) + " (review)";
         icon_info = {"img.icons.git", 0x28A745FF};
@@ -993,6 +996,8 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
             window.settings_view.Draw(window, ui);
           } else if (editor->is_keybindings) {
             window.keybindings_view.Draw(window, ui);
+          } else if (editor->is_roadmap) {
+            PutRoadmapTabView(window, ui);
           } else if (editor->is_extension_detail) {
             // Rendered, not an editor: no leaf_id element, so the (empty,
             // read-only) Editor behind the tab is never laid out or drawn.

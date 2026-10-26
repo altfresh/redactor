@@ -103,12 +103,14 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
   bool is_home = (kind == SpecialEditorKind::HOME);
   bool is_settings = (kind == SpecialEditorKind::SETTINGS);
   bool is_keybindings = (kind == SpecialEditorKind::KEYBINDINGS);
+  bool is_roadmap = (kind == SpecialEditorKind::ROADMAP);
   bool is_ext = (kind == SpecialEditorKind::EXTENSION_DETAIL);
 
   for (auto &ed : editors) {
     if (is_home && ed->is_home) return;
     if (is_settings && ed->is_settings) return;
     if (is_keybindings && ed->is_keybindings) return;
+    if (is_roadmap && ed->is_roadmap) return;
     if (is_ext && ed->is_extension_detail && ed->extension_name == arg) {
       ed->Focus();
       return;
@@ -124,6 +126,9 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
   } else if (is_keybindings) {
     editor->is_keybindings = true;
     editor->file_target.filename = "Keybindings";
+  } else if (is_roadmap) {
+    editor->is_roadmap = true;
+    editor->file_target.filename = "Roadmap";
   } else if (is_ext) {
     editor->is_extension_detail = true;
     editor->extension_name = std::string(arg);

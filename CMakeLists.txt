@@ -573,6 +573,7 @@ add_executable(unit_tests
   tests/test_vim_keys.cpp
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
+  tests/test_roadmap.cpp
   tests/test_acp_client.cpp
   tests/test_real_agent.cpp
   tests/test_usage_history.cpp

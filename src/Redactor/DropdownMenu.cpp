@@ -314,6 +314,7 @@ auto BuildDefaultMenuBar(const CommandRegistry &commands, const Keymap &keys,
     view_sec.items.push_back(item("Source Control", "git.openSidebar"));
     view_sec.items.push_back(item("Debugger", "workbench.action.debug.openSidebar"));
     view_sec.items.push_back(item("SQLite Explorer", "workbench.action.openSqlite"));
+    view_sec.items.push_back(item("Feature Roadmap", "workbench.action.openRoadmap"));
     sections.push_back(std::move(view_sec));
   }
 
@@ -359,6 +360,7 @@ auto BuildDefaultMenuBar(const CommandRegistry &commands, const Keymap &keys,
     help_sec.title = "Help";
     help_sec.items.push_back(item("Welcome / Home", "workbench.action.openHome"));
     help_sec.items.push_back(item("Keyboard Shortcuts", "workbench.action.openKeybindings"));
+    help_sec.items.push_back(item("Feature Roadmap", "workbench.action.openRoadmap"));
     help_sec.items.push_back(item("Settings", "workbench.action.openSettings"));
     sections.push_back(std::move(help_sec));
   }

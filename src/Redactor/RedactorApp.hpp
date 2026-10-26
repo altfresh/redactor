@@ -88,6 +88,7 @@ struct RedactorApp
   // working directory), and the window closes with its last shell.
   bool terminal_only = false;
   std::string terminal_dir;
+  std::vector<std::string> startup_commands;
 
   // Set by "--agent [dir]": the window is only the agent panel, its tab bar
   // doubling as the title bar. Every agent runs in `agent_dir` (else the

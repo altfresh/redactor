@@ -30,6 +30,7 @@
 #include "HomeView.cpp"
 #include "SettingsView.cpp"
 #include "KeybindingsView.cpp"
+#include "RoadmapView.cpp"
 #include "CrashRecovery.cpp"
 #include "SessionStorage.cpp"
 #include "MarkdownView.cpp"
