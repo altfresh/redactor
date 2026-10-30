@@ -737,3 +737,52 @@ void test_lua_github_module_denied_by_user()
 }
 REGISTER_TEST(test_lua_github_module_denied_by_user);
 
+
+// A reload drops what the old script asked for, in every host that answers asynchronously.
+// ExtHost::ReloadHosts is the one call every reload path makes, so this covers the Lua
+// reload too: a Lua plugin's github and tasks answers are dropped once it is reloaded.
+void test_reload_hosts_drops_old_script_answers()
+{
+  GhFixture fx;
+  ExtHost host;
+  host.github.config = &fx.cfg;
+  host.github.read = fx.host.read;
+  host.github.cwd_of = fx.host.cwd_of;
+  host.github.ask_consent = fx.host.ask_consent;
+
+  int window_storage = 0;
+  void *window = &window_storage;
+  auto runner = fx.MakeLuaRunner("p", {"github", "tasks"}, "local x = 1");
+
+  int github_delivered = 0;
+  int task_delivered = 0;
+  auto no_umka_github = [](const RefCnt<UmkaRunner> &, const GithubResult &) {};
+  auto count_github = [&](const RefCnt<LuaRunner> &, const GithubResult &) { github_delivered++; };
+  auto no_umka_task = [](const RefCnt<UmkaRunner> &, const TaskResult &) {};
+  auto count_task = [&](const RefCnt<LuaRunner> &, const TaskResult &, int) { task_delivered++; };
+
+  // Both asked for, both answered (no pool: the jobs run inline), then the plugin is reloaded
+  // before the window pumps: neither answer reaches the reloaded script.
+  GithubRequest list;
+  list.kind = GithubRequest::LIST;
+  list.req_id = 1;
+  assert(host.github.Submit(runner, window, list));
+  host.github.Answer("p", true);
+  TaskRequest task;
+  task.command = "echo";
+  task.args = {"hi"};
+  assert(host.tasks.Submit(runner, window, task) > 0);
+
+  host.ReloadHosts("p");
+  host.github.Pump(window, no_umka_github, count_github);
+  host.tasks.Pump(window, no_umka_task, count_task);
+  assert(github_delivered == 0 && task_delivered == 0);
+
+  // The same asks made after the reload are delivered.
+  assert(host.github.Submit(runner, window, list));
+  assert(host.tasks.Submit(runner, window, task) > 0);
+  host.github.Pump(window, no_umka_github, count_github);
+  host.tasks.Pump(window, no_umka_task, count_task);
+  assert(github_delivered == 1 && task_delivered == 1);
+}
+REGISTER_TEST(test_reload_hosts_drops_old_script_answers);
