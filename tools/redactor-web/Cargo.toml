@@ -1,0 +1,18 @@
+[package]
+name = "redactor-web"
+version = "0.1.0"
+edition = "2024"
+description = "Off-screen Servo web view that Redactor drives over stdin/stdout"
+license = "MPL-2.0"
+publish = false
+
+[dependencies]
+servo = "0.7.0"
+url = "2.5"
+dpi = "0.1"
+euclid = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = false
