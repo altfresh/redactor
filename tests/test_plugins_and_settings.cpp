@@ -197,6 +197,31 @@ void test_settings_schema_serialization_and_defaults()
 }
 REGISTER_TEST(test_settings_schema_serialization_and_defaults);
 
+void test_keymap_preset_round_trip()
+{
+  Config cfg;
+  cfg.ApplyKeymapPreset("vim");
+  const auto vim_bindings = cfg.keybindings;
+
+  std::string temp_toml = (TestTempDir("cfg_keymap") / "keymap_preset.toml").string();
+  assert(cfg.Save(temp_toml));
+
+  auto loaded = Config::Load(temp_toml);
+  assert(std::holds_alternative<Config>(loaded));
+  const Config &reloaded = std::get<Config>(loaded);
+  assert(reloaded.keymap_preset == "vim");
+  assert(reloaded.keybindings == vim_bindings);
+
+  // The standard preset is the default, so it isn't written and loads back as the default.
+  Config standard;
+  standard.ApplyKeymapPreset("standard");
+  assert(standard.Save(temp_toml));
+  auto loaded_standard = Config::Load(temp_toml);
+  assert(std::holds_alternative<Config>(loaded_standard));
+  assert(std::get<Config>(loaded_standard).keymap_preset == "standard");
+}
+REGISTER_TEST(test_keymap_preset_round_trip);
+
 void test_keymap_presets_and_validation()
 {
   Config cfg;

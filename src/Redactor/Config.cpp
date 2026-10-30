@@ -287,6 +287,12 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     into.theme = *theme;
   }
 
+  // Only the name: [keybindings] already holds the bindings, and applying the
+  // preset again would throw away the user's changes to them.
+  if (std::optional<std::string> preset = TomlString(toml, "keymap_preset")) {
+    into.keymap_preset = *preset;
+  }
+
   if (std::optional<std::string> package = TomlString(toml, "claude_acp_package")) {
     into.claude_acp_package = *package;
   }
@@ -568,6 +574,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
 
   std::string top;
   line(top, "theme", theme, defaults.theme, _TomlString(theme));
+  line(top, "keymap_preset", keymap_preset, defaults.keymap_preset, _TomlString(keymap_preset));
   line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
   line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
   line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
