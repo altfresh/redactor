@@ -3,6 +3,7 @@
 #include "PrConfirm.hpp"
 #include "Basics/Fnv64.hpp"
 #include "Basics/Owned.hpp"
+#include "Basics/Text.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
@@ -423,12 +424,9 @@ static auto pr_run_logged(IProcessRunner &runner, const ProcessSpec &spec) -> Pr
   return result;
 }
 
-static auto pr_trim(std::string s) -> std::string
+static auto pr_trim(std::string_view text) -> std::string
 {
-  while (!s.empty() && isspace((unsigned char)s.back())) s.pop_back();
-  size_t start = 0;
-  while (start < s.size() && isspace((unsigned char)s[start])) start++;
-  s.erase(0, start);
+  std::string s(TrimSpace(text));
   if (s.size() > 600) s = s.substr(0, 600) + "...";
   return s;
 }

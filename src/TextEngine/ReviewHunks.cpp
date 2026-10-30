@@ -1,5 +1,6 @@
 #include "ReviewHunks.hpp"
 #include "Diff.hpp"
+#include "Basics/Text.hpp"
 
 #include <algorithm>
 
@@ -55,20 +56,6 @@ auto HunksFromConflictBlocks(const std::vector<ConflictBlock> &blocks) -> std::v
   return hunks;
 }
 
-// Splits into lines that each keep their '\n'; only the last one may lack it.
-static std::vector<std::string_view> _RvSplitLines(std::string_view s)
-{
-  std::vector<std::string_view> lines;
-  size_t pos = 0;
-  while (pos < s.size()) {
-    size_t nl = s.find('\n', pos);
-    size_t end = (nl == std::string_view::npos) ? s.size() : nl + 1;
-    lines.push_back(s.substr(pos, end - pos));
-    pos = end;
-  }
-  return lines;
-}
-
 // Appends lines [from, to) of `src` as one side of a hunk, every line ending in
 // '\n' so the next side starts on a line of its own.
 static HunkSide _RvAppendSide(ReviewLayout &out, I32 &out_line, HunkSideKind kind,
@@ -102,8 +89,8 @@ static void _RvAppendHunk(ReviewLayout &out, I32 &out_line,
 auto BuildReviewLayout(std::string_view original, std::string_view proposed) -> ReviewLayout
 {
   ReviewLayout out;
-  auto a = _RvSplitLines(original);
-  auto b = _RvSplitLines(proposed);
+  auto a = SplitLinesKeepEol(original);
+  auto b = SplitLinesKeepEol(proposed);
 
   // Context wider than either file, so the diff comes back as one hunk that
   // walks every line in order and no line numbers need reconciling.

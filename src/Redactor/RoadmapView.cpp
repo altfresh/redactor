@@ -1,5 +1,6 @@
 #include "RoadmapView.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Text.hpp"
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -11,15 +12,7 @@ namespace
 
 std::string Trim(std::string_view sv)
 {
-  size_t start = 0;
-  while (start < sv.size() && std::isspace((unsigned char)sv[start])) {
-    start++;
-  }
-  size_t end = sv.size();
-  while (end > start && std::isspace((unsigned char)sv[end - 1])) {
-    end--;
-  }
-  return std::string(sv.substr(start, end - start));
+  return std::string(TrimSpace(sv));
 }
 
 std::string ToLowerAscii(std::string_view sv)

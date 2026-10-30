@@ -28,6 +28,7 @@
 #include "Terminal/VtWindow.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Utf8.hpp"
+#include "Basics/Text.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "cJSON.h"
 #include "sqlite3.h"
@@ -2363,3 +2364,24 @@ REGISTER_TEST(test_lsp_jsonrpc_refcnt_semantics);
 
 
 
+
+void test_split_lines_keep_eol()
+{
+  using V = std::vector<std::string_view>;
+  assert((SplitLinesKeepEol("") == V{}));
+  assert((SplitLinesKeepEol("a") == V{"a"}));
+  assert((SplitLinesKeepEol("a\n") == V{"a\n"}));
+  assert((SplitLinesKeepEol("a\nb") == V{"a\n", "b"}));
+  assert((SplitLinesKeepEol("\n\n") == V{"\n", "\n"}));
+}
+REGISTER_TEST(test_split_lines_keep_eol);
+
+void test_trim_space()
+{
+  assert(TrimSpace("") == "");
+  assert(TrimSpace(" \t\r\n\v\f") == "");
+  assert(TrimSpace("  a b  ") == "a b");
+  assert(TrimSpace("\n x\r\n") == "x");
+  assert(TrimSpace("x") == "x");
+}
+REGISTER_TEST(test_trim_space);

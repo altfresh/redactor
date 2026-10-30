@@ -1,7 +1,7 @@
 #pragma once
 
 #include "TextEngine/Buffer.hpp"
-#include "Structures/StringTable.hpp"
+#include "TextEngine/StringTable.hpp"
 #include <vector>
 #include <string>
 
