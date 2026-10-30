@@ -651,26 +651,22 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
         if (editor == window.GetEditor() && window.app->config.llm.enabled && !editor->is_diff) {
           Uint64 now_ticks = SDL_GetTicks();
-          if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)window.app->config.llm.debounce_ms)) {
-            editor->ghost_pending = false;
+          if (editor->ghost.pending && (now_ticks - editor->last_edit_time >= (Uint64)window.app->config.llm.debounce_ms)) {
             I32 start_line = std::max(0, editor->cursor_a.line - 100);
             I32 end_line = std::min((I32)editor->buffer.lines.size() - 1, editor->cursor_a.line + 50);
 
             std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
             std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
 
-            editor->ghost_cursor = editor->cursor_a;
-            editor->ghost_text.clear();
-            editor->ghost_request_id = window.app->llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename);
+            editor->ghost.Start(editor->cursor_a,
+                window.app->llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename));
           }
 
           // Real-time streaming chunks
           LlmChunk chunk;
           while (window.app->llm_service.PollChunk(chunk)) {
-            if (chunk.id == editor->ghost_request_id && chunk.success) {
-              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
-                editor->ghost_text += chunk.delta;
-              }
+            if (chunk.id == editor->ghost.request_id && chunk.success) {
+              editor->ghost.Add(editor->cursor_a, chunk.delta);
             } else if (chunk.id == window.ai_edit.request_id && chunk.success) {
               window.ai_edit.proposed_code += chunk.delta;
               if (chunk.is_done) {
@@ -682,10 +678,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
           LlmResponse llm_resp;
           while (window.app->llm_service.PollResponse(llm_resp)) {
-            if (llm_resp.id == editor->ghost_request_id && llm_resp.success) {
-              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
-                editor->ghost_text = llm_resp.completion;
-              }
+            if (llm_resp.id == editor->ghost.request_id && llm_resp.success) {
+              editor->ghost.Set(editor->cursor_a, llm_resp.completion);
             } else if (llm_resp.id == window.ai_edit.request_id) {
               window.ai_edit.is_generating = false;
               if (llm_resp.success) {

@@ -581,7 +581,7 @@ void test_box_selection_from_drag_start()
   ed.is_hovered = true;
   ed.SetRect({0, 0, 800, 600});
   ed.buffer.Insert({0, 0}, "\tab\n    cd");
-  ed.ghost_cursor = {1, 0};  // a stale completion spot, not the drag's start
+  ed.ghost.cursor = {1, 0};  // a stale completion spot, not the drag's start
 
   // Text starts after the 92 px gutter; a click 1 px right of a column's
   // left edge lands on that column.
@@ -1323,47 +1323,47 @@ void test_ghost_text_keys()
 
   ed.buffer.Insert({0, 0}, "foo");
   ed.cursor_a = ed.cursor_b = {0, 3};
-  ed.ghost_text = "bar";
-  ed.ghost_cursor = {0, 3};
+  ed.ghost.text = "bar";
+  ed.ghost.cursor = {0, 3};
   EditorKey(ed, res, SDLK_TAB);
   assert(EditorText(ed) == "foobar");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
 
-  ed.ghost_text = "baz";
-  ed.ghost_cursor = {0, 6};
+  ed.ghost.text = "baz";
+  ed.ghost.cursor = {0, 6};
   EditorKey(ed, res, SDLK_ESCAPE);
   assert(EditorText(ed) == "foobar");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
 
   // Right arrow accepts only at the spot the suggestion was made for.
-  ed.ghost_text = "qux";
-  ed.ghost_cursor = {0, 6};
+  ed.ghost.text = "qux";
+  ed.ghost.cursor = {0, 6};
   ed.cursor_a = ed.cursor_b = {0, 5};
   EditorKey(ed, res, SDLK_RIGHT);
   assert((ed.cursor_a == BufferCurs{0, 6}));
-  assert(ed.ghost_text == "qux");
+  assert(ed.ghost.text == "qux");
   EditorKey(ed, res, SDLK_RIGHT);
   assert(EditorText(ed) == "foobarqux");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
 
   // Word by word: spaces and the word that follows, then the rest.
   ed.buffer.Remove(ed.buffer.GetWholeRange());
   ed.buffer.Insert({0, 0}, "x");
   ed.cursor_a = ed.cursor_b = {0, 1};
-  ed.ghost_text = "  foo bar";
+  ed.ghost.text = "  foo bar";
   assert(ed.AcceptGhostTextWord());
   assert(EditorText(ed) == "x  foo");
-  assert(ed.ghost_text == " bar");
+  assert(ed.ghost.text == " bar");
   assert(ed.AcceptGhostTextWord());
   assert(EditorText(ed) == "x  foo bar");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
   assert(!ed.AcceptGhostTextWord());
 
   // Punctuation is taken one character at a time.
-  ed.ghost_text = "(x";
+  ed.ghost.text = "(x";
   assert(ed.AcceptGhostTextWord());
   assert(EditorText(ed) == "x  foo bar(");
-  assert(ed.ghost_text == "x");
+  assert(ed.ghost.text == "x");
 }
 REGISTER_TEST(test_ghost_text_keys);
 
@@ -1376,11 +1376,11 @@ void test_ctrl_space_requests_ghost_text()
   ExtensionRegistry registry;
   Editor ed(lsp, hl, res, registry);
   ed.is_focused = true;
-  ed.ghost_pending = false;
+  ed.ghost.pending = false;
   ed.last_edit_time = 12345;
 
   EditorKey(ed, res, SDLK_SPACE, SDL_KMOD_CTRL);
-  assert(ed.ghost_pending);
+  assert(ed.ghost.pending);
   assert(ed.last_edit_time == 0);
 }
 REGISTER_TEST(test_ctrl_space_requests_ghost_text);

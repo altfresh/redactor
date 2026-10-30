@@ -228,19 +228,19 @@ void test_app_editor_commands_ghost_text()
   assert(!t.Command("editor.action.acceptGhostText"));
   assert(!t.Command("editor.action.acceptGhostWord"));
 
-  ed->ghost_text = " foo bar";
+  ed->ghost.text = " foo bar";
   assert(t.Command("editor.action.acceptGhostWord"));
   assert(TestApp::Text(*ed) == "x foo\n");
-  assert(ed->ghost_text == " bar");
+  assert(ed->ghost.text == " bar");
   assert(t.Command("editor.action.acceptGhostText") );
   assert(TestApp::Text(*ed) == "x foo bar\n");
-  assert(ed->ghost_text.empty());
+  assert(ed->ghost.text.empty());
 
   // Trigger asks for a suggestion: pending until the next frame sends the
   // request (when the LLM is on), so either shows it was asked for.
-  auto request_before = ed->ghost_request_id;
+  auto request_before = ed->ghost.request_id;
   assert(t.Command("llm.triggerCompletion"));
-  assert(ed->ghost_pending || ed->ghost_request_id != request_before);
+  assert(ed->ghost.pending || ed->ghost.request_id != request_before);
 }
 REGISTER_TEST(test_app_editor_commands_ghost_text);
 
