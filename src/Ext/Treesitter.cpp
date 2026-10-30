@@ -128,7 +128,7 @@ const TSLanguage *tree_sitter_diff(void);
 class _TS_Doc
 {
 public:
-  explicit _TS_Doc(const Buffer &source) : buf(source) {
+  explicit _TS_Doc(const Buffer &buffer) : source(buffer) {
     for (const BufferLine &bl : source.lines) size += (U32)bl.data.size() + 1;
     if (size > 0) size--;
   }
@@ -141,26 +141,26 @@ public:
     static constexpr char newline[] = "\n";
     if (pos >= size) return {};
 
-    while (line > 0 && pos < line_start) {
-      line--;
-      line_start -= (U32)buf.lines[line].data.size() + 1;
+    while (cur_line > 0 && pos < line_start) {
+      cur_line--;
+      line_start -= (U32)source.lines[cur_line].data.size() + 1;
     }
-    while (line + 1 < (int)buf.lines.size() && pos >= line_start + (U32)buf.lines[line].data.size() + 1) {
-      line_start += (U32)buf.lines[line].data.size() + 1;
-      line++;
+    while (cur_line + 1 < (int)source.lines.size() && pos >= line_start + (U32)source.lines[cur_line].data.size() + 1) {
+      line_start += (U32)source.lines[cur_line].data.size() + 1;
+      cur_line++;
     }
 
-    const std::string &text = buf.lines[line].data;
+    const std::string &text = source.lines[cur_line].data;
     U32 offset = pos - line_start;
     if (offset < text.size()) return { text.data() + offset, text.size() - offset };
     return { newline, 1 };
   }
 
 private:
-  const Buffer &buf;
+  const Buffer &source;
   U32 size = 0;
   // The line the last Chunk came from, and the document offset of its first byte.
-  mutable int line = 0;
+  mutable int cur_line = 0;
   mutable U32 line_start = 0;
 };
 
