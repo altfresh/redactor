@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <string>
 #include <fstream>
+#include <iterator>
+#include <regex>
+#include <set>
 #include <filesystem>
 #include <thread>
 #include <chrono>
@@ -837,3 +840,34 @@ void test_redactor_server_lifecycle()
   }
 }
 REGISTER_TEST(test_redactor_server_lifecycle);
+
+// Every method the remote client calls has a route on the server. The client
+// names each one as a literal in Call("..."), so this reads its source; the
+// server-to-client notifications (term.output, lsp.message, ...) aren't calls.
+void test_redactor_server_routes_cover_client_calls()
+{
+  std::filesystem::path client = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "Services" / "RemoteClient.cpp";
+  if (!std::filesystem::exists(client)) TestSkip("sources not found next to the test files");
+
+  std::ifstream in(client);
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::regex call(R"(Call\(\s*"([a-zA-Z]+\.[a-zA-Z]+)\")");
+  std::set<std::string> called;
+  for (auto it = std::sregex_iterator(text.begin(), text.end(), call); it != std::sregex_iterator(); ++it) {
+    called.insert((*it)[1].str());
+  }
+  // Guards against the pattern going stale: the client makes far more calls than this.
+  assert(called.size() >= 30 && "the client's Call(\"...\") sites weren't found");
+
+  std::set<std::string> routed;
+  for (const std::string &method : RedactorServer::MethodNames()) routed.insert(method);
+  bool ok = true;
+  for (const std::string &method : called) {
+    if (!routed.contains(method)) {
+      printf("the client calls %s, which RedactorServer doesn't route\n", method.c_str());
+      ok = false;
+    }
+  }
+  assert(ok && "see the methods printed above");
+}
+REGISTER_TEST(test_redactor_server_routes_cover_client_calls);
