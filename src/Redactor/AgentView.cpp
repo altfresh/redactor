@@ -1,4 +1,5 @@
 #include "AgentView.hpp"
+#include "AgentHost.hpp"
 #include "Acp/AcpClient.hpp"
 #include "Acp/UsageHistory.hpp"
 #include "Acp/ClaudeCodeConfig.hpp"
@@ -43,24 +44,6 @@ void RequestCloseWindow(RedactorWindow &window);
 
 static constexpr int COLLAPSED_LINES = 4;
 
-static bool _AgentSamePath(const std::string &a, const std::string &b)
-{
-  std::error_code ec;
-  auto norm = [&](const std::string &p) { return std::filesystem::absolute(p, ec).lexically_normal(); };
-  return a == b || norm(a) == norm(b);
-}
-
-// The editor showing `path` as a file, if one is open (not a review tab).
-static Editor *_AgentFindEditor(RedactorApp &app, const std::string &path)
-{
-  for (auto &ed : app.editor_controller.editors) {
-    if (ed->file_target.is_file && !ed->review && _AgentSamePath(ed->file_target.filename, path)) {
-      return ed.get();
-    }
-  }
-  return nullptr;
-}
-
 std::vector<AgentChoice> AgentChoices(const Config &config)
 {
   // The adapter's behaviour changes between releases (0.66 -> 0.90 in five
@@ -91,13 +74,9 @@ static std::string _AgentReviewTabName(U64 view_id, const std::string &tool_call
 }
 
 // The open review tab of the agent's edit, if any (not yet saved or rejected).
-static Editor *_AgentFindReview(RedactorApp &app, U64 view_id, const std::string &tool_call_id)
+static bool _AgentReviewOpen(const AgentView &view, const std::string &tool_call_id)
 {
-  std::string tab_name = _AgentReviewTabName(view_id, tool_call_id);
-  for (auto &ed : app.editor_controller.editors) {
-    if (ed->review && !ed->review->finished && ed->review->tab_name == tab_name) return ed.get();
-  }
-  return nullptr;
+  return view.host.hasOpenReview(_AgentReviewTabName(view.id, tool_call_id));
 }
 
 static std::string _AgentWithoutCR(std::string_view text)
@@ -115,11 +94,10 @@ static std::string _AgentWithoutCR(std::string_view text)
 // file's tab: the review is of the file, which is what the agent edits).
 // Rejecting rejects it, as does saving with nothing of it kept. Closing the
 // tab leaves the question to the panel's buttons.
-static void _AgentOpenEditReview(RedactorWindow &window, U64 view_id, const AcpPermissionRequest &request,
+static void _AgentOpenEditReview(RedactorWindow &window, const AgentHost &host, U64 view_id, const AcpPermissionRequest &request,
                                  const AcpToolCall *tool)
 {
-  RedactorApp &app = *window.app;
-  if (!tool || tool->diffs.empty() || !app.lsp_service) return;
+  if (!tool || tool->diffs.empty()) return;
   const std::string &path = tool->diffs[0].path;
   for (const auto &diff : tool->diffs) {
     if (diff.path != path) return; // one tab answers one question: single-file edits only
@@ -128,47 +106,32 @@ static void _AgentOpenEditReview(RedactorWindow &window, U64 view_id, const AcpP
   std::optional<std::string> proposed = AcpApplyDiffs(original, tool->diffs, path);
   if (!proposed || *proposed == original) return;
 
-  auto ed = Box<Editor>::Make(*app.lsp_service, app.hl, window.res.pack, app.ext_registry);
-  ed->StartReview(path, _AgentReviewTabName(view_id, request.tool_call_id), app.ext_registry.FindByPath(path),
-                  original, *proposed);
-  ed->review->write_file = false; // the agent applies its own edit once allowed
-  ed->review->on_finish = [&window, view_id, tool_call_id = request.tool_call_id, path,
-                           original = _AgentWithoutCR(original),
-                           proposed = _AgentWithoutCR(*proposed)](ReviewOutcome outcome, const std::string &written) {
-    // Closed undecided: the panel still asks. Also skip reviews left over
-    // from a session that has since been closed.
-    AgentView *view = window.FindAgentView(view_id);
-    if (outcome == ReviewOutcome::CLOSED || !view || !view->client) return;
-    AcpClient &agent = *view->client;
-    // Saved with every hunk rejected: nothing of the edit is wanted, so it's
-    // rejected rather than allowed and then written back over.
-    if (outcome == ReviewOutcome::REJECTED || _AgentWithoutCR(written) == original) {
-      agent.AnswerPermissionFor(tool_call_id, false);
-      return;
-    }
-    if (!agent.AnswerPermissionFor(tool_call_id, true)) return;
-    if (_AgentWithoutCR(written) != proposed) {
-      agent.OverrideEditResult(tool_call_id, path, written);
-    }
-  };
-  OpenEditorTab(window, std::move(ed));
+  host.openReview(
+    path, _AgentReviewTabName(view_id, request.tool_call_id), original, *proposed,
+    [&window, view_id, tool_call_id = request.tool_call_id, path, original = _AgentWithoutCR(original),
+     proposed = _AgentWithoutCR(*proposed)](AgentReviewOutcome outcome, const std::string &written) {
+      // Closed undecided: the panel still asks. Also skip reviews left over
+      // from a session that has since been closed.
+      AgentView *view = window.FindAgentView(view_id);
+      if (outcome == AgentReviewOutcome::CLOSED || !view || !view->client) return;
+      AcpClient &agent = *view->client;
+      // Saved with every hunk rejected: nothing of the edit is wanted, so it's
+      // rejected rather than allowed and then written back over.
+      if (outcome == AgentReviewOutcome::REJECTED || _AgentWithoutCR(written) == original) {
+        agent.AnswerPermissionFor(tool_call_id, false);
+        return;
+      }
+      if (!agent.AnswerPermissionFor(tool_call_id, true)) return;
+      if (_AgentWithoutCR(written) != proposed) {
+        agent.OverrideEditResult(tool_call_id, path, written);
+      }
+    });
 }
 
-static void _AgentCloseReviews(RedactorApp &app, U64 view_id)
+static void _AgentCloseReviews(const AgentHost &host, U64 view_id)
 {
   // Reviews of the old session's edits can't be answered any more.
-  std::string prefix = _AgentReviewPrefix(view_id);
-  for (;;) {
-    Editor *stale = nullptr;
-    for (auto &ed : app.editor_controller.editors) {
-      if (ed->review && !ed->review->finished && ed->review->tab_name.rfind(prefix, 0) == 0) {
-        stale = ed.get();
-        break;
-      }
-    }
-    if (!stale) break;
-    CloseEditorEverywhere(app, stale);
-  }
+  host.closeReviews(_AgentReviewPrefix(view_id));
 }
 
 AgentView &RedactorWindow::ActiveAgentView()
@@ -176,6 +139,7 @@ AgentView &RedactorWindow::ActiveAgentView()
   if (this->agent_views.empty()) {
     this->agent_views.push_back(Box<AgentView>::Make());
     this->agent_views.back()->id = this->next_agent_id++;
+    this->agent_views.back()->host = MakeAgentHost(*this);
     this->active_agent = 0;
   }
   if (this->active_agent >= this->agent_views.size()) this->active_agent = this->agent_views.size() - 1;
@@ -201,7 +165,7 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
 {
   RedactorApp &app = *window.app;
   AgentView &view = window.ActiveAgentView();
-  _AgentCloseReviews(app, view.id);
+  _AgentCloseReviews(view.host, view.id);
 
   std::vector<AgentChoice> choices = AgentChoices(app.config);
   if (!choice.empty()) {
@@ -263,55 +227,16 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   AcpClientDelegates &delegates = view.client->delegates;
   U64 view_id = view.id;
 
-  // Agents that read and write through the client go through open editors:
-  // they see unsaved changes, and their edits land in the buffer (with undo)
-  // as well as on disk.
-  delegates.readTextFile = [&app](const std::string &path) -> std::optional<std::string> {
-    if (Editor *ed = _AgentFindEditor(app, path)) {
-      return ed->buffer.GetRange(ed->buffer.GetWholeRange());
-    }
-    return FS::ReadRawFileString(path);
-  };
-  delegates.writeTextFile = [&app](const std::string &path, const std::string &content) -> std::string {
-    if (Editor *ed = _AgentFindEditor(app, path)) {
-      BufferCurs end = ed->buffer.GetEndCursor();
-      ed->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, content}});
-      if (!ed->Save()) {
-        return "Couldn't save " + path;
-      }
-      return "";
-    }
-    std::error_code dir_ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), dir_ec);
-    std::string data = content;
-    if (!FS::WriteRawFile(path, {(U8*)data.data(), data.size()})) {
-      return "Couldn't write " + path;
-    }
-    return "";
-  };
-  // The review was made from the file, so an open tab's unsaved changes
-  // aren't in the user's version: they stay (Editor::ReplaceFileText).
-  delegates.overrideEdit = [&app, write = delegates.writeTextFile](const std::string &path, const std::string &content,
-                                                                  bool &unsaved_kept) -> std::string {
-    Editor *ed = _AgentFindEditor(app, path);
-    if (!ed) return write(path, content);
-    unsaved_kept = ed->is_dirty;
-    return ed->ReplaceFileText(content) ? "" : "Couldn't save " + path;
-  };
-  // Agents that edit the disk themselves (Claude Code, opencode): open tabs
-  // look now rather than at the next check (Editor::CheckDisk reloads, or
-  // flags a tab with unsaved changes of its own).
-  delegates.fileChanged = [&app](const std::string &path) {
-    if (Editor *ed = _AgentFindEditor(app, path)) ed->CheckDisk();
-  };
-  delegates.permissionAsked = [&window, view_id](const AcpPermissionRequest &request, const AcpToolCall *tool) {
-    _AgentOpenEditReview(window, view_id, request, tool);
+  const AgentHost &host = view.host;
+  WireAgentFileDelegates(host, delegates);
+  delegates.permissionAsked = [&window, host, view_id](const AcpPermissionRequest &request, const AcpToolCall *tool) {
+    _AgentOpenEditReview(window, host, view_id, request, tool);
   };
   // Answered from the panel (or the turn ended): the review tab has nothing
   // left to decide. Finished reviews close on their own (CloseFinishedReviews),
   // and closing one here would free it from inside its own on_finish.
-  delegates.permissionSettled = [&app, view_id](const std::string &tool_call_id) {
-    if (Editor *ed = _AgentFindReview(app, view_id, tool_call_id)) CloseEditorEverywhere(app, ed);
+  delegates.permissionSettled = [host, view_id](const std::string &tool_call_id) {
+    host.closeReview(_AgentReviewTabName(view_id, tool_call_id));
   };
 
   view.wrap_cache.clear();
@@ -328,6 +253,7 @@ bool NewAgentView(RedactorWindow &window, const std::string &choice)
   window.ActiveAgentView(); // makes sure the first exists
   auto view = Box<AgentView>::Make();
   view->id = window.next_agent_id++;
+  view->host = MakeAgentHost(window);
   // The new tab runs the agent the active one does, unless told otherwise.
   view->choice = choice.empty() ? window.ActiveAgentView().choice : choice;
   window.agent_views.push_back(std::move(view));
@@ -340,7 +266,7 @@ bool NewAgentView(RedactorWindow &window, const std::string &choice)
 void CloseAgentView(RedactorWindow &window, size_t index)
 {
   if (index >= window.agent_views.size()) return;
-  _AgentCloseReviews(*window.app, window.agent_views[index]->id);
+  _AgentCloseReviews(window.agent_views[index]->host, window.agent_views[index]->id);
   window.agent_views.erase(window.agent_views.begin() + index);
   if (window.active_agent > index || window.active_agent >= window.agent_views.size()) {
     if (window.active_agent > 0) window.active_agent--;
@@ -734,7 +660,7 @@ static constexpr size_t MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 // A whole file as an attachment: the open editor's text if it has one (unsaved
 // changes included), else what's on disk; too big, and it goes as a link. An
 // image goes as one.
-static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &path)
+static AcpAttachment _AgentFileAttachment(const AgentHost &host, const std::string &path)
 {
   AcpAttachment attachment;
   attachment.path = _AgentAbsolute(path);
@@ -749,8 +675,8 @@ static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &p
     return attachment;
   }
   std::optional<std::string> text;
-  if (Editor *ed = _AgentFindEditor(app, attachment.path)) {
-    text = ed->buffer.GetRange(ed->buffer.GetWholeRange());
+  if (std::optional<std::string> open_text = host.openFileText(attachment.path)) {
+    text = std::move(open_text);
   } else {
     std::error_code ec;
     if (std::filesystem::file_size(attachment.path, ec) <= MAX_EMBEDDED_FILE && !ec) {
@@ -761,7 +687,7 @@ static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &p
   return attachment;
 }
 
-bool AgentView::AttachFile(RedactorApp &app, const std::string &path)
+bool AgentView::AttachFile(const std::string &path)
 {
   std::string clean = path;
   if (clean.starts_with("file://")) clean = clean.substr(7);
@@ -771,7 +697,7 @@ bool AgentView::AttachFile(RedactorApp &app, const std::string &path)
   if (clean.empty()) return false;
   std::error_code ec;
   if (!std::filesystem::exists(clean, ec) || ec) return false;
-  _AgentAttach(*this, _AgentFileAttachment(app, clean));
+  _AgentAttach(*this, _AgentFileAttachment(this->host, clean));
   return true;
 }
 
@@ -780,7 +706,7 @@ bool AgentView::AddCurrentFile(RedactorWindow &window)
   ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
   Editor *ed = window.GetEditor();
   if (!info.has_file || !ed || !ed->file_target.is_file) return false;
-  return this->AttachFile(*window.app, info.file);
+  return this->AttachFile(info.file);
 }
 
 bool AgentView::AddSelection(RedactorWindow &window)
@@ -798,7 +724,7 @@ bool AgentView::AddSelection(RedactorWindow &window)
   return true;
 }
 
-static void _AgentPutFilePopup(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
+static void _AgentPutFilePopup(AgentView &view, UiBuilder &ui, const AcpClient &agent,
                                const std::vector<size_t> &matches, F32 width)
 {
   size_t shown = Math::Min(matches.size(), COMMAND_POPUP_ROWS);
@@ -843,7 +769,7 @@ static void _AgentPutFilePopup(AgentView &view, RedactorWindow &window, UiBuilde
 
   if (clicked >= 0) {
     view.mention_selected = (size_t)clicked;
-    view.CompleteMention(window, agent, view.mention_files[matches[clicked]]);
+    view.CompleteMention(agent, view.mention_files[matches[clicked]]);
   }
 }
 
@@ -968,7 +894,7 @@ std::vector<size_t> AgentView::MentionMatches(RedactorWindow &window, const AcpC
   return matches;
 }
 
-void AgentView::CompleteMention(RedactorWindow &window, const AcpClient &agent, const std::string &rel_path)
+void AgentView::CompleteMention(const AcpClient &agent, const std::string &rel_path)
 {
   std::optional<_AgentMentionWord> word = _AgentMentionAtCursor(this->prompt_input);
   if (!word) return;
@@ -978,7 +904,7 @@ void AgentView::CompleteMention(RedactorWindow &window, const AcpClient &agent, 
   this->prompt_input.SetText(text);
   this->prompt_input.cursor = word->start + mention.size();
   this->mention_open = false;
-  _AgentAttach(*this, _AgentFileAttachment(*window.app, (std::filesystem::path(agent.cwd) / rel_path).string()));
+  _AgentAttach(*this, _AgentFileAttachment(this->host, (std::filesystem::path(agent.cwd) / rel_path).string()));
 }
 
 bool AgentView::KeepsPromptFocus(U64 hovered_hash) const
@@ -1149,7 +1075,7 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
         return true;
       }
       if (key == SDLK_TAB || ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && !shift)) {
-        this->CompleteMention(window, agent, this->mention_files[files[this->mention_selected]]);
+        this->CompleteMention(agent, this->mention_files[files[this->mention_selected]]);
         return true;
       }
       if (key == SDLK_ESCAPE) {
@@ -1217,7 +1143,7 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
       while (!path.empty() && path.front() == ' ') path.erase(path.begin());
       std::error_code ec;
       if (!path.empty() && std::filesystem::is_regular_file(path, ec) && _AgentImageType(path)) {
-        if (this->AttachFile(*window.app, path)) {
+        if (this->AttachFile(path)) {
           return true;
         }
       }
