@@ -1177,10 +1177,7 @@ static int Lua_GitGetStatus(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STATUS;
-  req.req_id = req_id;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStatusRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1191,10 +1188,7 @@ static int Lua_GitGetBranches(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::BRANCHES;
-  req.req_id = req_id;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitBranchesRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1207,12 +1201,7 @@ static int Lua_GitGetCommits(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::COMMITS;
-  req.req_id = req_id;
-  req.max_count = max_count;
-  req.ref = ref;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitCommitsRequest(req_id, max_count, ref));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1223,10 +1212,7 @@ static int Lua_GitGetStashes(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STASHES;
-  req.req_id = req_id;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStashesRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1239,12 +1225,7 @@ static int Lua_GitGetDiff(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::DIFF;
-  req.req_id = req_id;
-  req.path = path;
-  req.staged = staged;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitDiffRequest(req_id, path, staged));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1256,11 +1237,7 @@ static int Lua_GitStageFile(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STAGE;
-  req.req_id = req_id;
-  req.path = path;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStageFileRequest(req_id, path));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1272,11 +1249,7 @@ static int Lua_GitUnstageFile(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::UNSTAGE;
-  req.req_id = req_id;
-  req.path = path;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitUnstageFileRequest(req_id, path));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1288,11 +1261,7 @@ static int Lua_GitDiscardFile(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::DISCARD;
-  req.req_id = req_id;
-  req.path = path;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitDiscardFileRequest(req_id, path));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1317,11 +1286,7 @@ static int Lua_GitShowCommit(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::SHOW_COMMIT;
-  req.req_id = req_id;
-  req.ref = ref;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitShowCommitRequest(req_id, ref));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1334,12 +1299,7 @@ static int Lua_GitGetFileHistory(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::FILE_HISTORY;
-  req.req_id = req_id;
-  req.path = path;
-  req.max_count = max_count;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitFileHistoryRequest(req_id, path, max_count));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1352,12 +1312,7 @@ static int Lua_GitShowCommitFile(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::SHOW_COMMIT_FILE;
-  req.req_id = req_id;
-  req.ref = hash;
-  req.path = path;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitShowCommitFileRequest(req_id, hash, path));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1392,10 +1347,7 @@ static int Lua_GitStageAll(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STAGE_ALL;
-  req.req_id = req_id;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStageAllRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1407,11 +1359,7 @@ static int Lua_GitCommit(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::COMMIT;
-  req.req_id = req_id;
-  req.message = msg;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitCommitRequest(req_id, msg));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1423,11 +1371,7 @@ static int Lua_GitSwitchBranch(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::SWITCH_BRANCH;
-  req.req_id = req_id;
-  req.branch = branch;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitSwitchBranchRequest(req_id, branch));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1439,11 +1383,7 @@ static int Lua_GitCreateBranch(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::CREATE_BRANCH;
-  req.req_id = req_id;
-  req.branch = branch;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitCreateBranchRequest(req_id, branch));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1455,11 +1395,7 @@ static int Lua_GitStash(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STASH;
-  req.req_id = req_id;
-  req.message = msg;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStashRequest(req_id, msg));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1471,11 +1407,7 @@ static int Lua_GitStashPop(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STASH_POP;
-  req.req_id = req_id;
-  req.ref = stash_ref;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStashPopRequest(req_id, stash_ref));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1487,11 +1419,7 @@ static int Lua_GitStashDrop(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::STASH_DROP;
-  req.req_id = req_id;
-  req.ref = stash_ref;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitStashDropRequest(req_id, stash_ref));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1503,11 +1431,7 @@ static int Lua_GitFetch(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::FETCH;
-  req.req_id = req_id;
-  req.remote = rem;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitFetchRequest(req_id, rem));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1520,12 +1444,7 @@ static int Lua_GitPull(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::PULL;
-  req.req_id = req_id;
-  req.remote = rem;
-  req.branch = branch;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitPullRequest(req_id, rem, branch));
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -1539,13 +1458,7 @@ static int Lua_GitPush(lua_State *L)
   GitHost *git = UmkaHostApi::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  GitRequest req;
-  req.kind = GitRequest::Kind::PUSH;
-  req.req_id = req_id;
-  req.remote = rem;
-  req.branch = branch;
-  req.set_upstream = up;
-  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  bool ok = git && runner && git->Submit(runner, win, GitPushRequest(req_id, rem, branch, up));
   lua_pushboolean(L, ok);
   return 1;
 }

@@ -605,3 +605,198 @@ void GitHost::PumpChanged(void *window, const DeliverChanged &deliver, const Del
   if (deliver) for (const RefCnt<UmkaRunner> &runner : umka_now) deliver(runner);
   if (deliver_lua) for (const RefCnt<LuaRunner> &runner : lua_now) deliver_lua(runner);
 }
+
+// Request builders for the script APIs (Lua and Umka): each binding unmarshals its
+// own arguments and calls one of these, so the operation and the fields it sets live once.
+auto GitStatusRequest(int req_id) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STATUS;
+  req.req_id = req_id;
+  return req;
+}
+
+auto GitBranchesRequest(int req_id) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::BRANCHES;
+  req.req_id = req_id;
+  return req;
+}
+
+auto GitCommitsRequest(int req_id, int max_count, std::string ref) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::COMMITS;
+  req.req_id = req_id;
+  req.max_count = max_count;
+  req.ref = std::move(ref);
+  return req;
+}
+
+auto GitStashesRequest(int req_id) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASHES;
+  req.req_id = req_id;
+  return req;
+}
+
+auto GitDiffRequest(int req_id, std::string path, bool staged) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::DIFF;
+  req.req_id = req_id;
+  req.path = std::move(path);
+  req.staged = staged;
+  return req;
+}
+
+auto GitStageFileRequest(int req_id, std::string path) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STAGE;
+  req.req_id = req_id;
+  req.path = std::move(path);
+  return req;
+}
+
+auto GitUnstageFileRequest(int req_id, std::string path) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::UNSTAGE;
+  req.req_id = req_id;
+  req.path = std::move(path);
+  return req;
+}
+
+auto GitDiscardFileRequest(int req_id, std::string path) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::DISCARD;
+  req.req_id = req_id;
+  req.path = std::move(path);
+  return req;
+}
+
+auto GitShowCommitRequest(int req_id, std::string ref) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::SHOW_COMMIT;
+  req.req_id = req_id;
+  req.ref = std::move(ref);
+  return req;
+}
+
+auto GitFileHistoryRequest(int req_id, std::string path, int max_count) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::FILE_HISTORY;
+  req.req_id = req_id;
+  req.path = std::move(path);
+  req.max_count = max_count;
+  return req;
+}
+
+auto GitShowCommitFileRequest(int req_id, std::string hash, std::string path) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::SHOW_COMMIT_FILE;
+  req.req_id = req_id;
+  req.ref = std::move(hash);
+  req.path = std::move(path);
+  return req;
+}
+
+auto GitStageAllRequest(int req_id) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STAGE_ALL;
+  req.req_id = req_id;
+  return req;
+}
+
+auto GitCommitRequest(int req_id, std::string message) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::COMMIT;
+  req.req_id = req_id;
+  req.message = std::move(message);
+  return req;
+}
+
+auto GitSwitchBranchRequest(int req_id, std::string branch) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::SWITCH_BRANCH;
+  req.req_id = req_id;
+  req.branch = std::move(branch);
+  return req;
+}
+
+auto GitCreateBranchRequest(int req_id, std::string branch) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::CREATE_BRANCH;
+  req.req_id = req_id;
+  req.branch = std::move(branch);
+  return req;
+}
+
+auto GitStashRequest(int req_id, std::string message) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASH;
+  req.req_id = req_id;
+  req.message = std::move(message);
+  return req;
+}
+
+auto GitStashPopRequest(int req_id, std::string stash_ref) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASH_POP;
+  req.req_id = req_id;
+  req.ref = std::move(stash_ref);
+  return req;
+}
+
+auto GitStashDropRequest(int req_id, std::string stash_ref) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASH_DROP;
+  req.req_id = req_id;
+  req.ref = std::move(stash_ref);
+  return req;
+}
+
+auto GitFetchRequest(int req_id, std::string remote) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::FETCH;
+  req.req_id = req_id;
+  req.remote = std::move(remote);
+  return req;
+}
+
+auto GitPullRequest(int req_id, std::string remote, std::string branch) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::PULL;
+  req.req_id = req_id;
+  req.remote = std::move(remote);
+  req.branch = std::move(branch);
+  return req;
+}
+
+auto GitPushRequest(int req_id, std::string remote, std::string branch, bool set_upstream) -> GitRequest
+{
+  GitRequest req;
+  req.kind = GitRequest::Kind::PUSH;
+  req.req_id = req_id;
+  req.remote = std::move(remote);
+  req.branch = std::move(branch);
+  req.set_upstream = set_upstream;
+  return req;
+}
+

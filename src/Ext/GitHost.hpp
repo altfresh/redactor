@@ -61,6 +61,30 @@ struct GitRequest
   bool set_upstream = false; // PUSH
 };
 
+// Request builders for the script APIs (Lua and Umka): each binding unmarshals its
+// own arguments and calls one of these, so the operation and the fields it sets live once.
+auto GitStatusRequest(int req_id) -> GitRequest;
+auto GitBranchesRequest(int req_id) -> GitRequest;
+auto GitCommitsRequest(int req_id, int max_count, std::string ref) -> GitRequest;
+auto GitStashesRequest(int req_id) -> GitRequest;
+auto GitDiffRequest(int req_id, std::string path, bool staged) -> GitRequest;
+auto GitStageFileRequest(int req_id, std::string path) -> GitRequest;
+auto GitUnstageFileRequest(int req_id, std::string path) -> GitRequest;
+auto GitDiscardFileRequest(int req_id, std::string path) -> GitRequest;
+auto GitShowCommitRequest(int req_id, std::string ref) -> GitRequest;
+auto GitFileHistoryRequest(int req_id, std::string path, int max_count) -> GitRequest;
+auto GitShowCommitFileRequest(int req_id, std::string hash, std::string path) -> GitRequest;
+auto GitStageAllRequest(int req_id) -> GitRequest;
+auto GitCommitRequest(int req_id, std::string message) -> GitRequest;
+auto GitSwitchBranchRequest(int req_id, std::string branch) -> GitRequest;
+auto GitCreateBranchRequest(int req_id, std::string branch) -> GitRequest;
+auto GitStashRequest(int req_id, std::string message) -> GitRequest;
+auto GitStashPopRequest(int req_id, std::string stash_ref) -> GitRequest;
+auto GitStashDropRequest(int req_id, std::string stash_ref) -> GitRequest;
+auto GitFetchRequest(int req_id, std::string remote) -> GitRequest;
+auto GitPullRequest(int req_id, std::string remote, std::string branch) -> GitRequest;
+auto GitPushRequest(int req_id, std::string remote, std::string branch, bool set_upstream) -> GitRequest;
+
 // What goes back to the script. kind is "status", "branches", "commits",
 // "file_history" (commits that touched one file, same lines as "commits"),
 // "stashes", "diff" (also the answer to showing a commit or one file of it), "discard", "stage", "unstage", "stage_all", "commit", "switch_branch",
