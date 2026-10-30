@@ -2,6 +2,7 @@
 
 #include "Ext/HighlightScopes.hpp"
 #include "Services/LspService.hpp"
+#include "Services/GhCli.hpp"
 #include "Terminal/TermColor.hpp"
 #include <string>
 #include <string_view>
@@ -48,16 +49,6 @@ struct EditorConfig
   std::string autosave = "off";
   int autosave_delay_ms = 1000;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
-};
-
-// GitHub pull requests, through the `gh` command line tool.
-struct PrConfig
-{
-  std::string gh_path = "gh";
-  // How a PR is merged: "squash", "merge" or "rebase".
-  std::string merge_method = "squash";
-  // How long to wait for GitHub to finish one merge.
-  int poll_timeout_s = 300;
 };
 
 struct Config
