@@ -170,7 +170,7 @@ JsRegex::JsRegex(std::string_view pattern, bool ignore_case, bool whole_word)
   JsValue pattern_arg(s.ctx, JS_NewStringLen(s.ctx, source.data(), source.size()));
   JsValue flags_arg(s.ctx, JS_NewStringLen(s.ctx, flags.data(), flags.size()));
   JSValue args[2] = {pattern_arg.get(), flags_arg.get()};
-  s.object = JsValue(s.ctx, JS_Call(s.ctx, factory.get(), JS_UNDEFINED, 2, args));
+  s.object = JsValue(s.ctx, JS_Call(s.ctx, factory.get(), JsUndefined(), 2, args));
   if (s.object.IsException()) {
     s.error = s.TakeException();
     s.object = JsValue();

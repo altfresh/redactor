@@ -40,7 +40,7 @@ static JSValue ConsoleLog(JSContext *ctx, JSValueConst, int argc, JSValueConst *
     line += s.view();
   }
   Doctor::LogInfo("%s", line.c_str());
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 void QuickJsRunner::ArmDeadline()

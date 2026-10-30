@@ -68,7 +68,7 @@ std::string _ReadFile(const fs::path &path)
 
 std::string _SafeName(size_t index, const std::string &name)
 {
-  char prefix[16];
+  char prefix[32];
   std::snprintf(prefix, sizeof prefix, "%03zu-", index);
   return prefix + name;
 }
