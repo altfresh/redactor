@@ -3,6 +3,7 @@
 #include "test_app.hpp"
 #include "Basics/Paths.hpp"
 #include "Ext/UmkaHostApi.hpp"
+#include "Redactor/Redactor_Views.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -276,6 +277,66 @@ void test_app_ui_outline_and_symbols()
   }
 }
 REGISTER_TEST(test_app_ui_outline_and_symbols);
+
+// The activity bar's entries: built-in views and extension panels in one
+// configurable list, without the File Tree, Extensions and Settings.
+void test_app_ui_sidebar_entries()
+{
+  TestApp t({{"notes.txt", "x\n"},
+             {"plugins/bar-probe/plugin.toml",
+              "[plugin]\nname = \"bar-probe\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\n\n"
+              "[[panels]]\nid = \"a\"\ntitle = \"Probe A\"\nrender = \"render\"\nicon = \"no-such-icon\"\n\n"
+              "[[panels]]\nid = \"b\"\ntitle = \"Probe B\"\nrender = \"render\"\nicon = \"kanban\"\n"},
+             {"plugins/bar-probe/main.lua", "function render() end\n"}},
+            "notes.txt");
+  _Open(t);
+  t.app->ext_host.LoadDirectoryWithRegistry((t.workspace / "plugins").string(), &t.app->commands);
+  RedactorWindow &w = t.Window();
+  auto ids = [&] {
+    std::vector<std::string> out;
+    for (const SidebarEntry &e : SidebarEntries(w)) out.push_back(e.id);
+    return out;
+  };
+  auto index = [&](const std::string &id) {
+    std::vector<std::string> v = ids();
+    return std::find(v.begin(), v.end(), id) - v.begin();
+  };
+  auto on_bar = [&](const std::string &id) {
+    t.Frames(2);
+    return std::any_of(w.activity_bar.begin(), w.activity_bar.end(), [&](const SidebarEntry &e) { return e.id == id; });
+  };
+
+  std::vector<std::string> v = ids();
+  for (const char *fixed : {"file_tree", "extensions", "settings"}) {
+    assert(std::find(v.begin(), v.end(), fixed) == v.end());
+    assert(on_bar(fixed));
+  }
+  assert(v.front() == "outline");
+  for (const SidebarEntry &e : SidebarEntries(w)) {
+    if (e.id == "bar-probe/a") assert(e.icon == "img.icons.panel"); // unknown icon: the generic one
+    if (e.id == "bar-probe/b") assert(e.icon == "img.icons.kanban" && e.kind == SidebarViewKind::PLUGIN_PANEL);
+  }
+
+  // Hidden: off the bar, still in the list.
+  assert(on_bar("bar-probe/b"));
+  SetSidebarEntryShown(w, "bar-probe/b", false);
+  assert(!SidebarEntryShown(*t.app, "bar-probe/b") && !on_bar("bar-probe/b"));
+  assert(index("bar-probe/b") < (ptrdiff_t)ids().size());
+  SetSidebarEntryShown(w, "bar-probe/b", true);
+  assert(on_bar("bar-probe/b"));
+
+  // Moved: the whole order is saved, and the ends don't move further.
+  ptrdiff_t b = index("bar-probe/b");
+  MoveSidebarEntry(w, "bar-probe/b", -1);
+  assert(index("bar-probe/b") == b - 1);
+  assert(!t.app->config.sidebar_order.empty());
+  MoveSidebarEntry(w, "outline", -1);
+  assert(ids().front() == "outline");
+  MoveSidebarEntry(w, "outline", 1);
+  assert(index("outline") == 1);
+  assert(t.Frames(2) == SDL_APP_CONTINUE);
+}
+REGISTER_TEST(test_app_ui_sidebar_entries);
 
 // A plugin's quick pick: filtered as typed, picked with Enter, answered to the plugin.
 void test_app_ui_plugin_quick_pick()

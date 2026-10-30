@@ -110,6 +110,104 @@ bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path)
   return false;
 }
 
+std::vector<SidebarEntry> SidebarEntries(RedactorWindow &window)
+{
+  struct Builtin { SidebarViewKind kind; const char *title; const char *icon; };
+  static constexpr Builtin builtins[] = {
+    {SidebarViewKind::OUTLINE,  "Outline",            "img.icons.outline"},
+    {SidebarViewKind::GIT,      "Source Control",     "img.icons.git"},
+    {SidebarViewKind::SEARCH,   "Search",             "img.icons.search"},
+    {SidebarViewKind::AGENT,    "Agent",              "img.icons.agent"},
+    {SidebarViewKind::DOCTOR,   "Diagnostics",        "img.icons.doctor"},
+    {SidebarViewKind::SQLITE,   "SQLite",             "img.icons.sqlite"},
+    {SidebarViewKind::DEBUGGER, "Debugger",           "img.icons.debugger"},
+    {SidebarViewKind::PULLS,    "Pull Requests",      "img.icons.pull_request"},
+    {SidebarViewKind::ROADMAP,  "Roadmap & Features", "img.icons.roadmap"},
+  };
+  const std::string git_key = GitPanelKey(window);
+  const std::string sqlite_key = SqlitePanelKey(window);
+
+  std::vector<SidebarEntry> entries;
+  for (const Builtin &b : builtins) {
+    SidebarEntry entry{SidebarKindToString(b.kind), b.title, b.icon, b.kind, ""};
+    // Source Control and SQLite are their extensions' panels: none without them.
+    if (b.kind == SidebarViewKind::GIT) {
+      if (git_key.empty()) continue;
+      entry.panel = git_key;
+    } else if (b.kind == SidebarViewKind::SQLITE) {
+      if (sqlite_key.empty()) continue;
+      entry.panel = sqlite_key;
+    }
+    entries.push_back(std::move(entry));
+  }
+  // Plugin panels (see Ext/Extension.hpp), in key order
+  for (auto &[key, panel] : window.app->ext_host.panels) {
+    if (!window.app->ext_host.IsPluginEnabled(panel.plugin)) continue;
+    if (key == git_key || key == sqlite_key) continue;
+    std::string icon = "img.icons." + (panel.decl.icon.empty() ? std::string("panel") : panel.decl.icon);
+    if (!window.res.pack.GetImage(icon)) icon = "img.icons.panel";
+    entries.push_back({key, panel.decl.title, icon, SidebarViewKind::PLUGIN_PANEL, key});
+  }
+
+  // The configured order first, then the rest in the order above.
+  const std::vector<std::string> &order = window.app->config.sidebar_order;
+  std::stable_sort(entries.begin(), entries.end(), [&](const SidebarEntry &a, const SidebarEntry &b) {
+    auto ia = std::find(order.begin(), order.end(), a.id);
+    auto ib = std::find(order.begin(), order.end(), b.id);
+    return ia < ib;
+  });
+  return entries;
+}
+
+bool SidebarEntryShown(const RedactorApp &app, const std::string &id)
+{
+  if (id == SidebarKindToString(SidebarViewKind::AGENT) && !AgentEnabled(app)) return false;
+  const auto &hidden = app.config.sidebar_hidden;
+  return std::find(hidden.begin(), hidden.end(), id) == hidden.end();
+}
+
+void SetSidebarEntryShown(RedactorWindow &window, const std::string &id, bool shown)
+{
+  Config &config = window.app->config;
+  auto &hidden = config.sidebar_hidden;
+  hidden.erase(std::remove(hidden.begin(), hidden.end(), id), hidden.end());
+  if (id == SidebarKindToString(SidebarViewKind::AGENT)) {
+    // Not just hidden: off stops the agents and removes the panel and its commands.
+    config.agent_enabled = shown;
+    AgentApplyEnabled(*window.app);
+  } else if (!shown) {
+    hidden.push_back(id);
+  }
+  window.app->SaveConfig();
+}
+
+void MoveSidebarEntry(RedactorWindow &window, const std::string &id, int delta)
+{
+  std::vector<SidebarEntry> entries = SidebarEntries(window);
+  auto it = std::find_if(entries.begin(), entries.end(), [&](const SidebarEntry &e) { return e.id == id; });
+  if (it == entries.end()) return;
+  ptrdiff_t from = it - entries.begin(), to = from + delta;
+  if (to < 0 || to >= (ptrdiff_t)entries.size()) return;
+  std::swap(entries[from], entries[to]);
+
+  // Keep the places of entries missing now (a disabled extension's panels) after the ones shown.
+  std::vector<std::string> order;
+  for (const SidebarEntry &e : entries) order.push_back(e.id);
+  for (const std::string &old : window.app->config.sidebar_order) {
+    if (std::find(order.begin(), order.end(), old) == order.end()) order.push_back(old);
+  }
+  window.app->config.sidebar_order = std::move(order);
+  window.app->SaveConfig();
+}
+
+static bool SidebarEntryActive(RedactorWindow &window, const SidebarEntry &entry)
+{
+  if (!entry.panel.empty()) {
+    return window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == entry.panel;
+  }
+  return window.sidebar_view == entry.kind;
+}
+
 // RedactorWindow overload for PutSidebar
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
@@ -145,90 +243,44 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       }
       ui.SetPadding(4, 6);
 
-      struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; const char *tooltip; };
-      static constexpr SidebarButton sidebar_buttons[] = {
-        {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE,   "File Tree"},
-        {"img.icons.autocomplete","outline",      SidebarViewKind::OUTLINE,     "Outline"},
-        {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT,         "Source Control"},
-        {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR,      "Diagnostics"},
-        {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS,  "Extensions"},
-        {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
-        {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
-        {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
-        {"img.icons.info",        "agent",        SidebarViewKind::AGENT,       "Agent"},
-        {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
-        {"img.icons.expand",      "roadmap_tab",  SidebarViewKind::ROADMAP,     "Roadmap & Features"},
+      // Clicking the open view's icon folds the panel; any other icon opens its view.
+      auto put_button = [&](const SidebarEntry &entry) {
+        bool is_active = SidebarEntryActive(window, entry);
+        if (PutIconButton(ui, entry.icon.c_str(), 21, entry.id.c_str(),
+                          is_active && window.layout.show_sidebar_panel, entry.title.c_str())) {
+          if (is_active) {
+            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
+          } else {
+            window.sidebar_view = entry.panel.empty() ? entry.kind : SidebarViewKind::PLUGIN_PANEL;
+            window.plugin_panel = entry.panel;
+            window.layout.show_sidebar_panel = true;
+          }
+        }
       };
-      const std::string git_key = GitPanelKey(window);
-      const std::string sqlite_key = SqlitePanelKey(window);
-      for (auto &btn : sidebar_buttons) {
-        if (btn.kind == SidebarViewKind::AGENT && !AgentEnabled(*window.app)) continue;
-        // Without the Git extension there is no Source Control view.
-        if (btn.kind == SidebarViewKind::GIT && git_key.empty()) continue;
-        // Views hidden in Settings get no icon.
-        const auto &hidden = window.app->config.sidebar_hidden;
-        if (std::find(hidden.begin(), hidden.end(), SidebarKindToString(btn.kind)) != hidden.end()) continue;
-        bool is_active = false;
-        if (btn.kind == SidebarViewKind::GIT) {
-          is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == git_key);
-        } else if (btn.kind == SidebarViewKind::SQLITE) {
-          is_active = (!sqlite_key.empty() && window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == sqlite_key) ||
-                      (window.sidebar_view == SidebarViewKind::SQLITE);
-        } else {
-          is_active = (window.sidebar_view == btn.kind);
-        }
-        if (PutIconButton(ui, btn.icon, 21, btn.id,
-                          is_active && window.layout.show_sidebar_panel, btn.tooltip)) {
-          if (is_active) {
-            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
-          } else {
-            if (btn.kind == SidebarViewKind::GIT) {
-              SelectGitPanel(window);
-            } else if (btn.kind == SidebarViewKind::SQLITE) {
-              if (!SelectSqlitePanel(window)) {
-                window.sidebar_view = SidebarViewKind::SQLITE;
-              }
-            } else {
-              window.sidebar_view = btn.kind;
-            }
-            window.layout.show_sidebar_panel = true;
-          }
-        }
-        ui.InsertGap(0, 4);
-      }
-      // Plugin panels (see Ext/Extension.hpp), in key order
-      for (auto &[key, panel] : window.app->ext_host.panels) {
-        if (!window.app->ext_host.IsPluginEnabled(panel.plugin)) continue;
-        if (key == git_key) continue; // already the Source Control button
-        if (key == sqlite_key) continue; // already the SQLite Explorer button
-        bool is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == key);
-        if (PutIconButton(ui, "img.icons.extensions", 21, key.c_str(),
-                          is_active && window.layout.show_sidebar_panel, panel.decl.title.c_str())) {
-          if (is_active) {
-            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
-          } else {
-            window.sidebar_view = SidebarViewKind::PLUGIN_PANEL;
-            window.plugin_panel = key;
-            window.layout.show_sidebar_panel = true;
-          }
-        }
-        ui.InsertGap(0, 4);
-      }
 
-      // Push settings and terminal to the bottom of the activity bar
-      ui.BeginColumn();
-        ui.SetDims(ui.DimAuto(), ui.DimProp(1));
-      ui.End();
-      {
-        bool is_settings_active = (window.sidebar_view == SidebarViewKind::SETTINGS);
-        if (PutIconButton(ui, "img.icons.settings", 21, "settings",
-                          is_settings_active && window.layout.show_sidebar_panel, "Settings")) {
-          if (is_settings_active) {
-            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
-          } else {
-            window.sidebar_view = SidebarViewKind::SETTINGS;
-            window.layout.show_sidebar_panel = true;
-          }
+      // The File Tree, Extensions and Settings are always there; the rest
+      // are configured in Settings (or hidden from their icon's context menu).
+      // Kept on the window: the tooltips point into it until the frame ends.
+      std::vector<SidebarEntry> &bar = window.activity_bar;
+      bar = {{"file_tree", "File Tree", "img.icons.file_tree", SidebarViewKind::FILE_TREE, ""}};
+      for (SidebarEntry &entry : SidebarEntries(window)) {
+        if (SidebarEntryShown(*window.app, entry.id)) bar.push_back(std::move(entry));
+      }
+      size_t bottom = bar.size();
+      bar.push_back({"extensions", "Extensions", "img.icons.extensions", SidebarViewKind::EXTENSIONS, ""});
+      bar.push_back({"settings", "Settings", "img.icons.settings", SidebarViewKind::SETTINGS, ""});
+
+      for (size_t i = 0; i < bar.size(); i++) {
+        if (i == bottom) {
+          // Push extensions, settings and terminal to the bottom of the activity bar
+          ui.BeginColumn();
+            ui.SetDims(ui.DimAuto(), ui.DimProp(1));
+          ui.End();
+        }
+        put_button(bar[i]);
+        if (i > 0 && i < bottom) {
+          window.RegisterContextZone({.zone = RedactorWindow::ContextZone::ACTIVITY_BAR,
+                                      .hash = ui.current->last_child->hash, .target_path = bar[i].id});
         }
         ui.InsertGap(0, 4);
       }
