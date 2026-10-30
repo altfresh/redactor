@@ -58,36 +58,36 @@ static JSValue NewText(JSContext *ctx, const std::string &text)
 static JSValue JsLogMessage(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string msg;
-  if (!ArgText(ctx, argc, argv, 0, msg, "")) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, msg, "")) return JsException();
   Doctor::LogInfo("[JsPlugin] %s", msg.c_str());
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 static JSValue JsNotifyInfo(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string title, msg;
-  if (!ArgText(ctx, argc, argv, 0, title, "") || !ArgText(ctx, argc, argv, 1, msg, "")) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, title, "") || !ArgText(ctx, argc, argv, 1, msg, "")) return JsException();
   Doctor::LogInfo("[JsPlugin] %s: %s", title.c_str(), msg.c_str());
   ExtNotify::Send(ExtNotify::Level::INFO, title, msg);
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 static JSValue JsNotifyWarning(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string title, msg;
-  if (!ArgText(ctx, argc, argv, 0, title, "") || !ArgText(ctx, argc, argv, 1, msg, "")) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, title, "") || !ArgText(ctx, argc, argv, 1, msg, "")) return JsException();
   Doctor::LogWarning("[JsPlugin] %s: %s", title.c_str(), msg.c_str());
   ExtNotify::Send(ExtNotify::Level::WARN, title, msg);
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 static JSValue JsNotifyError(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string title, msg;
-  if (!ArgText(ctx, argc, argv, 0, title, "") || !ArgText(ctx, argc, argv, 1, msg, "")) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, title, "") || !ArgText(ctx, argc, argv, 1, msg, "")) return JsException();
   Doctor::LogError("[JsPlugin] %s: %s", title.c_str(), msg.c_str());
   ExtNotify::Send(ExtNotify::Level::FAILED, title, msg);
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 // ==================== editor module ====================
@@ -108,7 +108,7 @@ static JSValue JsGetLineCount(JSContext *ctx, JSValueConst, int, JSValueConst *)
 static JSValue JsGetLine(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   int line = 0;
-  if (!ArgInt(ctx, argc, argv, 0, line)) return JS_EXCEPTION;
+  if (!ArgInt(ctx, argc, argv, 0, line)) return JsException();
   Buffer *buf = UmkaHostApi::GetActiveBuffer();
   if (buf && line >= 0 && line < (int)buf->lines.size()) return NewText(ctx, buf->lines[line].data);
   return NewText(ctx, "");
@@ -149,7 +149,7 @@ static JSValue JsInsertText(JSContext *ctx, JSValueConst, int argc, JSValueConst
   int line = 0, col = 0;
   std::string text;
   if (!ArgInt(ctx, argc, argv, 0, line) || !ArgInt(ctx, argc, argv, 1, col) || !ArgText(ctx, argc, argv, 2, text)) {
-    return JS_EXCEPTION;
+    return JsException();
   }
   Buffer *buf = UmkaHostApi::GetActiveBuffer();
   if (buf) {
@@ -164,7 +164,7 @@ static JSValue JsRemove(JSContext *ctx, JSValueConst, int argc, JSValueConst *ar
   int from_line = 0, from_col = 0, to_line = 0, to_col = 0;
   if (!ArgInt(ctx, argc, argv, 0, from_line) || !ArgInt(ctx, argc, argv, 1, from_col) ||
       !ArgInt(ctx, argc, argv, 2, to_line) || !ArgInt(ctx, argc, argv, 3, to_col)) {
-    return JS_EXCEPTION;
+    return JsException();
   }
   Buffer *buf = UmkaHostApi::GetActiveBuffer();
   if (buf) {
@@ -176,7 +176,7 @@ static JSValue JsRemove(JSContext *ctx, JSValueConst, int argc, JSValueConst *ar
 static JSValue JsReplaceSelection(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string text;
-  if (!ArgText(ctx, argc, argv, 0, text)) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, text)) return JsException();
   Buffer *buf = UmkaHostApi::GetActiveBuffer();
   BufferCurs a = UmkaHostApi::GetCursorA(), b = UmkaHostApi::GetCursorB();
   bool has = buf && !Buffer::CursorsEqual(a, b);
@@ -189,31 +189,31 @@ static JSValue JsReplaceSelection(JSContext *ctx, JSValueConst, int argc, JSValu
 static JSValue JsOpenFile(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string path;
-  if (!ArgText(ctx, argc, argv, 0, path)) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, path)) return JsException();
   UmkaHostApi::RequestOpenFile(path);
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 static JSValue JsNewBuffer(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string content;
-  if (!ArgText(ctx, argc, argv, 0, content)) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, content)) return JsException();
   UmkaHostApi::RequestNewBuffer(content);
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 static JSValue JsOpenDiff(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string title, patch;
-  if (!ArgText(ctx, argc, argv, 0, title) || !ArgText(ctx, argc, argv, 1, patch)) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, title) || !ArgText(ctx, argc, argv, 1, patch)) return JsException();
   UmkaHostApi::RequestOpenDiff(title, patch);
-  return JS_UNDEFINED;
+  return JsUndefined();
 }
 
 static JSValue JsOpenTable(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string title, csv;
-  if (!ArgText(ctx, argc, argv, 0, title) || !ArgText(ctx, argc, argv, 1, csv)) return JS_EXCEPTION;
+  if (!ArgText(ctx, argc, argv, 0, title) || !ArgText(ctx, argc, argv, 1, csv)) return JsException();
   return JS_NewBool(ctx, UmkaHostApi::RequestOpenTable(title, csv));
 }
 
@@ -240,7 +240,7 @@ static JSValue JsSave(JSContext *ctx, JSValueConst, int, JSValueConst *)
 static JSValue JsSetCursor(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   int line = 0, col = 0;
-  if (!ArgInt(ctx, argc, argv, 0, line) || !ArgInt(ctx, argc, argv, 1, col)) return JS_EXCEPTION;
+  if (!ArgInt(ctx, argc, argv, 0, line) || !ArgInt(ctx, argc, argv, 1, col)) return JsException();
   return JS_NewBool(ctx, UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col}));
 }
 
@@ -249,7 +249,7 @@ static JSValue JsSetSelection(JSContext *ctx, JSValueConst, int argc, JSValueCon
   int from_line = 0, from_col = 0, to_line = 0, to_col = 0;
   if (!ArgInt(ctx, argc, argv, 0, from_line) || !ArgInt(ctx, argc, argv, 1, from_col) ||
       !ArgInt(ctx, argc, argv, 2, to_line) || !ArgInt(ctx, argc, argv, 3, to_col)) {
-    return JS_EXCEPTION;
+    return JsException();
   }
   return JS_NewBool(ctx, UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col}));
 }

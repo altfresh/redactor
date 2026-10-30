@@ -128,8 +128,8 @@ const TSLanguage *tree_sitter_diff(void);
 class _TS_Doc
 {
 public:
-  explicit _TS_Doc(const Buffer &buf) : buf(buf) {
-    for (const BufferLine &line : buf.lines) size += (U32)line.data.size() + 1;
+  explicit _TS_Doc(const Buffer &source) : buf(source) {
+    for (const BufferLine &bl : source.lines) size += (U32)bl.data.size() + 1;
     if (size > 0) size--;
   }
 

@@ -598,7 +598,6 @@ void test_app_terminal_drag_resizes_and_hides()
 
   F32 scale = w.scale;
   F32 x = (w.layout.terminal_left_x + w.layout.terminal_right_x) / 2;
-  F32 before = w.layout.terminal_height;
   F32 y = w.layout.terminal_edge_y;
   _Drag(t, x, y, x, y - 60);
   // The height is measured from the window's bottom to the pointer, in scaled units.
