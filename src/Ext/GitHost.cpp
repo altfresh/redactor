@@ -64,7 +64,6 @@ auto GitStashesText(const std::vector<GitStashEntry> &stashes) -> std::string
 
 GitHost::GitHost()
 {
-  queue = RefCnt<Queue>::Make();
   detect_repo = [](std::string_view p) { return GitService::DetectRepo(p); };
   get_status = [](std::string_view r) { return GitService::GetStatus(r); };
   get_commits = [](std::string_view r, int max_c, std::string_view ref) { return GitService::GetCommits(r, max_c, ref); };
@@ -97,12 +96,6 @@ auto GitHost::GrantOf(const std::string &plugin) const -> Grant
   if (trusted_plugins.contains(plugin)) return Grant::GRANTED;
   auto it = grants.find(plugin);
   return it == grants.end() ? Grant::UNASKED : it->second;
-}
-
-auto GitHost::Generation(const std::string &plugin) const -> U64
-{
-  auto it = generations.find(plugin);
-  return it == generations.end() ? 0 : it->second;
 }
 
 bool GitHost::Permitted(const UmkaRunner &runner) const
@@ -150,12 +143,7 @@ bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest 
 {
   if (!runner || !Available() || !runner->HasPermission("git")) return false;
 
-  Pending pending;
-  pending.runner = runner;
-  pending.plugin = runner->plugin_name;
-  pending.generation = Generation(pending.plugin);
-  pending.window = window;
-  pending.request = std::move(request);
+  Pending pending = queue.NewPending(runner, window, std::move(request));
   umka_askers[pending.plugin] = runner;
 
   switch (GrantOf(pending.plugin)) {
@@ -164,13 +152,13 @@ bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest 
     break;
   case Grant::DENIED: {
     int id = pending.request.req_id;
-    Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use Git"});
+    queue.Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use Git"});
     break;
   }
   case Grant::UNASKED:
     if (!ask_consent) {
       int id = pending.request.req_id;
-      Finish(std::move(pending), {"denied", id, "No way to ask the user"});
+      queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
       break;
     }
     grants[pending.plugin] = Grant::ASKING;
@@ -193,12 +181,7 @@ bool GitHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest r
 {
   if (!runner || !Available() || !runner->HasPermission("git")) return false;
 
-  Pending pending;
-  pending.lua_runner = runner;
-  pending.plugin = runner->plugin_name;
-  pending.generation = Generation(pending.plugin);
-  pending.window = window;
-  pending.request = std::move(request);
+  Pending pending = queue.NewPending(runner, window, std::move(request));
   lua_askers[pending.plugin] = runner;
 
   switch (GrantOf(pending.plugin)) {
@@ -207,13 +190,13 @@ bool GitHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest r
     break;
   case Grant::DENIED: {
     int id = pending.request.req_id;
-    Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use Git"});
+    queue.Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use Git"});
     break;
   }
   case Grant::UNASKED:
     if (!ask_consent) {
       int id = pending.request.req_id;
-      Finish(std::move(pending), {"denied", id, "No way to ask the user"});
+      queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
       break;
     }
     grants[pending.plugin] = Grant::ASKING;
@@ -244,18 +227,18 @@ void GitHost::Answer(const std::string &plugin, bool granted)
   }
   for (Pending &pending : mine) {
     if (granted) Start(std::move(pending));
-    else Finish(pending, {"denied", pending.request.req_id, "The user did not allow this plugin to use Git"});
+    else queue.Finish(pending, {"denied", pending.request.req_id, "The user did not allow this plugin to use Git"});
   }
 }
 
 void GitHost::Reload(const std::string &plugin)
 {
-  generations[plugin] = Generation(plugin) + 1;
+  queue.Reload(plugin);
 }
 
 void GitHost::ForgetWindow(void *window)
 {
-  std::erase_if(queue->answered, [&](const Answered &a) { return a.from.window == window; });
+  queue.ForgetWindow(window);
   std::erase_if(waiting_for_consent, [&](const Pending &p) { return p.window == window; });
   for (auto &[plugin, grant] : grants) {
     if (grant != Grant::ASKING) continue;
@@ -265,20 +248,9 @@ void GitHost::ForgetWindow(void *window)
   }
 }
 
-void GitHost::Finish(Pending pending, GitResult result)
-{
-  queue->answered.push_back({std::move(pending), std::move(result)});
-}
-
-struct GitJob
-{
-  GitResult result;
-};
-
 void GitHost::Start(Pending pending)
 {
   std::string cwd = cwd_of ? cwd_of(pending.window) : "";
-  GitRequest request = pending.request;
 
   auto detect = detect_repo;
   auto status_fn = get_status;
@@ -304,12 +276,10 @@ void GitHost::Start(Pending pending)
   auto history_fn = get_file_history;
   auto commit_file_diff_fn = get_commit_file_diff;
 
-  RefCnt<GitJob> job = RefCnt<GitJob>::Make();
-  auto work = [job, cwd, request, detect, status_fn, commits_fn, branches_fn,
+  auto work = [cwd, detect, status_fn, commits_fn, branches_fn,
                stage_f, unstage_f, stage_a, com_fn, sw_branch, cr_branch,
                st_fn, st_pop, st_drop, f_fn, p_fn, pu_fn, diff_fn, ab_fn, stashes_fn, discard_fn, commit_diff_fn,
-               history_fn, commit_file_diff_fn]() {
-    GitResult &out = job->result;
+               history_fn, commit_file_diff_fn](GitResult &out, const GitRequest &request) {
     out.req_id = request.req_id;
 
     // No folder open: no project. Git isn't run at all, rather than in
@@ -537,48 +507,14 @@ void GitHost::Start(Pending pending)
     }
   };
 
-  RefCnt<Queue> sink = queue;
-  auto done = [sink, job, pending]() { sink->answered.push_back({pending, job->result}); };
-  if (pool) {
-    pool->Enqueue(work, done);
-  } else {
-    work();
-    done();
-  }
+  queue.Start(pool, std::move(pending), work);
 }
 
 void GitHost::Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua)
 {
-  if (delivering) return;
-  delivering = true;
-
-  std::vector<Answered> mine;
-  for (auto it = queue->answered.begin(); it != queue->answered.end();) {
-    if (it->from.window == window) {
-      mine.push_back(std::move(*it));
-      it = queue->answered.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  for (Answered &answer : mine) {
-    if (answer.from.generation != Generation(answer.from.plugin)) {
-      Doctor::LogWarning("Git answer for plugin '%s' dropped: plugin was reloaded or is gone", answer.from.plugin.c_str());
-      continue;
-    }
-    RefCnt<UmkaRunner> runner = answer.from.runner.Lock();
-    if (runner) {
-      if (deliver) deliver(runner, answer.result);
-      continue;
-    }
-    RefCnt<LuaRunner> lua_runner = answer.from.lua_runner.Lock();
-    if (lua_runner) {
-      if (deliver_lua) deliver_lua(lua_runner, answer.result);
-      continue;
-    }
-    Doctor::LogWarning("Git answer for plugin '%s' dropped: plugin runner is gone", answer.from.plugin.c_str());
-  }
-  delivering = false;
+  queue.Pump(window, deliver, [&](const RefCnt<LuaRunner> &runner, const GitResult &result, const Queue::Pending &) {
+    if (deliver_lua) deliver_lua(runner, result);
+  });
 }
 
 void GitHost::NotifyChanged(void *window)
