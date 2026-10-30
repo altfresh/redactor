@@ -3,6 +3,7 @@
 #include "Basics/AsyncJobPool.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
+#include "AsyncHostQueue.hpp"
 #include "Services/GitService.hpp"
 #include "UmkaRunner.hpp"
 
@@ -202,38 +203,20 @@ struct GitHost
   void PumpChanged(void *window, const DeliverChanged &deliver, const DeliverChangedLua &deliver_lua = {});
 
 private:
-  struct Pending
-  {
-    WeakRef<UmkaRunner> runner;
-    WeakRef<LuaRunner> lua_runner;
-    std::string plugin;
-    U64 generation = 0;
-    void *window = nullptr;
-    GitRequest request;
-  };
-  struct Answered
-  {
-    Pending from;
-    GitResult result;
-  };
-  struct Queue
-  {
-    std::vector<Answered> answered;
-  };
-
-  RefCnt<Queue> queue;
-  std::vector<Pending> waiting_for_consent;
-  std::unordered_map<std::string, Grant> grants;
-  std::unordered_map<std::string, U64> generations;
   // The last runner of each plugin that asked for Git: who onGitChanged goes to.
   std::unordered_map<std::string, WeakRef<UmkaRunner>> umka_askers;
   std::unordered_map<std::string, WeakRef<LuaRunner>> lua_askers;
   std::set<void *> changed_windows;
-  bool delivering = false;
+
+  using Queue = AsyncHostQueue<GitRequest, GitResult>;
+  using Pending = Queue::Pending;
+
+  // Answers come back on the main thread, from the pool's completion callback.
+  Queue queue{"Git", AnswerThread::MAIN_THREAD};
+  std::vector<Pending> waiting_for_consent;
+  std::unordered_map<std::string, Grant> grants;
 
   void Start(Pending pending);
-  void Finish(Pending pending, GitResult result);
-  auto Generation(const std::string &plugin) const -> U64;
 };
 
 // Serialization helpers
