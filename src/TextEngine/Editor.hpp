@@ -71,6 +71,34 @@ struct DebouncedRequest
   bool Due(U64 now, U64 delay_ms) const { return !asked && now - since >= delay_ms; }
 };
 
+// An LLM completion shown after the cursor, dimmed, until it's accepted or
+// dismissed. Only the one asked for at `cursor` is kept: the text moves on
+// with the cursor's text only as far as the app's requests say.
+struct GhostText
+{
+  std::string text;
+  BufferCurs cursor = {0, 0};   // where the suggestion was asked for and is shown
+  uint64_t request_id = 0;      // the LLM request it is waiting on
+  bool pending = false;         // asked for: sent once the typing debounce has passed
+
+  // Asks for a suggestion at the next idle moment (after typing, or Ctrl+Space).
+  void Ask() { pending = true; }
+  // The app sends a request at `at`: the old suggestion goes, and `id` is the
+  // request the answer will come back under.
+  void Start(BufferCurs at, uint64_t id) { pending = false; cursor = at; text.clear(); request_id = id; }
+  // Forgets the suggestion and any request it was waiting on.
+  void Clear() { text.clear(); request_id = 0; }
+  bool Empty() const { return text.empty(); }
+  bool At(BufferCurs at) const { return at.line == cursor.line && at.column == cursor.column; }
+  // A streamed piece of the answer or the whole answer, kept if the cursor is
+  // still where the suggestion was asked for.
+  void Add(BufferCurs at, std::string_view delta) { if (At(at)) text += delta; }
+  void Set(BufferCurs at, std::string_view whole) { if (At(at)) text = whole; }
+  // The next word of the suggestion (leading blanks, then a run of word
+  // characters or else one other character) and what is left after it.
+  auto SplitWord() const -> std::pair<std::string, std::string>;
+};
+
 struct Editor
 {
   Buffer buffer;
@@ -195,13 +223,11 @@ struct Editor
   auto LineRect(ResourcePack &resources, I32 line) -> Rect;
 
   // LLM Ghost Text Completion
-  std::string ghost_text = "";
-  BufferCurs  ghost_cursor = {0, 0};
-  uint64_t    ghost_request_id = 0;
-  Uint64      last_edit_time = 0;
-  bool        ghost_pending = false;
+  GhostText ghost;
+  Uint64    last_edit_time = 0;
 
-  void ClearGhostText();
+  // Accepting inserts the text (or its next word) as one edit; false if there
+  // is no suggestion.
   bool AcceptGhostText();
   bool AcceptGhostTextWord();
 

@@ -321,8 +321,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .is_review = editor.review.has_value(),
     .show_hunk_controls = !editor.read_only,
     .compact_hunk_controls = (bool)editor.merge_view,
-    .ghost_text = editor.ghost_text,
-    .ghost_cursor = editor.ghost_cursor,
+    .ghost_text = editor.ghost.text,
+    .ghost_cursor = editor.ghost.cursor,
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = editor.GetDiagnostics(),
@@ -1169,15 +1169,15 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
 
-    if (!ghost_text.empty() && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+    if (!ghost.Empty() && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
       if (event.key.key == SDLK_TAB) {
         _EdStage(*this);
         AcceptGhostText();
         return true;
       } else if (event.key.key == SDLK_ESCAPE) {
-        ClearGhostText();
+        ghost.Clear();
         return true;
-      } else if (event.key.key == SDLK_RIGHT && (cursor_a.line == ghost_cursor.line && cursor_a.column == ghost_cursor.column) && !this->is_selecting) {
+      } else if (event.key.key == SDLK_RIGHT && ghost.At(cursor_a) && !this->is_selecting) {
         _EdStage(*this);
         AcceptGhostText();
         return true;
@@ -1226,7 +1226,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_SPACE) {
-        ghost_pending = true;
+        ghost.Ask();
         last_edit_time = 0; // Trigger immediately
         return true;
       } else if (event.key.key == SDLK_V) {
@@ -1982,48 +1982,46 @@ auto Editor::CursorAt(ResourcePack &resources, F32 x, F32 y) -> BufferCurs
   return _EdGetViewInfo(*this).Map(resources, {x, y}).cursor;
 }
 
-void Editor::ClearGhostText()
+auto GhostText::SplitWord() const -> std::pair<std::string, std::string>
 {
-  ghost_text.clear();
-  ghost_request_id = 0;
+  size_t i = 0;
+  while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) {
+    i++;
+  }
+  if (i < text.size() && (std::isalnum((unsigned char)text[i]) || text[i] == '_')) {
+    while (i < text.size() && (std::isalnum((unsigned char)text[i]) || text[i] == '_')) {
+      i++;
+    }
+  } else if (i < text.size()) {
+    i++;
+  }
+
+  if (i == 0) i = 1;
+
+  return {text.substr(0, i), text.substr(i)};
 }
 
 bool Editor::AcceptGhostText()
 {
-  if (ghost_text.empty()) return false;
-  std::string text_to_insert = std::move(ghost_text);
-  ClearGhostText();
+  if (ghost.Empty()) return false;
+  std::string text_to_insert = std::move(ghost.text);
+  ghost.Clear();
   Insert(text_to_insert);
   return true;
 }
 
 bool Editor::AcceptGhostTextWord()
 {
-  if (ghost_text.empty()) return false;
+  if (ghost.Empty()) return false;
 
-  size_t i = 0;
-  while (i < ghost_text.size() && (ghost_text[i] == ' ' || ghost_text[i] == '\t')) {
-    i++;
-  }
-  if (i < ghost_text.size() && (std::isalnum((unsigned char)ghost_text[i]) || ghost_text[i] == '_')) {
-    while (i < ghost_text.size() && (std::isalnum((unsigned char)ghost_text[i]) || ghost_text[i] == '_')) {
-      i++;
-    }
-  } else if (i < ghost_text.size()) {
-    i++;
-  }
-
-  if (i == 0) i = 1;
-
-  std::string word = ghost_text.substr(0, i);
-  std::string remaining = ghost_text.substr(i);
-  ghost_text.clear();
+  auto [word, remaining] = ghost.SplitWord();
+  ghost.text.clear();
 
   Insert(word);
 
   if (!remaining.empty()) {
-    ghost_text = remaining;
-    ghost_cursor = cursor_a;
+    ghost.text = remaining;
+    ghost.cursor = cursor_a;
   }
   return true;
 }
@@ -2031,9 +2029,9 @@ bool Editor::AcceptGhostTextWord()
 void Editor::Insert(std::string_view text)
 {
   show_hover = false;
-  ClearGhostText();
+  ghost.Clear();
   last_edit_time = SDL_GetTicks();
-  ghost_pending = true;
+  ghost.Ask();
 
   if (!extra_cursors.empty()) {
     // Multi-cursor insert: apply in reverse document order via _EdDo for undo support
@@ -2088,9 +2086,9 @@ void Editor::Insert(std::string_view text)
 void Editor::Remove()
 {
   show_hover = false;
-  ClearGhostText();
+  ghost.Clear();
   last_edit_time = SDL_GetTicks();
-  ghost_pending = true;
+  ghost.Ask();
 
   if (!extra_cursors.empty()) {
     // Multi-cursor remove: apply in reverse document order via _EdDo for undo support
