@@ -35,6 +35,37 @@ void test_app_editor_commands_find_and_replace()
 }
 REGISTER_TEST(test_app_editor_commands_find_and_replace);
 
+// With the find box focused, the editor's rename (F2, gated on the editor
+// having the keyboard) does not start, but F9 (a breakpoint, with no gate)
+// still reaches the editor behind the box. Probes the shortcut-vs-field order.
+void test_app_editor_commands_function_keys_with_find_focused()
+{
+  TestApp t({{"a.txt", "hello world\nsecond line\n"}}, "a.txt");
+  _OpenText(t);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("editor.action.find"));
+  assert(w.search.show && w.search.buf.focused);
+  t.Key(SDLK_F2);
+  t.Frames(2);
+  assert(!w.lsp_rename.open);
+  assert(w.search.buf.focused);
+
+  Editor *ed = t.ActiveEditor();
+  t.Key(SDLK_F9);
+  t.Frames(2);
+  assert(w.search.buf.focused);
+  assert(!t.app->dap.HasBreakpoint(ed->file_target.filename, 1));
+
+  // Back to the editor (Find again closes the box): F9 sets the breakpoint.
+  assert(t.Command("editor.action.find"));
+  assert(!w.search.show && ed->is_focused);
+  t.Key(SDLK_F9);
+  t.Frames(2);
+  assert(t.app->dap.HasBreakpoint(ed->file_target.filename, 1));
+}
+REGISTER_TEST(test_app_editor_commands_function_keys_with_find_focused);
+
 // The find bar's whole-word and regex toggles narrow the matches, an invalid
 // pattern says so, and Replace All uses the groups of a regex match (#460).
 void test_app_editor_commands_find_regex_and_whole_word()

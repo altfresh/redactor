@@ -532,6 +532,49 @@ void test_app_ui_ai_edit_empty_enter_stays_in_prompt()
 }
 REGISTER_TEST(test_app_ui_ai_edit_empty_enter_stays_in_prompt);
 
+// While the AI edit prompt is open, a click in the editor under it must not
+// let typing reach the buffer: the prompt keeps the keyboard, and the typed
+// text goes to the prompt, not into the text the pending edit will replace.
+void test_app_ui_ai_edit_click_keeps_keyboard_in_prompt()
+{
+  TestApp t({{"notes.txt", "some text\n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+  SDL_FRect r = {editor->rect.x, editor->rect.y, editor->rect.w, editor->rect.h};
+
+  assert(t.Command("editor.action.aiEdit"));
+  t.Frames(2);
+  assert(w.ai_edit.open && w.ai_edit.input.focused);
+  t.Click(r.x + r.w / 3, r.y + 10);
+  t.Frames(2);
+  assert(w.ai_edit.open);
+  t.Type("zz");
+  t.Frames(2);
+  assert(TestApp::Text(*editor) == "some text\n");
+  assert(w.ai_edit.input.buf == "zz");
+}
+REGISTER_TEST(test_app_ui_ai_edit_click_keeps_keyboard_in_prompt);
+
+// Keys the prompt does not use (Ctrl+Z, an arrow) do not reach the editor
+// behind it either.
+void test_app_ui_ai_edit_other_keys_stay_out_of_editor()
+{
+  TestApp t({{"notes.txt", "some text\n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("editor.action.aiEdit"));
+  t.Frames(2);
+  t.Type("abc");
+  t.Frames(2);
+  t.Key(SDLK_LEFT);
+  t.Key(SDLK_Z, SDL_KMOD_CTRL);
+  t.Frames(2);
+  assert(w.ai_edit.open);
+  assert(TestApp::Text(*editor) == "some text\n");
+}
+REGISTER_TEST(test_app_ui_ai_edit_other_keys_stay_out_of_editor);
+
 // Show Hover Information shows the diagnostic on the cursor's line, a second
 // press closes it, and moving the cursor closes it too.
 void test_app_ui_hover_popup_diagnostic()
