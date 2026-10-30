@@ -225,6 +225,15 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
     variables.insert(variables.end(), std::make_move_iterator(v_list.begin()), std::make_move_iterator(v_list.end()));
   };
 
+  // A refused request shows in the debugger console. A refused evaluate also
+  // answers the caller waiting on it, with the message in place of a value.
+  client->on_failed_response = [this](const std::string &command, const std::string &message) {
+    console_output.push_back("[DAP] " + command + " failed: " + message);
+    if (command == "evaluate" && client->on_evaluate_response) {
+      client->on_evaluate_response("error: " + message);
+    }
+  };
+
   if (!client->Start()) {
     Doctor::LogError("DAP: Failed to launch adapter process");
     return false;

@@ -10,15 +10,13 @@
 #include <vector>
 
 struct DapClient {
-  struct PendingRequest {
-    int seq = 0;
-    std::string command;
-  };
-
   std::vector<std::string> adapter_args;
   Box<JsonRpc> rpc; // the adapter process and its I/O thread, from Start() to Stop()
 
   int seq_counter = 1;
+  // Each variables request's seq -> the variablesReference it asked for, until
+  // its response comes back (the response only echoes the seq).
+  std::unordered_map<int, int> variables_refs_by_seq;
 
   // Callbacks for events
   std::function<void(const DapStoppedEvent &)> on_stopped;
@@ -34,6 +32,8 @@ struct DapClient {
   std::function<void(std::vector<DapScope>)> on_scopes_response;
   std::function<void(int variables_ref, std::vector<DapVariable>)> on_variables_response;
   std::function<void(std::string result)> on_evaluate_response;
+  // A response with success=false: the command name and the adapter's message.
+  std::function<void(const std::string &command, const std::string &message)> on_failed_response;
 
   DapClient(std::vector<std::string> args = {});
   ~DapClient();
