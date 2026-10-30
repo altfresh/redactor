@@ -25,7 +25,7 @@ struct TableFixture
   explicit TableFixture(std::string_view text)
   {
     ed.buffer.Insert({0, 0}, text);
-    ed.is_table = true;
+    ed.SetCanShowTable(true);
     ed.is_focused = true;
     ed.rect = {0, 0, 800, 600};
     ed.ToggleTableView(res);
@@ -329,7 +329,7 @@ void test_table_settings_saved_per_file()
   controller.crash_recovery = &cr;
   auto open = [&]() {
     auto ed = Box<Editor>::Make(lsp, hl, res, registry, "/proj/data.csv", std::string_view("a,b\n1,2\n"));
-    ed->is_table = true;
+    ed->SetCanShowTable(true);
     ed->ToggleTableView(res);
     controller.editors.push_back(std::move(ed));
     return controller.editors.back().get();

@@ -916,7 +916,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   this->is_hovered = false;
   this->is_focused = false;
   this->file_target.is_file = false;
-  this->is_table = false;
+  this->can_show_table = false;
   this->is_markdown = false;
   this->extension = ext_registry.fallback;
   if (this->extension) {
@@ -956,7 +956,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 
   if (ext == ".csv") {  // not .tsv yet: the buffer turns tabs into spaces (#234)
-    this->is_table = true;
+    this->can_show_table = true;
   }
   if (ext == ".md" || ext == ".markdown") {
     this->is_markdown = true;
@@ -2424,9 +2424,15 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
   }
 }
 
+void Editor::ShowAsTable(ResourcePack &resources)
+{
+  this->can_show_table = true;
+  if (!this->table_view) this->ToggleTableView(resources);
+}
+
 void Editor::ToggleTableView(ResourcePack &resources)
 {
-  if (!this->is_table) {
+  if (!this->can_show_table) {
     return;
   }
 

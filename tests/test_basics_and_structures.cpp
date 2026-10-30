@@ -1611,7 +1611,7 @@ void test_table_view_measures_with_the_render_font()
   ExtensionRegistry registry;
   Editor ed(lsp, hl, pack, registry);
   ed.buffer.Insert({0, 0}, "id,email\n1,someone@example.com\n2,x\n");
-  ed.is_table = true;
+  ed.SetCanShowTable(true);
   ed.ToggleTableView(pack);
   assert(pack.font_phase == FontPhase::LAYOUT);              // the caller's phase is put back
   assert(ed.table_view->ColWidth(1) >= needed(widest) - 0.5f); // wide enough for the drawn text

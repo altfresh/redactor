@@ -289,7 +289,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                   window.editor_tools_hash = ui.current->hash;
                   ui.SetColor(0x333333FF);
                   ui.SetBorder(0x444444FF);
-                  if (window.GetEditor()->is_table) {
+                  if (window.GetEditor()->CanShowTable()) {
                     if (Button(ui, "Table View")) {
                       window.GetEditor()->ToggleTableView(window.res.pack);
                       window.app->editor_controller.LoadTableSettings(*window.GetEditor());
@@ -1014,7 +1014,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->IsImage() && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->CanShowTable() && !editor->IsImage() && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

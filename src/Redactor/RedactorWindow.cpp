@@ -636,7 +636,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         window.RegisterContextZone({.zone = RedactorWindow::ContextZone::EDITOR, .rect = editor->rect, .leaf_id = leaf_id});
         editor->vim_mode = window.app->config.vim_mode;
         // The minimap is its scrollbar (tables have none: see PutDockNode).
-        editor->show_vscrollbar = (!window.minimap.show || editor->is_table) && !editor->IsImage();
+        editor->show_vscrollbar = (!window.minimap.show || editor->CanShowTable()) && !editor->IsImage();
 
         if (editor == window.GetEditor() && window.search_view.pending_nav) {
           window.search_view.pending_nav = false;
@@ -735,7 +735,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       int ei = leaf ? leaf->editor_index : -1;
       auto editor = window.app->editor_controller.GetEditorAt(ei);
       
-      if (editor && !editor->is_table && !editor->IsImage()) {
+      if (editor && !editor->CanShowTable() && !editor->IsImage()) {
         if (leaf == window.dock.GetActiveLeaf()) {
           window.minimap.rect = obj->rect;
         }
@@ -1464,7 +1464,7 @@ bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
     Editor *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
     if (!ed) continue;
     if (ed->vscrollbar.Contains(x, y) || ed->hscrollbar.Contains(x, y)) return true;
-    if (ed->table_view && (ed->table_view->vscrollbar.Contains(x, y) || ed->table_view->hscrollbar.Contains(x, y))) return true;
+    if (ed->IsTableShown() && (ed->Table()->vscrollbar.Contains(x, y) || ed->Table()->hscrollbar.Contains(x, y))) return true;
   }
   if (this->layout.show_term) {
     if (this->split_terminal && this->GetRightTerminal() && this->GetRightTerminal()->scrollbar.Contains(x, y)) {

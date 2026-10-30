@@ -6,7 +6,7 @@ struct CommandContext;
 
 inline bool _EditorHasKeys(const CommandContext &ctx)
 {
-  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->table_view;
+  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->IsTableShown();
 }
 
 #include "AgentFeature.hpp"

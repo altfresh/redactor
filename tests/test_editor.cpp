@@ -430,7 +430,7 @@ void test_editor_frees_table_view()
   {
     Editor ed(service, hl, res, registry);
     ed.buffer.Insert({0, 0}, "a,b\n1,2\n");
-    ed.is_table = true;
+    ed.SetCanShowTable(true);
     ed.ToggleTableView(res);
     assert(ed.table_view);
     ed.ToggleTableView(res);

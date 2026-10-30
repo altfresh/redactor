@@ -435,7 +435,7 @@ void test_csv_edits_large_file_actions_speed()
   ExtensionRegistry registry;
   Editor ed(lsp, hl, res, registry);
   ed.buffer.Insert({0, 0}, text);
-  ed.is_table = true;
+  ed.SetCanShowTable(true);
   ed.ToggleTableView(res);
   CsvIndex &index = ed.table_view->index;
   auto time = [](auto f) {
