@@ -24,3 +24,4 @@
 #include "MergeAlign.cpp"
 #include "MergeView.cpp"
 #include "VimEngine.cpp"
+#include "StringTable.cpp"

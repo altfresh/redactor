@@ -402,7 +402,6 @@ set(REDACTOR_CORE_SOURCES
   src/UI/_amalgam.cpp
   src/Doctor/_amalgam.cpp
   src/TextEngine/_amalgam.cpp
-  src/Structures/_amalgam.cpp
   src/LSP/_amalgam.cpp
   src/Services/_amalgam.cpp
   src/DAP/_amalgam.cpp
