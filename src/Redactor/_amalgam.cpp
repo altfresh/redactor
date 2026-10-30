@@ -35,6 +35,7 @@
 #include "SessionStorage.cpp"
 #include "MarkdownView.cpp"
 #include "ExtensionView.cpp"
+#include "AgentHostAdapter.cpp"
 #include "AgentView.cpp"
 #include "AgentView_Pickers.cpp"
 #include "AgentView_Transcript.cpp"

@@ -150,7 +150,7 @@ void AgentView::DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpC
     _AgentPutCommandPopup(*this, window, ui, agent, matches, width);
   } else if (!files.empty()) {
     ui.InsertGap(0, 6);
-    _AgentPutFilePopup(*this, window, ui, agent, files, width);
+    _AgentPutFilePopup(*this, ui, agent, files, width);
   } else if (const AcpSlashCommand *typed = _AgentTypedCommand(*this, agent)) {
     ui.InsertGap(0, 6);
     ui.BeginRow();

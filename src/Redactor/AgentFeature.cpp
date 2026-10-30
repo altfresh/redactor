@@ -1,4 +1,5 @@
 #include "AgentFeature.hpp"
+#include "AgentHost.hpp"
 #include "AgentView.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
@@ -61,7 +62,8 @@ bool AgentDropTarget(const RedactorWindow &window, F32 x, F32 y)
 void AgentAttachFile(RedactorWindow &window, const std::string &path)
 {
   if (!AgentEnabled(*window.app)) return;
-  window.ActiveAgentView().AttachFile(*window.app, path);
+  AgentView &view = window.ActiveAgentView();
+  view.AttachFile(path);
 }
 
 void AgentApplyEnabled(RedactorApp &app)
