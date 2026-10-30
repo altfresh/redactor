@@ -8,6 +8,7 @@
 #include "DocDetect.cpp"
 #include "TableView.cpp"
 #include "ImageView.cpp"
+#include "WebPageView.cpp"
 #include "MdCodeHighlight.cpp"
 #include "Csv.cpp"
 #include "CsvIndex.cpp"

@@ -53,3 +53,4 @@
 #include "ClaudeWiring.cpp"
 #include "GithubWiring.cpp"
 #include "GitWiring.cpp"
+#include "WebTabs.cpp"

@@ -11,6 +11,7 @@
 #include "Redactor/ContextMenu.hpp"
 #include "Redactor/Popup.hpp"
 #include "Redactor/ColorPicker.hpp"
+#include "Redactor/WebTabs.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keyboard.h"
 #include "SDL3/SDL_mouse.h"
@@ -358,6 +359,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
         SDL_SetCursor(this->cursor_ns_resize);
+      } else if (on_editor && hover_editor->web_view) {
+        SDL_SetCursor(WebTabCursor(*this, *hover_editor));
       } else if (on_editor && hover_editor->table_view) {
         TableHit hit = hover_editor->table_view->HitTest({mx, my});
         SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->table_view->drag == TableView::Drag::RESIZE
@@ -744,6 +747,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (HandleSearchEvent(event)) return SDL_APP_CONTINUE;
 
   if (HandleLspRenameEvent(event)) return SDL_APP_CONTINUE;
+
+  if (WebTabHandleEvent(*this, event)) return SDL_APP_CONTINUE;
 
   if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
 
@@ -1285,7 +1290,7 @@ bool RedactorWindow::TextFieldHasKeys()
 {
   return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open || this->plugin_quick_pick.open || this->color_picker.open ||
          this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
-         this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
+         this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) || WebAddressHasKeys(*this) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
          this->search_view.query_input.focused || this->search_view.path_input.focused || this->search_view.replace_input.focused ||
          this->outline.filter.focused ||

@@ -6,10 +6,11 @@ struct CommandContext;
 
 inline bool _EditorHasKeys(const CommandContext &ctx)
 {
-  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->table_view;
+  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->table_view && !ctx.window->GetEditor()->web_view;
 }
 
 #include "AgentFeature.hpp"
+#include "WebTabs.hpp"
 
 void RegisterBuiltinCommands(RedactorApp &app);
 void RegisterWorkbenchCommands(RedactorApp &app);

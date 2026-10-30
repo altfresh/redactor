@@ -11,6 +11,7 @@
 #include "Terminal/TerminalUI.hpp"
 #include "FileTree.hpp"
 #include "DockTree.hpp"
+#include "WebTabs.hpp"
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -277,7 +278,8 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               PutDockNode(window, ui, window.dock.root.get());
             ui.End();
-            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->IsSpecialTab()) {
+            // Not over a web page: the buttons zoom the editor's text, and would cover the page.
+            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->IsSpecialTab() && !window.GetEditor()->web_view) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -701,6 +703,8 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               } else if (!iv.error_msg.empty()) {
                 status_bar.Add("Image: " + iv.error_msg);
               }
+            } else if (editor->web_view) {
+              status_bar.Add(editor->web_view->loading ? "Loading..." : "Web");
             } else {
               // Dirty status
               if (editor->is_dirty) {
@@ -870,6 +874,10 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
       } else if (editor->is_roadmap) {
         title = "Roadmap";
         icon_info = {"img.icons.expand", 0x7AA2F7FF};
+      } else if (editor->web_view) {
+        title = editor->web_view->TabTitle();
+        if (title.size() > 40) title = title.substr(0, 37) + "...";
+        icon_info = {"img.icons.search", 0x7AA2F7FF};
       } else if (editor->review) {
         title = FS::GetFileName(editor->review->target_path) + " (review)";
         icon_info = {"img.icons.git", 0x28A745FF};
@@ -1003,6 +1011,17 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
             // read-only) Editor behind the tab is never laid out or drawn.
             F32 width = node->computed_rect.w > 0 ? node->computed_rect.w / window.scale : 800.0f;
             window.extension_view.Draw(window, ui, *editor, width);
+          } else if (editor->web_view) {
+            // The address bar, then the page, which the editor draws like a normal one.
+            ui.BeginColumn();
+              ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+              PutWebToolbar(window, ui, *editor);
+              ui.BeginColumn();
+                ui.SetID(leaf_id);
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+                ui.SetColor(0xFFFFFFFF);
+              ui.End();
+            ui.End();
           } else {
             // Normal editor
             ui.BeginColumn();
@@ -1014,7 +1033,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->is_image && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->is_image && !editor->web_view && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

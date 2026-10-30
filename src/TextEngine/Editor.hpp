@@ -16,6 +16,7 @@
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/ImageView.hpp"
+#include "TextEngine/WebPageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
@@ -77,6 +78,8 @@ struct Editor
   // The rendered markdown, read-only, shown in place of the text.
   bool is_image=false;
   ImageView image_view;
+  // A web page (Browser: Open URL), shown in place of the text; not a file.
+  Box<WebPageView> web_view;
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;

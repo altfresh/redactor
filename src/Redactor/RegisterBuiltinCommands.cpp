@@ -12,6 +12,8 @@
 
 void RegisterBuiltinCommands(RedactorApp &app)
 {
+  // First: its shortcuts only apply in web tabs and pass on everywhere else.
+  RegisterWebCommands(app);
   RegisterWorkbenchCommands(app);
   RegisterLayoutCommands(app);
   RegisterGitCommands(app);
