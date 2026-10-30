@@ -2,7 +2,7 @@
 # offline. It "runs" the launched program as a list of lines: it stops on the
 # first breakpoint set (or at line 1 without one), steps a line at a time,
 # shows two frames, a scope and some variables (one with children), answers
-# evaluate with the expression's length, and on continue prints a line of
+# evaluate with the expression's length (refusing "fail"), and on continue prints a line of
 # output and ends.
 import json
 import sys
@@ -106,6 +106,8 @@ while True:
         event("output", {"category": "stdout", "output": "program says hi\n"})
         event("exited", {"exitCode": 0})
         event("terminated")
+    elif cmd == "evaluate" and args.get("expression") == "fail":
+        respond(req, success=False, message="cannot evaluate: no such thing")
     elif cmd == "evaluate":
         respond(req, {"result": str(len(args.get("expression", ""))), "variablesReference": 0})
     elif cmd in ("disconnect", "terminate"):

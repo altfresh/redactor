@@ -195,7 +195,9 @@ int DapClient::RequestVariables(int variables_reference)
 {
   cJSON *args = cJSON_CreateObject();
   cJSON_AddNumberToObject(args, "variablesReference", variables_reference);
-  return SendRequest("variables", args);
+  int seq = SendRequest("variables", args);
+  variables_refs_by_seq[seq] = variables_reference;
+  return seq;
 }
 
 int DapClient::Evaluate(const std::string &expression, int frame_id)
@@ -245,8 +247,25 @@ void DapClient::HandleResponse(cJSON *root)
   std::string command = cmd_item && cJSON_IsString(cmd_item) ? cmd_item->valuestring : "";
   cJSON *body = cJSON_GetObjectItem(root, "body");
 
+  cJSON *req_seq_item = cJSON_GetObjectItem(root, "request_seq");
+  int req_seq = req_seq_item && cJSON_IsNumber(req_seq_item) ? req_seq_item->valueint : 0;
+  auto var_ref = variables_refs_by_seq.find(req_seq);
+  int variables_ref = 0;
+  if (var_ref != variables_refs_by_seq.end()) {
+    variables_ref = var_ref->second;
+    variables_refs_by_seq.erase(var_ref);
+  }
+
   if (!success) {
-    Doctor::LogWarning("DAP: Command %s failed", command.c_str());
+    // The adapter's text is in "message", or in body.error.format when it sends one.
+    cJSON *message_item = cJSON_GetObjectItem(root, "message");
+    cJSON *error_item = body ? cJSON_GetObjectItem(body, "error") : nullptr;
+    cJSON *format_item = error_item ? cJSON_GetObjectItem(error_item, "format") : nullptr;
+    std::string message = format_item && cJSON_IsString(format_item) ? format_item->valuestring
+                        : message_item && cJSON_IsString(message_item) ? message_item->valuestring
+                        : "failed";
+    Doctor::LogWarning("DAP: Command %s failed: %s", command.c_str(), message.c_str());
+    if (on_failed_response) on_failed_response(command, message);
     return;
   }
 
@@ -340,9 +359,7 @@ void DapClient::HandleResponse(cJSON *root)
           result.push_back(dv);
         }
       }
-      cJSON *req_seq_i = cJSON_GetObjectItem(root, "request_seq");
-      int req_seq = req_seq_i ? req_seq_i->valueint : 0;
-      if (on_variables_response) on_variables_response(req_seq, std::move(result));
+      if (on_variables_response) on_variables_response(variables_ref, std::move(result));
     }
   } else if (command == "evaluate" && body) {
     cJSON *res_i = cJSON_GetObjectItem(body, "result");
