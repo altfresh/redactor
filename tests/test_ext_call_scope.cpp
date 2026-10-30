@@ -115,3 +115,39 @@ void test_ext_panel_closure_sees_editor()
   assert(UmkaHostApi::GetStatusBarItem("probe_seen") == "[hello\n]");
 }
 REGISTER_TEST(test_ext_panel_closure_sees_editor);
+
+// A plugin whose script doesn't come up is listed as disabled and gets no commands. When
+// it is reloaded and the script comes up, it is enabled and its commands are registered.
+void test_ext_failed_load_has_no_commands()
+{
+  TestApp t({{"notes.txt", "x\n"},
+             {"plugins/broken-lua/plugin.toml",
+              "[plugin]\nname = \"broken-lua\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\n\n"
+              "[[commands]]\nid = \"brokenLua.run\"\ntitle = \"Broken Lua\"\nentry = \"run\"\n"},
+             {"plugins/broken-lua/main.lua", "function run(\n"},
+             {"plugins/broken-umka/plugin.toml",
+              "[plugin]\nname = \"broken-umka\"\nversion = \"1.0.0\"\nmain = \"main.um\"\n\n"
+              "[[commands]]\nid = \"brokenUmka.run\"\ntitle = \"Broken Umka\"\nentry = \"run\"\n"},
+             {"plugins/broken-umka/main.um", "fn run*( {\n"}},
+            "notes.txt");
+  t.app->ext_host.LoadDirectoryWithRegistry((t.workspace / "plugins").string(), &t.app->commands);
+
+  Ext *lua = nullptr;
+  Ext *umka = nullptr;
+  for (Ext &ext : t.app->ext_host.extensions) {
+    if (ext.name == "broken-lua") lua = &ext;
+    if (ext.name == "broken-umka") umka = &ext;
+  }
+  assert(lua && umka);
+  assert(!lua->is_enabled && lua->load_failed);
+  assert(!umka->is_enabled && umka->load_failed);
+  assert(t.app->commands.Get("brokenLua.run") == nullptr);
+  assert(t.app->commands.Get("brokenUmka.run") == nullptr);
+
+  // The recovery a successful reload makes: enabled, with its commands registered.
+  t.app->ext_host.ReloadSucceeded(*lua);
+  assert(lua->is_enabled && !lua->load_failed);
+  assert(t.app->commands.Get("brokenLua.run") != nullptr);
+  assert(t.app->commands.Get("brokenUmka.run") == nullptr);
+}
+REGISTER_TEST(test_ext_failed_load_has_no_commands);

@@ -229,6 +229,7 @@ void ExtHost::LoadDirectory(std::string_view path)
 void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *reg)
 {
   Doctor::LogInfo("Loading extensions from: %.*s", (int)path.size(), path.data());
+  command_registry = reg;
 
   if (!FS::IsDir(path)) {
     Doctor::LogWarning("Not a directory: %.*s", (int)path.size(), path.data());
@@ -260,26 +261,8 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
 
     std::string script_path = "";
     std::filesystem::file_time_type script_mod_time{};
-    
-    if (reg) {
-      for (const auto &cmd : manifest->commands) {
-        std::string cid = cmd.id;
-        std::string pname = manifest->name;
-        reg->Register({
-          .id = cmd.id,
-          .title = cmd.title,
-          .category = cmd.category,
-          .default_shortcut = cmd.shortcut,
-          .execute = [this, cid](CommandContext &ctx) {
-            CallScope scope(*this, ctx.window);
-            return this->ExecuteCommand(cid);
-          },
-          .is_enabled = [this, pname](const CommandContext &) {
-            return this->IsPluginEnabled(pname);
-          }
-        });
-      }
-    }
+    // Set while the script is not up: its commands are then not registered (see below).
+    bool load_failed = false;
 
     // Wire WASM plugins
     if (manifest->main_script.size() >= 5 &&
@@ -288,7 +271,8 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       if (auto mod = FS::GetFileModTime(script_path)) {
         script_mod_time = *mod;
       }
-      if (wasm_runner.LoadPlugin(script_path, manifest->name)) {
+      load_failed = !wasm_runner.LoadPlugin(script_path, manifest->name);
+      if (!load_failed) {
         RegisterWasmPanelStates(*this, *manifest);
         for (const auto &cmd : manifest->commands) {
           std::string pname = manifest->name;
@@ -308,6 +292,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
         script_mod_time = *mod;
       }
       auto script_content = FS::ReadRawFileString(script_path);
+      load_failed = true;
       if (script_content) {
         auto runner = RefCnt<UmkaRunner>::Make();
         runner->plugin_name = manifest->name;
@@ -317,6 +302,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             runner->Compile()) {
           RegisterPanels(*manifest, runner);
           UmkaHostApi::RegisterUmkaRunner(manifest->name, runner);
+          load_failed = false;
           for (const auto &item : manifest->configuration) {
             UmkaHostApi::SetManifestConfigDefault(manifest->name, item.name, item.default_value);
             UmkaHostApi::SetManifestConfigType(manifest->name, item.name, item.type);
@@ -348,6 +334,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
         script_mod_time = *mod;
       }
       auto script_content = FS::ReadRawFileString(script_path);
+      load_failed = true;
       if (script_content) {
         auto runner = RefCnt<LuaRunner>::Make();
         runner->self_ref = runner;
@@ -358,6 +345,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             runner->LoadScript(manifest->main_script, *script_content)) {
           RegisterPanels(*manifest, runner);
           UmkaHostApi::RegisterLuaRunner(manifest->name, runner);
+          load_failed = false;
           for (const auto &item : manifest->configuration) {
             UmkaHostApi::SetManifestConfigDefault(manifest->name, item.name, item.default_value);
             UmkaHostApi::SetManifestConfigType(manifest->name, item.name, item.type);
@@ -388,18 +376,55 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       if (auto mod = FS::GetFileModTime(script_path)) {
         script_mod_time = *mod;
       }
-      LoadJsPlugin(*manifest, script_path);
+      load_failed = !LoadJsPlugin(*manifest, script_path);
     }
 
+    // A plugin whose script didn't come up gets no commands: they would only be listed
+    // and then do nothing. It stays in the list, greyed out as a disabled plugin is.
+    if (reg && !load_failed) RegisterCommands(*manifest, reg);
     Ext ext{
       .name = manifest->name,
       .path = entry.path,
-      .is_enabled = manifest->enabled,
+      .is_enabled = manifest->enabled && !load_failed,
       .manifest = *manifest,
-      .last_modified = script_mod_time
+      .last_modified = script_mod_time,
+      .load_failed = load_failed
     };
     extensions.push_back(std::move(ext));
   }
+}
+
+void ExtHost::RegisterCommands(const PluginManifest &manifest, CommandRegistry *reg)
+{
+  for (const auto &cmd : manifest.commands) {
+    std::string cid = cmd.id;
+    std::string pname = manifest.name;
+    reg->Register({
+      .id = cmd.id,
+      .title = cmd.title,
+      .category = cmd.category,
+      .default_shortcut = cmd.shortcut,
+      .execute = [this, cid](CommandContext &ctx) {
+        CallScope scope(*this, ctx.window);
+        return this->ExecuteCommand(cid);
+      },
+      .is_enabled = [this, pname](const CommandContext &) {
+        return this->IsPluginEnabled(pname);
+      }
+    });
+  }
+}
+
+// A plugin was reloaded and its new script came up. If its first load failed, its
+// commands are registered now, as they would have been on a good start.
+void ExtHost::ReloadSucceeded(Ext &ext)
+{
+  ReloadHosts(ext.name);
+  if (!ext.load_failed) return;
+  ext.load_failed = false;
+  ext.is_enabled = ext.manifest.enabled;
+  if (command_registry) RegisterCommands(ext.manifest, command_registry);
+  Doctor::LogInfo("Plugin '%s' loads now", ext.name.c_str());
 }
 
 bool ExtHost::LoadJsPlugin(const PluginManifest &manifest, const std::string &script_path)
@@ -630,7 +655,7 @@ void ExtHost::PollForChanges()
         if (!wasm_runner.ReloadPlugin(script_path, ext.manifest.name)) {
           Doctor::LogError("Failed to reload WASM plugin: %s", ext.manifest.name.c_str());
         } else {
-          ReloadHosts(ext.manifest.name);
+          ReloadSucceeded(ext);
         }
       }
       
@@ -644,7 +669,7 @@ void ExtHost::PollForChanges()
           if (runner->Init(ext.manifest.main_script, *script_content) &&
               UmkaHostApi::RegisterAllHostModules(*runner) &&
               runner->Compile()) {
-            ReloadHosts(ext.manifest.name);
+            ReloadSucceeded(ext);
             RegisterPanels(ext.manifest, runner);
             UmkaHostApi::RegisterUmkaRunner(ext.manifest.name, runner);
             for (const auto &item : ext.manifest.configuration) {
@@ -681,7 +706,7 @@ void ExtHost::PollForChanges()
           if (runner->Init(ext.manifest.name) &&
               runner->RegisterHostModules() &&
               runner->LoadScript(ext.manifest.main_script, *script_content)) {
-            ReloadHosts(ext.manifest.name);
+            ReloadSucceeded(ext);
             RegisterPanels(ext.manifest, runner);
             UmkaHostApi::RegisterLuaRunner(ext.manifest.name, runner);
             for (const auto &item : ext.manifest.configuration) {
@@ -709,7 +734,7 @@ void ExtHost::PollForChanges()
 
       if (ext.manifest.main_script.size() >= 3 &&
           ext.manifest.main_script.substr(ext.manifest.main_script.size() - 3) == ".js") {
-        if (LoadJsPlugin(ext.manifest, script_path)) ReloadHosts(ext.manifest.name);
+        if (LoadJsPlugin(ext.manifest, script_path)) ReloadSucceeded(ext);
       }
     }
   }

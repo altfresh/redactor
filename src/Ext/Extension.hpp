@@ -74,6 +74,8 @@ struct Ext
   bool is_enabled = true;
   PluginManifest manifest;
   std::filesystem::file_time_type last_modified;
+  // The script didn't come up at the last load or reload: the plugin is listed as disabled.
+  bool load_failed = false;
 };
 
 struct CommandRegistry;
@@ -163,6 +165,13 @@ struct ExtHost
   // A plugin was reloaded: the host answers its old script asked for are dropped
   // (github, git and tasks). Call it on every reload, for every language.
   void ReloadHosts(const std::string &plugin);
+  // A reload of `ext` succeeded: reloads its hosts, and a plugin whose first load failed
+  // is enabled and gets its commands.
+  void ReloadSucceeded(Ext &ext);
+  // Registers the commands of a plugin in the app's command registry.
+  void RegisterCommands(const PluginManifest &manifest, CommandRegistry *reg);
+  // The registry LoadDirectoryWithRegistry was given, for plugins that load later.
+  CommandRegistry *command_registry = nullptr;
   // A window is closing: the host answers waiting for it are dropped.
   void ForgetWindow(void *window);
 
