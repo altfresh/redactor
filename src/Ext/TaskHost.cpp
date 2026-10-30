@@ -3,6 +3,7 @@
 #include "Basics/Owned.hpp"
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cerrno>
 #include <filesystem>
@@ -307,6 +308,18 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   return res;
 }
 #endif
+
+TaskRequest MakeScriptTaskRequest(ScriptTaskSpec spec)
+{
+  constexpr long long MAX_TIMEOUT_MS = 600000;
+  TaskRequest req;
+  req.command = std::move(spec.command);
+  req.args = std::move(spec.args);
+  req.cwd = std::move(spec.cwd);
+  req.input = std::move(spec.input);
+  if (spec.timeout_ms > 0) req.timeout_ms = (int)std::min<long long>(spec.timeout_ms, MAX_TIMEOUT_MS);
+  return req;
+}
 
 TaskHost::TaskHost()
 {

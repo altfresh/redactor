@@ -1835,17 +1835,17 @@ void Umka_TasksSpawn(UmkaStackSlot *params, UmkaStackSlot *result)
   StrArray *array = (StrArray *)umkaGetParam(params, 1);
   const char *cwd = ParamStr(params, 2);
 
-  TaskRequest req;
-  req.command = cmd ? cmd : "";
+  ScriptTaskSpec spec;
+  spec.command = cmd ? cmd : "";
   if (array && array->data) {
     int count = umkaGetDynArrayLen(array);
     for (int i = 0; i < count; ++i) {
-      if (array->data[i]) req.args.push_back(array->data[i]);
+      if (array->data[i]) spec.args.push_back(array->data[i]);
     }
   }
-  req.cwd = cwd ? cwd : "";
+  spec.cwd = cwd ? cwd : "";
 
-  int id = host->Submit(runner, g_call.active_window, std::move(req));
+  int id = host->Submit(runner, g_call.active_window, MakeScriptTaskRequest(std::move(spec)));
   umkaGetResult(params, result)->intVal = id;
 }
 
@@ -1866,19 +1866,19 @@ void Umka_TasksSpawnInput(UmkaStackSlot *params, UmkaStackSlot *result)
   const char *input = ParamStr(params, 3);
   long long timeout_ms = umkaGetParam(params, 4)->intVal;
 
-  TaskRequest req;
-  req.command = cmd ? cmd : "";
+  ScriptTaskSpec spec;
+  spec.command = cmd ? cmd : "";
   if (array && array->data) {
     int count = umkaGetDynArrayLen(array);
     for (int i = 0; i < count; ++i) {
-      if (array->data[i]) req.args.push_back(array->data[i]);
+      if (array->data[i]) spec.args.push_back(array->data[i]);
     }
   }
-  req.cwd = cwd ? cwd : "";
-  req.input = input ? input : "";
-  if (timeout_ms > 0) req.timeout_ms = (int)std::min<long long>(timeout_ms, 600000);
+  spec.cwd = cwd ? cwd : "";
+  spec.input = input ? input : "";
+  spec.timeout_ms = timeout_ms;
 
-  int id = host->Submit(runner, g_call.active_window, std::move(req));
+  int id = host->Submit(runner, g_call.active_window, MakeScriptTaskRequest(std::move(spec)));
   umkaGetResult(params, result)->intVal = id;
 }
 

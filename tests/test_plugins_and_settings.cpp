@@ -4899,6 +4899,51 @@ void test_lua_tasks_module()
 }
 REGISTER_TEST(test_lua_tasks_module);
 
+// A script timeout of 0 or less keeps the 30 s default (not "no deadline"),
+// and a large one is capped at 10 minutes. Both bindings share this rule.
+void test_script_task_timeout_default_and_cap()
+{
+  auto spec = [](long long timeout_ms) {
+    ScriptTaskSpec s;
+    s.command = "echo";
+    s.timeout_ms = timeout_ms;
+    return MakeScriptTaskRequest(std::move(s));
+  };
+  assert(spec(0).timeout_ms == 30000);
+  assert(spec(-1).timeout_ms == 30000);
+  assert(spec(1500).timeout_ms == 1500);
+  assert(spec(600000).timeout_ms == 600000);
+  assert(spec(9000000).timeout_ms == 600000);
+
+  // The Lua binding passes timeout_ms = 0 through the same builder: the task
+  // still runs to completion under the default deadline.
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(reinterpret_cast<RedactorWindow *>(0x1), {}, {}, {}, {});
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "lua_task_timeout_zero";
+  runner->permissions = {"tasks"};
+  assert(runner->Init("timeout_zero.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+  std::string script = R"(
+    local tasks = require("redactor.tasks")
+    function runZero()
+      local id = tasks.execute("echo", {"hi"}, { timeout_ms = 0 }, function(code, output)
+        assert(code == 0)
+      end)
+      assert(type(id) == "number" and id > 0)
+      return true
+    end
+  )";
+  assert(runner->LoadScript("timeout_zero.lua", script));
+  assert(runner->CallEntry("runZero"));
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetTaskHost(nullptr);
+}
+REGISTER_TEST(test_script_task_timeout_default_and_cap);
+
 void test_lua_async_process_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
