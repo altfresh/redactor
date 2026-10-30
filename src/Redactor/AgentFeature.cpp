@@ -114,7 +114,7 @@ void RegisterAgentCommands(RedactorApp &app)
       .category = "Agent",
       .execute = [selection](CommandContext &ctx) {
         RedactorWindow &window = *ctx.window;
-        bool added = selection ? window.ActiveAgentView().AddSelection(window) : window.ActiveAgentView().AddCurrentFile(window);
+        bool added = selection ? window.ActiveAgentView().AddSelection() : window.ActiveAgentView().AddCurrentFile();
         if (!added) return false;
         _ShowPanel(window);
         if (Editor *ed = window.GetEditor()) ed->is_focused = false;

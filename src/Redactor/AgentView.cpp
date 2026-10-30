@@ -163,37 +163,39 @@ std::string AgentView::Title() const
 
 void StartAgent(RedactorWindow &window, const std::string &choice)
 {
-  RedactorApp &app = *window.app;
   AgentView &view = window.ActiveAgentView();
-  _AgentCloseReviews(view.host, view.id);
+  const AgentHost &host = view.host;
+  _AgentCloseReviews(host, view.id);
 
-  std::vector<AgentChoice> choices = AgentChoices(app.config);
+  std::vector<AgentChoice> choices = host.agentChoices();
   if (!choice.empty()) {
     view.choice = choice;
-    app.agent_choice = choice;
-    app.crash_recovery.SetSessionState("agent.choice", choice);
+    host.setLastAgentChoice(choice);
+    host.setSessionState("agent.choice", choice);
   } else if (view.choice.empty()) {
-    if (app.agent_choice.empty()) {
-      app.agent_choice = app.crash_recovery.GetSessionState("agent.choice").value_or("");
+    std::string last = host.lastAgentChoice();
+    if (last.empty()) {
+      last = host.sessionState("agent.choice").value_or("");
+      host.setLastAgentChoice(last);
     }
-    view.choice = app.agent_choice;
+    view.choice = last;
   }
   const AgentChoice *chosen = &choices[0];
   for (const auto &candidate : choices) {
     if (candidate.name == view.choice) chosen = &candidate;
   }
   view.choice = chosen->name;
-  if (app.agent_choice.empty()) app.agent_choice = view.choice;
+  if (host.lastAgentChoice().empty()) host.setLastAgentChoice(view.choice);
 
   // The open folder; without one, the active file's folder (not Redactor's
   // own working directory, which may be anywhere).
   std::string root = ".";
-  if (app.agent_only) {
-    root = app.agent_dir;
-  } else if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
-    root = window.file_tree->GetRoot()->path.string();
-  } else if (Editor *ed = window.GetEditor(); ed && ed->file_target.is_file) {
-    root = std::filesystem::path(ed->file_target.filename).parent_path().string();
+  if (host.agentOnly()) {
+    root = host.agentDir();
+  } else if (std::optional<std::string> tree_root = host.treeRoot()) {
+    root = *tree_root;
+  } else if (std::optional<std::string> file = host.activeFilePath()) {
+    root = std::filesystem::path(*file).parent_path().string();
     if (root.empty()) root = ".";
   }
   std::error_code ec;
@@ -210,7 +212,7 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   }
   if (view.client->wanted_options.empty()) {
     const std::string prefix = chosen->name + "/";
-    for (const auto &[key, value] : app.agent_option_prefs) {
+    for (const auto &[key, value] : host.optionPrefs()) {
       if (key.rfind(prefix, 0) == 0) view.client->wanted_options[key.substr(prefix.size())] = value;
     }
   }
@@ -227,7 +229,6 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   AcpClientDelegates &delegates = view.client->delegates;
   U64 view_id = view.id;
 
-  const AgentHost &host = view.host;
   WireAgentFileDelegates(host, delegates);
   delegates.permissionAsked = [&window, host, view_id](const AcpPermissionRequest &request, const AcpToolCall *tool) {
     _AgentOpenEditReview(window, host, view_id, request, tool);
@@ -701,17 +702,16 @@ bool AgentView::AttachFile(const std::string &path)
   return true;
 }
 
-bool AgentView::AddCurrentFile(RedactorWindow &window)
+bool AgentView::AddCurrentFile()
 {
-  ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
-  Editor *ed = window.GetEditor();
-  if (!info.has_file || !ed || !ed->file_target.is_file) return false;
+  AgentSelection info = this->host.selection();
+  if (!info.has_file || !this->host.activeFilePath()) return false;
   return this->AttachFile(info.file);
 }
 
-bool AgentView::AddSelection(RedactorWindow &window)
+bool AgentView::AddSelection()
 {
-  ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
+  AgentSelection info = this->host.selection();
   if (!info.has_file || info.text.empty()) return false;
   AcpAttachment attachment;
   attachment.path = _AgentAbsolute(info.file);
@@ -842,19 +842,18 @@ static bool _AgentMentionSkipped(std::string_view rel_path, const std::vector<st
   return false;
 }
 
-static std::vector<std::string> _AgentProjectFiles(RedactorWindow &window, const std::string &root)
+static std::vector<std::string> _AgentProjectFiles(const AgentHost &host, const std::string &root)
 {
   std::vector<std::string> files;
   std::error_code ec;
   auto relative = [&](const std::filesystem::path &path) {
     return std::filesystem::relative(path, root, ec).generic_string();
   };
-  const auto &exclude = window.app->config.editor.file_exclude;
-  if (window.file_tree.has_value() && window.file_tree->GetRoot() &&
-      std::filesystem::equivalent(window.file_tree->GetRoot()->path, root, ec)) {
-    for (const auto &node : window.file_tree->nodes) {
-      if (node.is_directory || node.is_ignored) continue;
-      std::string rel = relative(node.path);
+  const auto &exclude = host.fileExclude();
+  if (std::optional<std::string> tree_root = host.treeRoot();
+      tree_root && std::filesystem::equivalent(*tree_root, root, ec)) {
+    for (const std::string &path : host.treeFiles()) {
+      std::string rel = relative(path);
       if (!_AgentMentionSkipped(rel, exclude)) files.push_back(std::move(rel));
     }
     return files;
@@ -873,7 +872,7 @@ static std::vector<std::string> _AgentProjectFiles(RedactorWindow &window, const
   return files;
 }
 
-std::vector<size_t> AgentView::MentionMatches(RedactorWindow &window, const AcpClient &agent)
+std::vector<size_t> AgentView::MentionMatches(const AcpClient &agent)
 {
   std::optional<_AgentMentionWord> word = _AgentMentionAtCursor(this->prompt_input);
   if (!this->prompt_input.focused || !word || this->prompt_input.buf == this->mention_dismissed) {
@@ -881,7 +880,7 @@ std::vector<size_t> AgentView::MentionMatches(RedactorWindow &window, const AcpC
     return {};
   }
   if (!this->mention_open) {
-    this->mention_files = _AgentProjectFiles(window, agent.cwd);
+    this->mention_files = _AgentProjectFiles(this->host, agent.cwd);
     this->mention_open = true;
   }
   if (word->query != this->mention_query) {
@@ -1062,7 +1061,7 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
     }
 
     // The same for the "@" file popup.
-    std::vector<size_t> files = this->MentionMatches(window, agent);
+    std::vector<size_t> files = this->MentionMatches(agent);
     if (!files.empty()) {
       SDL_Keycode key = event.key.key;
       size_t count = files.size();
@@ -1283,10 +1282,10 @@ void AgentView::BeginBottomCards(RedactorWindow &window, UiBuilder &ui)
 // green when a turn finished in the background.
 void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui)
 {
-  window.ActiveAgentView(); // makes sure there is a session
+  AgentView &session = window.ActiveAgentView(); // makes sure there is a session
   // Agent mode (--agent): the panel is the whole window, and its tab bar is
   // the title bar (dragging, window buttons).
-  bool standalone = window.app->agent_only;
+  bool standalone = session.host.agentOnly();
   F32 width = window.layout.sidebar_width - 44;
   if (standalone) {
     int win_w = 0, win_h = 0;

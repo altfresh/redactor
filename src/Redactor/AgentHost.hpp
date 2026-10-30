@@ -1,14 +1,32 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 struct RedactorWindow;
 struct AcpClientDelegates;
 
 // How a review tab ended (the editor's ReviewOutcome, without its header).
 enum class AgentReviewOutcome { SAVED, REJECTED, CLOSED };
+
+// An agent the panel can start.
+struct AgentChoice
+{
+  std::string name;
+  std::vector<std::string> cmd;
+};
+
+// The active tab's selection, as the panel attaches it (ClaudeSelectionInfo's shape).
+struct AgentSelection
+{
+  bool has_file = false;
+  std::string file;
+  int start_line = 0, start_col = 0, end_line = 0, end_col = 0;
+  std::string text;
+};
 
 // What the agent panel may ask of its window: the open file tabs, and the
 // review tabs of its edits. The panel never reaches the editor controller
@@ -41,6 +59,30 @@ struct AgentHost
   std::function<void(const std::string &tab_name)> closeReview;
   // Closes every unfinished review tab whose name starts with `prefix`.
   std::function<void(const std::string &prefix)> closeReviews;
+
+  // Settings. Getters, not copies: Settings can change them while a view lives.
+  std::function<bool()> agentOnly;
+  std::function<std::string()> agentDir;
+  std::function<const std::vector<std::string> &()> fileExclude;
+  std::function<std::vector<AgentChoice>()> agentChoices;
+  std::function<const std::vector<std::string> &()> templates;
+  // Appends a saved prompt and saves the config.
+  std::function<void(const std::string &text)> addTemplate;
+  std::function<const std::map<std::string, std::string> &()> optionPrefs; // "agent/option id" -> value
+  std::function<void(const std::string &key, const std::string &value)> setOptionPref;
+
+  // Session state: the last agent picked (shared by the windows) and the
+  // crash-recovery store.
+  std::function<std::string()> lastAgentChoice;
+  std::function<void(const std::string &choice)> setLastAgentChoice;
+  std::function<std::optional<std::string>(const std::string &key)> sessionState;
+  std::function<void(const std::string &key, const std::string &value)> setSessionState;
+
+  // The project and the active tab.
+  std::function<std::optional<std::string>()> treeRoot;       // the file tree's folder, when one is shown
+  std::function<std::vector<std::string>()> treeFiles;        // absolute paths of its files (not folders, not ignored)
+  std::function<std::optional<std::string>()> activeFilePath; // the active tab's file, when it shows one
+  std::function<AgentSelection()> selection;                  // the active tab's selection, for attaching
 };
 
 AgentHost MakeAgentHost(RedactorWindow &window);
