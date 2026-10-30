@@ -11,6 +11,7 @@
 #include "Redactor/ContextMenu.hpp"
 #include "Redactor/Popup.hpp"
 #include "Redactor/ColorPicker.hpp"
+#include "Redactor/PickerNav.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keyboard.h"
 #include "SDL3/SDL_mouse.h"
@@ -1226,25 +1227,7 @@ bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
       return true;
     }
 
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_ESCAPE) {
-        this->action_menu.open = false;
-        return true;
-      } else if (event.key.key == SDLK_DOWN) {
-        if (this->action_menu.selected + 1 < this->action_menu.item_count) {
-          this->action_menu.selected++;
-        }
-        return true;
-      } else if (event.key.key == SDLK_UP) {
-        if (this->action_menu.selected > 0) {
-          this->action_menu.selected--;
-        }
-        return true;
-      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        this->action_menu.execute = true;
-        return true;
-      }
-    }
+    return HandlePickerNavKey(event, this->action_menu.open, this->action_menu.selected, this->action_menu.item_count, this->action_menu.execute);
   }
   return false;
 }
@@ -1386,25 +1369,7 @@ bool RedactorWindow::HandleFileSwitcherEvent(SDL_Event &event)
       return true;
     }
 
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_ESCAPE) {
-        this->file_switcher.open = false;
-        return true;
-      } else if (event.key.key == SDLK_DOWN) {
-        if (this->file_switcher.selected + 1 < this->file_switcher.item_count) {
-          this->file_switcher.selected++;
-        }
-        return true;
-      } else if (event.key.key == SDLK_UP) {
-        if (this->file_switcher.selected > 0) {
-          this->file_switcher.selected--;
-        }
-        return true;
-      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        this->file_switcher.execute = true;
-        return true;
-      }
-    }
+    return HandlePickerNavKey(event, this->file_switcher.open, this->file_switcher.selected, this->file_switcher.item_count, this->file_switcher.execute);
   }
   return false;
 }
@@ -1419,25 +1384,7 @@ bool RedactorWindow::HandleSymbolPickerEvent(SDL_Event &event)
       return true;
     }
 
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_ESCAPE) {
-        picker.open = false;
-        return true;
-      } else if (event.key.key == SDLK_DOWN) {
-        if (picker.selected + 1 < picker.item_count) {
-          picker.selected++;
-        }
-        return true;
-      } else if (event.key.key == SDLK_UP) {
-        if (picker.selected > 0) {
-          picker.selected--;
-        }
-        return true;
-      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        picker.execute = true;
-        return true;
-      }
-    }
+    return HandlePickerNavKey(event, picker.open, picker.selected, picker.item_count, picker.execute);
   }
   return false;
 }
@@ -1481,28 +1428,16 @@ bool RedactorWindow::HandlePluginQuickPickEvent(SDL_Event &event)
       return true;
     }
 
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_ESCAPE) {
-        this->plugin_quick_pick.open = false;
-        auto cb = std::move(this->plugin_quick_pick.on_select);
-        this->plugin_quick_pick.on_select = nullptr;
-        if (cb) cb(nullptr);
-        return true;
-      } else if (event.key.key == SDLK_DOWN) {
-        if (this->plugin_quick_pick.selected + 1 < this->plugin_quick_pick.item_count) {
-          this->plugin_quick_pick.selected++;
-        }
-        return true;
-      } else if (event.key.key == SDLK_UP) {
-        if (this->plugin_quick_pick.selected > 0) {
-          this->plugin_quick_pick.selected--;
-        }
-        return true;
-      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        this->plugin_quick_pick.execute = true;
-        return true;
-      }
+    // Escape also tells the caller that nothing was picked (on_select(nullptr)).
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->plugin_quick_pick.open = false;
+      auto cb = std::move(this->plugin_quick_pick.on_select);
+      this->plugin_quick_pick.on_select = nullptr;
+      if (cb) cb(nullptr);
+      return true;
     }
+    auto &picker = this->plugin_quick_pick;
+    return HandlePickerNavKey(event, picker.open, picker.selected, picker.item_count, picker.execute);
   }
   return false;
 }

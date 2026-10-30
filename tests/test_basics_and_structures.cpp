@@ -1949,6 +1949,16 @@ void test_rank_paths()
   assert(RankPaths(paths, "", 3).size() == 3);
   assert(RankPaths(paths, "zzz", 10).empty());
 }
+void test_fuzzy_match()
+{
+  assert(FuzzyMatch("", "anything"));
+  assert(FuzzyMatch("fsw", "file_switcher"));
+  assert(FuzzyMatch("gam", "beta/gamma.txt"));
+  assert(!FuzzyMatch("wsf", "file_switcher"));  // order matters
+  assert(!FuzzyMatch("zzz", "alpha.txt"));
+  assert(!FuzzyMatch("a", ""));
+  assert(FuzzyMatch("ab", "A_B"));  // text is case-folded; the needle is already lowercase
+}
 void test_toast_queue()
 {
   ToastQueue queue;
@@ -2016,6 +2026,7 @@ fn run*() {
 REGISTER_TEST(test_umka_notifications_reach_the_hook);
 REGISTER_TEST(test_toast_queue);
 REGISTER_TEST(test_rank_paths);
+REGISTER_TEST(test_fuzzy_match);
 
 void test_scratch_arena_dynamic_chunks()
 {

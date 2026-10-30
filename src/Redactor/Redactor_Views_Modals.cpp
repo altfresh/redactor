@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <string>
 #include "Basics/Clipboard.hpp"
+#include "Basics/StringSearch.hpp"
 #include "Ext/Extension.hpp"
 #include <optional>
 
@@ -995,18 +996,6 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
     std::string query = window.file_switcher.search.buf;
     for (auto &c : query) c = std::tolower(c);
 
-    auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-      if (needle.empty()) return true;
-      size_t i = 0;
-      for (char c : text) {
-        if (std::tolower(c) == needle[i]) {
-          i++;
-          if (i == needle.size()) return true;
-        }
-      }
-      return false;
-    };
-
     std::string root_prefix = "";
     if (window.file_tree.has_value()) {
       root_prefix = window.file_tree->root_path;
@@ -1026,7 +1015,7 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
       if (!root_prefix.empty() && rel_path.rfind(root_prefix, 0) == 0) {
         rel_path = rel_path.substr(root_prefix.size());
       }
-      if (fuzzy_match(query, rel_path)) {
+      if (FuzzyMatch(query, rel_path)) {
         matching_files.push_back({ full_path, rel_path });
         if (matching_files.size() >= 50) break;
       }
@@ -1101,22 +1090,10 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   // are already filtered by the server for the query (UpdateSymbolPicker).
   std::string query = picker.search.buf;
   for (auto &c : query) c = std::tolower(c);
-  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-    if (needle.empty()) return true;
-    size_t i = 0;
-    for (char c : text) {
-      if (std::tolower(c) == needle[i]) {
-        i++;
-        if (i == needle.size()) return true;
-      }
-    }
-    return false;
-  };
-
   const size_t MAX_ROWS = 200;
   std::vector<size_t> matching;
   for (size_t i = 0; i < picker.symbols.size() && matching.size() < MAX_ROWS; i++) {
-    if (picker.workspace || fuzzy_match(query, picker.symbols[i].name)) {
+    if (picker.workspace || FuzzyMatch(query, picker.symbols[i].name)) {
       matching.push_back(i);
     }
   }
@@ -1599,18 +1576,6 @@ void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui)
   std::string query = picker.search.buf;
   for (auto &c : query) c = (char)std::tolower((unsigned char)c);
 
-  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-    if (needle.empty()) return true;
-    size_t i = 0;
-    for (char c : text) {
-      if ((char)std::tolower((unsigned char)c) == needle[i]) {
-        i++;
-        if (i == needle.size()) return true;
-      }
-    }
-    return false;
-  };
-
   std::vector<IZ> matching;
   for (IZ i = 0; i < (IZ)picker.items.size(); i++) {
     const auto &item = picker.items[i];
@@ -1618,7 +1583,7 @@ void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui)
     if (!item.description.empty()) {
       search_target += " " + item.description;
     }
-    if (fuzzy_match(query, search_target)) {
+    if (FuzzyMatch(query, search_target)) {
       matching.push_back(i);
       if (matching.size() >= 100) break;
     }
