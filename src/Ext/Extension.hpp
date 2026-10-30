@@ -30,6 +30,7 @@ struct PluginPanel
   std::string id;
   std::string title;
   std::string render_fn;
+  std::string icon; // activity bar icon, "img.icons." + icon; empty = generic
 };
 struct DeclarativeWidget;
 

@@ -226,7 +226,10 @@ A panel is a view in the sidebar's activity bar, with a button of its own. Decla
 id = "board"
 title = "Board"
 render = "renderBoard"
+icon = "kanban"   # optional
 ```
+
+`icon` picks the activity bar button's icon from the editor's built-in set; without it the panel gets the generic `panel` icon. Names: `outline`, `debugger`, `agent`, `pull_request`, `roadmap`, `panel`, `kanban`, `issues`, `preview`, `lessons`, `git`, `sqlite`, `search`, `file_tree`, `term`, `extensions`, `home`, `settings`.
 
 The `render` function (a global function, or one returned in the module table) runs each time the panel comes on screen, after each click on it, and after any plugin command runs. Only the panel on screen is rendered. It builds a widget tree with `redactor.ui` and hands the root to `redactor.panel`:
 

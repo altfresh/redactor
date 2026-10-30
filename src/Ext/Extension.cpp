@@ -84,7 +84,7 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
       std::optional<std::string> p_title = TomlString(p_tab, "title");
       std::optional<std::string> p_render = TomlString(p_tab, "render");
       if (p_id && p_title && p_render) {
-        manifest.panels.push_back(PluginPanel{*p_id, *p_title, *p_render});
+        manifest.panels.push_back(PluginPanel{*p_id, *p_title, *p_render, TomlString(p_tab, "icon").value_or("")});
       }
     }
   }

@@ -2084,19 +2084,22 @@ void test_tab_size_default()
 REGISTER_TEST(test_tab_size_default);
 
 // [[panels]] need an id, a title and a render function; a panel missing one is
-// skipped, the way a command without an id is.
+// skipped, the way a command without an id is. `icon` is optional.
 void test_plugin_manifest_panels()
 {
   auto manifest = ExtHost::ParseManifest(
     "[plugin]\nname = \"kanban\"\npermissions = [\"storage\"]\n"
-    "[[panels]]\nid = \"board\"\ntitle = \"Kanban\"\nrender = \"renderBoard\"\n"
-    "[[panels]]\nid = \"nameless\"\nrender = \"renderNone\"\n");
+    "[[panels]]\nid = \"board\"\ntitle = \"Kanban\"\nrender = \"renderBoard\"\nicon = \"kanban\"\n"
+    "[[panels]]\nid = \"nameless\"\nrender = \"renderNone\"\n"
+    "[[panels]]\nid = \"plain\"\ntitle = \"Plain\"\nrender = \"renderPlain\"\n");
   assert(manifest);
   assert(manifest->permissions.size() == 1 && manifest->permissions[0] == "storage");
-  assert(manifest->panels.size() == 1);
+  assert(manifest->panels.size() == 2);
   assert(manifest->panels[0].id == "board");
   assert(manifest->panels[0].title == "Kanban");
   assert(manifest->panels[0].render_fn == "renderBoard");
+  assert(manifest->panels[0].icon == "kanban");
+  assert(manifest->panels[1].id == "plain" && manifest->panels[1].icon.empty());
 
   assert(ExtHost::ParseManifest("[plugin]\nname = \"x\"\n")->panels.empty());
 }
@@ -5761,6 +5764,7 @@ void test_sqlite_extension_manifest()
   assert(manifest->panels[0].id == "explorer");
   assert(manifest->panels[0].title == "SQLite Explorer");
   assert(manifest->panels[0].render_fn == "renderSqlitePanel");
+  assert(manifest->panels[0].icon == "sqlite");
 
   // Commands
   auto find_cmd = [&](const std::string &id) -> const PluginCommand* {

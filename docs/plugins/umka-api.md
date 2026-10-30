@@ -522,7 +522,10 @@ one in the manifest:
 id = "board"
 title = "Kanban"
 render = "renderBoard"
+icon = "kanban"   # optional
 ```
+
+`icon` picks the activity bar button's icon from the editor's built-in set; without it the panel gets the generic `panel` icon. Names: `outline`, `debugger`, `agent`, `pull_request`, `roadmap`, `panel`, `kanban`, `issues`, `preview`, `lessons`, `git`, `sqlite`, `search`, `file_tree`, `term`, `extensions`, `home`, `settings`.
 
 The `render` function runs each time the panel comes on screen, after each click on
 it, and after any plugin command runs. Only the panel on screen is rendered. It builds a widget tree with `ui.um` and

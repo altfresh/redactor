@@ -972,6 +972,19 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   this->res.AddSubImage("img.icons.warning",      "img.icons", {64*8, 0, 64, 64});
   this->res.AddSubImage("img.icons.home",         "img.icons", {64*16, 0, 64, 64});
   this->res.AddSubImage("img.icons.settings",     "img.icons", {64*17, 0, 64, 64});
+  // Lucide icons, see assets/icons-src/README.md
+  this->res.AddSubImage("img.icons.outline",      "img.icons", {64*18, 0, 64, 64});
+  this->res.AddSubImage("img.icons.debugger",     "img.icons", {64*19, 0, 64, 64});
+  this->res.AddSubImage("img.icons.agent",        "img.icons", {64*20, 0, 64, 64});
+  this->res.AddSubImage("img.icons.pull_request", "img.icons", {64*21, 0, 64, 64});
+  this->res.AddSubImage("img.icons.roadmap",      "img.icons", {64*22, 0, 64, 64});
+  this->res.AddSubImage("img.icons.panel",        "img.icons", {64*23, 0, 64, 64});
+  this->res.AddSubImage("img.icons.kanban",       "img.icons", {64*24, 0, 64, 64});
+  this->res.AddSubImage("img.icons.issues",       "img.icons", {64*25, 0, 64, 64});
+  this->res.AddSubImage("img.icons.preview",      "img.icons", {64*26, 0, 64, 64});
+  this->res.AddSubImage("img.icons.lessons",      "img.icons", {64*27, 0, 64, 64});
+  this->res.AddSubImage("img.icons.up",           "img.icons", {64*28, 0, 64, 64});
+  this->res.AddSubImage("img.icons.down",         "img.icons", {64*29, 0, 64, 64});
 
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
