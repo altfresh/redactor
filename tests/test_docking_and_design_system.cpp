@@ -484,6 +484,68 @@ void test_dropdown_menu_over_background()
 }
 REGISTER_TEST(test_dropdown_menu_over_background);
 
+// A row wider than the panel's minimum widens the panel instead of overflowing it.
+void test_dropdown_menu_fits_wide_items()
+{
+  FocusManager focus = FocusManager::Create();
+  int selected = -1;
+
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 1000.0f, 400.0f);
+  ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetPadding(40.0f, 34.0f);
+    {
+      DropdownMenu dropdown(ui, nullptr, 280.0f);
+      dropdown.AddItem(DropdownItem::Action("Short", "a", "Ctrl+N", true), 0, selected);
+      dropdown.AddItem(DropdownItem::Action("Start / Continue Debugging Session", "b", "Ctrl+Shift+Alt+F5", true), 1, selected);
+    }
+  ui.End();
+  ui.End(); // End root
+
+  UiBuilderResult ui_res = ui.Leak();
+  LayoutResult layout_res;
+  Layout(&ui_res, &focus, 1.0f, &layout_res);
+
+  LayoutResultObj *panel = nullptr;
+  for (UZ i = 0; i < layout_res.count; i++) {
+    if (layout_res.results[i].element->id == "dropdown_menu") panel = &layout_res.results[i];
+  }
+  assert(panel != nullptr);
+  F32 widest_row = 0.0f;
+  for (LayoutResultObj *row = panel->child; row; row = row->next) {
+    F32 row_right = row->rect.x + row->rect.w;
+    assert(row_right <= panel->rect.x + panel->rect.w);
+    widest_row = Math::Max(widest_row, row->rect.w);
+    // Each row's shortcut (its last child) ends inside the row.
+    LayoutResultObj *last = row->child;
+    while (last && last->next) last = last->next;
+    if (last) assert(last->rect.x + last->rect.w <= row_right);
+  }
+  assert(panel->rect.w > 280.0f);
+  // Rows still stretch to the panel's width, so their highlights line up.
+  for (LayoutResultObj *row = panel->child; row; row = row->next) {
+    if (row->element->id.starts_with("dropdown_item_")) assert(row->rect.w == widest_row);
+  }
+
+  // A narrow menu keeps the minimum width.
+  UiBuilder ui2 = UiBuilder::BeginRoot(&focus, nullptr, 1000.0f, 400.0f);
+  ui2.BeginScreen();
+    ui2.SetDims(ui2.DimProp(1.0f), ui2.DimProp(1.0f));
+    {
+      DropdownMenu dropdown(ui2, nullptr, 280.0f);
+      dropdown.AddItem(DropdownItem::Action("Short", "a", "Ctrl+N", true), 0, selected);
+    }
+  ui2.End();
+  ui2.End(); // End root
+  UiBuilderResult ui_res2 = ui2.Leak();
+  LayoutResult layout_res2;
+  Layout(&ui_res2, &focus, 1.0f, &layout_res2);
+  for (UZ i = 0; i < layout_res2.count; i++) {
+    if (layout_res2.results[i].element->id == "dropdown_menu") assert(layout_res2.results[i].rect.w == 280.0f);
+  }
+}
+REGISTER_TEST(test_dropdown_menu_fits_wide_items);
+
 void test_default_menu_bar_shortcuts_and_commands()
 {
   CommandRegistry reg;

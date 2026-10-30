@@ -142,10 +142,13 @@ DropdownMenu::DropdownMenu(UiBuilder &ui_builder, const HighlightScopes *scopes,
   ui.BeginColumn();
   ui.SetID("dropdown_menu");
   panel_hash = ui.current->hash;
-  ui.SetDims(ui.DimPx(min_width), ui.DimAuto());
+  // As wide as its widest row, but at least `min_width`: a fixed width would
+  // let a long label and its shortcut run past the panel.
+  ui.SetDims(ui.DimAuto(), ui.DimAuto());
   ui.SetColor(bg_c);
   ui.SetBorder(border_c);
   ui.SetPadding(2, 4);
+  ui.InsertGap(min_width - 2 * 2, 0.0f);
 }
 
 DropdownMenu::~DropdownMenu()
