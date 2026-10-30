@@ -111,7 +111,9 @@ void RegisterDapCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    // F9 while a find or REPL field is typing must not mark the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
