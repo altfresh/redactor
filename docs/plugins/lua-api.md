@@ -751,7 +751,7 @@ local tasks = require("redactor.tasks") -- or require("tasks")
 | Function | Synonyms | Description |
 | :--- | :--- | :--- |
 | `tasks.permitted()` | - | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
-| `tasks.spawn(command, [args], [cwd])` | - | Spawns a background process. `args` is an array of strings, `cwd` is optional working directory. Returns integer `taskId` (> 0) on success, or `0` on refusal/failure. |
+| `tasks.spawn(command, [args], [cwd])` | - | Spawns a background process. `args` is an array of strings, `cwd` is optional working directory. Returns integer `taskId` (> 0) on success, or `nil` on refusal/failure. |
 | `tasks.execute(command, [args], [opts_or_cb], [callback])` | - | Spawns a process with a direct callback: `cb(exitCode, output)`. Options table may specify `{ cwd = "..." }`. Returns `taskId`. |
 | `tasks.cancel(taskId)` | - | Terminates a running process task. Returns `true` if the cancellation signal was sent. |
 | `tasks.isRunning(taskId)` | `tasks.is_running` | Returns `true` if task `taskId` is currently running. |
