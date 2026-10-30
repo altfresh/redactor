@@ -647,6 +647,10 @@ void ExtHost::PollForChanges()
             ReloadHosts(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
             UmkaHostApi::RegisterUmkaRunner(ext.manifest.name, runner);
+            for (const auto &item : ext.manifest.configuration) {
+              UmkaHostApi::SetManifestConfigDefault(ext.manifest.name, item.name, item.default_value);
+              UmkaHostApi::SetManifestConfigType(ext.manifest.name, item.name, item.type);
+            }
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
@@ -680,6 +684,10 @@ void ExtHost::PollForChanges()
             ReloadHosts(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
             UmkaHostApi::RegisterLuaRunner(ext.manifest.name, runner);
+            for (const auto &item : ext.manifest.configuration) {
+              UmkaHostApi::SetManifestConfigDefault(ext.manifest.name, item.name, item.default_value);
+              UmkaHostApi::SetManifestConfigType(ext.manifest.name, item.name, item.type);
+            }
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
