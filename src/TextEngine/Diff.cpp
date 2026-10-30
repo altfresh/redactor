@@ -1,4 +1,5 @@
 #include "Diff.hpp"
+#include "Basics/Text.hpp"
 #include <stdexcept>
 #include <algorithm>
 
@@ -241,20 +242,6 @@ struct Edit
 
 constexpr IZ kMaxEditDistance = 1000;
 
-auto SplitLines(std::string_view text) -> std::vector<std::string_view>
-{
-  // Each line keeps its trailing '\n'. The last line may lack one.
-  std::vector<std::string_view> lines;
-  size_t pos = 0;
-  while (pos < text.size()) {
-    size_t nl = text.find('\n', pos);
-    size_t end = (nl == std::string_view::npos) ? text.size() : nl + 1;
-    lines.push_back(text.substr(pos, end - pos));
-    pos = end;
-  }
-  return lines;
-}
-
 // Diffs a[a0 .. a0+n) against b[b0 .. b0+m) and appends absolute indices to
 // out. Returns false if the edit distance exceeds kMaxEditDistance.
 auto MyersDiffRange(const std::vector<std::string_view> &a, IZ a0, IZ n,
@@ -444,8 +431,8 @@ auto FormatHunks(const std::vector<std::string_view> &a, const std::vector<std::
 
 auto DiffComputeUnified(std::string_view text_a, std::string_view text_b, std::string_view file_a, std::string_view file_b, long ctxlen) -> std::string
 {
-  auto a = SplitLines(text_a);
-  auto b = SplitLines(text_b);
+  auto a = SplitLinesKeepEol(text_a);
+  auto b = SplitLinesKeepEol(text_b);
   std::string hunks = FormatHunks(a, b, DiffLines(a, b), ctxlen);
   if (hunks.empty()) {
     return "";
