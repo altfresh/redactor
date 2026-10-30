@@ -1,5 +1,6 @@
 #include "CommandRegistry.cpp"
 #include "RemoteClient.cpp"
 #include "GitService.cpp"
+#include "GhCli.cpp"
 #include "LspService.cpp"
 #include "RemoteLspBridge.cpp"

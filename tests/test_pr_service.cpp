@@ -1,5 +1,6 @@
 #include "test_common.hpp"
 #include "Redactor/PrService.hpp"
+#include "Redactor/Config.hpp"
 #include "Redactor/PrConfirm.hpp"
 #include "cJSON.h"
 #include <deque>
@@ -510,7 +511,7 @@ void test_pr_real_runner_only_where_allowed()
   for (const auto &entry : fs::recursive_directory_iterator(dir)) {
     if (!entry.is_regular_file()) continue;
     std::string name = entry.path().filename().string();
-    if (name.rfind("Pr", 0) == 0 && (name.find("PrService") == 0 || name.find("PrView") == 0 || name.find("PrConfirm") == 0)) continue;
+    if (name.rfind("GhCli", 0) == 0 || (name.rfind("Pr", 0) == 0 && (name.find("PrService") == 0 || name.find("PrView") == 0 || name.find("PrConfirm") == 0))) continue;
     std::ifstream in(entry.path());
     std::stringstream text;
     text << in.rdbuf();

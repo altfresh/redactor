@@ -26,10 +26,7 @@ const std::map<std::string, int> kLayers = {
 };
 
 // "src/<file> -> <included header>": known upward includes, to be removed.
-const std::set<std::string> kAllowed = {
-  // PrService reads the app's Config (its GitHub settings).
-  "src/Ext/GithubHost.hpp -> Redactor/PrService.hpp",
-};
+const std::set<std::string> kAllowed = {};
 
 } // namespace
 
