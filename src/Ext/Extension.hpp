@@ -160,6 +160,12 @@ struct ExtHost
   void DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
       const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item);
 
+  // A plugin was reloaded: the host answers its old script asked for are dropped
+  // (github, git and tasks). Call it on every reload, for every language.
+  void ReloadHosts(const std::string &plugin);
+  // A window is closing: the host answers waiting for it are dropped.
+  void ForgetWindow(void *window);
+
   // Delivers the GitHub answers waiting for `window` to the plugins that asked,
   // as calls to their `onGithubResult`. Once per frame, main thread.
   void PumpGithub(RedactorWindow *window);

@@ -629,6 +629,8 @@ void ExtHost::PollForChanges()
           ext.manifest.main_script.substr(ext.manifest.main_script.size() - 5) == ".wasm") {
         if (!wasm_runner.ReloadPlugin(script_path, ext.manifest.name)) {
           Doctor::LogError("Failed to reload WASM plugin: %s", ext.manifest.name.c_str());
+        } else {
+          ReloadHosts(ext.manifest.name);
         }
       }
       
@@ -642,8 +644,7 @@ void ExtHost::PollForChanges()
           if (runner->Init(ext.manifest.main_script, *script_content) &&
               UmkaHostApi::RegisterAllHostModules(*runner) &&
               runner->Compile()) {
-            github.Reload(ext.manifest.name);
-            git.Reload(ext.manifest.name);
+            ReloadHosts(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
             UmkaHostApi::RegisterUmkaRunner(ext.manifest.name, runner);
             for (const auto &cmd : ext.manifest.commands) {
@@ -676,7 +677,7 @@ void ExtHost::PollForChanges()
           if (runner->Init(ext.manifest.name) &&
               runner->RegisterHostModules() &&
               runner->LoadScript(ext.manifest.main_script, *script_content)) {
-            git.Reload(ext.manifest.name);
+            ReloadHosts(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
             UmkaHostApi::RegisterLuaRunner(ext.manifest.name, runner);
             for (const auto &cmd : ext.manifest.commands) {
@@ -700,7 +701,7 @@ void ExtHost::PollForChanges()
 
       if (ext.manifest.main_script.size() >= 3 &&
           ext.manifest.main_script.substr(ext.manifest.main_script.size() - 3) == ".js") {
-        LoadJsPlugin(ext.manifest, script_path);
+        if (LoadJsPlugin(ext.manifest, script_path)) ReloadHosts(ext.manifest.name);
       }
     }
   }
@@ -760,6 +761,23 @@ void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &r
   LuaHostApi::SetActiveRunner(runner);
   call();
   MarkPanelsStale(panels, runner->plugin_name);
+}
+
+// A plugin was reloaded: answers its old script asked for are dropped by each host's
+// generation check. Every host that keeps per-plugin generations goes here, so a new
+// host can't be left out of a reload.
+void ExtHost::ReloadHosts(const std::string &plugin)
+{
+  github.Reload(plugin);
+  git.Reload(plugin);
+  tasks.Reload(plugin);
+}
+
+void ExtHost::ForgetWindow(void *window)
+{
+  github.ForgetWindow(window);
+  git.ForgetWindow(window);
+  tasks.ForgetWindow(window);
 }
 
 // The same editor/window context a command runs with (see ExtHost::ExecuteCommand
