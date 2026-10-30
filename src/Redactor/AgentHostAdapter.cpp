@@ -1,4 +1,5 @@
 #include "AgentHost.hpp"
+#include "AgentView.hpp"
 #include "Acp/AcpClient.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/FS.hpp"
@@ -98,6 +99,55 @@ AgentHost MakeAgentHost(RedactorWindow &window)
   host.closeReview = [&window, &app](const std::string &tab_name) {
     if (Editor *ed = _AgentUnfinishedReview(app, tab_name)) CloseEditorEverywhere(app, ed);
   };
+  host.agentOnly = [&app]() { return app.agent_only; };
+  host.agentDir = [&app]() { return app.agent_dir; };
+  host.fileExclude = [&app]() -> const std::vector<std::string> & { return app.config.editor.file_exclude; };
+  host.agentChoices = [&app]() { return AgentChoices(app.config); };
+  host.templates = [&app]() -> const std::vector<std::string> & { return app.config.agent_templates; };
+  host.addTemplate = [&app](const std::string &text) {
+    app.config.agent_templates.push_back(text);
+    app.SaveConfig();
+  };
+  host.optionPrefs = [&app]() -> const std::map<std::string, std::string> & { return app.agent_option_prefs; };
+  host.setOptionPref = [&app](const std::string &key, const std::string &value) { app.agent_option_prefs[key] = value; };
+  host.lastAgentChoice = [&app]() { return app.agent_choice; };
+  host.setLastAgentChoice = [&app](const std::string &choice) { app.agent_choice = choice; };
+  host.sessionState = [&app](const std::string &key) { return app.crash_recovery.GetSessionState(key); };
+  host.setSessionState = [&app](const std::string &key, const std::string &value) {
+    app.crash_recovery.SetSessionState(key, value);
+  };
+
+  host.treeRoot = [&window]() -> std::optional<std::string> {
+    if (window.file_tree.has_value() && window.file_tree->GetRoot()) return window.file_tree->GetRoot()->path.string();
+    return std::nullopt;
+  };
+  host.treeFiles = [&window]() {
+    std::vector<std::string> files;
+    if (!window.file_tree.has_value()) return files;
+    for (const auto &node : window.file_tree->nodes) {
+      if (node.is_directory || node.is_ignored) continue;
+      files.push_back(node.path.string());
+    }
+    return files;
+  };
+  host.activeFilePath = [&window]() -> std::optional<std::string> {
+    Editor *ed = window.GetEditor();
+    if (ed && ed->file_target.is_file) return ed->file_target.filename;
+    return std::nullopt;
+  };
+  host.selection = [&window]() {
+    ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
+    AgentSelection selection;
+    selection.has_file = info.has_file;
+    selection.file = std::move(info.file);
+    selection.start_line = info.start_line;
+    selection.start_col = info.start_col;
+    selection.end_line = info.end_line;
+    selection.end_col = info.end_col;
+    selection.text = std::move(info.text);
+    return selection;
+  };
+
   host.closeReviews = [&window, &app](const std::string &prefix) {
     for (;;) {
       Editor *stale = nullptr;

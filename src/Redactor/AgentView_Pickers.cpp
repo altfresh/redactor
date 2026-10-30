@@ -359,7 +359,7 @@ bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<Mo
 
 // The open picker's rows: names, and the one marked as current (-1: none).
 // May close the picker when it has nothing to show.
-void AgentView::PickerRows(RedactorApp &app, UiBuilder &ui, const AcpClient &agent, const std::vector<AgentChoice> &choices,
+void AgentView::PickerRows(UiBuilder &ui, const AcpClient &agent, const std::vector<AgentChoice> &choices,
                            const std::vector<MoreEntry> &more_entries, F32 width,
                            std::vector<std::string> &picker_names, int &picker_current)
 {
@@ -418,7 +418,7 @@ void AgentView::PickerRows(RedactorApp &app, UiBuilder &ui, const AcpClient &age
       picker_names.push_back("Back");
     }
   } else if (this->open_picker == PICKER_TEMPLATES) {
-    for (const std::string &text : app.config.agent_templates) {
+    for (const std::string &text : this->host.templates()) {
       std::string first_line = text.substr(0, text.find('\n'));
       picker_names.push_back(_AgentTruncate(ui, "font.ui", first_line, width - 24));
     }
@@ -458,7 +458,6 @@ void AgentView::PickerRows(RedactorApp &app, UiBuilder &ui, const AcpClient &age
 bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::vector<AgentChoice> &choices,
                            const std::vector<MoreEntry> &more_entries, int picked, int picker_current)
 {
-  RedactorApp &app = *window.app;
   int picker = this->open_picker;
   this->open_picker = PICKER_NONE;
   if (picker == PICKER_AGENT) {
@@ -497,13 +496,12 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
       if (!entry.path.empty()) _AgentOpenLocation(window, {entry.path, entry.line + 1});
     }
   } else if (picker == PICKER_TEMPLATES) {
-    const std::vector<std::string> &templates = app.config.agent_templates;
+    const std::vector<std::string> &templates = this->host.templates();
     if ((size_t)picked < templates.size()) {
       this->prompt_input.SetText(templates[picked]);
       this->prompt_input.focused = true;
     } else if (!this->prompt_input.buf.empty()) {
-      app.config.agent_templates.push_back(this->prompt_input.buf);
-      app.SaveConfig();
+      this->host.addTemplate(this->prompt_input.buf);
     }
   } else if (picker == PICKER_RULES) {
     if ((size_t)picked < agent.permission_rules.size()) {
@@ -543,7 +541,7 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
     const AcpConfigOption &option = agent.config_options[picker];
     if ((size_t)picked < option.options.size()) {
       agent.SetConfigOption(picker, option.options[picked].value);
-      window.app->agent_option_prefs[window.ActiveAgentView().choice + "/" + option.id] = option.options[picked].value;
+      this->host.setOptionPref(window.ActiveAgentView().choice + "/" + option.id, option.options[picked].value);
       if (option.id == "model" || option.category == "model" || option.api == AcpConfigOption::Api::SET_MODEL) {
         this->chosen_model = option.options[picked].value;
       }
@@ -565,20 +563,20 @@ int AgentView::PickerParent(int picker)
   }
 }
 
-static bool _AgentPanelShown(const RedactorWindow &window)
+static bool _AgentPanelShown(const AgentHost &host, const RedactorWindow &window)
 {
-  if (window.app->agent_only) return true;
+  if (host.agentOnly()) return true;
   return window.layout.show_sidebar && window.layout.show_sidebar_panel && window.sidebar_view == SidebarViewKind::AGENT;
 }
 
 bool AgentView::PickerShown(const RedactorWindow &window) const
 {
-  return this->open_picker != PICKER_NONE && _AgentPanelShown(window);
+  return this->open_picker != PICKER_NONE && _AgentPanelShown(this->host, window);
 }
 
 bool AgentView::OwnsKeyboard(const RedactorWindow &window) const
 {
-  return _AgentPanelShown(window) && (this->open_picker != PICKER_NONE || (this->find_open && this->find_input.focused));
+  return _AgentPanelShown(this->host, window) && (this->open_picker != PICKER_NONE || (this->find_open && this->find_input.focused));
 }
 
 bool AgentView::HandlePickerKey(RedactorWindow &window, SDL_Event &event)
@@ -641,11 +639,10 @@ bool AgentView::PressOutsidePicker(RedactorWindow &window, F32 x, F32 y)
 bool AgentView::DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &agent,
                            const std::vector<MoreEntry> &more_entries, F32 width)
 {
-  RedactorApp &app = *window.app;
-  std::vector<AgentChoice> choices = AgentChoices(app.config);
+  std::vector<AgentChoice> choices = this->host.agentChoices();
   std::vector<std::string> picker_names;
   int picker_current = -1;
-  this->PickerRows(app, ui, agent, choices, more_entries, width, picker_names, picker_current);
+  this->PickerRows(ui, agent, choices, more_entries, width, picker_names, picker_current);
   // Another picker (or this one opened again): the highlight starts on its current row.
   if (picker_names.empty() || this->highlight_for != this->open_picker) {
     this->highlight_for = picker_names.empty() ? PICKER_NONE : this->open_picker;
