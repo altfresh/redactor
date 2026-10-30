@@ -1,0 +1,141 @@
+# Refactoring Roadmap
+
+Where the core is heading, and in what order. Written 2026-10-30 from a scouting pass over `src/`
+and the first batch of changes it led to (#491-#508). The product plan is in `ROADMAP.md`; this
+file is about the code's shape.
+
+Sizes: S is under 150 changed lines, M under 500, L more. Each stage is meant to be one
+behaviour-preserving PR unless it says otherwise.
+
+## Target shape
+
+- **Layers are a ratchet.** `tests/test_layering.cpp` has no allowed upward includes left (#499).
+  New seams go in the lowest layer that can hold them.
+- **One implementation per mechanism.** The most common smell was copy-paste that drifted: Lua vs
+  Umka bindings, three host queues, four plugin activation paths, four picker key handlers, three
+  trims. The drift caused real bugs (below). Share first; change behaviour in a separate commit.
+- **Big objects give state to small owned types.** Editor (about 100 public members), RedactorWindow
+  (about 120 members) and AgentView (which takes `RedactorWindow&` everywhere) shrink by moving
+  cohesive state into types like `GhostText` or `AgentHost`, not by adding interfaces for their own sake.
+- **Every boundary has a test that fails when it erodes:** layering, the server/client route parity
+  test (#498), the real process runner grep, and (planned) a config key round-trip.
+
+## Bugs found
+
+Fixed:
+- Lua `tasks.execute` with `timeout_ms = 0` ran with no deadline and no 10-minute cap. (#491)
+- `TaskHost::Reload` was never called and Lua reloads skipped GitHub, so a reloaded script could get
+  its old version's answers. Reloads also dropped manifest config defaults. (#500)
+- A plugin whose script failed to load showed as enabled, with dead commands in the palette. (#501)
+- DAP refusals were only logged; `variables` responses passed the request seq as the
+  `variablesReference`. (#495)
+- `keymap_preset` was never saved: after a restart Settings showed "standard" over vim bindings. (#496)
+- F9 in the find box or DAP REPL set a breakpoint on the editor line behind it. (#494)
+- `std::tolower` on a signed `char` in the picker matchers (UB for bytes >= 0x80). (#493)
+
+Open:
+- `Config::Validate()` has no caller outside tests; its range checks never run in the app.
+- WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
+- The LSP and ACP clients have no request timeouts: a hung server keeps pending entries forever.
+- F7 `merge.nextConflict` has no `when` gate, like F9 had. Other shortcut commands are unaudited.
+- A WASM plugin that failed at load doesn't get its wasm command bindings after a good reload.
+- `DapService` puts every variables response into one flat list, so nested variables can't be shown.
+- Tests that fail now and then under full-suite load and pass alone:
+  `test_whitespace_and_guides_together`, `test_app_connect_frames_read_local_project`,
+  `test_app_editor_commands_ghost_text`.
+
+## Decisions needed
+
+1. **StrBuf vs AGENTS.md.** StrBuf allocates with `malloc` (rule 3 bans it), yet rule 5 names it the
+   type to migrate to. Either give StrBuf RAII chunk storage, or change rule 5. A rule that matches
+   the code today: `std::string` for owned text, `TempStringBuf` for short local strings, `StrBuf`
+   for many views that must stay valid in one scope.
+2. **One core library.** Building `REDACTOR_CORE_SOURCES` once would save a full core compile per
+   clean build, but unit_tests' `-UNDEBUG` would then turn on 23 asserts in the release app.
+3. **Plugin capabilities.** Should tasks and SQLite plugins get the consent prompt git and GitHub
+   plugins get? Should WASM plugins be held to their manifest at all?
+4. **SQLite twice.** Native `workbench.action.sqlite.*` commands and `extensions/sqlite` both exist.
+   `SqlExtension` is only used by a test.
+5. **Validate on load.** Clamp, reject, or warn when `redactor.toml` holds an out-of-range value?
+6. **Script argument strictness.** Lua raises on a missing or wrong-typed git argument; Umka passes
+   `""` or 0 through. Neither checks `max_count` (0 or less reaches `git log -n`). The shared host
+   layer needs one rule.
+
+## Tracks
+
+### 1. Script host (Lua, Umka, WASM)
+About 130 of the 287 binding functions were parallel copies, and the shared core is the
+`UmkaHostApi` namespace, which the Lua binding includes.
+- Done: shared task request builder (#491), shared git request builders (#492).
+- Next: move the 17 Lua-only `git.parse*` functions into the shared layer, so Umka gets them too. M.
+- Then: rename the shared statics out of `UmkaHostApi` into a runtime-neutral `ScriptHost`, so Lua
+  stops including the Umka binding. L, mostly mechanical.
+- Then: route WASM's editor and UI hosts through the same layer, with the manifest gate
+  (decision 3). M.
+
+### 2. Extension lifecycle
+- Done: one reload path for the hosts (#500), failed-load handling (#501), `AsyncHostQueue` (#502).
+- Next: one `ActivatePlugin(manifest)` for load and reload; the four language branches in
+  `Extension.cpp` become a table. M.
+- Then: a `Capability` enum parsed once in `ParseManifest`, and one gate instead of four permission
+  styles (decision 3). M.
+- Then: settle SQLite (decision 4). S.
+
+### 3. Editor
+- Done: `DebouncedRequest` and `DiskSync.cpp` (#503), image view as a nullable `Box` (#504), table
+  flags split into `CanShowTable` and `IsTableShown` (#505), `GhostText` (#506).
+- Next: a `ContentView` base with `Box<ContentView>` dispatch for table and image. The merge view
+  stays an overlay slot; the diff view is a text mode, not a content view. M.
+- Then: the ~15 `is_diff` gates become `IsEditable()` plus a diff-segment provider. M.
+- Then: review and hunk code into `ReviewEditor.cpp`; split `Editor::Event` by input domain. M each.
+- Later: a `VimHost` seam; VimEngine has about 300 direct `editor.` uses. L.
+
+### 4. App shell and input
+- Done: `FuzzyMatch` and `HandlePickerNavKey` (#493), the F9 gate and input tests (#494).
+- Next: audit every shortcut-bound command for a missing `when` gate, F7 first. S.
+- Then: an explicit, ordered `InputLayer` table over the existing `Handle*` functions in
+  `RedactorWindow::Event` (about 150 lines). The window and mouse pre-passes stay outside it; the AI
+  edit block splits into a modal half and a filter half. M.
+- Then: typed facades on `CommandContext` (`ctx.Editor()` first, 49 uses), one command group at a
+  time. M per group.
+- Then: the terminal-only Ctrl+Shift+T/W and Ctrl+PgUp/PgDn keys move into the command registry. S.
+- Then: one `PickerState` for the per-picker state structs, and the sidebar's own fuzzy matcher
+  switches to `FuzzyMatch`. S-M.
+- Later: `TerminalTabs`, the git poll into `GitService`, and a find/replace controller, all out of
+  RedactorWindow. M each.
+
+### 5. Agent panel boundary
+Product item: "Agent panel as an extension" in `ROADMAP.md`.
+- Done: stages 1-2, `AgentHost` for files, reviews, config, session and project reads (#507, #508).
+  Window and app crossings in the agent files went from about 140 to about 101.
+- Stage 3: drawing and handlers take `AgentHost&` and UI handles instead of `RedactorWindow&`. M.
+- Stage 4: move `MarkdownView` to UI (the one hard blocker), then the panel to `src/Agent` at
+  layer 4. M.
+- Stage 5: a read-only ACP snapshot per frame instead of reading `AcpClient` state directly. M.
+
+### 6. Protocol transport
+JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP` and has no timeouts.
+- Done: DAP error reporting and response correlation (#495).
+- Next: move JsonRpc to a neutral layer-1 module. S-M, mechanical.
+- Then: one pending-request table with deadlines and a `RpcReply {result, error, timed_out}`;
+  protocols keep their own cancel messages. Needs a per-method timeout policy, since LSP servers can
+  be slow while indexing. M.
+- Then: one way back to the main thread. Today there are four: MsgQue polling, AsyncJobPool
+  callbacks, RemoteLspBridge's inbox, and RemoteClient's blocking `Call`. L.
+
+### 7. Config as data
+- Done: `keymap_preset` saved (#496); PrConfig moved to Services (#499).
+- Next: a field table (`Key<T>` rows) that drives Load, Save and Validate, with maps and LSP arrays
+  as custom rows. M.
+- Then: a round-trip test over every key; Validate on load (decision 5). S.
+- Then: narrow config views, so `AgentChoices` and `_WindowFonts` take sub-structs. S each.
+
+### 8. Foundation and build
+- Done: `Structures` folded into TextEngine; `SplitLinesKeepEol` and `TrimSpace` in `Basics/Text.hpp`
+  (#497). RedactorServer route table with a client parity test (#498).
+- Next: `JoinPath` in Basics (`Extension.cpp` joins paths by hand in 7 places); UTF-8 encode and
+  decode out of `VtWindow` and `TerminalUI` into Basics. S each.
+- Then: StrBuf (decision 1) and the core library (decision 2). S.
+- Hygiene: fix the load-flaky tests above, and the existing warnings in
+  `tests/test_basics_and_structures.cpp:526` (`poll_event`) and `tests/test_acp_client.cpp`
+  (missing `AcpAttachment` initializers).
