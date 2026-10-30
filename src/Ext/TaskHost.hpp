@@ -43,6 +43,20 @@ struct TaskResult {
   std::string output; // interleaved stdout & stderr
 };
 
+// A spawn request as a script gave it, already unmarshalled by a binding
+// (Lua or Umka). Both bindings build their TaskRequest here, so the timeout
+// rule lives in one place.
+struct ScriptTaskSpec {
+  std::string command;
+  std::vector<std::string> args;
+  std::string cwd;
+  std::string input;
+  long long timeout_ms = 0; // as the script gave it: <= 0 keeps the default
+};
+
+// Positive timeouts replace the 30 s default and are capped at 10 minutes.
+TaskRequest MakeScriptTaskRequest(ScriptTaskSpec spec);
+
 struct TaskHost {
   AsyncJobPool *pool = nullptr; // null: run inline (unit tests)
   // What the command "@umka" runs: the interpreter that ships with the app,

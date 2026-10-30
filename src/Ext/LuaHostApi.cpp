@@ -2887,26 +2887,26 @@ static int Lua_TasksSpawn(lua_State *L)
     return 1;
   }
 
+  ScriptTaskSpec spec;
   const char *cmd = luaL_checkstring(L, 1);
-  TaskRequest req;
-  req.command = cmd ? cmd : "";
+  spec.command = cmd ? cmd : "";
 
   if (lua_istable(L, 2)) {
     int len = (int)lua_rawlen(L, 2);
     for (int i = 1; i <= len; ++i) {
       lua_rawgeti(L, 2, i);
       if (const char *s = lua_tostring(L, -1)) {
-        req.args.push_back(s);
+        spec.args.push_back(s);
       }
       lua_pop(L, 1);
     }
   }
 
   if (lua_isstring(L, 3)) {
-    req.cwd = lua_tostring(L, 3);
+    spec.cwd = lua_tostring(L, 3);
   }
 
-  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), std::move(req));
+  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), MakeScriptTaskRequest(std::move(spec)));
   if (task_id > 0) {
     lua_pushinteger(L, task_id);
   } else {
@@ -2924,9 +2924,9 @@ static int Lua_TasksExecute(lua_State *L)
     return 1;
   }
 
+  ScriptTaskSpec spec;
   const char *cmd = luaL_checkstring(L, 1);
-  TaskRequest req;
-  req.command = cmd ? cmd : "";
+  spec.command = cmd ? cmd : "";
 
   int cb_idx = -1;
 
@@ -2935,7 +2935,7 @@ static int Lua_TasksExecute(lua_State *L)
     for (int i = 1; i <= len; ++i) {
       lua_rawgeti(L, 2, i);
       if (const char *s = lua_tostring(L, -1)) {
-        req.args.push_back(s);
+        spec.args.push_back(s);
       }
       lua_pop(L, 1);
     }
@@ -2947,11 +2947,11 @@ static int Lua_TasksExecute(lua_State *L)
     cb_idx = 3;
   } else if (lua_istable(L, 3)) {
     lua_getfield(L, 3, "cwd");
-    if (lua_isstring(L, -1)) req.cwd = lua_tostring(L, -1);
+    if (lua_isstring(L, -1)) spec.cwd = lua_tostring(L, -1);
     lua_pop(L, 1);
 
     lua_getfield(L, 3, "timeout_ms");
-    if (lua_isinteger(L, -1)) req.timeout_ms = (int)lua_tointeger(L, -1);
+    if (lua_isinteger(L, -1)) spec.timeout_ms = lua_tointeger(L, -1);
     lua_pop(L, 1);
   }
 
@@ -2965,7 +2965,7 @@ static int Lua_TasksExecute(lua_State *L)
     cb_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   }
 
-  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), std::move(req), cb_ref);
+  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), MakeScriptTaskRequest(std::move(spec)), cb_ref);
   if (task_id > 0) {
     lua_pushinteger(L, task_id);
   } else {
