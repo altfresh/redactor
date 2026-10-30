@@ -85,8 +85,16 @@ struct Editor
   bool is_hovered;
   bool is_focused;
   EditorFileTarget file_target;
+  // Set for tabular files (CSV, or a result table an extension opened). The
+  // table is shown while table_view is set; the text is shown otherwise.
+  bool can_show_table = false;
   Box<TableView> table_view;
-  bool is_table;
+  bool CanShowTable() const { return this->can_show_table; }
+  void SetCanShowTable(bool can) { this->can_show_table = can; }
+  bool IsTableShown() const { return (bool)this->table_view; }
+  TableView *Table() const { return this->table_view.get(); }
+  // Makes this editor a table and shows it.
+  void ShowAsTable(ResourcePack &resources);
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
   // The rendered markdown, read-only, shown in place of the text.

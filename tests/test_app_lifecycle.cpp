@@ -211,7 +211,7 @@ void test_app_ext_host_open_table()
   assert(t.app->ext_host.open_table_fn(&t.Window(), "data.csv", "name,qty\nbolt,4\n"));
   t.Frames(2);
   Editor *table = t.ActiveEditor();
-  assert(table && table->is_table);
+  assert(table && table->CanShowTable());
   assert(table->read_only);
   assert(TestApp::Text(*table) == "name,qty\nbolt,4\n");
   assert(!t.app->ext_host.open_table_fn(nullptr, "x.csv", "a\n"));

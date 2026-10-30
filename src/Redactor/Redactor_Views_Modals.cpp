@@ -267,7 +267,7 @@ static void PutTabContextMenu(RedactorWindow &window, ContextMenu &menu)
 
 static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Editor &editor)
 {
-  TableView &tv = *editor.table_view;
+  TableView &tv = *editor.Table();
   TableView::Sel sel = tv.Selection();
   if (menu.AddButton("Copy")) SDL_SetClipboardText(tv.CopyText(editor).c_str());
   bool editable = !editor.read_only;
@@ -301,7 +301,7 @@ static void PutEditorContextMenu(RedactorWindow &window, ContextMenu &menu)
   DockNode *leaf = window.dock.FindNode(window.context_menu.leaf_id);
   Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(leaf->editor_index) : nullptr;
   if (!editor) return;
-  if (editor->table_view) {
+  if (editor->IsTableShown()) {
     PutTableContextMenu(window, menu, *editor);
     return;
   }

@@ -245,19 +245,19 @@ bool EditorController::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 
 void EditorController::LoadTableSettings(Editor &editor)
 {
-  if (!editor.table_view || !this->crash_recovery) return;
+  if (!editor.IsTableShown() || !this->crash_recovery) return;
   if (auto json = this->crash_recovery->GetSessionState("table:" + editor.file_target.filename)) {
-    editor.table_view->LoadSettingsJson(*json);
+    editor.Table()->LoadSettingsJson(*json);
   }
 }
 
 void EditorController::SaveTableSettings()
 {
   for (auto &ed : this->editors) {
-    if (!ed->table_view || !ed->table_view->settings_changed) continue;
-    ed->table_view->settings_changed = false;
+    if (!ed->IsTableShown() || !ed->Table()->settings_changed) continue;
+    ed->Table()->settings_changed = false;
     if (this->crash_recovery) {
-      this->crash_recovery->SetSessionState("table:" + ed->file_target.filename, ed->table_view->SettingsJson());
+      this->crash_recovery->SetSessionState("table:" + ed->file_target.filename, ed->Table()->SettingsJson());
     }
   }
 }

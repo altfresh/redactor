@@ -359,9 +359,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
         SDL_SetCursor(this->cursor_ns_resize);
-      } else if (on_editor && hover_editor->table_view) {
-        TableHit hit = hover_editor->table_view->HitTest({mx, my});
-        SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->table_view->drag == TableView::Drag::RESIZE
+      } else if (on_editor && hover_editor->IsTableShown()) {
+        TableHit hit = hover_editor->Table()->HitTest({mx, my});
+        SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->Table()->drag == TableView::Drag::RESIZE
                         ? this->cursor_ew_resize : this->cursor_default);
       } else if (on_editor || on_terminal) {
         SDL_SetCursor(this->cursor_text);

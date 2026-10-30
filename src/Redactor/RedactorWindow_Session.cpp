@@ -294,7 +294,7 @@ Sessions::SessionData CaptureSession(RedactorWindow &window, const std::string &
       es.cursor_col = ed->cursor_a.column;
       es.scroll_y = ed->target_scroll;
       es.scroll_x = ed->target_scroll_x;
-      es.is_table_view = (bool)ed->table_view;
+      es.is_table_view = ed->IsTableShown();
       data.editors.push_back(std::move(es));
       old_to_new_idx[i] = new_idx++;
     }

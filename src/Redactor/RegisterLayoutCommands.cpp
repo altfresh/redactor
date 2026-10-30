@@ -180,7 +180,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->table_view;
+      return editor && !editor->IsTableShown();
     }
   });
 
