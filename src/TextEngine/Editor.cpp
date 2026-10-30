@@ -918,7 +918,6 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   this->file_target.is_file = false;
   this->is_table = false;
   this->is_markdown = false;
-  this->is_image = false;
   this->extension = ext_registry.fallback;
   if (this->extension) {
     auto doc = _EdMakeDocInfo(*this);
@@ -949,10 +948,10 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
            s == ".tiff" || s == ".tif" || s == ".svg";
   };
   if (is_img(ext)) {
-    this->is_image = true;
     this->is_dirty = false;
     this->enable_completions = false;
-    this->image_view.Open(*this, resources, filename);
+    this->image_view = Box<ImageView>::Make();
+    this->image_view->Open(*this, resources, filename);
     return;
   }
 
@@ -1059,8 +1058,8 @@ bool Editor::Save()
 
 Editor::~Editor()
 {
-  if (this->is_image) {
-    this->image_view.Close(this->res);
+  if (this->image_view) {
+    this->image_view->Close(this->res);
   }
 
   // Their answers would be written into this editor.
@@ -1142,8 +1141,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     if (input == MergeView::Input::HANDLED) return true;
   }
 
-  if (this->is_image) {
-    return this->image_view.Event(*this, event, resources);
+  if (this->image_view) {
+    return this->image_view->Event(*this, event, resources);
   }
 
   // The table handles its own input; keys mustn't edit the hidden text.
@@ -2403,11 +2402,11 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  bool replaces_text = this->table_view || this->is_image;
+  bool replaces_text = this->table_view || this->image_view;
   if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
   if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
-  if (this->is_image) {
-    this->image_view.Draw(*this, this->rect, gfx, resources);
+  if (this->image_view) {
+    this->image_view->Draw(*this, this->rect, gfx, resources);
   } else if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {

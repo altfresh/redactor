@@ -90,8 +90,11 @@ struct Editor
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
   // The rendered markdown, read-only, shown in place of the text.
-  bool is_image=false;
-  ImageView image_view;
+  // Set for image files, whether or not the image loaded: a failed load
+  // keeps the view, which shows its error.
+  Box<ImageView> image_view;
+  bool IsImage() const { return (bool)this->image_view; }
+  ImageView *Image() const { return this->image_view.get(); }
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
