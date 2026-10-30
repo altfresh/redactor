@@ -18,3 +18,14 @@ inline auto SplitLinesKeepEol(std::string_view text) -> std::vector<std::string_
   }
   return lines;
 }
+
+// Drops leading and trailing whitespace (C locale isspace: space, \t, \n, \v,
+// \f, \r). The result views into `text`.
+inline auto TrimSpace(std::string_view text) -> std::string_view
+{
+  size_t start = 0;
+  while (start < text.size() && std::isspace((unsigned char)text[start])) start++;
+  size_t end = text.size();
+  while (end > start && std::isspace((unsigned char)text[end - 1])) end--;
+  return text.substr(start, end - start);
+}

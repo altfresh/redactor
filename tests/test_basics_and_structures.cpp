@@ -2375,3 +2375,13 @@ void test_split_lines_keep_eol()
   assert((SplitLinesKeepEol("\n\n") == V{"\n", "\n"}));
 }
 REGISTER_TEST(test_split_lines_keep_eol);
+
+void test_trim_space()
+{
+  assert(TrimSpace("") == "");
+  assert(TrimSpace(" \t\r\n\v\f") == "");
+  assert(TrimSpace("  a b  ") == "a b");
+  assert(TrimSpace("\n x\r\n") == "x");
+  assert(TrimSpace("x") == "x");
+}
+REGISTER_TEST(test_trim_space);

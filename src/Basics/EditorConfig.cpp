@@ -1,4 +1,5 @@
 #include "EditorConfig.hpp"
+#include "Basics/Text.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -140,13 +141,6 @@ static std::string _EcLower(std::string_view text)
   return out;
 }
 
-static std::string_view _EcTrim(std::string_view text)
-{
-  while (!text.empty() && std::isspace((unsigned char)text.front())) text.remove_prefix(1);
-  while (!text.empty() && std::isspace((unsigned char)text.back())) text.remove_suffix(1);
-  return text;
-}
-
 static void _EcSet(EditorConfigProps &props, const std::string &key, const std::string &value)
 {
   bool unset = value == "unset";
@@ -187,7 +181,7 @@ void ApplyEditorConfigText(EditorConfigProps &props, std::string_view text, std:
   std::istringstream lines{std::string(text)};
   std::string raw;
   while (std::getline(lines, raw)) {
-    std::string_view line = _EcTrim(raw);
+    std::string_view line = TrimSpace(raw);
     if (line.empty() || line[0] == '#' || line[0] == ';') continue;
     if (line[0] == '[') {
       size_t close = line.rfind(']');
@@ -198,8 +192,8 @@ void ApplyEditorConfigText(EditorConfigProps &props, std::string_view text, std:
     }
     size_t eq = line.find('=');
     if (eq == std::string_view::npos) continue;
-    std::string key = _EcLower(_EcTrim(line.substr(0, eq)));
-    std::string value = _EcLower(_EcTrim(line.substr(eq + 1)));
+    std::string key = _EcLower(TrimSpace(line.substr(0, eq)));
+    std::string value = _EcLower(TrimSpace(line.substr(eq + 1)));
     if (!in_section) {
       if (key == "root") root = value == "true";
       continue;
