@@ -52,3 +52,19 @@ auto DiskHash(std::string_view bytes) -> U64;
 auto DiskStampRacy(const FS::FileStamp &stamp, I64 now_ns) -> bool;
 // The file clock now, in the units of FileStamp::mtime.
 auto DiskClockNow() -> I64;
+
+struct Editor;
+
+// The file's stamp; nullopt for a remote backend, whose files aren't stamped.
+auto DiskStampOf(std::string_view path) -> std::optional<FS::FileStamp>;
+// Records `bytes` (stamped `stamp`) as what the buffer matches on disk.
+void DiskRecordBytes(DiskRecord &record, std::optional<FS::FileStamp> stamp, std::string_view bytes);
+// Records the file at `path` as it is now (no file: nothing recorded).
+void DiskRecordPath(DiskRecord &record, std::string_view path);
+// Records `bytes` as a version flagged and left alone (DiskRecord::seen_stamp).
+void DiskMarkSeen(DiskRecord &record, std::optional<FS::FileStamp> stamp, std::string_view bytes);
+// What the file is now, as DiskSyncDecide sees it against `record` for the
+// editor's buffer, which is `dirty`: the stamp, and the bytes (in `bytes`)
+// if that isn't enough.
+auto DiskProbe(Editor &editor, const DiskRecord &record, bool dirty, DiskNow &now,
+               std::optional<std::string> &bytes) -> DiskAction;

@@ -863,73 +863,6 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
-// --- Keeping in step with the disk (see DiskSync) ---
-
-// A remote backend's files aren't stamped: they're never checked.
-static
-auto _EdDiskStamp(std::string_view path) -> std::optional<FS::FileStamp>
-{
-  if (!FS::IsBackendLocal()) return std::nullopt;
-  return FS::Local::GetFileStamp(path);
-}
-
-static
-void _EdRecordDisk(Editor &editor, std::optional<FS::FileStamp> stamp, std::string_view bytes)
-{
-  editor.disk = {
-    .stamp = stamp,
-    .hash = DiskHash(bytes),
-    .racy = stamp && DiskStampRacy(*stamp, DiskClockNow()),
-  };
-}
-
-static
-void _EdRecordDiskNow(Editor &editor)
-{
-  std::optional<FS::FileStamp> stamp = _EdDiskStamp(editor.file_target.filename);
-  std::optional<std::string> bytes = stamp ? FS::ReadRawFileString(editor.file_target.filename) : std::nullopt;
-  _EdRecordDisk(editor, bytes ? stamp : std::nullopt, bytes.value_or(""));
-}
-
-// The file's bytes the buffer would save.
-static
-auto _EdDiskBytes(Editor &editor) -> std::string
-{
-  return DocConvToStr(editor.buffer.GetRange(editor.buffer.GetWholeRange()), DocConvDir::WRITE, editor.doc_info);
-}
-
-// A version flagged and left alone (see DiskRecord::seen_stamp).
-static
-void _EdMarkSeen(Editor &editor, std::optional<FS::FileStamp> stamp, std::string_view bytes)
-{
-  editor.disk.seen_stamp = stamp;
-  editor.disk.seen_hash = DiskHash(bytes);
-  editor.disk.seen_racy = stamp && DiskStampRacy(*stamp, DiskClockNow());
-}
-
-// What the file is now, as DiskSyncDecide sees it against `record` for a
-// buffer that is `dirty`: the stamp, and the bytes (in `bytes`) if that
-// isn't enough.
-static
-auto _EdProbeDisk(Editor &editor, const DiskRecord &record, bool dirty, DiskNow &now,
-                  std::optional<std::string> &bytes) -> DiskAction
-{
-  const std::string &path = editor.file_target.filename;
-  now = DiskNow{};
-  now.stamp = _EdDiskStamp(path);
-  DiskAction action = DiskSyncDecide(record, now, dirty);
-  if (action != DiskAction::READ) return action;
-  bytes = FS::ReadRawFileString(path);
-  if (!bytes) {
-    now = {}; // gone since the stat
-  } else {
-    now.hash = DiskHash(*bytes);
-    bool known = (record.stamp && record.hash == *now.hash) || (record.seen_stamp && record.seen_hash == *now.hash);
-    if (dirty && !known) now.matches_buffer = _EdDiskBytes(editor) == *bytes;
-  }
-  return DiskSyncDecide(record, now, dirty);
-}
-
 static
 void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
   // Gather ranges and text
@@ -1035,14 +968,14 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     file = contents;
     // Given text (restored unsaved work, a save-as): the disk's own version
     // is what later changes are measured against.
-    _EdRecordDiskNow(*this);
+    DiskRecordPath(this->disk, this->file_target.filename);
   } else {
     // Stamped before reading: a write in between shows as a change later.
-    std::optional<FS::FileStamp> stamp = _EdDiskStamp(filename);
+    std::optional<FS::FileStamp> stamp = DiskStampOf(filename);
     Doctor::Profile("Editor::LoadFile", [&]{
       file = FS::ReadRawFileString(filename);
     });
-    _EdRecordDisk(*this, file ? stamp : std::nullopt, file.value_or(""));
+    DiskRecordBytes(this->disk, file ? stamp : std::nullopt, file.value_or(""));
   }
 
   if (!file.has_value()) {
@@ -1099,7 +1032,7 @@ bool Editor::Save()
       return false;
     }
     this->is_dirty = false;
-    _EdRecordDisk(*this, _EdDiskStamp(this->file_target.filename), buf_conv);
+    DiskRecordBytes(this->disk, DiskStampOf(this->file_target.filename), buf_conv);
     this->disk_notice = DiskNotice::NONE;
     if (!existed) this->Raise(EditorEvent::Kind::CreatedFile);
     if (LspClient *lsp_client = this->GetLSP()) {
@@ -2387,7 +2320,7 @@ bool _EdTakeDiskText(Editor &editor, std::optional<FS::FileStamp> stamp, std::st
   // It matches the disk now.
   editor.is_dirty = false;
   editor.enable_completions = false;
-  _EdRecordDisk(editor, stamp, raw);
+  DiskRecordBytes(editor.disk, stamp, raw);
   editor.disk_notice = Editor::DiskNotice::NONE;
   editor.RefreshGitBaseline();
   editor.UpdateGutterDiff();
@@ -2399,7 +2332,7 @@ bool Editor::ReloadFromFile()
   if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff) {
     return false;
   }
-  std::optional<FS::FileStamp> stamp = _EdDiskStamp(this->file_target.filename);
+  std::optional<FS::FileStamp> stamp = DiskStampOf(this->file_target.filename);
   auto raw = FS::ReadRawFileString(this->file_target.filename);
   if (!raw.has_value()) {
     return false;
@@ -2407,42 +2340,36 @@ bool Editor::ReloadFromFile()
   return _EdTakeDiskText(*this, stamp, *raw);
 }
 
-bool Editor::TracksDisk() const
-{
-  return this->file_target.is_file && !this->file_target.filename.empty() && !this->is_diff && !this->review &&
-         !this->read_only && !this->is_image && !this->is_sql_scratch && !this->IsSpecialTab() && FS::IsBackendLocal();
-}
-
 auto Editor::CheckDisk() -> DiskAction
 {
   if (!this->TracksDisk()) return DiskAction::NONE;
   DiskNow now;
   std::optional<std::string> bytes;
-  DiskAction action = _EdProbeDisk(*this, this->disk, this->is_dirty, now, bytes);
+  DiskAction action = DiskProbe(*this, this->disk, this->is_dirty, now, bytes);
   switch (action) {
   case DiskAction::NONE:
   case DiskAction::READ:
     break;
   case DiskAction::RECORD:
     // Back to what the buffer matched (or was told to keep): nothing to settle.
-    _EdRecordDisk(*this, now.stamp, *bytes);
+    DiskRecordBytes(this->disk, now.stamp, *bytes);
     this->disk_notice = DiskNotice::NONE;
     break;
   case DiskAction::RELOAD:
     // Not text anymore: flagged, and left for the user.
     if (!_EdTakeDiskText(*this, now.stamp, *bytes)) {
-      _EdMarkSeen(*this, now.stamp, *bytes);
+      DiskMarkSeen(this->disk, now.stamp, *bytes);
       this->disk_notice = DiskNotice::CHANGED;
     }
     break;
   case DiskAction::ADOPT:
-    _EdRecordDisk(*this, now.stamp, *bytes);
+    DiskRecordBytes(this->disk, now.stamp, *bytes);
     this->is_dirty = false;
     this->disk_notice = DiskNotice::NONE;
     break;
   case DiskAction::CONFLICT:
   case DiskAction::SEEN:
-    _EdMarkSeen(*this, now.stamp, *bytes);
+    DiskMarkSeen(this->disk, now.stamp, *bytes);
     this->disk_notice = DiskNotice::CHANGED;
     break;
   case DiskAction::DELETED:
@@ -2450,26 +2377,6 @@ auto Editor::CheckDisk() -> DiskAction
     break;
   }
   return action;
-}
-
-bool Editor::SaveWouldOverwrite()
-{
-  if (!this->TracksDisk()) return false;
-  DiskNow now;
-  std::optional<std::string> bytes;
-  // As if there were unsaved changes: a save replaces whatever is there,
-  // including a version already flagged.
-  DiskRecord record = this->disk;
-  record.seen_stamp = std::nullopt;
-  DiskAction action = _EdProbeDisk(*this, record, true, now, bytes);
-  if (action == DiskAction::RECORD) _EdRecordDisk(*this, now.stamp, *bytes);
-  return action == DiskAction::CONFLICT;
-}
-
-void Editor::KeepMine()
-{
-  _EdRecordDiskNow(*this);
-  this->disk_notice = DiskNotice::NONE;
 }
 
 bool Editor::ReplaceFileText(const std::string &text)
@@ -3405,27 +3312,27 @@ void Editor::UpdateSymbolHighlights(U64 now)
   bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_highlight &&
                 this->file_target.is_file && !this->is_diff && Buffer::CursorsEqual(cursor_a, cursor_b) &&
                 this->extra_cursors.empty();
+  auto &wait = state.wait;
   if (!wanted) {
     this->lsp_highlights.clear();
-    state.asked = false;
+    wait.asked = false;
     return;
   }
 
-  if (!Buffer::CursorsEqual(cursor_a, state.cursor) || buffer.revision != state.revision) {
-    bool edited = buffer.revision != state.revision;
+  if (!Buffer::CursorsEqual(cursor_a, state.cursor) || buffer.revision != wait.revision) {
+    bool edited = buffer.revision != wait.revision;
     bool on_one = std::any_of(lsp_highlights.begin(), lsp_highlights.end(), [&](const LspHighlight &h) {
       BufferCurs from = {(int)h.start_line, (int)h.start_col}, to = {(int)h.end_line, (int)h.end_col};
       return from <= cursor_a && cursor_a <= to;
     });
     if (edited || !on_one) this->lsp_highlights.clear();
     state.cursor = cursor_a;
-    state.revision = buffer.revision;
-    state.since = now;
-    state.asked = false;
+    wait.revision = buffer.revision;
+    wait.Restart(now);
   }
 
-  if (!state.asked && now - state.since >= highlight_delay_ms) {
-    state.asked = true;
+  if (wait.Due(now, highlight_delay_ms)) {
+    wait.asked = true;
     // A newer request supersedes this one (same owner), so an answer is
     // always about where the cursor last rested.
     lsp_client->SendReqDocumentHighlight({
@@ -3440,25 +3347,24 @@ void Editor::UpdateSymbolHighlights(U64 now)
 
 void Editor::UpdateSemanticTokens(U64 now)
 {
-  auto &state = this->semantic_tokens_state;
+  auto &wait = this->semantic_tokens_state;
   LspClient *lsp_client = this->GetLSP();
   bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_semantic_tokens &&
                 this->file_target.is_file && !this->is_diff;
   if (!wanted) {
     this->lsp_semantic_tokens.clear();
     this->semantic_highlight_valid = false;
-    state.asked = false;
+    wait.asked = false;
     return;
   }
 
-  if (buffer.revision != state.revision) {
-    state.revision = buffer.revision;
-    state.since = now;
-    state.asked = false;
+  if (buffer.revision != wait.revision) {
+    wait.revision = buffer.revision;
+    wait.Restart(now);
   }
 
-  if (!state.asked && now - state.since >= semantic_tokens_delay_ms) {
-    state.asked = true;
+  if (wait.Due(now, semantic_tokens_delay_ms)) {
+    wait.asked = true;
     lsp_client->SendReqSemanticTokensFull(file_target.filename, this,
       [this, revision = buffer.revision](std::vector<LspSemanticToken> tokens) {
         if (buffer.revision == revision) {
@@ -3473,27 +3379,27 @@ void Editor::UpdateSemanticTokens(U64 now)
 void Editor::UpdateInlayHints(U64 now, I64 visible_top_line, I64 visible_bot_line)
 {
   auto &state = this->inlay_hints_state;
+  auto &wait = state.wait;
   LspClient *lsp_client = this->GetLSP();
   bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_inlay_hints &&
                 this->file_target.is_file && !this->is_diff;
   if (!wanted) {
     this->lsp_inlay_hints.clear();
-    state.asked = false;
+    wait.asked = false;
     return;
   }
 
-  if (buffer.revision != state.revision ||
+  if (buffer.revision != wait.revision ||
       visible_top_line != state.top_line ||
       visible_bot_line != state.bot_line) {
-    state.revision = buffer.revision;
+    wait.revision = buffer.revision;
     state.top_line = visible_top_line;
     state.bot_line = visible_bot_line;
-    state.since = now;
-    state.asked = false;
+    wait.Restart(now);
   }
 
-  if (!state.asked && now - state.since >= inlay_hints_delay_ms) {
-    state.asked = true;
+  if (wait.Due(now, inlay_hints_delay_ms)) {
+    wait.asked = true;
     lsp_client->SendReqInlayHint({
       .text_document_uri = file_target.filename,
       .start_line = std::max<I64>(0, visible_top_line - 10),

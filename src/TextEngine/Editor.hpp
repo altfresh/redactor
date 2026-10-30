@@ -56,6 +56,21 @@ struct EditorFileTarget
   std::string filename;
 };
 
+// The wait before an LSP request about the text, the cursor or the view is
+// sent: it starts over whenever that changes, and the request goes out once
+// the wait has run `delay_ms` without a change.
+struct DebouncedRequest
+{
+  U64 revision = 0; // the buffer revision the wait is for
+  U64 since = 0;    // when the wait started
+  bool asked = false;
+
+  // The key changed at `now`: the wait starts over.
+  void Restart(U64 now) { since = now; asked = false; }
+  // The wait is over and the request hasn't gone out yet.
+  bool Due(U64 now, U64 delay_ms) const { return !asked && now - since >= delay_ms; }
+};
+
 struct Editor
 {
   Buffer buffer;
@@ -385,9 +400,7 @@ struct Editor
   struct
   {
     BufferCurs cursor = {-1, -1};
-    U64 revision = 0;
-    U64 since = 0;      // when the cursor or text last changed
-    bool asked = false; // about this cursor and text
+    DebouncedRequest wait; // restarts when the cursor or text changes
   } highlight_state;
 
   // LSP Semantic Tokens
@@ -397,12 +410,7 @@ struct Editor
   std::vector<TextLine> semantic_highlight_lines;
   U64 semantic_highlight_revision = 0;
   bool semantic_highlight_valid = false;
-  struct
-  {
-    U64 revision = 0;
-    U64 since = 0;
-    bool asked = false;
-  } semantic_tokens_state;
+  DebouncedRequest semantic_tokens_state;
   void UpdateSemanticTokens(U64 now);
   void RebuildSemanticHighlights(const std::vector<TextLine> &base_lines);
 
@@ -412,9 +420,7 @@ struct Editor
   U64 lsp_inlay_hints_revision = 0;
   struct
   {
-    U64 revision = 0;
-    U64 since = 0;
-    bool asked = false;
+    DebouncedRequest wait; // restarts when the text or the visible lines change
     I64 top_line = -1;
     I64 bot_line = -1;
   } inlay_hints_state;
