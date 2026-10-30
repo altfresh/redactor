@@ -3405,27 +3405,27 @@ void Editor::UpdateSymbolHighlights(U64 now)
   bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_highlight &&
                 this->file_target.is_file && !this->is_diff && Buffer::CursorsEqual(cursor_a, cursor_b) &&
                 this->extra_cursors.empty();
+  auto &wait = state.wait;
   if (!wanted) {
     this->lsp_highlights.clear();
-    state.asked = false;
+    wait.asked = false;
     return;
   }
 
-  if (!Buffer::CursorsEqual(cursor_a, state.cursor) || buffer.revision != state.revision) {
-    bool edited = buffer.revision != state.revision;
+  if (!Buffer::CursorsEqual(cursor_a, state.cursor) || buffer.revision != wait.revision) {
+    bool edited = buffer.revision != wait.revision;
     bool on_one = std::any_of(lsp_highlights.begin(), lsp_highlights.end(), [&](const LspHighlight &h) {
       BufferCurs from = {(int)h.start_line, (int)h.start_col}, to = {(int)h.end_line, (int)h.end_col};
       return from <= cursor_a && cursor_a <= to;
     });
     if (edited || !on_one) this->lsp_highlights.clear();
     state.cursor = cursor_a;
-    state.revision = buffer.revision;
-    state.since = now;
-    state.asked = false;
+    wait.revision = buffer.revision;
+    wait.Restart(now);
   }
 
-  if (!state.asked && now - state.since >= highlight_delay_ms) {
-    state.asked = true;
+  if (wait.Due(now, highlight_delay_ms)) {
+    wait.asked = true;
     // A newer request supersedes this one (same owner), so an answer is
     // always about where the cursor last rested.
     lsp_client->SendReqDocumentHighlight({
@@ -3440,25 +3440,24 @@ void Editor::UpdateSymbolHighlights(U64 now)
 
 void Editor::UpdateSemanticTokens(U64 now)
 {
-  auto &state = this->semantic_tokens_state;
+  auto &wait = this->semantic_tokens_state;
   LspClient *lsp_client = this->GetLSP();
   bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_semantic_tokens &&
                 this->file_target.is_file && !this->is_diff;
   if (!wanted) {
     this->lsp_semantic_tokens.clear();
     this->semantic_highlight_valid = false;
-    state.asked = false;
+    wait.asked = false;
     return;
   }
 
-  if (buffer.revision != state.revision) {
-    state.revision = buffer.revision;
-    state.since = now;
-    state.asked = false;
+  if (buffer.revision != wait.revision) {
+    wait.revision = buffer.revision;
+    wait.Restart(now);
   }
 
-  if (!state.asked && now - state.since >= semantic_tokens_delay_ms) {
-    state.asked = true;
+  if (wait.Due(now, semantic_tokens_delay_ms)) {
+    wait.asked = true;
     lsp_client->SendReqSemanticTokensFull(file_target.filename, this,
       [this, revision = buffer.revision](std::vector<LspSemanticToken> tokens) {
         if (buffer.revision == revision) {
@@ -3473,27 +3472,27 @@ void Editor::UpdateSemanticTokens(U64 now)
 void Editor::UpdateInlayHints(U64 now, I64 visible_top_line, I64 visible_bot_line)
 {
   auto &state = this->inlay_hints_state;
+  auto &wait = state.wait;
   LspClient *lsp_client = this->GetLSP();
   bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_inlay_hints &&
                 this->file_target.is_file && !this->is_diff;
   if (!wanted) {
     this->lsp_inlay_hints.clear();
-    state.asked = false;
+    wait.asked = false;
     return;
   }
 
-  if (buffer.revision != state.revision ||
+  if (buffer.revision != wait.revision ||
       visible_top_line != state.top_line ||
       visible_bot_line != state.bot_line) {
-    state.revision = buffer.revision;
+    wait.revision = buffer.revision;
     state.top_line = visible_top_line;
     state.bot_line = visible_bot_line;
-    state.since = now;
-    state.asked = false;
+    wait.Restart(now);
   }
 
-  if (!state.asked && now - state.since >= inlay_hints_delay_ms) {
-    state.asked = true;
+  if (wait.Due(now, inlay_hints_delay_ms)) {
+    wait.asked = true;
     lsp_client->SendReqInlayHint({
       .text_document_uri = file_target.filename,
       .start_line = std::max<I64>(0, visible_top_line - 10),
