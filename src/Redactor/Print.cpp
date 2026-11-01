@@ -7,6 +7,7 @@
 #include "Doctor/Doctor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/Treesitter.hpp"
+#include "TextEngine/MdCodeHighlight.hpp"
 #include "TextEngine/Editor.hpp"
 #include "md4c-html.h"
 #include "SDL3/SDL_dialog.h"
@@ -71,6 +72,94 @@ static void _PrintMdOutput(const MD_CHAR *text, MD_SIZE size, void *userdata)
   ((std::string *)userdata)->append(text, size);
 }
 
+// What md_html wrote for `html`'s fenced code blocks with a language tag
+// (<pre><code class="language-x">), colored with the light theme through the
+// same highlighter as the editor's preview. A block of an unknown language
+// stays as md_html wrote it.
+static auto _PrintHighlightFences(const std::string &html) -> std::string
+{
+  static const std::string_view OPEN = "<pre><code class=\"language-", CLOSE = "</code></pre>";
+  HighlightScopes hl = _PrintScopes();
+  Rgba plain = hl.GetOr(hl.Map("ui.text"), {0x222222FF}).color;
+  std::string out;
+  size_t at = 0;
+  while (true) {
+    size_t open = html.find(OPEN, at);
+    size_t lang_end = open == std::string::npos ? open : html.find("\">", open + OPEN.size());
+    size_t close = lang_end == std::string::npos ? lang_end : html.find(CLOSE, lang_end);
+    if (close == std::string::npos) break;
+    std::string lang = html.substr(open + OPEN.size(), lang_end - open - OPEN.size());
+    std::string_view body(html.data() + lang_end + 2, close - lang_end - 2);
+
+    // The code as lines, md_html's entities undone.
+    std::vector<std::string> lines;
+    std::string line;
+    static const std::pair<std::string_view, char> ENTITIES[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}};
+    for (size_t i = 0; i < body.size(); i++) {
+      if (body[i] == '\n') {
+        lines.push_back(std::move(line));
+        line.clear();
+        continue;
+      }
+      bool entity = false;
+      for (auto &[name, c] : ENTITIES) {
+        if (body.substr(i, name.size()) == name) {
+          line += c;
+          i += name.size() - 1;
+          entity = true;
+          break;
+        }
+      }
+      if (!entity) line += body[i];
+    }
+    if (!line.empty()) lines.push_back(std::move(line));
+
+    auto runs = MdHighlightCode(hl, lang, lines);
+    out.append(html, at, open - at);
+    if (runs.empty()) {
+      out.append(html, open, close + CLOSE.size() - open);
+    } else {
+      out += OPEN;
+      out += lang;
+      out += "\">";
+      for (size_t n = 0; n < lines.size(); n++) {
+        // Runs are in code points; `advance` walks the line to a boundary.
+        std::string_view text = lines[n];
+        size_t byte = 0;
+        U32 column = 0;
+        auto advance = [&](U32 to) -> size_t {
+          while (byte < text.size() && column < to) {
+            byte++;
+            while (byte < text.size() && ((unsigned char)text[byte] & 0xC0) == 0x80) byte++;
+            column++;
+          }
+          return byte;
+        };
+        size_t printed = 0;
+        for (const MdCodeRun &run : runs[n]) {
+          size_t from = advance(run.start), to = advance(run.end);
+          if (from < printed || to <= from) continue;
+          _PrintEscape(out, text.substr(printed, from - printed));
+          if (run.color != plain) {
+            char span[40];
+            snprintf(span, sizeof span, "<span style=\"color:#%06x\">", (unsigned)(run.color >> 8));
+            out += span;
+          }
+          _PrintEscape(out, text.substr(from, to - from));
+          if (run.color != plain) out += "</span>";
+          printed = to;
+        }
+        _PrintEscape(out, text.substr(printed));
+        out += '\n';
+      }
+      out += CLOSE;
+    }
+    at = close + CLOSE.size();
+  }
+  out.append(html, at, std::string::npos);
+  return out;
+}
+
 static const char *_PRINT_CSS = R"(
 body { margin: 0; background: #ffffff; color: #222222;
        font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -119,10 +208,12 @@ auto RenderPrintHtml(Editor &editor, const PrintOptions &options) -> std::string
     // The same Markdown the editor's preview reads; raw HTML in it shows as text.
     std::string text = buffer.GetRange(range);
     out += "<div class=\"markdown\">\n";
-    md_html(text.data(), (MD_SIZE)text.size(), _PrintMdOutput, &out,
+    std::string rendered;
+    md_html(text.data(), (MD_SIZE)text.size(), _PrintMdOutput, &rendered,
             MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_TASKLISTS | MD_FLAG_PERMISSIVEURLAUTOLINKS |
             MD_FLAG_PERMISSIVEWWWAUTOLINKS | MD_FLAG_NOHTML,
             MD_HTML_FLAG_SKIP_UTF8_BOM);
+    out += _PrintHighlightFences(rendered);
     out += "</div>\n";
   } else {
     HighlightScopes hl = _PrintScopes();
