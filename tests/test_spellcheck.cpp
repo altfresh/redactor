@@ -143,6 +143,15 @@ void test_spellchecker_word_list_and_case()
   assert(sc.IsCorrect("London") && sc.IsCorrect("LONDON"));
   assert(!sc.IsCorrect("london"));
 
+  // Regular inflections of a listed word, for lists with stems only.
+  sc.UseWords("include\nreturn\nfile\nparse\nstop\ncopy\nquick\nbig\nclass\n");
+  assert(sc.IsCorrect("includes") && sc.IsCorrect("Returns") && sc.IsCorrect("FILES"));
+  assert(sc.IsCorrect("parsed") && sc.IsCorrect("parsing") && sc.IsCorrect("stopped"));
+  assert(sc.IsCorrect("copies") && sc.IsCorrect("copied") && sc.IsCorrect("quickly"));
+  assert(sc.IsCorrect("bigger") && sc.IsCorrect("classes"));
+  assert(!sc.IsCorrect("includs") && !sc.IsCorrect("parsd") && !sc.IsCorrect("filess"));
+  assert(!sc.IsCorrect("hELLo") && !sc.IsCorrect("es") && !sc.IsCorrect("s"));
+
   // UseWords replaces the list rather than adding to it.
   U64 before = sc.Revision();
   sc.UseWords("dog\n");
@@ -166,6 +175,8 @@ void test_spellchecker_check_line_skips_non_words()
 
   // Capitalised at a sentence start, ALL CAPS, possessive: all fine.
   assert(sc.CheckLine("Hello. THE dog's world").empty());
+  // ALL CAPS words not in the list are acronyms and markers, left alone.
+  assert(sc.CheckLine("TODO: FIXME the HTTP JSON").empty());
   // Under 3 letters; digits; snake_case; camelCase / PascalCase.
   assert(sc.CheckLine("xq zz v2 abc123 snake_cse parseConfg HttpServr").empty());
   // URLs and e-mail addresses.
@@ -543,3 +554,21 @@ void test_spellcheck_large_file_checks_lazily()
   assert(t.FramesUntil([&] { return _HasMark(ed, 19990, 4, 9); }));
 }
 REGISTER_TEST(test_spellcheck_large_file_checks_lazily);
+
+// End to end with the machine's own dictionary, loaded in the background the
+// first time an editor asks: misspelled comments get marked, ALL CAPS markers
+// and correct words don't.
+void test_spellcheck_with_system_dictionary()
+{
+  if (!std::filesystem::exists("/usr/share/dict/words")) TestSkip("no /usr/share/dict/words");
+  TestApp t({{"a.cpp", "// Parser for the configuraton file: TODO handle includes.\n"
+                       "int x = 1;  // a coment line\n"}},
+            "a.cpp");
+  Editor *ed = _Open(t);
+  assert(t.FramesUntil([&] { return ed->SpellMarks().size() >= 2; }, 3000));
+  t.Frames(2);
+  assert(_HasMark(ed, 0, 18, 30));   // configuraton
+  assert(_HasMark(ed, 1, 17, 23));   // coment
+  assert(ed->SpellMarks().size() == 2);
+}
+REGISTER_TEST(test_spellcheck_with_system_dictionary);

@@ -110,6 +110,7 @@ private:
   } loader;
 
   bool Has(std::string_view word) const;
+  bool HasInflected(std::string_view lower) const;
   void SetWords(Words list);
   static auto ParseWords(std::string_view list) -> Words;
   static auto ReadFile(std::string_view path) -> std::optional<std::string>;
