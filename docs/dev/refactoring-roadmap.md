@@ -30,13 +30,16 @@ Fixed:
 - DAP refusals were only logged; `variables` responses passed the request seq as the
   `variablesReference`. (#495)
 - `keymap_preset` was never saved: after a restart Settings showed "standard" over vim bindings. (#496)
+- Save didn't escape line breaks: a saved multi-line agent template left a redactor.toml that failed
+  to parse, dropping every user setting. `editor.file_exclude` was neither loaded nor saved.
+- `Config::Validate()` had no caller outside tests, and let NaN through. The app now clamps the
+  loaded settings (`Config::ClampToValid`) and warns in the log and a toast.
 - F9 in the find box or DAP REPL set a breakpoint on the editor line behind it. (#494)
 - `std::tolower` on a signed `char` in the picker matchers (UB for bytes >= 0x80). (#493)
 - The LSP and ACP clients had no request timeouts: a hung server kept pending entries forever.
   Requests now have per-method deadlines and come back once as `timed_out`. (Track 6)
 
 Open:
-- `Config::Validate()` has no caller outside tests; its range checks never run in the app.
 - WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
 - F7 `merge.nextConflict` has no `when` gate, like F9 had. Other shortcut commands are unaudited.
 - A WASM plugin that failed at load doesn't get its wasm command bindings after a good reload.
@@ -57,7 +60,8 @@ Open:
    plugins get? Should WASM plugins be held to their manifest at all?
 4. **SQLite twice.** Native `workbench.action.sqlite.*` commands and `extensions/sqlite` both exist.
    `SqlExtension` is only used by a test.
-5. **Validate on load.** Clamp, reject, or warn when `redactor.toml` holds an out-of-range value?
+5. **Validate on load.** For now: keep the file, clamp out-of-range values (unknown choices to the
+   default), warn in the log and a toast. Rejecting the whole file is the alternative.
 6. **Script argument strictness.** Lua raises on a missing or wrong-typed git argument; Umka passes
    `""` or 0 through. Neither checks `max_count` (0 or less reaches `git log -n`). The shared host
    layer needs one rule.
@@ -134,7 +138,8 @@ JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP`.
 - Done: `keymap_preset` saved (#496); PrConfig moved to Services (#499).
 - Next: a field table (`Key<T>` rows) that drives Load, Save and Validate, with maps and LSP arrays
   as custom rows. M.
-- Then: a round-trip test over every key; Validate on load (decision 5). S.
+- Done: a round-trip test over every key (`test_config.cpp`, with field-count static_asserts);
+  clamp on load (decision 5).
 - Then: narrow config views, so `AgentChoices` and `_WindowFonts` take sub-structs. S each.
 
 ### 8. Foundation and build

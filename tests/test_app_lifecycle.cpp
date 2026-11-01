@@ -305,6 +305,32 @@ void test_app_notify_hook_shows_toast()
 }
 REGISTER_TEST(test_app_notify_hook_shows_toast);
 
+// A value out of range in the user's redactor.toml is moved into range with a
+// warning toast; the file's other settings still count.
+void test_app_config_out_of_range_clamped_on_load()
+{
+  fs::path config = Paths::UserConfigFile();
+  fs::create_directories(config.parent_path());
+  std::ofstream(config) << "[editor]\ntab_size = 100\nword_wrap = true\n"
+                           "[pr]\nmerge_method = \"fast-forward\"\n";
+  TestApp t;
+  assert(t.app->config.editor.tab_size == 8);
+  assert(t.app->config.editor.word_wrap);
+  assert(t.app->config.pr.merge_method == "squash");
+  std::string why;
+  assert(t.app->config.Validate(why));
+
+  RedactorWindow &w = t.Window();
+  int warnings = 0;
+  for (const Toast &toast : w.toasts.toasts) {
+    if (toast.level != Toast::Level::WARN) continue;
+    if (toast.text.find("editor.tab_size") != std::string::npos) warnings++;
+    if (toast.text.find("pr.merge_method") != std::string::npos) warnings++;
+  }
+  assert(warnings == 2);
+}
+REGISTER_TEST(test_app_config_out_of_range_clamped_on_load);
+
 // Workbench "save session" stores the window's tabs; "restore latest" brings
 // them back after the tabs have moved on.
 void test_app_session_save_and_restore_latest()

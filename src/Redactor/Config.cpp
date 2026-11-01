@@ -5,6 +5,7 @@
 #include "Terminal/TermColor.hpp"
 #include "Basics/TomlValue.hpp"
 #include "UI/Theme.hpp"
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <cstring>
@@ -230,6 +231,16 @@ static auto _HasKey(const toml_table_t *table, const char *key) -> bool
   return false;
 }
 
+// The number at `key`: a float, or an integer (`ui_scale = 2` by hand).
+static auto _TomlNumber(const toml_table_t *table, const char *key) -> std::optional<double>
+{
+  toml_value_t d = toml_table_double(table, key);
+  if (d.ok) return d.u.d;
+  toml_value_t i = toml_table_int(table, key);
+  if (i.ok) return (double)i.u.i;
+  return std::nullopt;
+}
+
 // `out` replaced by the array of strings at `key`, if the table has one.
 static auto _LoadStrings(const toml_table_t *table, const char *key, std::vector<std::string> &out,
                          const std::string &name) -> std::optional<Config::Error>
@@ -305,9 +316,8 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     into.claude_acp_package = *package;
   }
 
-  toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
-  if (ui_scale.ok) {
-    into.ui_scale = ui_scale.u.d;
+  if (std::optional<double> ui_scale = _TomlNumber(toml, "ui_scale")) {
+    into.ui_scale = (F32)*ui_scale;
   }
 
   for (auto [key, out] : {std::pair{"font_ui", &into.font_ui}, std::pair{"font_code", &into.font_code},
@@ -383,8 +393,7 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     toml_value_t max_tok = toml_table_int(llm_tab, "max_tokens");
     if (max_tok.ok) into.llm.max_tokens = (int)max_tok.u.i;
 
-    toml_value_t temp = toml_table_double(llm_tab, "temperature");
-    if (temp.ok) into.llm.temperature = (float)temp.u.d;
+    if (std::optional<double> temp = _TomlNumber(llm_tab, "temperature")) into.llm.temperature = (float)*temp;
   }
 
   toml_table_t *editor_tab = toml_table_table(toml, "editor");
@@ -438,6 +447,11 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
     toml_value_t lft = toml_table_int(editor_tab, "large_file_threshold");
     if (lft.ok && lft.u.i >= 0) into.editor.large_file_threshold = (U64)lft.u.i;
+
+    if (std::optional<Error> error = _LoadStrings(editor_tab, "file_exclude", into.editor.file_exclude,
+                                                  "editor.file_exclude")) {
+      return error;
+    }
   }
 
   toml_table_t *pr_tab = toml_table_table(toml, "pr");
@@ -538,13 +552,29 @@ auto Config::GetHighlightScopes() -> HighlightScopes
   return result;
 }
 
-// A TOML basic string: quoted, with quotes and backslashes (Windows paths) escaped.
+// A TOML basic string: quoted, with quotes and backslashes (Windows paths)
+// escaped, and control characters too: a basic string can't hold a line
+// break, and one written as it is (an agent template is a whole prompt) left
+// a file that didn't load at all.
 static auto _TomlString(std::string_view text) -> std::string
 {
   std::string out = "\"";
   for (char c : text) {
-    if (c == '"' || c == '\\') out += '\\';
-    out += c;
+    switch (c) {
+    case '"':  out += "\\\""; break;
+    case '\\': out += "\\\\"; break;
+    case '\n': out += "\\n"; break;
+    case '\t': out += "\\t"; break;
+    case '\r': out += "\\r"; break;
+    default:
+      if ((unsigned char)c < 0x20 || c == 0x7F) {
+        char buf[8];
+        snprintf(buf, sizeof buf, "\\u%04X", (unsigned)(unsigned char)c);
+        out += buf;
+      } else {
+        out += c;
+      }
+    }
   }
   return out + "\"";
 }
@@ -635,6 +665,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
   line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
   line(ed, "large_file_threshold", editor.large_file_threshold, base_ed.large_file_threshold, std::to_string(editor.large_file_threshold));
+  line(ed, "file_exclude", editor.file_exclude, base_ed.file_exclude, string_array(editor.file_exclude));
   table(toml, "editor", ed);
 
   std::string prs;
@@ -757,43 +788,62 @@ void Config::ApplyKeymapPreset(const std::string &preset)
 
 bool Config::Validate(std::string &out_error) const
 {
-  out_error.clear();
-  if (ui_scale < 0.25f || ui_scale > 5.0f) {
-    out_error = "ui_scale must be between 0.25 and 5.0";
-    return false;
-  }
-  if (editor.autosave != "off" && editor.autosave != "after_delay" && editor.autosave != "on_focus_change") {
-    out_error = "editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"";
-    return false;
-  }
-  if (editor.autosave_delay_ms < 100 || editor.autosave_delay_ms > 600000) {
-    out_error = "editor.autosave_delay_ms must be between 100 and 600000";
-    return false;
-  }
-  if (editor.tab_size < 1 || editor.tab_size > 8) {
-    out_error = "editor.tab_size must be between 1 and 8";
-    return false;
-  }
-  if (pr.merge_method != "squash" && pr.merge_method != "merge" && pr.merge_method != "rebase") {
-    out_error = "pr.merge_method must be \"squash\", \"merge\" or \"rebase\"";
-    return false;
-  }
-  if (pr.gh_path.empty()) {
-    out_error = "pr.gh_path must not be empty";
-    return false;
-  }
-  if (pr.poll_timeout_s < 10 || pr.poll_timeout_s > 3600) {
-    out_error = "pr.poll_timeout_s must be between 10 and 3600";
-    return false;
-  }
-  if (llm.temperature < 0.0f || llm.temperature > 2.0f) {
-    out_error = "llm.temperature must be between 0.0 and 2.0";
-    return false;
-  }
-  if (llm.max_tokens < 1 || llm.max_tokens > 8192) {
-    out_error = "llm.max_tokens must be between 1 and 8192";
-    return false;
-  }
-  return true;
+  Config copy = *this;
+  std::vector<Error> problems = copy.ClampToValid();
+  out_error = problems.empty() ? "" : problems[0];
+  return problems.empty();
 }
 
+// "%g" of a float without float noise (1.1f prints as 1.1).
+static auto _ShortNumber(double value) -> std::string
+{
+  char buf[32];
+  snprintf(buf, sizeof buf, "%g", value);
+  return buf;
+}
+
+auto Config::ClampToValid() -> std::vector<Error>
+{
+  std::vector<Error> problems;
+  const Config defaults;
+  // `value` moved into [lo, hi]; NaN (TOML has nan) becomes the default.
+  auto range = [&](const char *name, auto &value, auto lo, auto hi, auto fallback) {
+    using T = std::remove_reference_t<decltype(value)>;
+    if (value >= (T)lo && value <= (T)hi) return;
+    T was = value;
+    if constexpr (std::is_floating_point_v<T>) {
+      value = std::isnan(was) ? (T)fallback : was < (T)lo ? (T)lo : (T)hi;
+    } else {
+      value = was < (T)lo ? (T)lo : (T)hi;
+    }
+    problems.push_back(std::string(name) + " must be between " + _ShortNumber(lo) + " and " + _ShortNumber(hi) +
+                       " (was " + _ShortNumber(was) + ", using " + _ShortNumber(value) + ")");
+  };
+  // `value` one of `choices`, else the default.
+  auto choice = [&](const char *name, std::string &value, std::initializer_list<const char *> choices,
+                    const std::string &fallback) {
+    for (const char *c : choices) if (value == c) return;
+    std::string list;
+    size_t i = 0;
+    for (const char *c : choices) {
+      list += (i == 0 ? "\"" : i + 1 == choices.size() ? " or \"" : ", \"") + std::string(c) + "\"";
+      i++;
+    }
+    problems.push_back(std::string(name) + " must be " + list + " (was \"" + value + "\", using \"" + fallback + "\")");
+    value = fallback;
+  };
+
+  range("ui_scale", ui_scale, 0.25, 5.0, defaults.ui_scale);
+  choice("editor.autosave", editor.autosave, {"off", "after_delay", "on_focus_change"}, defaults.editor.autosave);
+  range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
+  range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);
+  choice("pr.merge_method", pr.merge_method, {"squash", "merge", "rebase"}, defaults.pr.merge_method);
+  if (pr.gh_path.empty()) {
+    problems.push_back("pr.gh_path must not be empty (using \"" + defaults.pr.gh_path + "\")");
+    pr.gh_path = defaults.pr.gh_path;
+  }
+  range("pr.poll_timeout_s", pr.poll_timeout_s, 10, 3600, defaults.pr.poll_timeout_s);
+  range("llm.temperature", llm.temperature, 0.0, 2.0, defaults.llm.temperature);
+  range("llm.max_tokens", llm.max_tokens, 1, 8192, defaults.llm.max_tokens);
+  return problems;
+}

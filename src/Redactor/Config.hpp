@@ -19,6 +19,8 @@ struct LlmConfig
   int debounce_ms = 350;
   int max_tokens = 64;
   float temperature = 0.2f;
+
+  bool operator==(const LlmConfig &other) const = default;
 };
 
 struct EditorConfig
@@ -59,6 +61,8 @@ struct EditorConfig
   // no size limit.
   U64 large_file_threshold = 20ull * 1024 * 1024;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
+
+  bool operator==(const EditorConfig &other) const = default;
 };
 
 struct Config
@@ -148,7 +152,15 @@ struct Config
   auto Save(std::string_view path) const -> bool;
   void SetTheme(std::string_view name);
   void ApplyKeymapPreset(const std::string &preset);
+  // Whether every setting is in range; else `out_error` says what the first
+  // one out of range is.
   bool Validate(std::string &out_error) const;
+  // Settings out of range moved to the nearest value in range (NaN to the
+  // default), and unknown choices ("autosave", "merge_method") back to the
+  // default: one message per setting changed, none when Validate passes.
+  auto ClampToValid() -> std::vector<Error>;
+
+  bool operator==(const Config &other) const = default;
 };
 
 

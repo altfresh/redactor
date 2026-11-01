@@ -353,3 +353,70 @@ void test_vim_tutorial_exercises()
   assert(RunVimCases(cases) == 0);
 }
 REGISTER_TEST(test_vim_tutorial_exercises);
+
+// "." after each kind of change it can repeat (VimState::LastOpKind), and
+// the visual-mode motions; then counts, empty lines and line edges.
+void test_vim_keys_dot_repeat_and_visual_motions()
+{
+  std::vector<VimCase> cases = {
+    // . repeats each change
+    {"abcdef", 0, 0, "2x.", "ef"},
+    {"1\n2\n3\n4\n5", 0, 0, "2dd.", "5"},
+    {"1 2 3 4 5", 0, 0, "d2w.", "5"},
+    {"ab cd\nab cd", 0, 3, "Dj0w.", "ab \nab "},
+    {"(a) (b)", 0, 1, "di(f(l.", "() ()"},
+    {"(a) (b)", 0, 1, "ci(x<Esc>f(l.", "(x) (x)"},
+    {"aaa bbb ccc", 0, 0, "cwxx<Esc>w.", "xx xx ccc"},
+    {"a\nb", 0, 0, "ccnew<Esc>j.", "new\nnew"},
+    {"ab cd\nab cd", 0, 3, "Cxy<Esc>j0w.", "ab xy\nab xy"},
+    {"abc abc", 0, 0, "sX<Esc>w.", "Xbc Xbc"},
+    {"abc abc", 0, 0, "~w.", "Abc Abc"},
+    {"abc abc", 0, 0, "2~w.", "ABc ABc"},
+    {"a\nb\nc", 0, 0, "J.", "a b c"},
+    {"a\nb", 0, 0, ">>j.", "    a\n    b"},
+    {"        a\n        b", 0, 0, "<<j.", "    a\n    b"},
+    {"x", 0, 0, "yyp.", "x\nx\nx"},
+    {"x", 0, 0, "yyP.", "x\nx\nx"},
+    {"abc", 0, 0, "rXl.", "XXc"},
+    // . with nothing to repeat, or nothing left to change
+    {"abc", 0, 0, ".", "abc"},
+    {"ab", 0, 0, "x.x", ""},
+    // ~ and r on an empty line change nothing, and the cursor stays usable
+    {"\nab", 0, 0, "~jx", "\nb"},
+    {"\nab", 0, 0, "~.jx", "\nb"},
+    {"\nab", 0, 0, "rxjx", "\nb"},
+    {"\nab", 0, 0, "~iX<Esc>", "X\nab"},
+    {"\nab", 0, 0, "~p", "\nab"},
+    // visual mode motions
+    {"one two three", 0, 8, "vbd", "one hree"},
+    {"one two three", 0, 8, "vhhd", "one twhree"},
+    {"one two three", 0, 4, "v2ld", "one  three"},
+    {"one two three", 0, 4, "v0d", "wo three"},
+    {"   one two", 0, 8, "v^d", "   o"},
+    {"one two three", 0, 4, "v$d", "one "},
+    {"1\n2\n3", 0, 0, "vGd", ""},
+    {"1\n2\n3", 2, 0, "Vkd", "1"},
+    {"f(a, b)", 0, 1, "v%d", "f"},
+    {"        a\n        b", 0, 0, "Vj<", "    a\n    b"},
+    {"one two", 0, 0, "vwd", "wo"},
+    {"one\ntwo", 0, 0, "vjd", "wo"},
+  };
+  assert(RunVimCases(cases) == 0);
+
+  // ~ (and its repeat) on an empty line leaves the cursor on the line, not at
+  // column -1.
+  LspService lsp(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.vim_mode = true;
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "\nab");
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  VimKeys(ed, res, "~");
+  assert(ed.cursor_a.line == 0 && ed.cursor_a.column == 0);
+  VimKeys(ed, res, ".");
+  assert(ed.cursor_a.line == 0 && ed.cursor_a.column == 0);
+}
+REGISTER_TEST(test_vim_keys_dot_repeat_and_visual_motions);

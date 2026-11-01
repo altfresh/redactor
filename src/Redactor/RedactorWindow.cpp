@@ -939,7 +939,8 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   for (const _WindowFont &font : _WindowFonts(this->app->config)) {
     this->res.AddFont(font.id, font.path, font.size, font.style, font.fallbacks);
   }
-  // Config::Load doesn't validate, so keep a hand-edited value in range.
+  // The app clamps the loaded settings (Config::ClampToValid); this also
+  // covers a Config set up without it.
   this->res.pack.tab_width = Math::Clamp(this->app->config.editor.tab_size, 1, 8);
   this->res.AddImage("img.icons", "assets/icons2.png");
 
