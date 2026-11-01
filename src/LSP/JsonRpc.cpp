@@ -430,6 +430,17 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
 #endif
 }
 
+// A request is on its way: its timeout, if it has one, starts counting.
+static void JsonRpcStartDeadline(JsonRpc &json_rpc, UZ request_id)
+{
+  if (request_id == 0) return;
+  auto it = std::find_if(json_rpc.ids.begin(), json_rpc.ids.end(),
+    [request_id](const JsonRpcId &rpc_id) { return rpc_id.id == request_id; });
+  if (it != json_rpc.ids.end() && it->timeout_ms > 0) {
+    it->deadline = json_rpc.Now() + it->timeout_ms;
+  }
+}
+
 static inline
 void JsonRpcFlush(JsonRpc &json_rpc)
 {
@@ -442,8 +453,67 @@ void JsonRpcFlush(JsonRpc &json_rpc)
     MsgQue::PacketView packet = {(U8*)payload.message.data(), payload.message.size()};
     _RPCAt().Info("Sending: %s", payload.method.c_str());
     json_rpc.shared->msg_in.Send(packet);
+    JsonRpcStartDeadline(json_rpc, payload.request_id);
   }
   json_rpc.pending.clear();
+}
+
+static auto JsonRpcFmtDuration(U64 ms) -> std::string
+{
+  if (ms >= 60'000 && ms % 60'000 == 0) return std::to_string(ms / 60'000) + " min";
+  if (ms % 1000 == 0) return std::to_string(ms / 1000) + " s";
+  return std::to_string(ms) + " ms";
+}
+
+// The next request past its deadline, oldest first, out of the table and into
+// `req` as its reply (timed_out, with an error); false if none is due.
+static auto JsonRpcTakeTimedOut(JsonRpc &json_rpc, JsonRpcMsg &req) -> bool
+{
+  U64 now = json_rpc.Now();
+  auto due = std::find_if(json_rpc.ids.begin(), json_rpc.ids.end(),
+    [now](const JsonRpcId &rpc_id) { return rpc_id.deadline != 0 && now >= rpc_id.deadline; });
+  if (due == json_rpc.ids.end()) {
+    return false;
+  }
+
+  std::string message = "No answer to " + due->method + " within " + JsonRpcFmtDuration(due->timeout_ms);
+  _RPCAt().Error("JsonRpc: %s (request %zu); giving up on it", message.c_str(), due->id);
+
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddStringToObject(json, "jsonrpc", "2.0");
+  cJSON_AddNumberToObject(json, "id", (double)due->id);
+  cJSON *error = cJSON_AddObjectToObject(json, "error");
+  cJSON_AddNumberToObject(error, "code", JSONRPC_REQUEST_TIMED_OUT);
+  cJSON_AddStringToObject(error, "message", message.c_str());
+
+  req.doc = RefCnt<JsonDocument>::Make(json);
+  req.json = json;
+  req.kind = JsonRpcMsg::Kind::RESPONSE;
+  req.method = due->method;
+  req.params = nullptr;
+  req.error = error;
+  req.id = nullptr;
+  req.request_id = due->id;
+  req.timed_out = true;
+
+  json_rpc.timed_out_ids.push_back(due->id);
+  while (json_rpc.timed_out_ids.size() > JsonRpc::TIMED_OUT_KEPT) {
+    json_rpc.timed_out_ids.pop_front();
+  }
+  json_rpc.ids.erase(due);
+  return true;
+}
+
+// An answer to a request that already timed out: forgets the id (one answer
+// per request) and says so.
+static auto JsonRpcIsLateAnswer(JsonRpc &json_rpc, UZ id) -> bool
+{
+  auto it = std::find(json_rpc.timed_out_ids.begin(), json_rpc.timed_out_ids.end(), id);
+  if (it == json_rpc.timed_out_ids.end()) {
+    return false;
+  }
+  json_rpc.timed_out_ids.erase(it);
+  return true;
 }
 
 static inline
@@ -455,7 +525,8 @@ auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string_vie
   rpc_info_writer.Key("method").String(method);
   if (kind == JsonRpcMsg::Kind::REQUEST) {
     json_rpc.id_last++;
-    json_rpc.ids.push_back({json_rpc.id_last, std::string(method)});
+    U64 timeout_ms = json_rpc.timeout_for ? json_rpc.timeout_for(method) : 0;
+    json_rpc.ids.push_back({json_rpc.id_last, std::string(method), timeout_ms, 0});
     rpc_info_writer.Key("id").Number((double)json_rpc.id_last);
   }
   if (!writer.IsEmpty()) {
@@ -510,9 +581,10 @@ auto JsonRpc::_Shutdown() -> void
 auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ
 {
   std::string packet = JsonRpcMakePacket(*this, kind, method, writer);
-  this->pending.push_back({std::move(method), std::move(packet)});
+  UZ request_id = kind == JsonRpcMsg::Kind::REQUEST ? this->id_last : 0;
+  this->pending.push_back({std::move(method), std::move(packet), request_id});
   JsonRpcFlush(*this);
-  return kind == JsonRpcMsg::Kind::REQUEST ? this->id_last : 0;
+  return request_id;
 }
 
 auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
@@ -521,6 +593,14 @@ auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &wri
   std::string payload = JsonRpcMakePacket(*this, kind, method, writer);
   MsgQue::PacketView packet = {(U8*)payload.data(), payload.size()};
   this->shared->msg_in.Send(packet);
+  if (kind == JsonRpcMsg::Kind::REQUEST) {
+    JsonRpcStartDeadline(*this, this->id_last);
+  }
+}
+
+auto JsonRpc::Now() const -> U64
+{
+  return this->clock ? this->clock() : (U64)SDL_GetTicks();
 }
 
 auto JsonRpc::Lock() -> void
@@ -556,101 +636,116 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 {
   JsonRpcRestartThread(*this);
 
-  cJSON *json;
- 
   for (;;) {
-    MsgQue::Packet packet;
-    if (!this->shared->msg_out.Peek(packet)) {
+    cJSON *json;
+
+    for (;;) {
+      MsgQue::Packet packet;
+      if (!this->shared->msg_out.Peek(packet)) {
+        // Answers that came in win over their deadlines.
+        return JsonRpcTakeTimedOut(*this, req);
+      }
+      if (this->raw_tap && this->raw_tap(std::string_view((const char*)packet.data(), packet.size()))) {
+        continue;
+      }
+
+      json = cJSON_ParseWithLength((const char*)packet.data(), packet.size());
+      if (!json) {
+        return false;
+      }
+      break;
+    }
+
+    req.doc = RefCnt<JsonDocument>::Make(json);
+    req.json = json;
+    req.params = nullptr;
+    req.error = nullptr;
+    req.id = nullptr;
+    req.request_id = 0;
+    req.method = "";
+    req.kind = JsonRpcMsg::Kind::REQUEST;
+    req.timed_out = false;
+    UZ late_id = 0; // the answer to a request that timed out: dropped
+
+    JsonReader::Errors errors;
+    JsonReader reader(json, errors);
+
+    reader.GetObject([&](JsonReader obj){
+      std::string rpc_ver;
+
+      obj.Key("jsonrpc").GetString(rpc_ver);
+      if (rpc_ver != "2.0") {
+        errors.push_back("Invalid RPC version");
+      } 
+
+      if (obj.HasKey("error")) {
+        req.kind = JsonRpcMsg::Kind::RESPONSE; // even when its id is unknown, it's never a request
+        req.error = cJSON_GetObjectItemCaseSensitive(obj.root, "error");
+        // An error answers a request too: resolve its id like a result so the
+        // caller knows which request failed (and the id doesn't stay pending
+        // forever). id can be null, e.g. for a parse error.
+        cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+        if (id_item && cJSON_IsNumber(id_item)) {
+          UZ id = (UZ)id_item->valuedouble;
+          auto removed = std::find_if(this->ids.begin(), this->ids.end(),
+            [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
+          if (removed != this->ids.end()) {
+            req.kind = JsonRpcMsg::Kind::RESPONSE;
+            req.method = removed->method;
+            req.request_id = id;
+            this->ids.erase(removed);
+          } else if (JsonRpcIsLateAnswer(*this, id)) {
+            late_id = id;
+          }
+        }
+      } else if (obj.HasKey("method")) {
+        // With an id it's a request the other side waits on (e.g. ACP's
+        // fs/read_text_file); answer it with Respond().
+        req.id = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+        req.kind = req.id ? JsonRpcMsg::Kind::REQUEST : JsonRpcMsg::Kind::NOTIFICATION;
+        obj.Key("method").GetString(req.method);
+        req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "params");
+      } else {
+        req.kind = JsonRpcMsg::Kind::RESPONSE;
+        cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+        if (!cJSON_IsNumber(id_item)) {
+          errors.push_back("Response without a numeric id");
+          return;
+        }
+        UZ id = (UZ)id_item->valuedouble;
+        if (obj.HasKey("result")) {
+          req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "result");
+        }
+
+        auto removed = std::find_if(this->ids.begin(), this->ids.end(),
+          [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
+        
+        if (removed == this->ids.end()) {
+          if (JsonRpcIsLateAnswer(*this, id)) {
+            late_id = id;
+            return;
+          }
+          errors.push_back("Unknown RPC ID: " + std::to_string(id));
+          return;
+        }
+        
+        req.method = removed->method;
+        req.request_id = id;
+
+        this->ids.erase(removed);
+      }
+    });
+
+    if (reader.DumpErrors()) {
       return false;
     }
-    if (this->raw_tap && this->raw_tap(std::string_view((const char*)packet.data(), packet.size()))) {
+    if (late_id != 0) {
+      _RPCAt().Info("JsonRpc: Dropping the late answer to request %zu, which timed out", late_id);
       continue;
     }
 
-    json = cJSON_ParseWithLength((const char*)packet.data(), packet.size());
-    if (!json) {
-      return false;
-    }
-    break;
+    return true;
   }
-
-  req.doc = RefCnt<JsonDocument>::Make(json);
-  req.json = json;
-  req.params = nullptr;
-  req.error = nullptr;
-  req.id = nullptr;
-  req.request_id = 0;
-  req.method = "";
-  req.kind = JsonRpcMsg::Kind::REQUEST;
-
-  JsonReader::Errors errors;
-  JsonReader reader(json, errors);
-
-  reader.GetObject([&](JsonReader obj){
-    std::string rpc_ver;
-
-    obj.Key("jsonrpc").GetString(rpc_ver);
-    if (rpc_ver != "2.0") {
-      errors.push_back("Invalid RPC version");
-    } 
-
-    if (obj.HasKey("error")) {
-      req.kind = JsonRpcMsg::Kind::RESPONSE; // even when its id is unknown, it's never a request
-      req.error = cJSON_GetObjectItemCaseSensitive(obj.root, "error");
-      // An error answers a request too: resolve its id like a result so the
-      // caller knows which request failed (and the id doesn't stay pending
-      // forever). id can be null, e.g. for a parse error.
-      cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
-      if (id_item && cJSON_IsNumber(id_item)) {
-        UZ id = (UZ)id_item->valuedouble;
-        auto removed = std::find_if(this->ids.begin(), this->ids.end(),
-          [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
-        if (removed != this->ids.end()) {
-          req.kind = JsonRpcMsg::Kind::RESPONSE;
-          req.method = removed->method;
-          req.request_id = id;
-          this->ids.erase(removed);
-        }
-      }
-    } else if (obj.HasKey("method")) {
-      // With an id it's a request the other side waits on (e.g. ACP's
-      // fs/read_text_file); answer it with Respond().
-      req.id = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
-      req.kind = req.id ? JsonRpcMsg::Kind::REQUEST : JsonRpcMsg::Kind::NOTIFICATION;
-      obj.Key("method").GetString(req.method);
-      req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "params");
-    } else {
-      req.kind = JsonRpcMsg::Kind::RESPONSE;
-      cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
-      if (!cJSON_IsNumber(id_item)) {
-        errors.push_back("Response without a numeric id");
-        return;
-      }
-      UZ id = (UZ)id_item->valuedouble;
-      if (obj.HasKey("result")) {
-        req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "result");
-      }
-
-      auto removed = std::find_if(this->ids.begin(), this->ids.end(),
-        [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
-      
-      if (removed == this->ids.end()) {
-        errors.push_back("Unknown RPC ID: " + std::to_string(id));
-        return;
-      }
-      
-      req.method = removed->method;
-      req.request_id = id;
-
-      this->ids.erase(removed);
-    }
-  });
-
-  if (reader.DumpErrors()) {
-    return false;
-  }
-
-  return true;
 }
 
 static void JsonRpcSendReply(JsonRpc &json_rpc, const cJSON *id, const char *key, cJSON *value)

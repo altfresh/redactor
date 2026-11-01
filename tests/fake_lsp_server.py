@@ -12,11 +12,14 @@
 #   documentSymbol  a symbol per line starting with "fn "
 #   inlayHint       ": int" after every "= <number>"
 # Opening or changing a document publishes a diagnostic per "TODO".
+# `--hang METHOD` (repeatable) never answers requests of METHOD, like a hung
+# server, for testing request timeouts.
 import json
 import re
 import sys
 
 docs = {}
+HANG = {sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i] == "--hang"}
 
 
 def send(msg):
@@ -167,5 +170,7 @@ while True:
         for change in params["contentChanges"]:
             apply_change(uri, change)
         publish(uri)
+    elif method in HANG:
+        pass
     elif "id" in msg and method is not None:
         send({"jsonrpc": "2.0", "id": msg["id"], "result": answer(msg)})

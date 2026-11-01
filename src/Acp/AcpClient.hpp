@@ -248,6 +248,10 @@ struct AcpClientDelegates
   std::function<void(const std::string &tool_call_id)> permissionSettled;
 };
 
+// How long an ACP request waits for its answer, in ms (0: forever); the
+// client's JsonRpc::timeout_for. See AcpClient.cpp for the reasoning.
+auto AcpRequestTimeoutMs(std::string_view method) -> U64;
+
 struct AcpClient
 {
   AcpState state = AcpState::STARTING;

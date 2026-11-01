@@ -7,9 +7,13 @@
 #   fail      answers the prompt with a JSON-RPC error
 #   crash     exits mid-turn
 #   anything else is echoed back.
+# `--hang METHOD` (repeatable) never answers requests of METHOD, like a hung
+# agent, for testing request timeouts.
 import json
 import os
 import sys
+
+HANG = {sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i] == "--hang"}
 
 SESSION = f"s{os.getpid()}"
 cwd = "."
@@ -75,6 +79,8 @@ for line in sys.stdin:
         waiting_prompt = None
         continue
 
+    if method in HANG:
+        continue
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": 1,
