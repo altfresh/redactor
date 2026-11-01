@@ -208,6 +208,60 @@ REGISTER_TEST(test_lsp_launches);
 REGISTER_TEST(test_lsp_config_round_trip);
 REGISTER_TEST(test_lsp_service_sends_root);
 
+// A server that never answers hover (fake_lsp_server.py --hang): the hover's
+// on_result runs once, empty, at its deadline, while the server keeps
+// answering everything else. The deadline is on the test's clock, so a slow
+// machine only makes the waits for real answers longer.
+void test_lsp_hung_request_times_out()
+{
+  std::string python = LspFindExecutable("python3");
+  if (python.empty()) TestSkip("no python3 for the fake language server");
+  fs::path dir = fs::temp_directory_path() / "redactor_lsp_hang_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  dir = fs::canonical(dir);
+  std::string file = (dir / "main.fake").string();
+  std::ofstream(file) << "alpha beta\n";
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_lsp_server.py";
+
+  LspClient client(RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{
+                     python, "-I", script.string(), "--hang", "textDocument/hover"}),
+                   dir.string());
+  U64 now = 1000;
+  client.json_rpc.clock = [&now] { return now; };
+  auto pump_until = [&](auto done) {
+    for (int i = 0; i < 2000 && !done(); i++) {
+      client.Update();
+      SDL_Delay(5);
+    }
+    return done();
+  };
+  assert(pump_until([&] { return client.state == LspState::INIT_DONE; }));
+
+  client.SendOpenFile({.path = file, .file = "alpha beta\n"});
+  int hovers = 0, completions = 0;
+  bool hover_value = true;
+  int owner = 0;
+  client.SendReqHover({.text_document_uri = file, .cursor_line = 0, .cursor_column = 1}, &owner,
+                      [&](std::optional<LspHoverInfo> info) { hovers++; hover_value = info.has_value(); });
+  client.SendReqComplete({.text_document_uri = file, .cursor_line = 0, .cursor_column = 1}, &owner,
+                         [&](std::vector<LspCompletion> items) { completions++; assert(!items.empty()); });
+  assert(pump_until([&] { return completions == 1; })); // answered after the hover was asked
+  assert(hovers == 0);
+
+  now += LspRequestTimeoutMs("textDocument/hover");
+  client.Update();
+  assert(hovers == 1 && !hover_value);
+  assert(client.requests.empty() && client.json_rpc.ids.empty());
+  for (int i = 0; i < 20; i++) {
+    client.Update();
+    SDL_Delay(5);
+  }
+  assert(hovers == 1);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_hung_request_times_out);
+
 // ---- Format on save (#141)
 
 // Which files format on save: the server's own setting, else the default.

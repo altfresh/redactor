@@ -32,11 +32,12 @@ Fixed:
 - `keymap_preset` was never saved: after a restart Settings showed "standard" over vim bindings. (#496)
 - F9 in the find box or DAP REPL set a breakpoint on the editor line behind it. (#494)
 - `std::tolower` on a signed `char` in the picker matchers (UB for bytes >= 0x80). (#493)
+- The LSP and ACP clients had no request timeouts: a hung server kept pending entries forever.
+  Requests now have per-method deadlines and come back once as `timed_out`. (Track 6)
 
 Open:
 - `Config::Validate()` has no caller outside tests; its range checks never run in the app.
 - WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
-- The LSP and ACP clients have no request timeouts: a hung server keeps pending entries forever.
 - F7 `merge.nextConflict` has no `when` gate, like F9 had. Other shortcut commands are unaudited.
 - A WASM plugin that failed at load doesn't get its wasm command bindings after a good reload.
 - `DapService` puts every variables response into one flat list, so nested variables can't be shown.
@@ -114,12 +115,18 @@ Product item: "Agent panel as an extension" in `ROADMAP.md`.
 - Stage 5: a read-only ACP snapshot per frame instead of reading `AcpClient` state directly. M.
 
 ### 6. Protocol transport
-JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP` and has no timeouts.
+JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP`.
 - Done: DAP error reporting and response correlation (#495).
+- Done: request deadlines. JsonRpc's pending-request table (`ids`) holds each request's deadline,
+  set from the client's `timeout_for` policy when the request is written out (not while `Lock()`
+  holds it). `Recv` hands back an overdue request once, as a RESPONSE with `timed_out` and a
+  `JSONRPC_REQUEST_TIMED_OUT` error, so it takes the error path; a late answer is dropped. Answers
+  already in win over deadlines, and the clock is injectable for tests. Policies: LSP 30 s, none for
+  `initialize`, 2 min for `workspace/executeCommand`, and a timed-out request is sent
+  `$/cancelRequest`; ACP 1 min, 5 min for `initialize`/`session/new`/`session/load`, none for
+  `session/prompt`. DAP talks raw and has none yet. `LspClient::requests` still keeps its own
+  per-request data (owner, document version) beside the table.
 - Next: move JsonRpc to a neutral layer-1 module. S-M, mechanical.
-- Then: one pending-request table with deadlines and a `RpcReply {result, error, timed_out}`;
-  protocols keep their own cancel messages. Needs a per-method timeout policy, since LSP servers can
-  be slow while indexing. M.
 - Then: one way back to the main thread. Today there are four: MsgQue polling, AsyncJobPool
   callbacks, RemoteLspBridge's inbox, and RemoteClient's blocking `Call`. L.
 

@@ -1675,10 +1675,30 @@ auto LspClient::SendReqExecuteCommand(const LspCommand &command) -> UZ
   return this->Request("workspace/executeCommand", "", nullptr, writer, [](cJSON *) {});
 }
 
+// The timeouts are there so a hung server can't leave a request (and the
+// popup, lens or command waiting on it) pending forever, not to hurry a busy
+// one: servers answer slowly while they index a project, so they're generous.
+//   initialize                none: a server may index before it answers, and
+//                             nothing else is sent until it does (Lock)
+//   shutdown                  10 s: we're leaving anyway
+//   workspace/executeCommand  2 min: a command can do real work (fix-all,
+//                             organize imports across the project)
+//   everything else           30 s
+// A request that times out gets on_result(nullptr), like an error, and the
+// server is told to drop it ($/cancelRequest).
+auto LspRequestTimeoutMs(std::string_view method) -> U64
+{
+  if (method == "initialize") return 0;
+  if (method == "shutdown") return 10'000;
+  if (method == "workspace/executeCommand") return 120'000;
+  return 30'000;
+}
+
 LspClient::LspClient(RefCnt<std::vector<std::string>> args, const std::string &root_dir)
   : json_rpc(std::move(args), JsonRpcFraming::CONTENT_LENGTH, root_dir), root(root_dir)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
+  this->json_rpc.timeout_for = LspRequestTimeoutMs;
 
   /* initiate handshake */
   int pid = getpid();
@@ -1892,6 +1912,14 @@ auto LspClient::Update() -> void
     // Out of the table before on_result runs: it may send requests of its own.
     LspPendingRequest request = std::move(it->second);
     this->requests.erase(it);
+    if (rpc_msg.timed_out) {
+      // So the server can stop working on it; an answer that still comes is dropped.
+      JsonWriter writer;
+      writer.BeginObject();
+        writer.Key("id").Number((double)rpc_msg.request_id);
+      writer.EndObject();
+      this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "$/cancelRequest", writer);
+    }
 
     cJSON *result = rpc_msg.error ? nullptr : rpc_msg.params;
     if (result && !request.uri.empty() && request.check_version) {

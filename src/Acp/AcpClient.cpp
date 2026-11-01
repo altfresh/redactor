@@ -21,6 +21,23 @@ static constexpr int ACP_RESOURCE_NOT_FOUND = -32002;
 static constexpr int JSONRPC_METHOD_NOT_FOUND = -32601;
 static constexpr int JSONRPC_INTERNAL_ERROR = -32603;
 
+// The timeouts are there so a hung agent can't leave the panel waiting
+// forever ("Starting...", a session that never opens, a setting never
+// confirmed), not to cut real work short:
+//   session/prompt   none: a turn can run for many minutes, and the user
+//                    can stop it (session/cancel)
+//   initialize       5 min: the agent may be fetched or set up first (npx)
+//   session/new      5 min: it may sign in or start MCP servers
+//   session/load     5 min: it replays the whole conversation
+//   everything else  1 min (session/list, setting changes)
+// A request that times out takes its method's error path in HandleResponse.
+auto AcpRequestTimeoutMs(std::string_view method) -> U64
+{
+  if (method == "session/prompt") return 0;
+  if (method == "initialize" || method == "session/new" || method == "session/load") return 300'000;
+  return 60'000;
+}
+
 static auto _Str(const cJSON *obj, const char *key) -> std::string
 {
   const char *value = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, key));
@@ -85,6 +102,7 @@ AcpClient::AcpClient(std::vector<std::string> args, std::string work_dir)
   }
 
   this->rpc = Box<JsonRpc>::Make(std::move(args), JsonRpcFraming::NEWLINE, this->cwd);
+  this->rpc->timeout_for = AcpRequestTimeoutMs;
   this->LoadPermissionRules();
 
   JsonWriter writer;
@@ -206,7 +224,8 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
   if (msg.method == "initialize") {
     if (msg.error) {
       this->state = AcpState::FAILED;
-      this->status = "The agent refused to start: " + _ErrorMessage(msg.error);
+      this->status = (msg.timed_out ? "The agent didn't start: " : "The agent refused to start: ") +
+                     _ErrorMessage(msg.error);
       this->new_errors.push_back(this->status);
       this->revision++;
       return;

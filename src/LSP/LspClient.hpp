@@ -343,10 +343,14 @@ struct LspProgress
 // "indexing 45%", or "indexing: 12/80" when there's no percentage.
 auto LspProgressText(const LspProgress &progress) -> std::string;
 
+// How long an LSP request waits for its answer, in ms (0: forever); the
+// client's JsonRpc::timeout_for. See LspClient.cpp for the reasoning.
+auto LspRequestTimeoutMs(std::string_view method) -> U64;
+
 // A request waiting for its response, by JSON-RPC id. The answer goes to
 // on_result, and only if it still applies: the document it was about has
-// the version it was asked at. Otherwise (and on an error response)
-// on_result gets nullptr.
+// the version it was asked at. Otherwise (and on an error response, or no
+// answer within LspRequestTimeoutMs) on_result gets nullptr.
 struct LspPendingRequest
 {
   std::string method;
