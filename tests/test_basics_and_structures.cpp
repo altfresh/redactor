@@ -2398,3 +2398,17 @@ void test_trim_space()
   assert(TrimSpace("x") == "x");
 }
 REGISTER_TEST(test_trim_space);
+
+void test_join_path()
+{
+  assert(JoinPath("a", "b") == "a/b");
+  assert(JoinPath("a/b", "c.toml") == "a/b/c.toml");
+  assert(JoinPath("a/", "b") == "a/b");
+  assert(JoinPath("", "b") == "b");
+  assert(JoinPath("/", "b") == "/b");
+  assert(JoinPath("a", "") == "a/");
+  assert(JoinPath("", "") == "");
+  assert(JoinPath("a", "/b") == "a//b");
+  assert(JoinPath("a", "x/y") == "a/x/y");
+}
+REGISTER_TEST(test_join_path);

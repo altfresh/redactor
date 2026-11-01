@@ -4,6 +4,7 @@
 #include "LuaRunner.hpp"
 #include "LuaHostApi.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Text.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Services/CommandRegistry.hpp"
 #include "TextEngine/Editor.hpp"
@@ -245,10 +246,10 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
   for (auto &entry : entries) {
     if (!entry.is_dir) continue;
 
-    std::string toml_path = entry.path + "/extension.toml";
+    std::string toml_path = JoinPath(entry.path, "extension.toml");
     auto toml_file = FS::ReadRawFileString(toml_path);
     if (!toml_file.has_value()) {
-      toml_path = entry.path + "/plugin.toml";
+      toml_path = JoinPath(entry.path, "plugin.toml");
       toml_file = FS::ReadRawFileString(toml_path);
     }
     if (!toml_file.has_value()) continue;
@@ -267,7 +268,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     // Wire WASM plugins
     if (manifest->main_script.size() >= 5 &&
         manifest->main_script.substr(manifest->main_script.size() - 5) == ".wasm") {
-      script_path = entry.path + "/" + manifest->main_script;
+      script_path = JoinPath(entry.path, manifest->main_script);
       if (auto mod = FS::GetFileModTime(script_path)) {
         script_mod_time = *mod;
       }
@@ -287,7 +288,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     // Wire Umka scripts
     if (manifest->main_script.size() >= 3 &&
         manifest->main_script.substr(manifest->main_script.size() - 3) == ".um") {
-      script_path = entry.path + "/" + manifest->main_script;
+      script_path = JoinPath(entry.path, manifest->main_script);
       if (auto mod = FS::GetFileModTime(script_path)) {
         script_mod_time = *mod;
       }
@@ -329,7 +330,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     // Wire Lua scripts
     if (manifest->main_script.size() >= 4 &&
         manifest->main_script.substr(manifest->main_script.size() - 4) == ".lua") {
-      script_path = entry.path + "/" + manifest->main_script;
+      script_path = JoinPath(entry.path, manifest->main_script);
       if (auto mod = FS::GetFileModTime(script_path)) {
         script_mod_time = *mod;
       }
@@ -372,7 +373,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     // Wire JavaScript scripts
     if (manifest->main_script.size() >= 3 &&
         manifest->main_script.substr(manifest->main_script.size() - 3) == ".js") {
-      script_path = entry.path + "/" + manifest->main_script;
+      script_path = JoinPath(entry.path, manifest->main_script);
       if (auto mod = FS::GetFileModTime(script_path)) {
         script_mod_time = *mod;
       }
@@ -642,7 +643,7 @@ void ExtHost::PollForChanges()
   for (auto &ext : extensions) {
     if (ext.manifest.main_script.empty()) continue;
     
-    std::string script_path = ext.path + "/" + ext.manifest.main_script;
+    std::string script_path = JoinPath(ext.path, ext.manifest.main_script);
     auto current_mod = FS::GetFileModTime(script_path);
     if (!current_mod) continue;
     
