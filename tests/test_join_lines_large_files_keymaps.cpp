@@ -62,6 +62,23 @@ double _MsSince(Clock::time_point since)
   return std::chrono::duration<double, std::milli>(Clock::now() - since).count();
 }
 
+// A time limit, stretched under AddressSanitizer: Linux CI runs these tests in
+// a Debug+ASan build, several times slower than a plain Debug build, where a
+// 50 MB file took over 15 s to open while a plain build takes a few.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr double SLOWDOWN = 4;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+constexpr double SLOWDOWN = 4;
+#else
+constexpr double SLOWDOWN = 1;
+#endif
+#else
+constexpr double SLOWDOWN = 1;
+#endif
+
+double _Limit(double ms) { return ms * SLOWDOWN; }
+
 Editor *_Open(TestApp &t)
 {
   assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }, 2000));
@@ -442,7 +459,7 @@ void test_large_file_opens_and_edits()
   Editor *ed = _Open(t);
   double open_ms = _MsSince(start);
   printf("open: %.0f ms\n", open_ms);
-  assert(open_ms < 15000);
+  assert(open_ms < _Limit(15000));
   assert(ed->buffer.lines.size() == line_count + 1);
   assert(ed->is_large_file);  // 50 MB is over the default 20 MiB
 
@@ -451,18 +468,18 @@ void test_large_file_opens_and_edits()
   assert(ed->cursor_a.line == (I32)line_count);
   assert(ed->target_scroll > 0);
   t.Frames(2);
-  assert(_MsSince(start) < 3000);
+  assert(_MsSince(start) < _Limit(3000));
 
   start = Clock::now();
   t.Type("x");
   assert(ed->buffer.lines.back().data == "x");
-  assert(_MsSince(start) < 3000);
+  assert(_MsSince(start) < _Limit(3000));
 
   start = Clock::now();
   assert(t.Command("editor.action.undo"));
   assert(ed->buffer.lines.back().data.empty());
   assert(ed->buffer.lines.size() == line_count + 1);
-  assert(_MsSince(start) < 3000);
+  assert(_MsSince(start) < _Limit(3000));
 }
 REGISTER_TEST(test_large_file_opens_and_edits);
 
@@ -483,7 +500,7 @@ void test_large_file_one_long_line()
   Editor *ed = _Open(t);
   double open_ms = _MsSince(start);
   printf("open: %.0f ms\n", open_ms);
-  assert(open_ms < 15000);
+  assert(open_ms < _Limit(15000));
   assert(ed->buffer.lines.size() == 2 && ed->buffer.lines[0].data.size() == line_bytes);
   assert(ed->is_large_file);
   assert(_Colors(ed, 0, 1).size() == 1);
@@ -494,17 +511,17 @@ void test_large_file_one_long_line()
   assert(_Is(ed->cursor_a, 0, (int)line_bytes));
   assert(ed->target_scroll_x > 0);
   t.Frames(2);
-  assert(_MsSince(start) < 3000);
+  assert(_MsSince(start) < _Limit(3000));
 
   start = Clock::now();
   t.Type("x");
   assert(ed->buffer.lines[0].data.size() == line_bytes + 1 && ed->buffer.lines[0].data.back() == 'x');
-  assert(_MsSince(start) < 3000);
+  assert(_MsSince(start) < _Limit(3000));
 
   start = Clock::now();
   assert(t.Command("editor.action.undo"));
   assert(ed->buffer.lines[0].data.size() == line_bytes);
-  assert(_MsSince(start) < 3000);
+  assert(_MsSince(start) < _Limit(3000));
 }
 REGISTER_TEST(test_large_file_one_long_line);
 
@@ -529,7 +546,7 @@ void test_large_file_long_line_marks_only_what_shows()
   size_t rects = _Rects(t, ed).size();
   printf("unwrapped: %.0f ms for 5 draws, %zu rects\n", ms, rects);
   assert(rects < 3000);
-  assert(ms < 2500);
+  assert(ms < _Limit(2500));
 
   ed->word_wrap = true;
   _Rects(t, ed);
@@ -537,7 +554,7 @@ void test_large_file_long_line_marks_only_what_shows()
   rects = _Rects(t, ed).size();
   printf("wrapped: %.0f ms for 5 draws, %zu rects\n", ms, rects);
   assert(rects < 3000);
-  assert(ms < 2500);
+  assert(ms < _Limit(2500));
 
   // Scrolled into the middle of the line, the marks are still there (and
   // still only the visible ones).
