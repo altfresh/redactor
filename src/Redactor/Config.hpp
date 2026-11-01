@@ -152,7 +152,13 @@ struct Config
   auto Save(std::string_view path) const -> bool;
   void SetTheme(std::string_view name);
   void ApplyKeymapPreset(const std::string &preset);
+  // Whether every setting is in range; else `out_error` says what the first
+  // one out of range is.
   bool Validate(std::string &out_error) const;
+  // Settings out of range moved to the nearest value in range (NaN to the
+  // default), and unknown choices ("autosave", "merge_method") back to the
+  // default: one message per setting changed, none when Validate passes.
+  auto ClampToValid() -> std::vector<Error>;
 
   bool operator==(const Config &other) const = default;
 };

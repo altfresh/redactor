@@ -289,3 +289,67 @@ void test_config_load_hand_written_values()
   assert(std::get<Config::Error>(loaded).find("editor.file_exclude") != std::string::npos);
 }
 REGISTER_TEST(test_config_load_hand_written_values);
+
+// Out-of-range values move to the nearest valid one, unknown choices and NaN
+// to the default; the settings in range stay as they are.
+void test_config_clamp_to_valid()
+{
+  Config ok;
+  assert(ok.ClampToValid().empty());
+  Config c = _EveryFieldChanged();
+  std::string why;
+  assert(c.Validate(why) && why.empty());
+  assert(c.ClampToValid().empty());
+
+  c.ui_scale = 9.0f;
+  c.editor.tab_size = 100;
+  c.editor.autosave = "sometimes";
+  c.editor.autosave_delay_ms = 5;
+  c.pr.merge_method = "fast-forward";
+  c.pr.gh_path = "";
+  c.pr.poll_timeout_s = 1;
+  c.llm.temperature = NAN;
+  c.llm.max_tokens = 0;
+  assert(!c.Validate(why) && why.find("ui_scale") != std::string::npos);
+  Config before = c;
+  std::vector<Config::Error> problems = c.ClampToValid();
+  for (const auto &p : problems) printf("  %s\n", p.c_str());
+  assert(problems.size() == 9);
+  assert(problems[0] == "ui_scale must be between 0.25 and 5 (was 9, using 5)");
+  assert(problems[1].find("editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"") == 0);
+  const Config d;
+  assert(c.ui_scale == 5.0f);
+  assert(c.editor.tab_size == 8);
+  assert(c.editor.autosave == d.editor.autosave);
+  assert(c.editor.autosave_delay_ms == 100);
+  assert(c.pr.merge_method == d.pr.merge_method);
+  assert(c.pr.gh_path == d.pr.gh_path);
+  assert(c.pr.poll_timeout_s == 10);
+  assert(c.llm.temperature == d.llm.temperature);
+  assert(c.llm.max_tokens == 1);
+  assert(c.Validate(why));
+  // Everything else as it was.
+  before.ui_scale = c.ui_scale;
+  before.editor.tab_size = c.editor.tab_size;
+  before.editor.autosave = c.editor.autosave;
+  before.editor.autosave_delay_ms = c.editor.autosave_delay_ms;
+  before.pr = c.pr;
+  before.llm.temperature = c.llm.temperature;
+  before.llm.max_tokens = c.llm.max_tokens;
+  assert(before == c);
+
+  // Below the range goes to the bottom of it.
+  c.ui_scale = 0.0f;
+  c.editor.tab_size = -3;
+  assert(c.ClampToValid().size() == 2 && c.ui_scale == 0.25f && c.editor.tab_size == 1);
+
+  // NaN by hand in the file: Validate used to let it through.
+  std::string path = (TestTempDir("config_nan") / "redactor.toml").string();
+  std::ofstream(path) << "ui_scale = nan\n";
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  Config &n = std::get<Config>(loaded);
+  assert(std::isnan(n.ui_scale) && !n.Validate(why));
+  assert(n.ClampToValid().size() == 1 && n.ui_scale == d.ui_scale);
+}
+REGISTER_TEST(test_config_clamp_to_valid);

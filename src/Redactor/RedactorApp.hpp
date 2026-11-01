@@ -55,6 +55,9 @@ struct RedactorApp
   Config config;
   // The shipped settings alone: SaveConfig writes what differs from them.
   Config config_defaults;
+  // What Config::ClampToValid changed in the loaded settings, shown as
+  // toasts when the first window opens.
+  std::vector<std::string> config_warnings;
   ExtHost ext_host;
   ExtensionRegistry ext_registry;
   CommandRegistry commands;

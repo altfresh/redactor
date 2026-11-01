@@ -5,6 +5,7 @@
 #include "Terminal/TermColor.hpp"
 #include "Basics/TomlValue.hpp"
 #include "UI/Theme.hpp"
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <cstring>
@@ -787,43 +788,62 @@ void Config::ApplyKeymapPreset(const std::string &preset)
 
 bool Config::Validate(std::string &out_error) const
 {
-  out_error.clear();
-  if (ui_scale < 0.25f || ui_scale > 5.0f) {
-    out_error = "ui_scale must be between 0.25 and 5.0";
-    return false;
-  }
-  if (editor.autosave != "off" && editor.autosave != "after_delay" && editor.autosave != "on_focus_change") {
-    out_error = "editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"";
-    return false;
-  }
-  if (editor.autosave_delay_ms < 100 || editor.autosave_delay_ms > 600000) {
-    out_error = "editor.autosave_delay_ms must be between 100 and 600000";
-    return false;
-  }
-  if (editor.tab_size < 1 || editor.tab_size > 8) {
-    out_error = "editor.tab_size must be between 1 and 8";
-    return false;
-  }
-  if (pr.merge_method != "squash" && pr.merge_method != "merge" && pr.merge_method != "rebase") {
-    out_error = "pr.merge_method must be \"squash\", \"merge\" or \"rebase\"";
-    return false;
-  }
-  if (pr.gh_path.empty()) {
-    out_error = "pr.gh_path must not be empty";
-    return false;
-  }
-  if (pr.poll_timeout_s < 10 || pr.poll_timeout_s > 3600) {
-    out_error = "pr.poll_timeout_s must be between 10 and 3600";
-    return false;
-  }
-  if (llm.temperature < 0.0f || llm.temperature > 2.0f) {
-    out_error = "llm.temperature must be between 0.0 and 2.0";
-    return false;
-  }
-  if (llm.max_tokens < 1 || llm.max_tokens > 8192) {
-    out_error = "llm.max_tokens must be between 1 and 8192";
-    return false;
-  }
-  return true;
+  Config copy = *this;
+  std::vector<Error> problems = copy.ClampToValid();
+  out_error = problems.empty() ? "" : problems[0];
+  return problems.empty();
 }
 
+// "%g" of a float without float noise (1.1f prints as 1.1).
+static auto _ShortNumber(double value) -> std::string
+{
+  char buf[32];
+  snprintf(buf, sizeof buf, "%g", value);
+  return buf;
+}
+
+auto Config::ClampToValid() -> std::vector<Error>
+{
+  std::vector<Error> problems;
+  const Config defaults;
+  // `value` moved into [lo, hi]; NaN (TOML has nan) becomes the default.
+  auto range = [&](const char *name, auto &value, auto lo, auto hi, auto fallback) {
+    using T = std::remove_reference_t<decltype(value)>;
+    if (value >= (T)lo && value <= (T)hi) return;
+    T was = value;
+    if constexpr (std::is_floating_point_v<T>) {
+      value = std::isnan(was) ? (T)fallback : was < (T)lo ? (T)lo : (T)hi;
+    } else {
+      value = was < (T)lo ? (T)lo : (T)hi;
+    }
+    problems.push_back(std::string(name) + " must be between " + _ShortNumber(lo) + " and " + _ShortNumber(hi) +
+                       " (was " + _ShortNumber(was) + ", using " + _ShortNumber(value) + ")");
+  };
+  // `value` one of `choices`, else the default.
+  auto choice = [&](const char *name, std::string &value, std::initializer_list<const char *> choices,
+                    const std::string &fallback) {
+    for (const char *c : choices) if (value == c) return;
+    std::string list;
+    size_t i = 0;
+    for (const char *c : choices) {
+      list += (i == 0 ? "\"" : i + 1 == choices.size() ? " or \"" : ", \"") + std::string(c) + "\"";
+      i++;
+    }
+    problems.push_back(std::string(name) + " must be " + list + " (was \"" + value + "\", using \"" + fallback + "\")");
+    value = fallback;
+  };
+
+  range("ui_scale", ui_scale, 0.25, 5.0, defaults.ui_scale);
+  choice("editor.autosave", editor.autosave, {"off", "after_delay", "on_focus_change"}, defaults.editor.autosave);
+  range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
+  range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);
+  choice("pr.merge_method", pr.merge_method, {"squash", "merge", "rebase"}, defaults.pr.merge_method);
+  if (pr.gh_path.empty()) {
+    problems.push_back("pr.gh_path must not be empty (using \"" + defaults.pr.gh_path + "\")");
+    pr.gh_path = defaults.pr.gh_path;
+  }
+  range("pr.poll_timeout_s", pr.poll_timeout_s, 10, 3600, defaults.pr.poll_timeout_s);
+  range("llm.temperature", llm.temperature, 0.0, 2.0, defaults.llm.temperature);
+  range("llm.max_tokens", llm.max_tokens, 1, 8192, defaults.llm.max_tokens);
+  return problems;
+}
