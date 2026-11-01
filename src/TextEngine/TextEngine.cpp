@@ -2,6 +2,7 @@
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "TextEngine/SpellChecker.hpp"
 #include "TextEngine/Tabs.hpp"
 #include "LSP/LspClient.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -1301,6 +1302,25 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         else if (diag.severity >= 3) diag_color = Th(0x3399FFDD); // Info/Hint
 
         gfx.AddRect(diag_color, {underline_x, underline_y, underline_w, 2});
+      }
+    }
+  }
+
+  // Misspelled words: a squiggle under the word, of short steps going down
+  // and up again.
+  if (this->spell_marks && !this->spell_marks->empty()) {
+    Rgba spell_color = this->hl.GetOr(this->hl.Map("editor.spellcheck.underline"), { 0x4FA8FFDD }).color;
+    for (const SpellMark &mark : *this->spell_marks) {
+      if (mark.line < draw_info.line_from || mark.line > draw_info.line_to || IsLineFolded(*this, mark.line)) continue;
+      Rect r_start = CursorRect(res, {mark.line, mark.col_start});
+      Rect r_end = CursorRect(res, {mark.line, mark.col_end});
+      if (r_end.y != r_start.y || r_end.x <= r_start.x) continue;  // wrapped across rows: not drawn
+      F32 base_y = r_start.y + r_start.h - 3.0f;
+      static constexpr F32 STEP = 2.0f;
+      static constexpr F32 RISE[] = {0.0f, 1.0f, 2.0f, 1.0f};
+      int i = 0;
+      for (F32 x = r_start.x; x < r_end.x; x += STEP, i++) {
+        gfx.AddRect(spell_color, {x, base_y + RISE[i % 4], std::min(STEP, r_end.x - x), 1.0f});
       }
     }
   }

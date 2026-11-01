@@ -4,6 +4,7 @@
 #include "RegisterLayoutCommands.cpp"
 #include "RegisterGitCommands.cpp"
 #include "RegisterEditorCommands.cpp"
+#include "RegisterSpellcheckCommands.cpp"
 #include "RegisterAiCommands.cpp"
 #include "RegisterDapCommands.cpp"
 #include "RegisterSqliteCommands.cpp"
@@ -16,6 +17,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
   RegisterLayoutCommands(app);
   RegisterGitCommands(app);
   RegisterEditorCommands(app);
+  RegisterSpellcheckCommands(app);
   RegisterAgentCommands(app);
   RegisterAiCommands(app);
   RegisterDapCommands(app);

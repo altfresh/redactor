@@ -421,6 +421,17 @@ void RegisterLayoutCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "editor.action.toggleSpellcheck",
+    .title = "Toggle Spellcheck",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->spellcheck = !editor->spellcheck;
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "editor.action.toggleWordWrap",
     .title = "Toggle Word Wrap",
     .category = "View",

@@ -20,6 +20,7 @@
 #include "Redactor/RemoteVfs.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/SystemFonts.hpp"
+#include "TextEngine/SpellChecker.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
@@ -65,6 +66,9 @@ struct RedactorApp
   LlmService llm_service;
   DapService dap;
   HighlightScopes hl;
+  // What editors spellcheck against (Editor::spell_checker): the system
+  // dictionary, read once an editor first needs it, and the user's own.
+  SpellChecker spellchecker;
   CrashRecovery crash_recovery;
   Sessions::SessionStorage session_storage;
 

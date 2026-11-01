@@ -142,7 +142,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
     editor.auto_close_pairs = this->config.editor.auto_close_pairs;
     editor.show_whitespace = this->config.editor.show_whitespace;
     editor.show_indent_guides = this->config.editor.indent_guides;
+    editor.spellcheck = this->config.editor.spellcheck;
   };
+  // Spellcheck: the user's words (next to redactor.toml) now; the system
+  // dictionary only once an editor asks (SpellChecker::LoadLazily).
+  if (std::string dictionary = Paths::UserStateFile("dictionary.txt"); !dictionary.empty()) {
+    this->spellchecker.SetUserDictionary(dictionary);
+  }
+  Editor::spell_checker = &this->spellchecker;
   // A file's indentation and line endings: what .editorconfig says, over
   // what was detected in the text.
   Editor::doc_info_override = [this](std::string_view path, DocInfo &info) {
@@ -569,6 +576,7 @@ RedactorApp::~RedactorApp()
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;
+  Editor::spell_checker = nullptr;
   this->dap.SetRemoteClient(nullptr);
   if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);

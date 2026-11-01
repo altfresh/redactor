@@ -28,6 +28,8 @@ struct EditorConfig
   // Faint marks over spaces and tabs, and a guide at each indentation level.
   bool show_whitespace = false;
   bool indent_guides = false;
+  // Misspelled words underlined in text files, Markdown and code comments.
+  bool spellcheck = true;
   bool line_numbers = true;
   bool minimap = true;
   bool font_ligatures = true;

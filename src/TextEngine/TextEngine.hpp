@@ -129,6 +129,8 @@ struct TextViewInfo
   const std::vector<struct LspInlayHint> *inlay_hints = nullptr;
   // Extension decorations (line backgrounds, gutter icons, virtual text, inlay hints)
   const std::vector<Decoration> *decorations = nullptr;
+  // Misspelled words, underlined with a squiggle (spellcheck)
+  const std::vector<struct SpellMark> *spell_marks = nullptr;
 
   // Multi-cursor support
   const std::vector<CursorPair> *extra_cursors = nullptr;

@@ -90,6 +90,7 @@ static const std::pair<const char *, Rgba> _DARK_PALETTE[] = {
   {"editor.scope.operator",       0xD4D4D4FF},
   {"editor.inlay_hint.text",       0x888888FF},
   {"editor.inlay_hint.background", 0x33333388},
+  {"editor.spellcheck.underline",  0x4FA8FFDD},
 
   {"editor.gutter.border",    0x444444FF},
   {"editor.gutter.text",      0xBBBBBBFF},
@@ -158,6 +159,7 @@ static const std::pair<const char *, Rgba> _LIGHT_PALETTE[] = {
   {"editor.scope.operator",       0x444444FF},
   {"editor.inlay_hint.text",       0x888888FF},
   {"editor.inlay_hint.background", 0xDDDDDD88},
+  {"editor.spellcheck.underline",  0x1A6FD8DD},
 
   {"editor.gutter.border",    0xCCCCCCFF},
   {"editor.gutter.text",      0x888888FF},
@@ -394,6 +396,9 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     toml_value_t ig = toml_table_bool(editor_tab, "indent_guides");
     if (ig.ok) into.editor.indent_guides = ig.u.b;
 
+    toml_value_t sc = toml_table_bool(editor_tab, "spellcheck");
+    if (sc.ok) into.editor.spellcheck = sc.u.b;
+
     toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
     if (ln.ok) into.editor.line_numbers = ln.u.b;
 
@@ -603,6 +608,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "auto_close_pairs", editor.auto_close_pairs, base_ed.auto_close_pairs, flag(editor.auto_close_pairs));
   line(ed, "show_whitespace", editor.show_whitespace, base_ed.show_whitespace, flag(editor.show_whitespace));
   line(ed, "indent_guides", editor.indent_guides, base_ed.indent_guides, flag(editor.indent_guides));
+  line(ed, "spellcheck", editor.spellcheck, base_ed.spellcheck, flag(editor.spellcheck));
   line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
   line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
   line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));

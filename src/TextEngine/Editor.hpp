@@ -19,6 +19,7 @@
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "TextEngine/SpellChecker.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/RefCnt.hpp"
 #include "TextEngine/VimEngine.hpp"
@@ -491,6 +492,29 @@ struct Editor
   void UnfoldAtCursor();
   void FoldAll();
   void UnfoldAll();
+
+  // Spellcheck of the prose: every line of a file without a highlighter,
+  // Markdown outside its code and link targets, and the comments of any other
+  // file. Words are checked per frame for the lines in view (never inside an
+  // edit), and kept until the text or the checker's words change.
+  bool spellcheck = true;
+  static inline SpellChecker *spell_checker = nullptr;  // the app's; null: no spellcheck
+  // The misspellings found so far, by line then column; none while off.
+  auto SpellMarks() const -> const std::vector<SpellMark> &;
+  // The misspelling at `at` or touching it (`at` just after its last letter).
+  auto MisspellingAt(BufferCurs at) -> std::optional<SpellMark>;
+  // Selects the next/previous misspelling from cursor_a (cursor_b at its
+  // start, cursor_a at its end), wrapping around and checking the lines on the
+  // way that haven't been; false if there is none (the cursor stays).
+  bool NextMisspelling(bool forward);
+  void UpdateSpellcheck(TextViewInfo &view_info, ResourcePack &resources);
+  struct
+  {
+    std::vector<SpellMark> marks;
+    std::vector<U8> checked;       // per line: its marks are in `marks`
+    U64 buffer_revision = 0;       // what `marks` were found in
+    U64 words_revision = 0;        // and with
+  } spell_state;
 
   // Diagnostics (LSP and plugin/ext-provided)
   std::vector<LspDiagnostic> plugin_diagnostics;

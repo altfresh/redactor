@@ -329,6 +329,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .symbol_highlights = &editor.lsp_highlights,
     .inlay_hints = &editor.lsp_inlay_hints,
     .decorations = editor.GetPluginDecorations(),
+    .spell_marks = &editor.SpellMarks(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
@@ -2417,6 +2418,7 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
+    this->UpdateSpellcheck(vi, resources);
     vi.Draw(gfx, resources);
     this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
   }

@@ -270,6 +270,16 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Spellcheck", text_color);
+      if (PutToggle(ui, "toggle_spellcheck", config.editor.spellcheck)) {
+        config.editor.spellcheck = !config.editor.spellcheck;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->spellcheck = config.editor.spellcheck;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Auto-Close Pairs", text_color);
       if (PutToggle(ui, "toggle_auto_close", config.editor.auto_close_pairs)) {
         config.editor.auto_close_pairs = !config.editor.auto_close_pairs;
