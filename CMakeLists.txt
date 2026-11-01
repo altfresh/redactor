@@ -579,6 +579,7 @@ add_executable(unit_tests
   tests/test_real_agent.cpp
   tests/test_usage_history.cpp
   tests/test_claude_code_config.cpp
+  tests/test_config.cpp
   tests/test_markdown_layout.cpp
   tests/test_text_area.cpp
   tests/test_scrollbar.cpp

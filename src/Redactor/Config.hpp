@@ -19,6 +19,8 @@ struct LlmConfig
   int debounce_ms = 350;
   int max_tokens = 64;
   float temperature = 0.2f;
+
+  bool operator==(const LlmConfig &other) const = default;
 };
 
 struct EditorConfig
@@ -59,6 +61,8 @@ struct EditorConfig
   // no size limit.
   U64 large_file_threshold = 20ull * 1024 * 1024;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
+
+  bool operator==(const EditorConfig &other) const = default;
 };
 
 struct Config
@@ -149,6 +153,8 @@ struct Config
   void SetTheme(std::string_view name);
   void ApplyKeymapPreset(const std::string &preset);
   bool Validate(std::string &out_error) const;
+
+  bool operator==(const Config &other) const = default;
 };
 
 

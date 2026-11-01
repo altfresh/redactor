@@ -1,0 +1,291 @@
+// Config's Load and Save, key by key: every setting written to redactor.toml
+// must read back the same.
+
+#include "test_common.hpp"
+#include "Basics/FS.hpp"
+#include "Basics/TomlValue.hpp"
+#include "Redactor/Config.hpp"
+#include <cassert>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <string>
+#include <utility>
+
+// The number of fields of an aggregate: the most initializers `T{...}` takes.
+// A field added to Config (or one of its tables) changes the count, and the
+// static_asserts below send whoever added it here, to give it a Load, a Save
+// and a line in _EveryFieldChanged. (Outside the anonymous namespace: its
+// conversion is only named in unevaluated code, never defined.)
+struct ConfigTestAnyField
+{
+  template <class T> operator T &() const &&;
+};
+
+namespace {
+
+template <class T, size_t... I>
+constexpr bool _TakesInitializers(std::index_sequence<I...>)
+{
+  return requires { T{(void(I), ConfigTestAnyField{})...}; };
+}
+
+template <class T, size_t N = 0>
+constexpr size_t _FieldCount()
+{
+  if constexpr (_TakesInitializers<T>(std::make_index_sequence<N + 1>{})) return _FieldCount<T, N + 1>();
+  else return N;
+}
+
+static_assert(_FieldCount<Config>() == 25, "a Config field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<LspServerConfig>() == 7, "an LspServerConfig field was added or removed: update Load, Save and test_config.cpp");
+
+// Text a hand-written or saved value may hold: quotes, a Windows path, line
+// breaks (an agent template is a whole prompt), a tab and UTF-8.
+const std::string _AWKWARD = "say \"hi\"\n\tto C:\\Users\\me \xC3\xA9\r\nend";
+
+// Every setting changed from Config's defaults (25 fields, see above).
+auto _EveryFieldChanged() -> Config
+{
+  Config c;
+  const Config d;
+  c.ui_scale = 1.5f;
+  c.theme = "light";
+  c.keymap_preset = "emacs";
+  c.terminal_cmd = {"/bin/zsh", "-l"};
+  c.agent_enabled = !d.agent_enabled;
+  c.agent_cmd = {"my-agent", "--acp"};
+  c.claude_acp_package = "@example/agent@1.2.3";
+  c.agent_templates = {"Review this file.", _AWKWARD};
+  c.enabled_contexts = {"LSP", "GIT"};
+  c.font_ui = "/fonts/ui.ttf";
+  c.font_code = "C:\\Fonts\\code.ttf";
+  c.font_ui_bold = "/fonts/ui-bold.ttf";
+  c.font_ui_italic = "/fonts/ui-italic.ttf";
+  c.font_fallback = {"/fonts/cjk.otf", "/fonts/emoji.ttf"};
+  c.vim_mode = true;
+  c.sidebar_side = "right";
+  c.sidebar_hidden = {};
+  c.sidebar_order = {"git", "files"};
+
+  c.llm.enabled = false;
+  c.llm.provider = "openai";
+  c.llm.endpoint = "https://example.com/v1";
+  c.llm.model = "m-7b";
+  c.llm.api_key = "sk-\"secret\"";
+  c.llm.debounce_ms = 900;
+  c.llm.max_tokens = 128;
+  c.llm.temperature = 0.7f;
+
+  c.editor.word_wrap = true;
+  c.editor.auto_close_pairs = false;
+  c.editor.show_whitespace = true;
+  c.editor.indent_guides = true;
+  c.editor.spellcheck = false;
+  c.editor.line_numbers = false;
+  c.editor.minimap = false;
+  c.editor.sticky_scroll = false;
+  c.editor.breadcrumbs = false;
+  c.editor.font_ligatures = false;
+  c.editor.tab_size = 2;
+  c.editor.format_on_save = true;
+  c.editor.trim_trailing_whitespace = true;
+  c.editor.insert_final_newline = true;
+  c.editor.autosave = "after_delay";
+  c.editor.autosave_delay_ms = 2500;
+  c.editor.large_file_threshold = 5ull * 1024 * 1024 * 1024;
+  c.editor.file_exclude = {".git", "dist"};
+
+  c.pr.gh_path = "/opt/bin/gh";
+  c.pr.merge_method = "rebase";
+  c.pr.poll_timeout_s = 120;
+
+  c.keybindings["workbench.action.saveFile"] = "Ctrl+Alt+S";
+  c.keybindings["editor.action.rename"] = "";
+
+  LspServerConfig server;
+  server.name = "mylang";
+  server.command = {"mylang-ls", "--stdio"};
+  server.extensions = {".my", ".myl"};
+  server.root_markers = {"my.toml"};
+  server.language_id = "my";
+  server.enabled = false;
+  server.format_on_save = true;
+  c.lsp.push_back(server);
+  LspServerConfig plain;
+  plain.name = "other";
+  plain.command = {"other-ls"};
+  plain.format_on_save = false;
+  c.lsp.push_back(plain);
+
+  // Neither theme's own colors: those are dropped on load (see _IsThemeColor).
+  c.color_overrides["editor.background"] = 0x101820FF;
+  c.color_overrides["editor.scrollbar.thumb"] = 0x12345678;
+  c.color_overrides["my.extension.color"] = 0xABCDEF01;
+  // colorscheme follows from theme and color_overrides.
+  c.SetTheme(c.theme);
+  return c;
+}
+
+// The keys of a TOML file, "table.key"; the tables whose keys are names
+// ([keybindings], [colors], [lsp.<name>]) as "keybindings.*", "lsp.*.command".
+void _CollectKeys(const toml_table_t *table, const std::string &prefix, std::set<std::string> &out)
+{
+  for (int i = 0; i < toml_table_len(table); i++) {
+    int len = 0;
+    const char *raw = toml_table_key(table, i, &len);
+    std::string key(raw, len);
+    std::string name = prefix == "lsp." ? "*" : key;
+    if (const toml_table_t *sub = toml_table_table(table, raw)) {
+      _CollectKeys(sub, prefix + name + ".", out);
+    } else if (prefix == "keybindings." || prefix == "colors.") {
+      out.insert(prefix + "*");
+    } else {
+      out.insert(prefix + name);
+    }
+  }
+}
+
+auto _SavedKeys(const std::string &path) -> std::set<std::string>
+{
+  std::optional<std::string> text = FS::ReadRawFileString(path);
+  assert(text);
+  char errbuf[256];
+  TomlDoc doc(toml_parse(text->data(), errbuf, sizeof errbuf));
+  if (!doc.table) printf("saved config doesn't parse: %s\n%s\n", errbuf, text->c_str());
+  assert(doc.table);
+  std::set<std::string> keys;
+  _CollectKeys(doc.table, "", keys);
+  return keys;
+}
+
+// Every key Save writes. A key Save starts writing must be added here (and so
+// to _EveryFieldChanged, or the test can't see it written).
+const std::set<std::string> _ALL_KEYS = {
+  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "agent_enabled", "agent_cmd", "claude_acp_package",
+  "agent_templates", "font_ui", "font_code", "font_ui_bold", "font_ui_italic", "font_fallback", "vim_mode",
+  "sidebar_side", "sidebar_hidden", "sidebar_order",
+  "debug.enabled_contexts",
+  "editor.word_wrap", "editor.auto_close_pairs", "editor.show_whitespace", "editor.indent_guides",
+  "editor.spellcheck", "editor.line_numbers", "editor.minimap", "editor.sticky_scroll", "editor.breadcrumbs",
+  "editor.font_ligatures", "editor.tab_size", "editor.format_on_save", "editor.trim_trailing_whitespace",
+  "editor.insert_final_newline", "editor.autosave", "editor.autosave_delay_ms", "editor.large_file_threshold",
+  "editor.file_exclude",
+  "pr.gh_path", "pr.merge_method", "pr.poll_timeout_s",
+  "keybindings.*",
+  "llm.enabled", "llm.provider", "llm.endpoint", "llm.model", "llm.api_key", "llm.debounce_ms",
+  "llm.max_tokens", "llm.temperature",
+  "colors.*",
+  "lsp.*.enabled", "lsp.*.command", "lsp.*.extensions", "lsp.*.root_markers", "lsp.*.language_id",
+  "lsp.*.format_on_save",
+};
+
+void _AssertSameKeys(const std::set<std::string> &saved, const std::set<std::string> &expected)
+{
+  for (const std::string &key : expected) {
+    if (!saved.contains(key)) printf("not saved: %s\n", key.c_str());
+  }
+  for (const std::string &key : saved) {
+    if (!expected.contains(key)) printf("saved but not in the test: %s\n", key.c_str());
+  }
+  assert(saved == expected);
+}
+
+} // namespace
+
+// Every setting changed, saved and loaded into a fresh Config: the same Config
+// comes back, and the file has every key.
+void test_config_round_trip_every_key()
+{
+  std::string path = (TestTempDir("config_round_trip") / "redactor.toml").string();
+  Config original = _EveryFieldChanged();
+  const Config defaults;
+  // Each field really differs from the default (a field left at its default
+  // isn't written, and its round trip proves nothing).
+  assert(original.ui_scale != defaults.ui_scale && original.llm != defaults.llm && original.pr != defaults.pr);
+  assert(original.editor.tab_size != defaults.editor.tab_size && original.editor.file_exclude != defaults.editor.file_exclude);
+
+  assert(original.Save(path));
+  _AssertSameKeys(_SavedKeys(path), _ALL_KEYS);
+
+  auto loaded = Config::Load(path);
+  if (auto *error = std::get_if<Config::Error>(&loaded)) printf("load: %s\n", error->c_str());
+  assert(std::holds_alternative<Config>(loaded));
+  Config &back = std::get<Config>(loaded);
+  assert(back.agent_templates == original.agent_templates);
+  assert(back.editor == original.editor);
+  assert(back.llm == original.llm);
+  assert(back.lsp == original.lsp);
+  assert(back.color_overrides == original.color_overrides);
+  assert(back == original);
+
+  // Saving what was loaded writes the same file.
+  std::string first = *FS::ReadRawFileString(path);
+  assert(back.Save(path));
+  assert(*FS::ReadRawFileString(path) == first);
+}
+REGISTER_TEST(test_config_round_trip_every_key);
+
+// The user's redactor.toml goes over the shipped one: Save writes what differs
+// from the shipped settings (including a value set back to Config's own
+// default), and LoadOver of the shipped settings reads the same settings back.
+void test_config_round_trip_over_shipped_defaults()
+{
+  std::string path = (TestTempDir("config_round_trip_over") / "redactor.toml").string();
+  Config shipped;
+  shipped.ui_scale = 1.25f;
+  shipped.editor.tab_size = 8;
+  shipped.editor.minimap = false;
+  shipped.sidebar_hidden = {"doctor"};
+  shipped.keybindings["workbench.action.saveFile"] = "Ctrl+S";
+  shipped.color_overrides["my.extension.color"] = 0x11223344;
+
+  Config user = shipped;
+  user.editor.tab_size = Config{}.editor.tab_size;  // back to Config's default, not the shipped one
+  user.editor.word_wrap = true;
+  user.sidebar_hidden = {};
+  user.keybindings["workbench.action.saveFile"] = "Ctrl+Alt+S";
+  user.color_overrides["my.extension.color"] = 0x55667788;
+  assert(user.Save(path, shipped));
+
+  std::set<std::string> keys = _SavedKeys(path);
+  assert((keys == std::set<std::string>{"editor.tab_size", "editor.word_wrap", "sidebar_hidden", "keybindings.*", "colors.*"}));
+
+  Config back = shipped;
+  std::optional<Config::Error> error = Config::LoadOver(back, path);
+  assert(!error);
+  back.SetTheme(back.theme);
+  user.SetTheme(user.theme);
+  assert(back == user);
+
+  // Nothing changed: nothing but the header comment.
+  assert(shipped.Save(path, shipped));
+  assert(_SavedKeys(path).empty());
+}
+REGISTER_TEST(test_config_round_trip_over_shipped_defaults);
+
+// Hand-written values Save wouldn't write: an integer where a float goes, and
+// [editor] file_exclude, which the file tree and @file mentions skip.
+void test_config_load_hand_written_values()
+{
+  std::string path = (TestTempDir("config_hand_written") / "redactor.toml").string();
+  std::ofstream(path) << "ui_scale = 2\n"
+                         "[llm]\ntemperature = 1\n"
+                         "[editor]\nfile_exclude = [\"out\", \".git\"]\n";
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  Config &c = std::get<Config>(loaded);
+  assert(c.ui_scale == 2.0f);
+  assert(c.llm.temperature == 1.0f);
+  assert((c.editor.file_exclude == std::vector<std::string>{"out", ".git"}));
+
+  std::ofstream(path) << "[editor]\nfile_exclude = [\"out\", 3]\n";
+  loaded = Config::Load(path);
+  assert(std::holds_alternative<Config::Error>(loaded));
+  assert(std::get<Config::Error>(loaded).find("editor.file_exclude") != std::string::npos);
+}
+REGISTER_TEST(test_config_load_hand_written_values);
