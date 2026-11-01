@@ -35,9 +35,9 @@ void test_app_editor_commands_find_and_replace()
 }
 REGISTER_TEST(test_app_editor_commands_find_and_replace);
 
-// With the find box focused, the editor's rename (F2, gated on the editor
-// having the keyboard) does not start, but F9 (a breakpoint, with no gate)
-// still reaches the editor behind the box. Probes the shortcut-vs-field order.
+// With the find box focused, the editor's rename (F2) does not start and F9
+// (a breakpoint) does not reach the editor behind the box. Both are gated on
+// no text field having the keys.
 void test_app_editor_commands_function_keys_with_find_focused()
 {
   TestApp t({{"a.txt", "hello world\nsecond line\n"}}, "a.txt");
@@ -65,6 +65,44 @@ void test_app_editor_commands_function_keys_with_find_focused()
   assert(t.app->dap.HasBreakpoint(ed->file_target.filename, 1));
 }
 REGISTER_TEST(test_app_editor_commands_function_keys_with_find_focused);
+
+// The merge keys move through and resolve conflict hunks in the editor; with
+// the find box focused they must not touch the editor behind it (F7 had no
+// gate, like F9 had).
+void test_app_editor_commands_merge_keys_with_find_focused()
+{
+  const std::string text = "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\nmid\n"
+                           "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> branch\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  Editor *ed = _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+  assert(ed->Hunks().size() == 2);
+  ed->cursor_a = ed->cursor_b = {0, 0};
+
+  assert(t.Command("editor.action.find"));
+  assert(w.search.show && w.search.buf.focused);
+  t.Key(SDLK_F7);
+  t.Key(SDLK_F7, SDL_KMOD_SHIFT);
+  t.Key(SDLK_1, SDL_KMOD_CTRL | SDL_KMOD_ALT);
+  t.Key(SDLK_2, SDL_KMOD_CTRL | SDL_KMOD_ALT);
+  t.Key(SDLK_3, SDL_KMOD_CTRL | SDL_KMOD_ALT);
+  t.Frames(2);
+  assert(w.search.buf.focused);
+  assert(ed->cursor_a.line == 0 && ed->cursor_a.column == 0);
+  assert(ed->Hunks().size() == 2);
+  assert(TestApp::Text(*ed) == text);
+
+  // Back to the editor (Find again closes the box): F7 jumps to the first hunk.
+  assert(t.Command("editor.action.find"));
+  assert(!w.search.show && ed->is_focused);
+  t.Key(SDLK_F7);
+  t.Frames(2);
+  assert(ed->cursor_a.line == 1);
+  t.Key(SDLK_1, SDL_KMOD_CTRL | SDL_KMOD_ALT);
+  t.Frames(2);
+  assert(ed->Hunks().size() == 1);
+}
+REGISTER_TEST(test_app_editor_commands_merge_keys_with_find_focused);
 
 // The find bar's whole-word and regex toggles narrow the matches, an invalid
 // pattern says so, and Replace All uses the groups of a regex match (#460).

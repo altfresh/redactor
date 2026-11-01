@@ -66,7 +66,9 @@ void RegisterGitCommands(RedactorApp &app)
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && !editor->Hunks().empty();
-    }
+    },
+    // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
@@ -81,7 +83,9 @@ void RegisterGitCommands(RedactorApp &app)
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && !editor->Hunks().empty();
-    }
+    },
+    // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
@@ -96,7 +100,9 @@ void RegisterGitCommands(RedactorApp &app)
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && !editor->Hunks().empty();
-    }
+    },
+    // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
@@ -111,7 +117,9 @@ void RegisterGitCommands(RedactorApp &app)
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && !editor->Hunks().empty();
-    }
+    },
+    // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
@@ -126,7 +134,9 @@ void RegisterGitCommands(RedactorApp &app)
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && !editor->Hunks().empty();
-    }
+    },
+    // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
