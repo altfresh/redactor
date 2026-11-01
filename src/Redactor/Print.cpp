@@ -261,7 +261,7 @@ void SystemPickSavePath(RedactorWindow &window, std::string suggested_name, std:
 static bool _CanPrint(const CommandContext &ctx)
 {
   Editor *editor = ctx.window ? ctx.window->GetEditor() : nullptr;
-  return editor && !editor->IsSpecialTab() && !editor->IsImage();
+  return editor && !editor->IsSpecialTab() && !editor->IsImage() && !editor->IsHex();
 }
 
 static bool _WriteText(const std::filesystem::path &path, const std::string &text)
