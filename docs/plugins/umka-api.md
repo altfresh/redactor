@@ -1048,6 +1048,8 @@ The `sqlite.um` module gives plugins fast, in-process access to SQLite databases
 
 > [!NOTE]
 > Requires the `"sqlite"` or `"database"` permission declared in `plugin.toml` `permissions`.
+> Without it, `open` returns `-1` and every other function fails as for a closed handle. A handle
+> works only in the plugin that opened it; another plugin's handle reads as closed.
 
 ### Types
 
@@ -1079,12 +1081,12 @@ fn getTableSchema*(handle: int, table: str): str
 | Function | Description |
 | :--- | :--- |
 | `sqlite::permitted()` | Returns `true` if the plugin was granted `"sqlite"` or `"database"` permission. |
-| `sqlite::open(path)` | Opens a database at `path` (or `":memory:"`). Returns a positive integer handle on success, or `0` on failure. |
+| `sqlite::open(path)` | Opens a database at `path` (or `":memory:"`). Returns a positive integer handle on success, or `-1` on failure. |
 | `sqlite::close(handle)` | Closes an open database handle. Returns `true` on success. |
 | `sqlite::isOpen(handle)` | Checks whether `handle` refers to an active, open connection. |
 | `sqlite::lastError(handle)` | Returns the most recent SQLite error message for this connection, or `""` if none. |
 | `sqlite::execute(handle, sql)` | Executes DDL or DML statements (e.g. `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`). Returns an `ExecResult` struct containing `success`, `rowsAffected`, `lastInsertRowId`, and `error`. |
-| `sqlite::queryJson(handle, sql)` | Runs a `SELECT` query and serializes the result set as a JSON array of objects (e.g. `[{"id":1,"name":"Alice"}]`). Returns `""` on error. |
+| `sqlite::queryJson(handle, sql)` | Runs a `SELECT` query and serializes the result set as a JSON array of objects (e.g. `[{"id":1,"name":"Alice"}]`). Returns `"[]"` on error. |
 | `sqlite::getTables(handle)` | Returns a dynamic array of table names in the database. |
 | `sqlite::getTableSchema(handle, table)` | Returns the SQL `CREATE TABLE` DDL definition for the specified table name, or `""` if not found. |
 
@@ -1104,7 +1106,7 @@ fn queryUsers*() {
   }
 
   h := sqlite::open(":memory:")
-  if h == 0 {
+  if h < 0 {
     commands::notifyError("SQLite", "Failed to open in-memory DB")
     return
   }
