@@ -205,6 +205,8 @@ struct Editor
   MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
+  // Lines with a bookmark; edits carry them along with their line's text.
+  std::set<I32>          bookmarks;
 
   // The blocks `line` is in, outermost first: one per header line (the
   // widest fold range starting there; a lone "{" line takes the line above
@@ -549,6 +551,13 @@ struct Editor
   void UnfoldAtCursor();
   void FoldAll();
   void UnfoldAll();
+  // Bookmarks: toggled per line (none past the buffer's end), or all
+  // cleared. Jumping puts the cursor at the start of the next (or previous)
+  // bookmarked line, wrapping around and opening a fold that hides it; false
+  // if there are none.
+  void ToggleBookmark(I32 line);
+  void ClearBookmarks();
+  bool JumpToBookmark(bool forward);
 
   // Spellcheck of the prose: every line of a file without a highlighter,
   // Markdown outside its code and link targets, and the comments of any other

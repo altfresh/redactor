@@ -598,6 +598,7 @@ add_executable(unit_tests
   tests/test_hex_view.cpp
   tests/test_sticky_scroll_breadcrumbs.cpp
   tests/test_print.cpp
+  tests/test_bookmarks.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp

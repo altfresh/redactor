@@ -21,6 +21,7 @@ struct EditorState {
   float scroll_y = 0.0f;
   float scroll_x = 0.0f;
   bool is_table_view = false;
+  std::vector<int> bookmarks;  // 0-based lines, ascending
 };
 
 struct TerminalState {
