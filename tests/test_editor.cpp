@@ -586,7 +586,8 @@ void test_box_selection_from_drag_start()
   // Text starts after the 92 px gutter; a click 1 px right of a column's
   // left edge lands on that column.
   F32 line_h = 16.0f * 1.5f;  // TextEngine.cpp's LINE_HEIGHT_SCALE
-  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, line * line_h + line_h / 2}; };
+  F32 top = ed.TextRect().y;  // below the breadcrumb bar
+  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, top + line * line_h + line_h / 2}; };
   Vector2f start = at(0, 4), end = at(1, 6);
   assert((ed.CursorAt(res, start.x, start.y) == BufferCurs{0, 1}));  // before a
   assert((ed.CursorAt(res, end.x, end.y) == BufferCurs{1, 6}));      // after d
@@ -1558,7 +1559,7 @@ void test_gutter_click_toggles_breakpoint()
   ev.button.button = SDL_BUTTON_LEFT;
   ev.button.clicks = 1;
   ev.button.x = 5;   // inside the breakpoint column
-  ev.button.y = 36;  // line 2 (0-based 1) at 24 px lines
+  ev.button.y = ed.TextRect().y + 36;  // line 2 (0-based 1) at 24 px lines, below the breadcrumb bar
   ed.Event(ev, res);
   assert((ed.breakpoints == std::vector<int>{2}));
   assert((reported == std::vector<int>{2}));
@@ -1583,8 +1584,10 @@ void test_mouse_text_selection_modes()
   ed.SetRect({0, 0, 800, 600});
   ed.buffer.Insert({0, 0}, "hello world\nsecond\nthird");
 
-  // Text starts after the 92 px gutter, 8 px a column, 24 px a line (no font).
-  auto at = [](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, line * 24.0f + 12}; };
+  // Text starts after the 92 px gutter and below the breadcrumb bar, 8 px a
+  // column, 24 px a line (no font).
+  F32 top = ed.TextRect().y;
+  auto at = [&](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, top + line * 24.0f + 12}; };
   auto click = [&](Vector2f p, I32 clicks) {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;

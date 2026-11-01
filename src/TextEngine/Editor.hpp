@@ -99,6 +99,36 @@ struct GhostText
   auto SplitWord() const -> std::pair<std::string, std::string>;
 };
 
+// A block of the text, from the fold ranges: its header line and the lines it
+// spans (inclusive), named by the header line (see Editor::ScopesAt).
+struct EditorScope
+{
+  I32 header_line;
+  I32 end_line;
+  std::string label;
+};
+
+// A pinned header of sticky scroll, as drawn (window coordinates).
+struct StickyHit
+{
+  I32 line;
+  Rect rect;
+};
+
+// A piece of the breadcrumb bar: a path segment (line -1) or a block around
+// the cursor (line: its header line).
+struct Breadcrumb
+{
+  std::string label;
+  I32 line;
+};
+
+struct BreadcrumbHit
+{
+  Breadcrumb crumb;
+  Rect rect;
+};
+
 struct Editor
 {
   Buffer buffer;
@@ -170,6 +200,29 @@ struct Editor
   MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
+
+  // The blocks `line` is in, outermost first: one per header line (the
+  // widest fold range starting there; a lone "{" line takes the line above
+  // as its header). Empty for a line out of range.
+  auto ScopesAt(I32 line) const -> std::vector<EditorScope>;
+  // Sticky scroll: the headers of the blocks the top of the view is inside
+  // stay pinned over the text, each pushed up by its block's end.
+  bool sticky_scroll = true;
+  static constexpr int STICKY_SCROLL_MAX_LINES = 5;
+  std::vector<StickyHit> sticky_hits; // drawn last frame, outermost first
+  // Breadcrumbs: a bar above the text with the file's path under
+  // project_root and the blocks around the cursor. The text starts below it.
+  bool show_breadcrumbs = true;
+  auto Breadcrumbs(std::string_view project_root) const -> std::vector<Breadcrumb>;
+  static inline std::function<std::string(const Editor &)> project_root_for; // the app sets it
+  std::vector<BreadcrumbHit> breadcrumb_hits; // drawn last frame, left to right
+  // Where the text is drawn: rect, below the breadcrumb bar while it shows.
+  auto TextRect() const -> Rect;
+  // Draws the pinned headers and the bar over the text, and fills their hits.
+  void DrawScopeBars(GfxBuilder &gfx, ResourcePack &resources);
+  // A left click on the bar or a pinned header (a block's goes to its
+  // header): false if (x, y) is on neither.
+  bool ClickScopeBars(F32 x, F32 y);
 
   // Merge conflict markers (refreshed on edit, same cadence as fold_ranges),
   // and the same blocks as hunks (see HunksFromConflictBlocks).

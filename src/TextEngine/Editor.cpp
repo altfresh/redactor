@@ -303,7 +303,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .font_id = "font.code",
     .scroll = editor.view.scroll,
     .scroll_x = editor.view.scroll_x,
-    .view_box = editor.rect,
+    .view_box = editor.TextRect(), // below the breadcrumb bar
     .buffer = editor.buffer,
     .cursor_a = editor.cursor_a,
     .cursor_b = editor.cursor_b,
@@ -1522,7 +1522,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdStage(*this);
         TTF_Font *font = resources.GetFont("font.code");
         F32 line_height = TTF_GetFontSize(font) * 1.5f;
-        int page_lines = (int)(rect.h / line_height);
+        int page_lines = (int)(TextRect().h / line_height);
         if (page_lines < 1) page_lines = 1;
         MoveCursor(0, -page_lines);
         return true;
@@ -1531,7 +1531,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdStage(*this);
         TTF_Font *font = resources.GetFont("font.code");
         F32 line_height = TTF_GetFontSize(font) * 1.5f;
-        int page_lines = (int)(rect.h / line_height);
+        int page_lines = (int)(TextRect().h / line_height);
         if (page_lines < 1) page_lines = 1;
         MoveCursor(0, page_lines);
         return true;
@@ -1746,6 +1746,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     this->is_dragging = true;
     this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
+      if (this->ClickScopeBars(event.button.x, event.button.y)) {
+        this->is_dragging = false;
+        return true;
+      }
       for (const ReviewHit &hit : this->review_hits) {
         const Rect &r = hit.rect;
         F32 mx = event.button.x, my = event.button.y;
@@ -1778,7 +1782,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
           F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
-          I32 clicked_line = (I32)std::floor((event.button.y - rect.y + view.scroll) / line_height);
+          I32 clicked_line = (I32)std::floor((event.button.y - TextRect().y + view.scroll) / line_height);
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.lines.size() - 1);
 
 
@@ -2152,7 +2156,7 @@ bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_l
   F32 line_height = TTF_GetFontSize(font) * 1.5f;
   if (line_height <= 0.0f) return false;
 
-  I32 line = (I32)std::floor((y - rect.y + view.scroll) / line_height);
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
   line = Math::Clamp<I32>(line, 0, (I32)buffer.lines.size() - 1);
 
   if (out_line) *out_line = line;
@@ -2420,6 +2424,7 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
     vi.Draw(gfx, resources);
     this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
   }
+  this->DrawScopeBars(gfx, resources);
 }
 
 void Editor::ShowAsTable(ResourcePack &resources)

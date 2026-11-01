@@ -399,6 +399,28 @@ void RegisterLayoutCommands(RedactorApp &app)
   }
 
   reg.Register({
+    .id = "editor.action.toggleStickyScroll",
+    .title = "Toggle Sticky Scroll",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->sticky_scroll = !editor->sticky_scroll;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.toggleBreadcrumbs",
+    .title = "Toggle Breadcrumbs",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->show_breadcrumbs = !editor->show_breadcrumbs;
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "editor.action.toggleWhitespace",
     .title = "Toggle Show Whitespace",
     .category = "View",

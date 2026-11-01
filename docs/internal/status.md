@@ -51,6 +51,7 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Code folding | `src/TextEngine/FoldDetector.cpp` |
 | Word wrap (toggle + `word_wrap` setting) | `src/TextEngine/TextEngine.cpp` |
 | Auto-closing brackets/quotes (`auto_close_pairs`) | `src/TextEngine/Editor.cpp` |
+| Sticky scroll and breadcrumbs (`sticky_scroll`, `breadcrumbs`); blocks from the fold ranges (`Editor::ScopesAt`), no tree-sitter or LSP | `src/TextEngine/EditorScopes.cpp`, `Editor::TextRect` (the text below the bar) |
 | Find and replace in the current file (Ctrl+F): match case, whole word, JavaScript-syntax regex over the whole buffer (multi-line), group substitutions | `src/Redactor/RedactorWindow.cpp`, `src/Basics/StringSearch.cpp`, `src/Basics/JsRegex.cpp` (QuickJS engine, 500 ms budget) |
 | Replace in Files (preview, then apply; open editors get one undo step) | `src/Redactor/ReplaceInFiles.cpp`, `src/Redactor/SearchView.cpp`, `src/Redactor/Redactor_Views_Sidebar.cpp` |
 | Whitespace marks, indent guides (`show_whitespace`, `indent_guides`); editor settings applied to new editors | `src/TextEngine/TextEngine.cpp` (`DrawLineMarks`), `Editor::apply_default_settings` (installed in `src/Redactor/RedactorApp.cpp`) |

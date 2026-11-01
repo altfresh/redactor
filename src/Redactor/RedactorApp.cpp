@@ -142,6 +142,19 @@ RedactorApp::RedactorApp(std::span<char*> args)
     editor.auto_close_pairs = this->config.editor.auto_close_pairs;
     editor.show_whitespace = this->config.editor.show_whitespace;
     editor.show_indent_guides = this->config.editor.indent_guides;
+    editor.sticky_scroll = this->config.editor.sticky_scroll;
+    editor.show_breadcrumbs = this->config.editor.breadcrumbs;
+  };
+  // The breadcrumbs' path starts at the project folder of a window showing
+  // the file (the first window's otherwise).
+  Editor::project_root_for = [this](const Editor &editor) -> std::string {
+    std::string first;
+    for (auto &window : this->windows) {
+      std::string root = GetProjectRoot(*window);
+      if (first.empty()) first = root;
+      if (editor.file_target.filename.starts_with(root)) return root;
+    }
+    return first;
   };
   // A file's indentation and line endings: what .editorconfig says, over
   // what was detected in the text.
@@ -569,6 +582,7 @@ RedactorApp::~RedactorApp()
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;
+  Editor::project_root_for = nullptr;
   this->dap.SetRemoteClient(nullptr);
   if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);

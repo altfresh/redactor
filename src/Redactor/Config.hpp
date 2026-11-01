@@ -30,6 +30,10 @@ struct EditorConfig
   bool indent_guides = false;
   bool line_numbers = true;
   bool minimap = true;
+  // The headers of the blocks scrolled past pinned over the text, and a bar
+  // above it with the file's path and the blocks at the cursor.
+  bool sticky_scroll = true;
+  bool breadcrumbs = true;
   bool font_ligatures = true;
   // How many columns a tab is drawn as (1-8).
   int tab_size = 4;
