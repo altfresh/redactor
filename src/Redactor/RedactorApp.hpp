@@ -24,10 +24,17 @@
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
+#include <functional>
 #include <span>
+#include <string>
 #include <vector>
 
 struct RedactorWindow;
+
+// RedactorApp::open_url and pick_save_path as the app has them (Print.cpp).
+bool SystemOpenUrl(const std::string &url);
+void SystemPickSavePath(RedactorWindow &window, std::string suggested_name,
+                        std::function<void(std::string path)> done);
 
 // The fonts installed, for choosing the UI and code fonts: scanned on a
 // worker the first time they're asked for (RedactorApp::FontFamilies).
@@ -105,6 +112,13 @@ struct RedactorApp
   // directory) and opens a new query tab.
   bool sqlite_mode = false;
   std::string sqlite_db_path;
+
+  // Opens a URL in the system's app (a browser for a page). Tests replace it.
+  std::function<bool(const std::string &url)> open_url = SystemOpenUrl;
+  // Asks where to save a file, suggesting `suggested_name`: `done` gets the
+  // path on the main thread, or "" when cancelled. Tests replace it.
+  std::function<void(RedactorWindow &, std::string suggested_name, std::function<void(std::string path)> done)>
+    pick_save_path = SystemPickSavePath;
 
   // Remote editing support
   Box<RemoteClient> remote_client;

@@ -261,6 +261,8 @@ auto BuildDefaultMenuBar(const CommandRegistry &commands, const Keymap &keys,
     file_sec.items.push_back(DropdownItem::Separator());
     file_sec.items.push_back(item("Save", "workbench.action.saveFile"));
     file_sec.items.push_back(item("Save As...", "workbench.action.saveFileAs"));
+    file_sec.items.push_back(item("Export as HTML...", "workbench.action.exportHtml"));
+    file_sec.items.push_back(item("Print...", "workbench.action.print"));
     file_sec.items.push_back(DropdownItem::Separator());
     file_sec.items.push_back(item("Settings", "workbench.action.openSettings"));
     file_sec.items.push_back(item("Keyboard Shortcuts", "workbench.action.openKeybindings"));

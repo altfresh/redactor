@@ -186,6 +186,11 @@ static auto _ThemePalette(std::string_view name) -> std::unordered_map<std::stri
   return palette;
 }
 
+auto Config::ThemeColors(std::string_view theme) -> std::unordered_map<std::string, Rgba>
+{
+  return _ThemePalette(theme);
+}
+
 // Colors the themes had before their palettes were complete, where they
 // differ from the palettes now.
 static const std::pair<const char *, Rgba> _OLD_THEME_COLORS[] = {

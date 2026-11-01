@@ -172,10 +172,22 @@ size_t _Count(const std::string &text, std::string_view needle)
   return n;
 }
 
+// The path a file:// URL names: percent-escapes read back, and on Windows
+// file:///C:/... is C:/...
 std::string _PathFromFileUrl(const std::string &url)
 {
   assert(url.rfind("file://", 0) == 0);
-  return url.substr(strlen("file://"));
+  std::string path;
+  for (size_t i = strlen("file://"); i < url.size(); i++) {
+    if (url[i] == '%' && i + 2 < url.size()) {
+      path += (char)std::stoi(url.substr(i + 1, 2), nullptr, 16);
+      i += 2;
+    } else {
+      path += url[i];
+    }
+  }
+  if (path.size() > 2 && path[0] == '/' && path[2] == ':') path.erase(0, 1);
+  return path;
 }
 
 } // namespace

@@ -34,6 +34,7 @@
 #include "CrashRecovery.cpp"
 #include "SessionStorage.cpp"
 #include "MarkdownView.cpp"
+#include "Print.cpp"
 #include "ExtensionView.cpp"
 #include "AgentHostAdapter.cpp"
 #include "AgentView.cpp"
