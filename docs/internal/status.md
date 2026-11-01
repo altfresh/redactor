@@ -61,6 +61,8 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Go to Line (Ctrl+G, the file switcher in line mode) | `src/Redactor/Redactor_Views_Modals.cpp` |
 | Hex view for binary files (sniffed from the head, read by page), Reopen as Hex / Text, Go to offset | `src/TextEngine/HexView.cpp`, `DocIsBinary` in `src/TextEngine/DocDetect.cpp`, `FS::ReadFileRange` / `FS::GetFileSize` (also `RemoteVfs`) |
 | Duplicate / delete / insert line, delete word, Enter keeps indentation | `src/TextEngine/Editor.cpp`, `src/Redactor/RegisterEditorCommands.cpp` |
+| Join lines (Ctrl+J, `editor.action.joinLines`; unbound in the emacs preset) | `src/TextEngine/Editor.cpp` (`JoinLines`), `src/Redactor/RegisterEditorCommands.cpp` |
+| Large-file mode (`large_file_threshold`, or a line over `Editor::LONG_LINE_THRESHOLD`): no tree-sitter, folds, change gutter or LSP; long lines drawn and measured only where visible | `src/TextEngine/Editor.cpp` (`_EdCheckLargeFile`), `src/TextEngine/TextEngine.cpp` |
 | Save options (`trim_trailing_whitespace`, `insert_final_newline`), `.editorconfig` | `src/TextEngine/Editor.cpp` (`ApplySaveTransforms`), `src/Basics/EditorConfig.cpp`, hooks installed in `src/Redactor/RedactorApp.cpp` |
 | Autosave (`autosave`: off / after_delay / on_focus_change) | `src/Redactor/AutoSave.cpp` |
 | Vim mode | `src/TextEngine/VimEngine.cpp` |

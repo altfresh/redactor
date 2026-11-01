@@ -203,6 +203,7 @@ struct Editor
 
   // Code folding
   MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
+  WrapRowsCache wrap_rows_cache;           // likewise
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
   // Lines with a bookmark; edits carry them along with their line's text.
@@ -344,6 +345,10 @@ struct Editor
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   std::vector<TextLine> plain_segments;
+  // What plain_segments were built for: rebuilt when the text or color changes,
+  // not on every call (several a frame).
+  U64 plain_segments_revision = 0;
+  Rgba plain_segments_color = 0;
   // The colored segments of every line, as the editor draws them (and the
   // minimap mirrors): the extension's highlights, the diff's, or plain text.
   auto GetHighlights() -> const std::vector<TextLine> &;
@@ -359,6 +364,14 @@ struct Editor
   // saved, navigated to or reported as the open file.
   bool IsSpecialTab() const { return is_home || is_settings || is_keybindings || is_roadmap || is_extension_detail; }
   bool is_sql_scratch=false; // SQLite query editor tab, not a real file on disk
+  // A file too big to treat as code: no syntax highlighting, folds, git
+  // gutter or language server, so loading, editing and drawing it stay
+  // proportional to what is on screen. Set on load when the file is over
+  // large_file_threshold bytes (0: no limit) or has a line longer than
+  // LONG_LINE_THRESHOLD (minified JSON, say).
+  static constexpr U64 LONG_LINE_THRESHOLD = 256 * 1024;
+  U64 large_file_threshold = 20ull * 1024 * 1024;  // from the settings (apply_default_settings)
+  bool is_large_file = false;
   bool is_focus_request;
   TxtActionLog action_log;
   ResourcePack &res;
@@ -535,6 +548,11 @@ struct Editor
   // them with the indentation of the cursor's line.
   void DuplicateLines(bool below);
   void DeleteLines();
+  // Joins the cursor's line with the next, or all the lines a selection
+  // spans, at every cursor, as one undo step: each line break and the next
+  // line's leading blanks become one space (none after a blank or before a
+  // closing bracket). A cursor lands on its join; a selection keeps its text.
+  void JoinLines();
   void InsertLine(bool below);
   // Indent or outdent the cursor's line, or every line a selection touches,
   // a level, wherever the cursor is in them (Tab at the cursor inserts a level

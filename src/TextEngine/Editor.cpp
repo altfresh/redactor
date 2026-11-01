@@ -269,17 +269,22 @@ auto Editor::GetHighlights() -> const std::vector<TextLine> &
   } else if (this->is_diff) {
     return this->diff_segments;
   } else {
-    // Build plain text segments for files without syntax highlighting
+    // Plain text segments for files without syntax highlighting, built
+    // again only when the text or its color changed.
     Rgba text_color = this->hl.GetOr(this->hl.Map("editor.text"), {0xEEEEEEFF}).color;
-    this->plain_segments.resize(this->buffer.lines.size());
-    for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
-      auto &tl = this->plain_segments[i];
-      tl.style = TextLine::Style::DEFAULT;
-      I32 col_end = (I32)this->buffer.lines[i].length;
-      if (col_end > 0) {
-        tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
-      } else {
-        tl.segments.clear();
+    if (this->plain_segments_revision != this->buffer.revision || this->plain_segments_color != text_color) {
+      this->plain_segments_revision = this->buffer.revision;
+      this->plain_segments_color = text_color;
+      this->plain_segments.resize(this->buffer.lines.size());
+      for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
+        auto &tl = this->plain_segments[i];
+        tl.style = TextLine::Style::DEFAULT;
+        I32 col_end = (I32)this->buffer.lines[i].length;
+        if (col_end > 0) {
+          tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+        } else {
+          tl.segments.clear();
+        }
       }
     }
     base_lines = &this->plain_segments;
@@ -297,7 +302,9 @@ auto Editor::GetHighlights() -> const std::vector<TextLine> &
 static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
-  auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
+  // Not in a large file: the search can run to its end, every frame.
+  auto [mb_a, mb_b] = editor.is_large_file ? std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>>{}
+                                           : _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
 
   TextViewInfo view {
     .font_id = "font.code",
@@ -341,7 +348,9 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     // A level is a tab stop in a file indented with tabs, else its indent size.
     .indent_unit = editor.doc_info.indent_style == DocIndentStyle::SPACES && editor.doc_info.indent_size > 0
                      ? (I32)editor.doc_info.indent_size : editor.res.tab_width,
+    .large_file = editor.is_large_file,
     .max_line_width_cache = &editor.max_line_width_cache,
+    .wrap_rows_cache = &editor.wrap_rows_cache,
     .vscrollbar = editor.show_vscrollbar ? &editor.vscrollbar : nullptr,
     .hscrollbar = editor.show_hscrollbar ? &editor.hscrollbar : nullptr,
   };
@@ -434,8 +443,9 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
   editor.enable_completions = true;
 
-  // Redetect foldable ranges; prune any folded_lines that no longer exist
-  editor.fold_ranges = DetectFoldRanges(editor.buffer);
+  // Redetect foldable ranges; prune any folded_lines that no longer exist.
+  // A large file has none: that would scan all of it on every edit.
+  editor.fold_ranges = editor.is_large_file ? std::vector<FoldRange>{} : DetectFoldRanges(editor.buffer);
   std::set<I32> valid_folded;
   for (I32 sl : editor.folded_lines) {
     for (const auto &fr : editor.fold_ranges) {
@@ -899,6 +909,23 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
+// Sees whether a file just loaded (`bytes` on disk) is large, and if so lets
+// go of what would work on all of it: the language extension (a tree-sitter
+// parse of the whole text on open and on every edit) and markdown tables.
+static
+auto _EdCheckLargeFile(Editor &editor, U64 bytes) -> void
+{
+  bool large = editor.large_file_threshold > 0 && bytes > editor.large_file_threshold;
+  for (UZ l = 0; !large && l < editor.buffer.lines.size(); l++) {
+    large = editor.buffer.lines[l].data.size() > Editor::LONG_LINE_THRESHOLD;
+  }
+  editor.is_large_file = large;
+  if (!large) return;
+  editor.ext_state = Box<ExtensionState>();
+  editor.extension = nullptr;
+  editor.is_markdown = false;
+}
+
 static
 void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
   // Gather ranges and text
@@ -1058,12 +1085,12 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     }
   } else {
     this->buffer.Insert({}, conv_str);
+    _EdCheckLargeFile(*this, file->size());
 
     // didOpen before anything else about the file: _EdInvalidateSrc sends a
     // didChange, which rust-analyzer drops for a file it wasn't told is open
     // (and then never analyzes it).
-    LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
-    if (lsp_client) {
+    if (LspClient *lsp_client = this->GetLSP()) {
       lsp_client->SendOpenFile({
         .path = filename,
         .file = conv_str
@@ -1126,8 +1153,8 @@ Editor::~Editor()
     this->review->on_finish(ReviewOutcome::CLOSED, "");
   }
 
-  if (this->file_target.is_file && !this->hex_view) {
-    LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
+  if (this->file_target.is_file) {
+    LspClient *lsp_client = this->GetLSP();  // none for a large file or a hex tab: never opened there
     if (lsp_client) {
       lsp_client->SendCloseFile({
         .path = this->file_target.filename,
@@ -1939,7 +1966,7 @@ bool Editor::IsFile(std::string_view path) const
 
 LspClient *Editor::GetLSP()
 {
-  if (this->file_target.is_file && !this->hex_view) {
+  if (this->file_target.is_file && !this->hex_view && !this->is_large_file) {
     return this->lsp_service.GetClient(this->file_target.filename);
   }
 
@@ -2231,7 +2258,8 @@ void Editor::RefreshGitBaseline()
   this->git_repo_root.clear();
   this->gutter_diff_dirty = true;
 
-  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff || this->hex_view) {
+  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff || this->hex_view ||
+      this->is_large_file) {
     return;
   }
 
@@ -2264,7 +2292,8 @@ void Editor::RefreshGitBaseline()
 
 void Editor::UpdateGutterDiff()
 {
-  if (this->is_diff || this->IsSpecialTab() || this->hex_view) {
+  // A large file's diff would copy and compare all of it every two seconds.
+  if (this->is_diff || this->IsSpecialTab() || this->hex_view || this->is_large_file) {
     this->gutter_diffs.clear();
     return;
   }
@@ -2759,6 +2788,83 @@ void Editor::DeleteLines()
   }
   line = Math::Min(line, (I32)buffer.lines.size() - 1);
   cursor_a = cursor_b = {line, Math::Min(column, buffer.LineLength(line))};
+  _EdFocusCursor(*this);
+}
+
+// Lines [first, last] made into one: line first + i of them starts at column
+// starts[i] of it, minus the leads[i] blanks it lost.
+struct _EdJoin
+{
+  I32 first, last;
+  std::vector<I32> starts, leads;
+};
+
+void Editor::JoinLines()
+{
+  if (this->is_diff || this->read_only) return;
+  // Each cursor's lines (a range needs two), merged where they share one.
+  std::vector<CursorPair> cursors = GetAllCursors();
+  std::vector<std::pair<I32, I32>> ranges;
+  I32 last_line = (I32)buffer.lines.size() - 1;
+  for (CursorPair &cp : cursors) {
+    I32 first = Math::Min(cp.active.line, cp.anchor.line);
+    I32 last = Math::Min(Math::Max(Math::Max(cp.active.line, cp.anchor.line), first + 1), last_line);
+    if (first >= last) continue;
+    ranges.push_back({first, last});
+    // A cursor goes to its join: where its line ends now.
+    if (cp.active == cp.anchor) cp.active = cp.anchor = {first, buffer.LineLength(first)};
+  }
+  if (ranges.empty()) return;
+  std::sort(ranges.begin(), ranges.end());
+  std::vector<_EdJoin> joins;
+  for (auto [first, last] : ranges) {
+    if (!joins.empty() && first <= joins.back().last) {
+      joins.back().last = Math::Max(joins.back().last, last);
+    } else {
+      joins.push_back({first, last, {0}, {0}});
+    }
+  }
+
+  auto blank = [](char c) { return c == ' ' || c == '\t'; };
+  _EdStage(*this);
+  // Bottom up, so the joins above keep their places; each one top down.
+  for (auto join = joins.rbegin(); join != joins.rend(); ++join) {
+    for (I32 l = join->first + 1; l <= join->last; l++) {
+      const std::string &line = buffer.lines[join->first].data;
+      const std::string &next = buffer.lines[join->first + 1].data;
+      I32 lead = 0;
+      while (lead < (I32)next.size() && blank(next[lead])) lead++;
+      bool space = !line.empty() && !blank(line.back()) && lead < (I32)next.size() && next[lead] != ')' && next[lead] != ']';
+      BufferCurs at = {join->first, buffer.LineLength(join->first)};  // in characters; blanks are one byte
+      join->starts.push_back(at.column + (space ? 1 : 0));
+      join->leads.push_back(lead);
+      BufferRange range = {at, {join->first + 1, lead}};
+      _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buffer.GetRange(range)});
+      if (space) _EdDo(*this, TxtAction{.type = TxtAction::Type::INSERT, .range = {at, at}, .txt = " "});
+    }
+  }
+  _EdStage(*this);
+
+  // Every cursor end goes with its text, up by the lines joined above it.
+  auto map = [&joins](BufferCurs at) {
+    I32 removed = 0;
+    for (const _EdJoin &join : joins) {
+      if (at.line > join.last) {
+        removed += join.last - join.first;
+        continue;
+      }
+      I32 i = at.line - join.first;
+      if (i > 0) at = {join.first, join.starts[i] + Math::Max(0, at.column - join.leads[i])};
+      break;
+    }
+    return BufferCurs{at.line - removed, at.column};
+  };
+  for (CursorPair &cp : cursors) cp = {map(cp.active), map(cp.anchor)};
+  cursor_a = cursors[0].active;
+  cursor_b = cursors[0].anchor;
+  extra_cursors.assign(cursors.begin() + 1, cursors.end());
+  MergeCursors();
+  _EdAfterNonTypingEdit(*this);
   _EdFocusCursor(*this);
 }
 

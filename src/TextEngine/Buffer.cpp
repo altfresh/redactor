@@ -28,6 +28,15 @@ void _BufNoteEdit(Buffer &buffer, I32 first_line, I32 last_line)
 }
 
 
+// The characters in `line`. When Buffer counted as many as it has bytes
+// (none is longer than a byte), that count, rather than walking a line that
+// may be megabytes long; a line changed behind Buffer's back is counted.
+static
+auto _BufLineChars(const BufferLine &line) -> UZ
+{
+  return line.length == line.data.size() ? line.length : Utf8::LengthCStr(line.data.c_str());
+}
+
 static
 auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
 {
@@ -35,10 +44,10 @@ auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
     cursor.line = 0;
   } else if (cursor.line >= (int)buffer.lines.size()) {
     cursor.line = (int)(buffer.lines.size()-1);
-    cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
+    cursor.column = (int)_BufLineChars(buffer.lines[cursor.line]);
   }
 
-  UZ ulen = Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
+  UZ ulen = _BufLineChars(buffer.lines[cursor.line]);
 
   if (cursor.column < 0)
     cursor.column = 0;
@@ -77,6 +86,11 @@ auto _BufUtifyCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
   const char *line = buffer.lines[cursor.line].data.c_str();
   const char *line_original = line;
   UZ max = buffer.lines[cursor.line].data.size();
+  // All one-byte characters (see _BufLineChars): the column is the byte.
+  if (buffer.lines[cursor.line].length == max) {
+    cursor.column = cursor.column < 0 ? (int)max : (int)std::min<UZ>((UZ)cursor.column, max);
+    return cursor;
+  }
 
   while (cursor.column-- && Utf8::NextCStr(&line, &max)) 
     ;
@@ -398,7 +412,7 @@ bool Buffer::IsValid() const
 auto Buffer::LineLength(int line) const -> int 
 {
   if (line >= 0 && line < (int)this->lines.size())
-    return (int)Utf8::LengthCStr(this->lines[line].data.c_str());
+    return (int)_BufLineChars(this->lines[line]);
   else
     return 0;
 }

@@ -145,6 +145,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
     editor.spellcheck = this->config.editor.spellcheck;
     editor.sticky_scroll = this->config.editor.sticky_scroll;
     editor.show_breadcrumbs = this->config.editor.breadcrumbs;
+    editor.large_file_threshold = this->config.editor.large_file_threshold;
   };
   // The breadcrumbs' path starts at the project folder of a window showing
   // the file (the first window's otherwise).

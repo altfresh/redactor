@@ -12,6 +12,8 @@
 #include <cassert>
 #include <cmath>
 #include <unordered_map>
+#include <algorithm>
+#include <span>
 
 #define LINE_HEIGHT_SCALE   1.5
 
@@ -168,14 +170,36 @@ static void DrawTextAligned(
   gfx.AddText(font_id, text, color, rect);
 }
 
+static bool TxtIsLong(const TextViewInfo &info, I32 l);
+static F32 TxtCellWidth(const TextViewInfo &info, ResourcePack &res);
+static F32 TxtCachedLineWidth(const TextViewInfo &info, ResourcePack &res, I32 l, const void *font, F32 font_size, F32 cell_w);
+
 static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res, F32 max_w, F32 line_height)
 {
   std::vector<WrapRow> rows;
   F32 current_y = 0;
+  TTF_Font *font = res.GetFont(info.font_id);
+  F32 font_size = font ? TTF_GetFontSize(font) : 0.0f;
+  F32 cell_w = TxtCellWidth(info, res);
 
   for (I32 l = 0; l < (I32)info.buffer.lines.size(); l++) {
+    if (info.word_wrap && max_w > 50.0f && (info.large_file || TxtIsLong(info, l)) &&
+        TxtCachedLineWidth(info, res, l, font, font_size, cell_w) > max_w) {
+      // In cells, as many as fit a row, with no looking for a break: that
+      // measures every character of the line (of every line, in a large file).
+      I32 len = (I32)info.buffer.lines[l].length;
+      I32 per_row = Math::Max(1, (I32)(max_w / Math::Max(cell_w, 1.0f)));
+      for (I32 start_col = 0; start_col < len; start_col += per_row) {
+        rows.push_back(WrapRow{.logical_line = l, .start_col = start_col, .end_col = Math::Min(start_col + per_row, len), .y = current_y});
+        current_y += line_height;
+      }
+      continue;
+    }
     I32 len = info.buffer.LineLength(l);
-    if (len == 0 || !info.word_wrap || max_w <= 50.0f) {
+    // A line that fits is one row. Its width is kept on the line (as for the
+    // widest-line scan), so after an edit only the lines it touched are
+    // measured again, not every character of every line.
+    if (len == 0 || !info.word_wrap || max_w <= 50.0f || TxtCachedLineWidth(info, res, l, font, font_size, cell_w) <= max_w) {
       rows.push_back(WrapRow{
         .logical_line = l,
         .start_col = 0,
@@ -231,6 +255,14 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
   return rows;
 }
 
+// The rows (in order of y) that show in a view `h` high scrolled to `scroll`.
+static auto TxtVisibleRows(const std::vector<WrapRow> &rows, F32 scroll, F32 h, F32 line_height) -> std::span<const WrapRow>
+{
+  auto first = std::lower_bound(rows.begin(), rows.end(), scroll, [&](const WrapRow &row, F32 y) { return row.y + line_height < y; });
+  auto last = std::upper_bound(first, rows.end(), scroll + h, [](F32 y, const WrapRow &row) { return y < row.y; });
+  return {first, last};
+}
+
 // Columns [from, to) of line `l` as drawn: tabs expanded to the stops they
 // reach on the line. Measuring this gives the range's width on screen.
 // A part of a line as it's shown: tabs expanded. Most lines have no tab, and
@@ -251,11 +283,83 @@ static auto TxtShownText(const Buffer &buf, I32 tab_width, I32 l, I32 from, I32 
   if (l < 0 || l >= (I32)buf.lines.size()) return shown;
   shown.in_line = buf.GetLineText(l, from, to);
   const std::string &line = buf.lines[l].data;
-  // Skip walking the line up to `from` when it has no tab.
-  if (line.find('\t') == std::string::npos) return shown;
+  // Skip walking the line up to `from` when the part has no tab (tabs before
+  // it don't change it). Only the part is searched: the line may be long.
+  if (shown.in_line.find('\t') == std::string::npos) return shown;
   shown.has_tabs = true;
   shown.expanded = TabsExpand(shown.in_line, TabsVisualColumn(line, from, tab_width), tab_width);
   return shown;
+}
+
+// Lines longer than this (bytes) are measured in cells of the font, every
+// character one (a tab its span), and drawn only where they're on screen:
+// shaping a whole one took seconds, and drawing it sent it all off screen.
+static constexpr UZ TXT_LONG_LINE = 4096;
+
+static bool TxtIsLong(const TextViewInfo &info, I32 l)
+{
+  return l >= 0 && l < (I32)info.buffer.lines.size() && info.buffer.lines[l].data.size() > TXT_LONG_LINE;
+}
+
+// One cell of the font, measured over many characters: one alone is rounded
+// to a whole pixel, and a column count times that drifts from the text.
+static F32 TxtCellWidth(const TextViewInfo &info, ResourcePack &res)
+{
+  static const std::string cells(64, 'M');
+  return GetTextSize(res, info.font_id, cells).x / 64.0f;
+}
+
+// TabsVisualColumn, without walking the characters when they are one byte
+// each and none before `col` is a tab.
+static I32 TxtVisualColumn(const TextViewInfo &info, ResourcePack &res, I32 l, I32 col)
+{
+  const BufferLine &line = info.buffer.lines[l];
+  col = Math::Clamp<I32>(col, 0, (I32)line.data.size());
+  if (line.length == line.data.size() && std::string_view(line.data).substr(0, col).find('\t') == std::string::npos) {
+    return col;
+  }
+  return TabsVisualColumn(line.data, col, res.tab_width);
+}
+
+// The width of columns [from, to) of line `l` as drawn: measured, or counted
+// in cells on a long line.
+static F32 TxtWidth(const TextViewInfo &info, ResourcePack &res, I32 l, I32 from, I32 to)
+{
+  if (!TxtIsLong(info, l)) return GetTextSize(res, info.font_id, TxtShownText(info.buffer, res.tab_width, l, from, to)).x;
+  return (TxtVisualColumn(info, res, l, to) - TxtVisualColumn(info, res, l, from)) * TxtCellWidth(info, res);
+}
+
+// The column of long line `l` nearest `x` pixels from its start.
+static I32 TxtLongColumnAt(const TextViewInfo &info, ResourcePack &res, I32 l, F32 x)
+{
+  const BufferLine &line = info.buffer.lines[l];
+  I32 vcol = Math::Max(0, (I32)std::round(x / Math::Max(TxtCellWidth(info, res), 1.0f)));
+  if (line.length == line.data.size() && line.data.find('\t') == std::string::npos) {
+    return Math::Min(vcol, (I32)line.data.size());
+  }
+  return TabsColumnAtVisual(line.data, vcol, res.tab_width);
+}
+
+// The width of line `l` as drawn, in `font` at `font_size`, kept on the line
+// until Buffer changes it (see BufferLine::width). In a large file, or for a
+// long line, counted in cells of `cell_w`: shaping a million lines, or one of
+// megabytes, takes seconds.
+static F32 TxtCachedLineWidth(const TextViewInfo &info, ResourcePack &res, I32 l, const void *font, F32 font_size, F32 cell_w)
+{
+  BufferLine &line = info.buffer.lines[l];
+  if (line.width < 0 || line.width_font != font || line.width_font_size != font_size || line.width_tab_width != res.tab_width) {
+    if (info.large_file || line.data.size() > TXT_LONG_LINE) {
+      line.width = TxtVisualColumn(info, res, l, (I32)line.data.size()) * cell_w;
+    } else if (line.data.find('\t') == std::string::npos) {
+      line.width = GetTextSize(res, info.font_id, line.data).x;
+    } else {
+      line.width = GetTextSize(res, info.font_id, TabsExpand(line.data, 0, res.tab_width)).x;
+    }
+    line.width_font = font;
+    line.width_font_size = font_size;
+    line.width_tab_width = res.tab_width;
+  }
+  return line.width;
 }
 
 static
@@ -268,19 +372,21 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
     result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
     result.y1 = result.y0 + draw_info.line_height;
 
-    result.x += GetTextSize(res, info.font_id, TxtShownText(info.buffer, res.tab_width, cursor.line, 0, cursor.column)).x;
+    result.x += TxtWidth(info, res, cursor.line, 0, cursor.column);
     return result;
   }
 
+  // The first row of the cursor's line that reaches its column (rows are in
+  // text order: no going through all of them for each cursor drawn).
   const auto &rows = info.GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
-  for (const auto &row : rows) {
-    if (row.logical_line == cursor.line && cursor.column >= row.start_col && cursor.column <= row.end_col) {
-      result.y0 = row.y - info.scroll + draw_info.text_view_box.y;
-      result.y1 = result.y0 + draw_info.line_height;
-      TxtShown text = TxtShownText(info.buffer, res.tab_width, cursor.line, row.start_col, cursor.column);
-      result.x = draw_info.text_view_box.x + GetTextSize(res, info.font_id, text).x;
-      return result;
-    }
+  auto row = std::lower_bound(rows.begin(), rows.end(), cursor, [](const WrapRow &r, BufferCurs c) {
+    return r.logical_line < c.line || (r.logical_line == c.line && r.end_col < c.column);
+  });
+  if (row != rows.end() && row->logical_line == cursor.line && cursor.column >= row->start_col) {
+    result.y0 = row->y - info.scroll + draw_info.text_view_box.y;
+    result.y1 = result.y0 + draw_info.line_height;
+    result.x = draw_info.text_view_box.x + TxtWidth(info, res, cursor.line, row->start_col, cursor.column);
+    return result;
   }
 
   result.x = draw_info.text_view_box.x;
@@ -303,8 +409,13 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     F32 target_y = point.y - draw_info.text_view_box.y + info.scroll;
     F32 target_x = point.x - draw_info.text_view_box.x;
 
-    for (const auto &row : rows) {
+    for (const WrapRow &row : TxtVisibleRows(rows, target_y, 0, draw_info.line_height)) {
       if (target_y >= row.y && target_y < row.y + draw_info.line_height) {
+        if (TxtIsLong(info, row.logical_line)) {
+          F32 row_x = TxtWidth(info, res, row.logical_line, 0, row.start_col);
+          I32 col = TxtLongColumnAt(info, res, row.logical_line, row_x + target_x);
+          return {is_out_of_bounds, BufferCurs{row.logical_line, Math::Clamp(col, row.start_col, row.end_col)}};
+        }
         std::vector<UZ> starts;
         std::string shown = TabsExpand(info.buffer.lines[row.logical_line].data, 0, res.tab_width, &starts);
         std::string_view shown_sv = shown;
@@ -352,7 +463,9 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     is_out_of_bounds = true;
   }
 
-  {
+  if (TxtIsLong(info, line_y)) {
+    line_x = TxtLongColumnAt(info, res, line_y, point.x);
+  } else {
     // Measure prefixes of the expanded line: the column i ends at starts[i + 1].
     std::vector<UZ> starts;
     std::string shown = TabsExpand(info.buffer.lines[line_y].data, 0, res.tab_width, &starts);
@@ -403,9 +516,9 @@ auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
   return i;
 }
 
-auto GetPretextSize(std::string_view font_id, ResourcePack &res, Buffer &buf, BufferCurs at) -> Vector2f
+auto GetPretextSize(const TextViewInfo &info, ResourcePack &res, BufferCurs at) -> Vector2f
 {
-  return GetTextSize(res, font_id, TxtShownText(buf, res.tab_width, at.line, 0, at.column));
+  return {TxtWidth(info, res, at.line, 0, at.column), 0};
 }
 
 // Measure column widths for an embedded MD table
@@ -700,22 +813,17 @@ struct MarkMetrics
 
 static MarkMetrics GetMarkMetrics(const TextViewInfo &info, ResourcePack &res)
 {
-  // Measured over many characters: one is rounded to a whole pixel, and a
-  // column count times that drifts from where the text really is.
   MarkMetrics m;
-  m.cell_w = GetTextSize(res, info.font_id, std::string(64, 'M')).x / 64.0f;
+  m.cell_w = TxtCellWidth(info, res);
   F32 narrow = GetTextSize(res, info.font_id, std::string(64, 'i')).x / 64.0f;
   m.fixed_width = std::fabs(narrow - m.cell_w) < 0.05f;
   return m;
 }
 
-// The x of byte `col` of `line` from that of byte `from`.
-static F32 MarkX(const TextViewInfo &info, ResourcePack &res, const MarkMetrics &m, I32 line, I32 from, I32 col)
+// The x of byte `col` of `line` from that of byte `from`, in a proportional
+// font (DrawLineMarks counts columns in a fixed-width one).
+static F32 MarkX(const TextViewInfo &info, ResourcePack &res, I32 line, I32 from, I32 col)
 {
-  if (m.fixed_width) {
-    const std::string &text = info.buffer.lines[line].data;
-    return (TabsVisualColumn(text, col, res.tab_width) - TabsVisualColumn(text, from, res.tab_width)) * m.cell_w;
-  }
   return GetTextSize(res, info.font_id, TxtShownText(info.buffer, res.tab_width, line, from, col)).x;
 }
 
@@ -754,10 +862,17 @@ static void DrawLineMarks(const TextViewInfo &info, GfxBuilder &gfx, ResourcePac
     const Rgba color = Th(0x8A8A8A66);
     const F32 dot = Math::Max(2.0f, std::round(h * 0.11f));
     const F32 stroke = Math::Max(1.0f, std::round(h / 18.0f));
+    // In a fixed-width font the visual column is counted along from `from`
+    // (not from the line's start: that may be far back on a long line).
+    const I32 tab = Math::Max(res.tab_width, 1);
+    const I32 vfrom = m.fixed_width ? TxtVisualColumn(info, res, line, from) : 0;
+    I32 vcol = vfrom;
     for (I32 c = from; c < to; c++) {
+      I32 span = text[c] == '\t' ? tab - vcol % tab : 1;
+      vcol += span;
       if (text[c] != ' ' && text[c] != '\t') continue;
-      F32 x0 = line_x + MarkX(info, res, m, line, from, c);
-      F32 x1 = line_x + MarkX(info, res, m, line, from, c + 1);
+      F32 x0 = line_x + (m.fixed_width ? (vcol - span - vfrom) * m.cell_w : MarkX(info, res, line, from, c));
+      F32 x1 = line_x + (m.fixed_width ? (vcol - vfrom) * m.cell_w : MarkX(info, res, line, from, c + 1));
       if (text[c] == ' ') {
         gfx.AddRect(color, {(x0 + x1) * 0.5f - dot * 0.5f, y + h * 0.5f - dot * 0.5f, dot, dot});
       } else if (x1 - x0 > 6.0f) {
@@ -919,7 +1034,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   } else {
     const auto &rows = this->GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
     I32 last_drawn_line = -1;
-    for (const auto &row : rows) {
+    for (const WrapRow &row : TxtVisibleRows(rows, scroll, view_box.h, draw_info.line_height)) {
       F32 y = row.y - scroll + draw_info.text_view_box.y;
       if (y + draw_info.line_height < view_box.y || y > view_box.y + view_box.h) {
         continue;
@@ -1049,16 +1164,16 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
       // Selection highlights
       if (l == cursor_a.line && l == cursor_b.line) {
-        Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
-        Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
+        Vector2f pretext_size_a = GetPretextSize(*this, res, cursor_a);
+        Vector2f pretext_size_b = GetPretextSize(*this, res, cursor_b);
         Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size_a.x, y, pretext_size_b.x - pretext_size_a.x, h};
         gfx.AddRect(style_line_highlight.color, pretext_rect);
       } else if (l == cursor_a.line) {
-        Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_a);
+        Vector2f pretext_size = GetPretextSize(*this, res, cursor_a);
         Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size.x, y, this->view_box.w - (pretext_size.x + draw_info.number_w), h};
         gfx.AddRect(style_line_highlight.color, pretext_rect);
       } else if (l == cursor_b.line) {
-        Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
+        Vector2f pretext_size = GetPretextSize(*this, res, cursor_b);
         Rect pretext_rect = {draw_info.text_view_box.x - scroll_x, y, pretext_size.x, h};
         gfx.AddRect(style_line_highlight.color, pretext_rect);
       } else if (l > cursor_a.line && l < cursor_b.line) {
@@ -1071,14 +1186,14 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           BufferCurs ca = cp.active, cb = cp.anchor;
           if (ca > cb) std::swap(ca, cb);
           if (l == ca.line && l == cb.line) {
-            Vector2f pa = GetPretextSize(font_id, res, buffer, ca);
-            Vector2f pb = GetPretextSize(font_id, res, buffer, cb);
+            Vector2f pa = GetPretextSize(*this, res, ca);
+            Vector2f pb = GetPretextSize(*this, res, cb);
             gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x - scroll_x + pa.x, y, pb.x - pa.x, h});
           } else if (l == ca.line) {
-            Vector2f pa = GetPretextSize(font_id, res, buffer, ca);
+            Vector2f pa = GetPretextSize(*this, res, ca);
             gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x - scroll_x + pa.x, y, this->view_box.w - (pa.x + draw_info.number_w), h});
           } else if (l == cb.line) {
-            Vector2f pb = GetPretextSize(font_id, res, buffer, cb);
+            Vector2f pb = GetPretextSize(*this, res, cb);
             gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x - scroll_x, y, pb.x, h});
           } else if (l > ca.line && l < cb.line) {
             gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
@@ -1121,11 +1236,29 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       // Skip raw text for thematic break (replaced by the HR line above)
       if (md_decor == MdLineDecor::THEMATIC_BREAK) continue;
 
-      for (auto &seg : line.segments) {
-        x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
-      }
-      if (show_whitespace || show_indent_guides) {
-        DrawLineMarks(*this, gfx, res, marks, line_rect.x, y, h, l, 0, buffer.LineLength(l));
+      if (TxtIsLong(*this, l)) {
+        // Only the columns in view, and a few either side.
+        I32 from = Math::Max(0, TxtLongColumnAt(*this, res, l, this->scroll_x) - 4);
+        I32 to = TxtLongColumnAt(*this, res, l, this->scroll_x + w) + 4;
+        for (const TextSeg &seg : line.segments) {
+          I32 seg_to = seg.range.to.line == l ? seg.range.to.column : (I32)buffer.lines[l].length;
+          I32 part_from = Math::Max(seg.range.from.column, from), part_to = Math::Min(seg_to, to);
+          if (part_from >= part_to) continue;
+          Rect part_rect = line_rect;
+          part_rect.x += TxtWidth(*this, res, l, 0, part_from);
+          DrawTextAligned(gfx, res, font_id, TxtShownText(buffer, res.tab_width, l, part_from, part_to), seg.color, part_rect, 0.0, 0.5);
+        }
+        x = TxtWidth(*this, res, l, 0, (I32)buffer.lines[l].length);
+        if (show_whitespace || show_indent_guides) {
+          DrawLineMarks(*this, gfx, res, marks, line_rect.x + TxtWidth(*this, res, l, 0, from), y, h, l, from, to);
+        }
+      } else {
+        for (auto &seg : line.segments) {
+          x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
+        }
+        if (show_whitespace || show_indent_guides) {
+          DrawLineMarks(*this, gfx, res, marks, line_rect.x, y, h, l, 0, buffer.LineLength(l));
+        }
       }
 
       // If this line is a fold start that is collapsed, draw a placeholder
@@ -1158,7 +1291,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
   } else {
     const auto &rows = this->GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
-    for (const auto &row : rows) {
+    for (const WrapRow &row : TxtVisibleRows(rows, scroll, view_box.h, draw_info.line_height)) {
       F32 y = row.y - scroll + draw_info.text_view_box.y;
       if (y + draw_info.line_height < view_box.y || y > view_box.y + view_box.h) {
         continue;
@@ -1196,10 +1329,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 sel_start = (row.logical_line == sel_min.line) ? Math::Max(row.start_col, sel_min.column) : row.start_col;
           I32 sel_end = (row.logical_line == sel_max.line) ? Math::Min(row.end_col, sel_max.column) : row.end_col;
           if (sel_start < sel_end) {
-            TxtShown pre_text = TxtShownText(buffer, res.tab_width, row.logical_line, row.start_col, sel_start);
-            TxtShown sel_text = TxtShownText(buffer, res.tab_width, row.logical_line, sel_start, sel_end);
-            F32 pre_w = GetTextSize(res, font_id, pre_text).x;
-            F32 sel_w = GetTextSize(res, font_id, sel_text).x;
+            F32 pre_w = TxtWidth(*this, res, row.logical_line, row.start_col, sel_start);
+            F32 sel_w = TxtWidth(*this, res, row.logical_line, sel_start, sel_end);
             gfx.AddRect(style_line_highlight.color, {line_rect.x + pre_w, y, sel_w, h});
           }
         }
@@ -1454,10 +1585,19 @@ auto TextViewInfo::Height(ResourcePack &res) -> F32
 
 auto TextViewInfo::GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&
 {
-  if (!_wrap_cache.has_value()) {
-    _wrap_cache = BuildWrapRows(const_cast<TextViewInfo&>(*this), res, max_w, line_height);
+  if (_wrap_cache.has_value()) return *_wrap_cache;
+  TTF_Font *font = res.GetFont(font_id);
+  F32 font_size = font ? TTF_GetFontSize(font) : 0.0f;
+  WrapRowsCache *shared = wrap_rows_cache;
+  if (shared && shared->valid && shared->buffer_revision == buffer.revision && shared->font == font &&
+      shared->font_size == font_size && shared->tab_width == res.tab_width && shared->max_w == max_w &&
+      shared->line_height == line_height && shared->word_wrap == word_wrap) {
+    return shared->rows;
   }
-  return *_wrap_cache;
+  std::vector<WrapRow> rows = BuildWrapRows(const_cast<TextViewInfo&>(*this), res, max_w, line_height);
+  if (!shared) return *(_wrap_cache = std::move(rows));
+  *shared = WrapRowsCache{true, buffer.revision, font, font_size, res.tab_width, max_w, line_height, word_wrap, std::move(rows)};
+  return shared->rows;
 }
 
 auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
@@ -1476,20 +1616,9 @@ auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
     // Each line remembers its own width, so after an edit only the lines Buffer
     // touched are shaped again; the rest is a scan over cached floats.
     F32 max_w = 0;
-    for (IZ l = 0; l < (IZ)buffer.lines.size(); l++) {
-      BufferLine &line = buffer.lines[l];
-      if (line.width < 0 || line.width_font != font || line.width_font_size != font_size ||
-          line.width_tab_width != res.tab_width) {
-        if (line.data.find('\t') == std::string::npos) {
-          line.width = GetTextSize(res, font_id, line.data).x;
-        } else {
-          line.width = GetTextSize(res, font_id, TabsExpand(line.data, 0, res.tab_width)).x;
-        }
-        line.width_font = font;
-        line.width_font_size = font_size;
-        line.width_tab_width = res.tab_width;
-      }
-      if (line.width > max_w) max_w = line.width;
+    const F32 cell_w = TxtCellWidth(*this, res);
+    for (I32 l = 0; l < (I32)buffer.lines.size(); l++) {
+      max_w = Math::Max(max_w, TxtCachedLineWidth(*this, res, l, font, font_size, cell_w));
     }
     _max_line_width_cache = max_w;
     if (shared) {
