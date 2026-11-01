@@ -3,6 +3,8 @@
 #include "Doctor/Doctor.hpp"
 #include "Notify.hpp"
 #include "UmkaHostApi.hpp"
+#include "GitHost.hpp"
+#include "GithubHost.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "quickjs.h"
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 // Same functions and semantics as the Lua modules in LuaHostApi.cpp: lines and
 // columns are 0-based, and reads with no focused editor give ""/0/false.
@@ -254,6 +257,145 @@ static JSValue JsSetSelection(JSContext *ctx, JSValueConst, int argc, JSValueCon
   return JS_NewBool(ctx, UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col}));
 }
 
+// ==================== git and github modules ====================
+// Only the payload parsers so far (the shared ParseGit*Text / ParseGithub*Text):
+// a JavaScript plugin can't ask git or GitHub for anything yet, but the objects
+// match Lua's field for field, including Lua's two spellings of some fields.
+
+static void SetText(JSContext *ctx, JSValueConst obj, const char *name, const std::string &text)
+{
+  JS_SetPropertyStr(ctx, obj, name, NewText(ctx, text));
+}
+
+static JSValue NewTextArray(JSContext *ctx, const std::vector<std::string> &items)
+{
+  JSValue array = JS_NewArray(ctx);
+  for (size_t i = 0; i < items.size(); i++) JS_SetPropertyUint32(ctx, array, (uint32_t)i, NewText(ctx, items[i]));
+  return array;
+}
+
+static JSValue JsGitParseStatus(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  GitStatusPayload parsed = ParseGitStatusText(payload);
+  JSValue out = JS_NewObject(ctx);
+  if (parsed.has_branch) {
+    SetText(ctx, out, "branch", parsed.branch);
+    JS_SetPropertyStr(ctx, out, "ahead", JS_NewInt32(ctx, parsed.ahead));
+    JS_SetPropertyStr(ctx, out, "behind", JS_NewInt32(ctx, parsed.behind));
+    SetText(ctx, out, "upstream", parsed.upstream);
+  }
+  JSValue files = JS_NewArray(ctx);
+  for (size_t i = 0; i < parsed.files.size(); i++) {
+    JSValue file = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, file, "staged", JS_NewBool(ctx, parsed.files[i].staged));
+    SetText(ctx, file, "state", parsed.files[i].state);
+    SetText(ctx, file, "path", parsed.files[i].path);
+    JS_SetPropertyUint32(ctx, files, (uint32_t)i, file);
+  }
+  JS_SetPropertyStr(ctx, out, "files", files);
+  return out;
+}
+
+static JSValue JsGitParseBranches(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  GitBranchesPayload parsed = ParseGitBranchesText(payload);
+  JSValue out = JS_NewObject(ctx);
+  if (parsed.has_current) SetText(ctx, out, "current", parsed.current);
+  JS_SetPropertyStr(ctx, out, "branches", NewTextArray(ctx, parsed.branches));
+  return out;
+}
+
+static JSValue JsGitParseCommits(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  std::vector<GitCommitRow> commits = ParseGitCommitsText(payload);
+  JSValue out = JS_NewArray(ctx);
+  for (size_t i = 0; i < commits.size(); i++) {
+    JSValue commit = JS_NewObject(ctx);
+    SetText(ctx, commit, "hash", commits[i].hash);
+    SetText(ctx, commit, "short_hash", commits[i].short_hash);
+    SetText(ctx, commit, "shortHash", commits[i].short_hash);
+    SetText(ctx, commit, "author", commits[i].author);
+    SetText(ctx, commit, "date", commits[i].date);
+    SetText(ctx, commit, "summary", commits[i].summary);
+    JS_SetPropertyUint32(ctx, out, (uint32_t)i, commit);
+  }
+  return out;
+}
+
+static JSValue JsGitParseStashes(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  std::vector<GitStashRow> stashes = ParseGitStashesText(payload);
+  JSValue out = JS_NewArray(ctx);
+  for (size_t i = 0; i < stashes.size(); i++) {
+    JSValue stash = JS_NewObject(ctx);
+    SetText(ctx, stash, "index", stashes[i].index);
+    SetText(ctx, stash, "date", stashes[i].date);
+    SetText(ctx, stash, "message", stashes[i].message);
+    JS_SetPropertyUint32(ctx, out, (uint32_t)i, stash);
+  }
+  return out;
+}
+
+static JSValue JsGithubParsePulls(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  GithubPullsPayload parsed = ParseGithubPullsText(payload);
+  JSValue out = JS_NewObject(ctx);
+  if (parsed.has_repo) SetText(ctx, out, "repo", parsed.repo);
+  JSValue pulls = JS_NewArray(ctx);
+  for (size_t i = 0; i < parsed.pulls.size(); i++) {
+    const GithubPullRow &row = parsed.pulls[i];
+    JSValue pull = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, pull, "number", JS_NewInt32(ctx, row.number));
+    SetText(ctx, pull, "head", row.head);
+    SetText(ctx, pull, "base", row.base);
+    JS_SetPropertyStr(ctx, pull, "draft", JS_NewBool(ctx, row.draft));
+    JS_SetPropertyUint32(ctx, pulls, (uint32_t)i, pull);
+  }
+  JS_SetPropertyStr(ctx, out, "pulls", pulls);
+  return out;
+}
+
+static JSValue JsGithubParseIssues(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  GithubIssuesPayload parsed = ParseGithubIssuesText(payload);
+  JSValue out = JS_NewObject(ctx);
+  if (parsed.has_repo) SetText(ctx, out, "repo", parsed.repo);
+  JSValue issues = JS_NewArray(ctx);
+  for (size_t i = 0; i < parsed.issues.size(); i++) {
+    const GithubIssueRow &row = parsed.issues[i];
+    JSValue issue = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, issue, "number", JS_NewInt32(ctx, row.number));
+    SetText(ctx, issue, "title", row.title);
+    SetText(ctx, issue, "author", row.author);
+    JS_SetPropertyStr(ctx, issue, "labels", NewTextArray(ctx, row.labels));
+    SetText(ctx, issue, "url", row.url);
+    JS_SetPropertyStr(ctx, issue, "updatedAt", JS_NewInt64(ctx, row.updated_at));
+    JS_SetPropertyStr(ctx, issue, "updated_at", JS_NewInt64(ctx, row.updated_at));
+    JS_SetPropertyUint32(ctx, issues, (uint32_t)i, issue);
+  }
+  JS_SetPropertyStr(ctx, out, "issues", issues);
+  return out;
+}
+
+static JSValue JsGithubParsePlan(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+  std::string payload;
+  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  return NewTextArray(ctx, ParseGithubPlanText(payload));
+}
+
 // ==================== installing the modules ====================
 
 namespace {
@@ -295,6 +437,22 @@ const FnEntry kEditorFns[] = {
   {"setSelection", JsSetSelection, 4},
 };
 
+const FnEntry kGitFns[] = {
+  {"parseStatus", JsGitParseStatus, 1},
+  {"parseBranches", JsGitParseBranches, 1},
+  {"parseCommits", JsGitParseCommits, 1},
+  {"parseStashes", JsGitParseStashes, 1},
+};
+
+const FnEntry kGithubFns[] = {
+  {"parsePulls", JsGithubParsePulls, 1},
+  {"parse_pulls", JsGithubParsePulls, 1},
+  {"parseIssues", JsGithubParseIssues, 1},
+  {"parse_issues", JsGithubParseIssues, 1},
+  {"parsePlan", JsGithubParsePlan, 1},
+  {"parse_plan", JsGithubParsePlan, 1},
+};
+
 template <size_t N>
 bool SetFunctions(JSContext *ctx, JSValueConst obj, const FnEntry (&entries)[N])
 {
@@ -313,9 +471,14 @@ bool QuickJsHostApi::InstallModules(JSContext *ctx)
   JsValue redactor(ctx, JS_NewObject(ctx));
   JsValue commands(ctx, JS_NewObject(ctx));
   JsValue editor(ctx, JS_NewObject(ctx));
-  bool ok = SetFunctions(ctx, commands.get(), kCommandsFns) && SetFunctions(ctx, editor.get(), kEditorFns);
+  JsValue git(ctx, JS_NewObject(ctx));
+  JsValue github(ctx, JS_NewObject(ctx));
+  bool ok = SetFunctions(ctx, commands.get(), kCommandsFns) && SetFunctions(ctx, editor.get(), kEditorFns) &&
+            SetFunctions(ctx, git.get(), kGitFns) && SetFunctions(ctx, github.get(), kGithubFns);
   JS_SetPropertyStr(ctx, redactor.get(), "commands", commands.Release());
   JS_SetPropertyStr(ctx, redactor.get(), "editor", editor.Release());
+  JS_SetPropertyStr(ctx, redactor.get(), "git", git.Release());
+  JS_SetPropertyStr(ctx, redactor.get(), "github", github.Release());
   JS_SetPropertyStr(ctx, global.get(), "redactor", redactor.Release());
   return ok;
 }

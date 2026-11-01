@@ -27,18 +27,35 @@ Fixed:
 - `TaskHost::Reload` was never called and Lua reloads skipped GitHub, so a reloaded script could get
   its old version's answers. Reloads also dropped manifest config defaults. (#500)
 - A plugin whose script failed to load showed as enabled, with dead commands in the palette. (#501)
+- A WASM plugin that failed at load got no command bindings or panels after a good reload, and a
+  failed WASM reload unloaded the running module (script plugins keep theirs). Both fell out of
+  one activation path.
 - DAP refusals were only logged; `variables` responses passed the request seq as the
   `variablesReference`. (#495)
 - `keymap_preset` was never saved: after a restart Settings showed "standard" over vim bindings. (#496)
+- Save didn't escape line breaks: a saved multi-line agent template left a redactor.toml that failed
+  to parse, dropping every user setting. `editor.file_exclude` was neither loaded nor saved.
+- `Config::Validate()` had no caller outside tests, and let NaN through. The app now clamps the
+  loaded settings (`Config::ClampToValid`) and warns in the log and a toast.
 - F9 in the find box or DAP REPL set a breakpoint on the editor line behind it. (#494)
+- F7, Shift+F7 and Ctrl+Alt+1/2/3 moved through or resolved merge hunks behind a focused field. (#518)
+- The shortcut audit's other leaks behind a focused field: Alt+Left/Right went back or forward in the
+  editor, Ctrl+Enter ran the SQLite query, and plugin shortcuts (Ctrl+/ comment toggle, Ctrl+Shift+U
+  and Ctrl+Alt+L case transform, Ctrl+Enter `sqlite.runQuery`) changed the editor's text; Ctrl+Shift+U
+  did that from the terminal too. (#525)
 - `std::tolower` on a signed `char` in the picker matchers (UB for bytes >= 0x80). (#493)
+- The LSP and ACP clients had no request timeouts: a hung server kept pending entries forever.
+  Requests now have per-method deadlines and come back once as `timed_out`. (Track 6)
 
 Open:
-- `Config::Validate()` has no caller outside tests; its range checks never run in the app.
 - WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
-- The LSP and ACP clients have no request timeouts: a hung server keeps pending entries forever.
-- F7 `merge.nextConflict` has no `when` gate, like F9 had. Other shortcut commands are unaudited.
-- A WASM plugin that failed at load doesn't get its wasm command bindings after a good reload.
+- Text fields don't keep the keys they don't use. Opening the find box or clicking the REPL leaves
+  the editor focused, so a key that neither the field nor a shortcut takes (Ctrl+L, or Ctrl+Alt+L
+  now that its plugin shortcut is gated) still reaches the editor's own key handling behind it.
+  Belongs to the `InputLayer` stage below.
+- A sequence prefix (Ctrl+K; vim's Ctrl+W; emacs's Ctrl+X) is taken by `Keymap::Feed` before any
+  `when` runs, so in a field handled after the shortcuts (REPL, agent prompt, outline filter) the
+  prefix never reaches it: emacs's Ctrl+X doesn't cut there.
 - `DapService` puts every variables response into one flat list, so nested variables can't be shown.
 - Tests that fail now and then under full-suite load and pass alone:
   `test_whitespace_and_guides_together`, `test_app_connect_frames_read_local_project`,
@@ -56,7 +73,8 @@ Open:
    plugins get? Should WASM plugins be held to their manifest at all?
 4. **SQLite twice.** Native `workbench.action.sqlite.*` commands and `extensions/sqlite` both exist.
    `SqlExtension` is only used by a test.
-5. **Validate on load.** Clamp, reject, or warn when `redactor.toml` holds an out-of-range value?
+5. **Validate on load.** For now: keep the file, clamp out-of-range values (unknown choices to the
+   default), warn in the log and a toast. Rejecting the whole file is the alternative.
 6. **Script argument strictness.** Lua raises on a missing or wrong-typed git argument; Umka passes
    `""` or 0 through. Neither checks `max_count` (0 or less reaches `git log -n`). The shared host
    layer needs one rule.
@@ -66,18 +84,19 @@ Open:
 ### 1. Script host (Lua, Umka, WASM)
 About 130 of the 287 binding functions were parallel copies, and the shared core is the
 `UmkaHostApi` namespace, which the Lua binding includes.
-- Done: shared task request builder (#491), shared git request builders (#492).
-- Next: move the 17 Lua-only `git.parse*` functions into the shared layer, so Umka gets them too. M.
-- Then: rename the shared statics out of `UmkaHostApi` into a runtime-neutral `ScriptHost`, so Lua
+- Done: shared task request builder (#491), shared git request builders (#492), shared git and
+  GitHub payload parsers (`ParseGit*Text`, `ParseGithub*Text`), which Umka and JS now have too.
+- Next: rename the shared statics out of `UmkaHostApi` into a runtime-neutral `ScriptHost`, so Lua
   stops including the Umka binding. L, mostly mechanical.
 - Then: route WASM's editor and UI hosts through the same layer, with the manifest gate
   (decision 3). M.
 
 ### 2. Extension lifecycle
 - Done: one reload path for the hosts (#500), failed-load handling (#501), `AsyncHostQueue` (#502).
-- Next: one `ActivatePlugin(manifest)` for load and reload; the four language branches in
-  `Extension.cpp` become a table. M.
-- Then: a `Capability` enum parsed once in `ParseManifest`, and one gate instead of four permission
+  One `ExtHost::ActivatePlugin(ext, reload)` for load and reload; the WASM, Umka, Lua and
+  JavaScript branches in `Extension.cpp` are rows of a `PluginRuntime` table (extension, label,
+  start function returning an entry caller).
+- Next: a `Capability` enum parsed once in `ParseManifest`, and one gate instead of four permission
   styles (decision 3). M.
 - Then: settle SQLite (decision 4). S.
 
@@ -92,8 +111,10 @@ About 130 of the 287 binding functions were parallel copies, and the shared core
 
 ### 4. App shell and input
 - Done: `FuzzyMatch` and `HandlePickerNavKey` (#493), the F9 gate and input tests (#494).
-- Next: audit every shortcut-bound command for a missing `when` gate, F7 first. S.
-- Then: an explicit, ordered `InputLayer` table over the existing `Handle*` functions in
+- Done: the `when` gate audit of every shortcut-bound command, all presets and the bundled plugins'
+  (#518 for the merge keys, then #525), pinned by
+  `test_app_editor_commands_gated_keys_with_field_focused`.
+- Next: an explicit, ordered `InputLayer` table over the existing `Handle*` functions in
   `RedactorWindow::Event` (about 150 lines). The window and mouse pre-passes stay outside it; the AI
   edit block splits into a modal half and a filter half. M.
 - Then: typed facades on `CommandContext` (`ctx.Editor()` first, 49 uses), one command group at a
@@ -114,12 +135,18 @@ Product item: "Agent panel as an extension" in `ROADMAP.md`.
 - Stage 5: a read-only ACP snapshot per frame instead of reading `AcpClient` state directly. M.
 
 ### 6. Protocol transport
-JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP` and has no timeouts.
+JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP`.
 - Done: DAP error reporting and response correlation (#495).
+- Done: request deadlines. JsonRpc's pending-request table (`ids`) holds each request's deadline,
+  set from the client's `timeout_for` policy when the request is written out (not while `Lock()`
+  holds it). `Recv` hands back an overdue request once, as a RESPONSE with `timed_out` and a
+  `JSONRPC_REQUEST_TIMED_OUT` error, so it takes the error path; a late answer is dropped. Answers
+  already in win over deadlines, and the clock is injectable for tests. Policies: LSP 30 s, none for
+  `initialize`, 2 min for `workspace/executeCommand`, and a timed-out request is sent
+  `$/cancelRequest`; ACP 1 min, 5 min for `initialize`/`session/new`/`session/load`, none for
+  `session/prompt`. DAP talks raw and has none yet. `LspClient::requests` still keeps its own
+  per-request data (owner, document version) beside the table.
 - Next: move JsonRpc to a neutral layer-1 module. S-M, mechanical.
-- Then: one pending-request table with deadlines and a `RpcReply {result, error, timed_out}`;
-  protocols keep their own cancel messages. Needs a per-method timeout policy, since LSP servers can
-  be slow while indexing. M.
 - Then: one way back to the main thread. Today there are four: MsgQue polling, AsyncJobPool
   callbacks, RemoteLspBridge's inbox, and RemoteClient's blocking `Call`. L.
 
@@ -127,7 +154,8 @@ JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP` and has
 - Done: `keymap_preset` saved (#496); PrConfig moved to Services (#499).
 - Next: a field table (`Key<T>` rows) that drives Load, Save and Validate, with maps and LSP arrays
   as custom rows. M.
-- Then: a round-trip test over every key; Validate on load (decision 5). S.
+- Done: a round-trip test over every key (`test_config.cpp`, with field-count static_asserts);
+  clamp on load (decision 5).
 - Then: narrow config views, so `AgentChoices` and `_WindowFonts` take sub-structs. S each.
 
 ### 8. Foundation and build

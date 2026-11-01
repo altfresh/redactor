@@ -12,6 +12,7 @@ struct LuaRunner;
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -225,3 +226,53 @@ auto GitStatusText(const std::string &branch, const GitAheadBehind &ab, const st
 auto GitBranchesText(const std::string &current_branch, const std::vector<std::string> &branches) -> std::string;
 auto GitCommitsText(const std::vector<GitCommitInfo> &commits) -> std::string;
 auto GitStashesText(const std::vector<GitStashEntry> &stashes) -> std::string;
+
+// Those payloads read back into plain structs: what git.parseStatus and the
+// other parse helpers give a script (Lua, Umka and JavaScript all call these).
+// Empty lines and lines with too few columns are skipped; a number that doesn't
+// parse is 0.
+struct GitStatusFileRow
+{
+  bool staged = false;
+  std::string state;
+  std::string path;
+};
+
+struct GitStatusPayload
+{
+  bool has_branch = false; // a "branch" line was there; the four fields below come from it
+  std::string branch;
+  int ahead = 0;
+  int behind = 0;
+  std::string upstream;
+  std::vector<GitStatusFileRow> files;
+};
+
+struct GitBranchesPayload
+{
+  bool has_current = false; // a "current" line was there
+  std::string current;
+  std::vector<std::string> branches;
+};
+
+struct GitCommitRow
+{
+  std::string hash;
+  std::string short_hash;
+  std::string author;
+  std::string date;
+  std::string summary;
+};
+
+struct GitStashRow
+{
+  std::string index; // "stash@{0}"
+  std::string date;
+  std::string message;
+};
+
+auto ParseGitStatusText(std::string_view text) -> GitStatusPayload;
+auto ParseGitBranchesText(std::string_view text) -> GitBranchesPayload;
+// Also reads a "file_history" payload (same lines).
+auto ParseGitCommitsText(std::string_view text) -> std::vector<GitCommitRow>;
+auto ParseGitStashesText(std::string_view text) -> std::vector<GitStashRow>;

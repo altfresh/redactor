@@ -1136,6 +1136,146 @@ void test_lsp_answers_matched_by_id()
 }
 REGISTER_TEST(test_lsp_answers_matched_by_id);
 
+// ---- Request timeouts. The clock is the test's, so nothing depends on how
+// fast the machine runs.
+
+static void _RpcFeed(JsonRpc &rpc, const std::string &json)
+{
+  rpc.shared->msg_out.Send({(U8 *)json.data(), json.size()});
+}
+
+static std::string _RpcAnswer(UZ id)
+{
+  return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"result\":{}}";
+}
+
+void test_jsonrpc_request_timeouts()
+{
+  JsonRpc rpc({});
+  U64 now = 1000;
+  rpc.clock = [&now] { return now; };
+  rpc.timeout_for = [](std::string_view method) -> U64 { return method == "slow" ? 100 : 0; };
+  JsonRpcMsg msg;
+  JsonWriter none;
+
+  UZ slow = rpc.Send(JsonRpcMsg::Kind::REQUEST, "slow", none);
+  UZ fast = rpc.Send(JsonRpcMsg::Kind::REQUEST, "fast", none); // no timeout
+  assert(!rpc.Recv(msg));
+  now += 99;
+  assert(!rpc.Recv(msg));
+
+  // At its deadline it comes back once, as an error reply.
+  now += 1;
+  assert(rpc.Recv(msg));
+  assert(msg.kind == JsonRpcMsg::Kind::RESPONSE && msg.timed_out);
+  assert(msg.request_id == slow && msg.method == "slow");
+  assert(msg.params == nullptr && msg.error != nullptr);
+  assert(cJSON_GetNumberValue(cJSON_GetObjectItem(msg.error, "code")) == JSONRPC_REQUEST_TIMED_OUT);
+  assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(msg.error, "message"))) ==
+         "No answer to slow within 100 ms");
+  assert(rpc.ids.size() == 1 && rpc.ids[0].id == fast);
+  now += 100'000;
+  assert(!rpc.Recv(msg)); // once; "fast" waits as long as it takes
+
+  // Its late answer (a result, or an error) is dropped without stopping
+  // what comes after it.
+  _RpcFeed(rpc, _RpcAnswer(slow));
+  _RpcFeed(rpc, "{\"jsonrpc\":\"2.0\",\"method\":\"note\"}");
+  assert(rpc.Recv(msg));
+  assert(msg.kind == JsonRpcMsg::Kind::NOTIFICATION && msg.method == "note" && !msg.timed_out);
+  assert(!rpc.Recv(msg));
+  _RpcFeed(rpc, _RpcAnswer(fast));
+  assert(rpc.Recv(msg));
+  assert(msg.kind == JsonRpcMsg::Kind::RESPONSE && msg.request_id == fast && !msg.timed_out);
+  assert(rpc.ids.empty());
+
+  // An answer already in by the time it's polled wins over the deadline.
+  UZ answered = rpc.Send(JsonRpcMsg::Kind::REQUEST, "slow", none);
+  now += 1000;
+  _RpcFeed(rpc, _RpcAnswer(answered));
+  assert(rpc.Recv(msg));
+  assert(msg.request_id == answered && !msg.timed_out && msg.error == nullptr);
+  assert(!rpc.Recv(msg));
+
+  // The clock starts when a request goes out, not while Lock() holds it.
+  rpc.Lock();
+  UZ held = rpc.Send(JsonRpcMsg::Kind::REQUEST, "slow", none);
+  now += 1000;
+  assert(!rpc.Recv(msg));
+  rpc.Unlock();
+  now += 99;
+  assert(!rpc.Recv(msg));
+  now += 1;
+  assert(rpc.Recv(msg) && msg.timed_out && msg.request_id == held);
+
+  // An error answer to a request that timed out is late too.
+  UZ refused = rpc.Send(JsonRpcMsg::Kind::REQUEST, "slow", none);
+  now += 100;
+  assert(rpc.Recv(msg) && msg.timed_out && msg.request_id == refused);
+  _RpcFeed(rpc, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(refused) +
+                ",\"error\":{\"code\":-32800,\"message\":\"cancelled\"}}");
+  assert(!rpc.Recv(msg));
+}
+REGISTER_TEST(test_jsonrpc_request_timeouts);
+
+void test_lsp_request_timeout_policy()
+{
+  assert(LspRequestTimeoutMs("initialize") == 0);
+  assert(LspRequestTimeoutMs("textDocument/hover") == 30'000);
+  assert(LspRequestTimeoutMs("workspace/executeCommand") > LspRequestTimeoutMs("textDocument/hover"));
+  assert(LspRequestTimeoutMs("shutdown") > 0);
+
+  LspClient client({});
+  U64 now = 1000;
+  client.json_rpc.clock = [&now] { return now; };
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  // initialize has no deadline: an indexing server may take its time.
+  now += 3'600'000;
+  client.Update();
+  assert(client.state == LspState::INIT_SENT);
+  _LspAnswer(client, 1, "{}");
+  assert(client.state == LspState::INIT_DONE);
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+
+  // A hover nobody answers: after 30 s its on_result runs once, empty, and
+  // the server is told to drop it.
+  int calls = 0;
+  bool had_value = true;
+  int owner = 0;
+  UZ id = client.SendReqHover({.text_document_uri = "/nowhere/a.cpp", .cursor_line = 0, .cursor_column = 0}, &owner,
+                              [&](std::optional<LspHoverInfo> info) { calls++; had_value = info.has_value(); });
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  now += 29'999;
+  client.Update();
+  assert(calls == 0 && client.Pending(&owner, "textDocument/hover") == id);
+  now += 1;
+  client.Update();
+  assert(calls == 1 && !had_value);
+  assert(client.Pending(&owner, "textDocument/hover") == 0);
+  assert(client.requests.empty() && client.json_rpc.ids.empty());
+  {
+    auto sent = _LspDrainSent(client);
+    assert(sent.size() == 1);
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(sent[0], "method"))) == "$/cancelRequest");
+    assert((UZ)cJSON_GetNumberValue(cJSON_GetObjectItem(cJSON_GetObjectItem(sent[0], "params"), "id")) == id);
+    _LspFree(sent);
+  }
+
+  // The answer that comes after all is dropped: on_result doesn't run again.
+  _LspAnswer(client, id, "{\"contents\":\"late\"}");
+  assert(calls == 1);
+}
+REGISTER_TEST(test_lsp_request_timeout_policy);
+
 // ---- Work the server reports ($/progress) and requests it sends us (#157).
 
 static void _LspFeed(LspClient &client, const std::string &json)

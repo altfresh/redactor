@@ -549,6 +549,7 @@ add_executable(unit_tests
   tests/test_pr_service.cpp
   tests/test_github_host.cpp
   tests/test_git_host.cpp
+  tests/test_script_parsers.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_sessions.cpp
@@ -580,6 +581,10 @@ add_executable(unit_tests
   tests/test_real_agent.cpp
   tests/test_usage_history.cpp
   tests/test_claude_code_config.cpp
+  tests/test_config.cpp
+  tests/test_lua_sqlite.cpp
+  tests/test_umka_sqlite.cpp
+  tests/test_doc_detect.cpp
   tests/test_markdown_layout.cpp
   tests/test_text_area.cpp
   tests/test_scrollbar.cpp
@@ -603,6 +608,7 @@ add_executable(unit_tests
   tests/test_join_lines_large_files_keymaps.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
+  tests/test_plugin_activation.cpp
   tests/test_app_sqlite.cpp
   tests/test_app_agent.cpp
   tests/test_app_editing.cpp

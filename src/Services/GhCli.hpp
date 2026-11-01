@@ -18,6 +18,8 @@ struct PrConfig
   std::string merge_method = "squash";
   // How long to wait for GitHub to finish one merge.
   int poll_timeout_s = 300;
+
+  bool operator==(const PrConfig &other) const = default;
 };
 
 // ---------------------------------------------------------------- processes

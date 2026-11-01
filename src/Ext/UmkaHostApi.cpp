@@ -1094,6 +1094,189 @@ void Umka_GitPush(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+// git::parse* and github::parse*: the payload parsers Lua has, through the
+// shared ParseGit*Text / ParseGithub*Text. Each C struct mirrors the Umka type
+// declared in GitModuleSource / GithubModuleSource field for field (Umka's
+// bool is one byte and int is 64 bits, laid out as C lays them out).
+
+typedef UmkaDynArray(const char *) UmkaStrArray;
+
+void FillUmkaStrArray(Umka *umka, UmkaStrArray *array, const UmkaType *type, const std::vector<std::string> &items)
+{
+  umkaMakeDynArray(umka, array, type, (int)items.size());
+  for (size_t i = 0; i < items.size(); i++) array->data[i] = umkaMakeStr(umka, items[i].c_str());
+}
+
+struct UmkaGitStatusFile {
+  bool staged;
+  const char *state;
+  const char *path;
+};
+
+struct UmkaGitStatus {
+  bool hasBranch;
+  const char *branch;
+  int64_t ahead;
+  int64_t behind;
+  const char *upstream;
+  UmkaDynArray(UmkaGitStatusFile) files;
+};
+
+struct UmkaGitBranches {
+  bool hasCurrent;
+  const char *current;
+  UmkaStrArray branches;
+};
+
+struct UmkaGitCommit {
+  const char *hash;
+  const char *shortHash;
+  const char *author;
+  const char *date;
+  const char *summary;
+};
+
+struct UmkaGitStash {
+  const char *index;
+  const char *date;
+  const char *message;
+};
+
+struct UmkaGithubPull {
+  int64_t number;
+  const char *head;
+  const char *base;
+  bool draft;
+};
+
+struct UmkaGithubPulls {
+  bool hasRepo;
+  const char *repo;
+  UmkaDynArray(UmkaGithubPull) pulls;
+};
+
+struct UmkaGithubIssue {
+  int64_t number;
+  const char *title;
+  const char *author;
+  UmkaStrArray labels;
+  const char *url;
+  int64_t updatedAt;
+};
+
+struct UmkaGithubIssues {
+  bool hasRepo;
+  const char *repo;
+  UmkaDynArray(UmkaGithubIssue) issues;
+};
+
+void Umka_GitParseStatus(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  GitStatusPayload parsed = ParseGitStatusText(ParamStr(params, 0));
+  auto *out = (UmkaGitStatus *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *type = umkaGetResultType(params, result);
+  out->hasBranch = parsed.has_branch;
+  out->branch = umkaMakeStr(umka, parsed.branch.c_str());
+  out->ahead = parsed.ahead;
+  out->behind = parsed.behind;
+  out->upstream = umkaMakeStr(umka, parsed.upstream.c_str());
+  umkaMakeDynArray(umka, &out->files, umkaGetFieldType(type, "files"), (int)parsed.files.size());
+  for (size_t i = 0; i < parsed.files.size(); i++) {
+    out->files.data[i].staged = parsed.files[i].staged;
+    out->files.data[i].state = umkaMakeStr(umka, parsed.files[i].state.c_str());
+    out->files.data[i].path = umkaMakeStr(umka, parsed.files[i].path.c_str());
+  }
+}
+
+void Umka_GitParseBranches(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  GitBranchesPayload parsed = ParseGitBranchesText(ParamStr(params, 0));
+  auto *out = (UmkaGitBranches *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *type = umkaGetResultType(params, result);
+  out->hasCurrent = parsed.has_current;
+  out->current = umkaMakeStr(umka, parsed.current.c_str());
+  FillUmkaStrArray(umka, &out->branches, umkaGetFieldType(type, "branches"), parsed.branches);
+}
+
+void Umka_GitParseCommits(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::vector<GitCommitRow> commits = ParseGitCommitsText(ParamStr(params, 0));
+  typedef UmkaDynArray(UmkaGitCommit) CommitArray;
+  auto *array = (CommitArray *)umkaGetResult(params, result)->ptrVal;
+  umkaMakeDynArray(umka, array, umkaGetResultType(params, result), (int)commits.size());
+  for (size_t i = 0; i < commits.size(); i++) {
+    array->data[i].hash = umkaMakeStr(umka, commits[i].hash.c_str());
+    array->data[i].shortHash = umkaMakeStr(umka, commits[i].short_hash.c_str());
+    array->data[i].author = umkaMakeStr(umka, commits[i].author.c_str());
+    array->data[i].date = umkaMakeStr(umka, commits[i].date.c_str());
+    array->data[i].summary = umkaMakeStr(umka, commits[i].summary.c_str());
+  }
+}
+
+void Umka_GitParseStashes(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::vector<GitStashRow> stashes = ParseGitStashesText(ParamStr(params, 0));
+  typedef UmkaDynArray(UmkaGitStash) StashArray;
+  auto *array = (StashArray *)umkaGetResult(params, result)->ptrVal;
+  umkaMakeDynArray(umka, array, umkaGetResultType(params, result), (int)stashes.size());
+  for (size_t i = 0; i < stashes.size(); i++) {
+    array->data[i].index = umkaMakeStr(umka, stashes[i].index.c_str());
+    array->data[i].date = umkaMakeStr(umka, stashes[i].date.c_str());
+    array->data[i].message = umkaMakeStr(umka, stashes[i].message.c_str());
+  }
+}
+
+void Umka_GithubParsePulls(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  GithubPullsPayload parsed = ParseGithubPullsText(ParamStr(params, 0));
+  auto *out = (UmkaGithubPulls *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *type = umkaGetResultType(params, result);
+  out->hasRepo = parsed.has_repo;
+  out->repo = umkaMakeStr(umka, parsed.repo.c_str());
+  umkaMakeDynArray(umka, &out->pulls, umkaGetFieldType(type, "pulls"), (int)parsed.pulls.size());
+  for (size_t i = 0; i < parsed.pulls.size(); i++) {
+    out->pulls.data[i].number = parsed.pulls[i].number;
+    out->pulls.data[i].head = umkaMakeStr(umka, parsed.pulls[i].head.c_str());
+    out->pulls.data[i].base = umkaMakeStr(umka, parsed.pulls[i].base.c_str());
+    out->pulls.data[i].draft = parsed.pulls[i].draft;
+  }
+}
+
+void Umka_GithubParseIssues(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  GithubIssuesPayload parsed = ParseGithubIssuesText(ParamStr(params, 0));
+  auto *out = (UmkaGithubIssues *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *type = umkaGetResultType(params, result);
+  const UmkaType *issues_type = umkaGetFieldType(type, "issues");
+  const UmkaType *labels_type = umkaGetFieldType(umkaGetBaseType(issues_type), "labels");
+  out->hasRepo = parsed.has_repo;
+  out->repo = umkaMakeStr(umka, parsed.repo.c_str());
+  umkaMakeDynArray(umka, &out->issues, issues_type, (int)parsed.issues.size());
+  for (size_t i = 0; i < parsed.issues.size(); i++) {
+    const GithubIssueRow &issue = parsed.issues[i];
+    UmkaGithubIssue &dst = out->issues.data[i];
+    dst.number = issue.number;
+    dst.title = umkaMakeStr(umka, issue.title.c_str());
+    dst.author = umkaMakeStr(umka, issue.author.c_str());
+    FillUmkaStrArray(umka, &dst.labels, labels_type, issue.labels);
+    dst.url = umkaMakeStr(umka, issue.url.c_str());
+    dst.updatedAt = issue.updated_at;
+  }
+}
+
+void Umka_GithubParsePlan(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  auto *array = (UmkaStrArray *)umkaGetResult(params, result)->ptrVal;
+  FillUmkaStrArray(umka, array, umkaGetResultType(params, result), ParseGithubPlanText(ParamStr(params, 0)));
+}
+
 } // namespace
 
 namespace UmkaHostApi {
@@ -1105,7 +1288,38 @@ const char *GithubModuleSource()
     "fn permitted*(): bool\n"
     "fn listPulls*(reqId: int): bool\n"
     "fn listIssues*(reqId: int): bool\n"
-    "fn planMerge*(reqId: int, upto: int, method: str): bool\n";
+    "fn planMerge*(reqId: int, upto: int, method: str): bool\n"
+    "\n"
+    "type Pull* = struct {\n"
+    "  number: int\n"
+    "  head: str\n"
+    "  base: str\n"
+    "  draft: bool\n"
+    "}\n"
+    "type Pulls* = struct {\n"
+    "  hasRepo: bool\n"
+    "  repo: str\n"
+    "  pulls: []Pull\n"
+    "}\n"
+    "type Issue* = struct {\n"
+    "  number: int\n"
+    "  title: str\n"
+    "  author: str\n"
+    "  labels: []str\n"
+    "  url: str\n"
+    "  updatedAt: int\n"
+    "}\n"
+    "type Issues* = struct {\n"
+    "  hasRepo: bool\n"
+    "  repo: str\n"
+    "  issues: []Issue\n"
+    "}\n"
+    "fn __github_parsePulls(payload: str): Pulls\n"
+    "fn __github_parseIssues(payload: str): Issues\n"
+    "fn __github_parsePlan(payload: str): []str\n"
+    "fn parsePulls*(payload: str): Pulls { return __github_parsePulls(payload) }\n"
+    "fn parseIssues*(payload: str): Issues { return __github_parseIssues(payload) }\n"
+    "fn parsePlan*(payload: str): []str { return __github_parsePlan(payload) }\n";
 }
 
 bool RegisterGithubModule(UmkaRunner &runner)
@@ -1116,6 +1330,9 @@ bool RegisterGithubModule(UmkaRunner &runner)
   ok = runner.AddFunc("listPulls", &Umka_GithubListPulls) && ok;
   ok = runner.AddFunc("listIssues", &Umka_GithubListIssues) && ok;
   ok = runner.AddFunc("planMerge", &Umka_GithubPlanMerge) && ok;
+  ok = runner.AddFunc("__github_parsePulls", &Umka_GithubParsePulls) && ok;
+  ok = runner.AddFunc("__github_parseIssues", &Umka_GithubParseIssues) && ok;
+  ok = runner.AddFunc("__github_parsePlan", &Umka_GithubParsePlan) && ok;
   return ok;
 }
 
@@ -1159,6 +1376,41 @@ const char *GitModuleSource()
     "fn __git_pull(reqId: int, remote: str, branch: str): bool\n"
     "fn __git_push(reqId: int, remote: str, branch: str, setUpstream: bool): bool\n"
     "\n"
+    "type StatusFile* = struct {\n"
+    "  staged: bool\n"
+    "  state: str\n"
+    "  path: str\n"
+    "}\n"
+    "type Status* = struct {\n"
+    "  hasBranch: bool\n"
+    "  branch: str\n"
+    "  ahead: int\n"
+    "  behind: int\n"
+    "  upstream: str\n"
+    "  files: []StatusFile\n"
+    "}\n"
+    "type Branches* = struct {\n"
+    "  hasCurrent: bool\n"
+    "  current: str\n"
+    "  branches: []str\n"
+    "}\n"
+    "type Commit* = struct {\n"
+    "  hash: str\n"
+    "  shortHash: str\n"
+    "  author: str\n"
+    "  date: str\n"
+    "  summary: str\n"
+    "}\n"
+    "type Stash* = struct {\n"
+    "  index: str\n"
+    "  date: str\n"
+    "  message: str\n"
+    "}\n"
+    "fn __git_parseStatus(payload: str): Status\n"
+    "fn __git_parseBranches(payload: str): Branches\n"
+    "fn __git_parseCommits(payload: str): []Commit\n"
+    "fn __git_parseStashes(payload: str): []Stash\n"
+    "\n"
     "fn available*(): bool { return __git_available() }\n"
     "fn permitted*(): bool { return __git_permitted() }\n"
     "fn getStatus*(reqId: int): bool { return __git_getStatus(reqId) }\n"
@@ -1184,7 +1436,11 @@ const char *GitModuleSource()
     "fn stashDrop*(reqId: int, stashRef: str): bool { return __git_stashDrop(reqId, stashRef) }\n"
     "fn fetch*(reqId: int, remote: str): bool { return __git_fetch(reqId, remote) }\n"
     "fn pull*(reqId: int, remote: str, branch: str): bool { return __git_pull(reqId, remote, branch) }\n"
-    "fn push*(reqId: int, remote: str, branch: str, setUpstream: bool): bool { return __git_push(reqId, remote, branch, setUpstream) }\n";
+    "fn push*(reqId: int, remote: str, branch: str, setUpstream: bool): bool { return __git_push(reqId, remote, branch, setUpstream) }\n"
+    "fn parseStatus*(payload: str): Status { return __git_parseStatus(payload) }\n"
+    "fn parseBranches*(payload: str): Branches { return __git_parseBranches(payload) }\n"
+    "fn parseCommits*(payload: str): []Commit { return __git_parseCommits(payload) }\n"
+    "fn parseStashes*(payload: str): []Stash { return __git_parseStashes(payload) }\n";
 }
 
 bool RegisterGitModule(UmkaRunner &runner)
@@ -1216,6 +1472,10 @@ bool RegisterGitModule(UmkaRunner &runner)
   ok = runner.AddFunc("__git_fetch", &Umka_GitFetch) && ok;
   ok = runner.AddFunc("__git_pull", &Umka_GitPull) && ok;
   ok = runner.AddFunc("__git_push", &Umka_GitPush) && ok;
+  ok = runner.AddFunc("__git_parseStatus", &Umka_GitParseStatus) && ok;
+  ok = runner.AddFunc("__git_parseBranches", &Umka_GitParseBranches) && ok;
+  ok = runner.AddFunc("__git_parseCommits", &Umka_GitParseCommits) && ok;
+  ok = runner.AddFunc("__git_parseStashes", &Umka_GitParseStashes) && ok;
   return ok;
 }
 
@@ -2450,6 +2710,26 @@ const char *SqliteModuleSource()
     "fn getTableColumns*(handle: int, table: str): []ColumnDef { return __sqlite_getTableColumns(handle, table) }\n";
 }
 
+// Whether the calling plugin has the 'sqlite' (or 'database') permission.
+// Every function that takes a handle checks it: handles are small numbers,
+// and one from another plugin's open() must not reach its database.
+static bool SqliteCallerPermitted()
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  return runner && SqliteHostApi::Permitted(*runner);
+}
+
+static const char *const kSqlitePermissionDenied = "Permission denied: 'sqlite' or 'database' required";
+
+// The handle argument as the calling plugin may use it: its own handle, or 0
+// (never a handle, so it reads as closed) for one another plugin opened.
+static int SqliteCallerHandle(UmkaStackSlot *params)
+{
+  int handle = (int)umkaGetParam(params, 0)->intVal;
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  return runner ? SqliteHostApi::OwnHandle(runner.get(), handle) : 0;
+}
+
 void Umka_SqlitePermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
@@ -2464,7 +2744,7 @@ void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
   const char *path = ParamStr(params, 0);
   const char **err_ptr = (const char **)umkaGetParam(params, 1)->ptrVal;
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
-    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, kSqlitePermissionDenied);
     umkaGetResult(params, result)->intVal = -1;
     return;
   }
@@ -2477,23 +2757,23 @@ void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
 
 void Umka_SqliteClose(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  int handle = (int)umkaGetParam(params, 0)->intVal;
-  bool ok = SqliteHostApi::Close(handle);
+  int handle = SqliteCallerHandle(params);
+  bool ok = SqliteCallerPermitted() && SqliteHostApi::Close(handle);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_SqliteIsOpen(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  int handle = (int)umkaGetParam(params, 0)->intVal;
-  bool ok = SqliteHostApi::IsOpen(handle);
+  int handle = SqliteCallerHandle(params);
+  bool ok = SqliteCallerPermitted() && SqliteHostApi::IsOpen(handle);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_SqliteLastError(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)umkaGetParam(params, 0)->intVal;
-  std::string err = SqliteHostApi::GetLastError(handle);
+  int handle = SqliteCallerHandle(params);
+  std::string err = SqliteCallerPermitted() ? SqliteHostApi::GetLastError(handle) : kSqlitePermissionDenied;
   umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, err.c_str());
 }
 
@@ -2501,7 +2781,7 @@ void Umka_SqliteExecute(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  int handle = (int)umkaGetParam(params, 0)->intVal;
+  int handle = SqliteCallerHandle(params);
   const char *sql = ParamStr(params, 1);
   int64_t *rows_ptr = (int64_t *)umkaGetParam(params, 2)->ptrVal;
   int64_t *last_id_ptr = (int64_t *)umkaGetParam(params, 3)->ptrVal;
@@ -2510,7 +2790,7 @@ void Umka_SqliteExecute(UmkaStackSlot *params, UmkaStackSlot *result)
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
     if (rows_ptr) *rows_ptr = 0;
     if (last_id_ptr) *last_id_ptr = 0;
-    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, kSqlitePermissionDenied);
     umkaGetResult(params, result)->intVal = 0;
     return;
   }
@@ -2526,7 +2806,7 @@ void Umka_SqliteQuery(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  int handle = (int)umkaGetParam(params, 0)->intVal;
+  int handle = SqliteCallerHandle(params);
   const char *sql = ParamStr(params, 1);
   int64_t *cols_ptr = (int64_t *)umkaGetParam(params, 2)->ptrVal;
   int64_t *rows_ptr = (int64_t *)umkaGetParam(params, 3)->ptrVal;
@@ -2535,7 +2815,7 @@ void Umka_SqliteQuery(UmkaStackSlot *params, UmkaStackSlot *result)
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
     if (cols_ptr) *cols_ptr = 0;
     if (rows_ptr) *rows_ptr = 0;
-    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, kSqlitePermissionDenied);
     umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, "");
     return;
   }
@@ -2554,12 +2834,12 @@ void Umka_SqliteQueryJson(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  int handle = (int)umkaGetParam(params, 0)->intVal;
+  int handle = SqliteCallerHandle(params);
   const char *sql = ParamStr(params, 1);
   const char **err_ptr = (const char **)umkaGetParam(params, 2)->ptrVal;
 
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
-    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, kSqlitePermissionDenied);
     umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, "[]");
     return;
   }
@@ -2573,8 +2853,9 @@ void Umka_SqliteQueryJson(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_SqliteGetTables(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)umkaGetParam(params, 0)->intVal;
-  std::vector<std::string> tbls = SqliteHostApi::GetTables(handle);
+  int handle = SqliteCallerHandle(params);
+  std::vector<std::string> tbls;
+  if (SqliteCallerPermitted()) tbls = SqliteHostApi::GetTables(handle);
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -2587,9 +2868,10 @@ void Umka_SqliteGetTables(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_SqliteGetTableSchema(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)umkaGetParam(params, 0)->intVal;
+  int handle = SqliteCallerHandle(params);
   const char *table = ParamStr(params, 1);
-  std::string ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
+  std::string ddl;
+  if (SqliteCallerPermitted()) ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
   umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, ddl.c_str());
 }
 
@@ -2604,9 +2886,10 @@ struct UmkaSqliteColumnDef {
 void Umka_SqliteGetTableColumns(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)umkaGetParam(params, 0)->intVal;
+  int handle = SqliteCallerHandle(params);
   const char *table = ParamStr(params, 1);
-  std::vector<SqliteColumnDef> cols = SqliteHostApi::GetTableColumns(handle, table ? table : "");
+  std::vector<SqliteColumnDef> cols;
+  if (SqliteCallerPermitted()) cols = SqliteHostApi::GetTableColumns(handle, table ? table : "");
   typedef UmkaDynArray(UmkaSqliteColumnDef) ColArray;
   ColArray *array = (ColArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);

@@ -107,6 +107,11 @@ struct ExtHost
   // doesn't need RedactorWindow's full (SDL-heavy, test-target-excluded)
   // definition.
   std::function<Editor*(RedactorWindow*)> get_active_editor;
+  // Whether a text field (find box, REPL, picker...) or the terminal has the
+  // window's keys: then a plugin command's shortcut leaves the key to it
+  // instead of acting on the editor behind. Set by RedactorApp; null (unit
+  // tests): never.
+  std::function<bool(RedactorWindow*)> field_has_keys;
 
   // Actually shows a widget tree as a modal dialog on a window — set by
   // RedactorApp at startup, invoked by UmkaHostApi's ui::showModal
@@ -252,10 +257,19 @@ struct ExtHost
   void PumpPanels(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<LuaRunner> &runner);
-  // Loads a plugin whose main script is JavaScript at `script_path`, keeps its runner in
-  // js_runners and binds its commands to their entry functions. On failure (logged) the
-  // previous runner and bindings are left as they were.
-  bool LoadJsPlugin(const PluginManifest &manifest, const std::string &script_path);
+  // How a plugin came up: NO_RUNTIME for one without a script in a language there is a
+  // runtime for (nothing to run), FAILED when its script didn't come up.
+  enum class Activation { NO_RUNTIME, FAILED, ACTIVE };
+  // The one way a plugin's script comes up, at load (`reload` false) and at each reload,
+  // in every language: through its runtime's row (Extension.cpp), the script is started
+  // and its runner and panels registered, then its config defaults are set and its
+  // commands bound. A plugin that comes up for the first time gets its commands in the
+  // registry. A failed load leaves `ext` disabled and marked load_failed; a failed reload
+  // leaves the version that was running as it was.
+  Activation ActivatePlugin(Ext &ext, bool reload);
+  // The runtime a plugin's main script runs in ("WASM", "Umka", "Lua", "JavaScript"),
+  // or "" for none.
+  static std::string_view PluginRuntimeName(const PluginManifest &manifest);
 
   bool IsPluginEnabled(const std::string &plugin_name) const;
 

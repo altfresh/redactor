@@ -101,6 +101,12 @@ RedactorApp::RedactorApp(std::span<char*> args)
       this->config = this->config_defaults;
     }
   }
+  // A value out of range keeps the rest of the file: it's moved into range,
+  // with a warning in the log and, once the window is up, a toast.
+  for (const Config::Error &problem : this->config.ClampToValid()) {
+    Doctor::LogWarning("Config: %s", problem.c_str());
+    this->config_warnings.push_back("redactor.toml: " + problem);
+  }
   this->config.SetTheme(this->config.theme);
 
   Doctor::LogInfo("Resources: %s", Paths::ResourceRoot().empty() ? "(working directory)" : Paths::ResourceRoot().c_str());
@@ -209,6 +215,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   // Load extensions
   this->ext_host.get_active_editor = [](RedactorWindow *w) { return w ? w->GetEditor() : nullptr; };
+  this->ext_host.field_has_keys = [](RedactorWindow *w) { return w && (w->TextFieldHasKeys() || w->TerminalHasKeys()); };
   this->ext_host.show_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
       WeakRef<UmkaRunner> runner, std::string on_result_fn) {
     if (!w) return;
@@ -458,6 +465,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
   first_window->screenshot_and_exit_path = screenshot_path;
+  for (const std::string &warning : this->config_warnings) first_window->ShowToast(warning, Toast::Level::WARN);
   if (this->embed) {
     first_window->minimap.show = false;
     // Embeds are small (the landing page hero is ~470 CSS px tall); a smaller

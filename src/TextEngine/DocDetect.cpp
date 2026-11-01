@@ -99,10 +99,12 @@ auto DocConvToStr(std::string_view doc, DocConvDir dir, DocInfo info) -> std::st
 {
   std::string buf;
 
+  buf.reserve(doc.size());
   DocConv conv = DocConvBegin(doc, dir, info.line_ending);
-  U8 ch;
-  while ((ch = DocConvNext(conv))) {
-    buf += ch;
+  // Until the end, not until a 0 comes back: a NUL byte in the text is text
+  // (stopping there cut a saved file short).
+  while (conv.idx < conv.doc.size()) {
+    buf += (char)DocConvNext(conv);
   }
 
   return buf;

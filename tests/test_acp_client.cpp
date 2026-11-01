@@ -4,7 +4,10 @@
 #include "test_common.hpp"
 #include "Acp/AcpClient.hpp"
 #include "cJSON.h"
+#include <SDL3/SDL_timer.h>
 #include <cassert>
+#include <cstdlib>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -1242,3 +1245,61 @@ REGISTER_TEST(test_acp_unfinished_tool_calls);
 REGISTER_TEST(test_acp_prompt_queued_during_turn);
 REGISTER_TEST(test_acp_client_chosen_model_reapplied);
 
+
+// ---- Request timeouts, against fake_acp_agent.py --hang. The deadlines are on
+// the test's clock, so a slow machine only makes the waits for real answers
+// longer.
+
+static bool _AcpPumpUntil(AcpClient &client, const std::function<bool()> &done)
+{
+  for (int i = 0; i < 2000 && !done(); i++) {
+    client.Update();
+    SDL_Delay(5);
+  }
+  return done();
+}
+
+static std::vector<std::string> _FakeAgent(const char *hang)
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake agent");
+  std::string script = (std::filesystem::path(__FILE__).parent_path() / "fake_acp_agent.py").string();
+  return {"python3", "-I", script, "--hang", hang};
+}
+
+void test_acp_hung_request_times_out()
+{
+  assert(AcpRequestTimeoutMs("session/prompt") == 0);
+  assert(AcpRequestTimeoutMs("session/new") > AcpRequestTimeoutMs("session/list"));
+
+  std::string dir = std::filesystem::temp_directory_path().string();
+  {
+    // A session that never opens: the panel fails with why, instead of
+    // showing it opening forever.
+    AcpClient client(_FakeAgent("session/new"), dir);
+    U64 now = SDL_GetTicks();
+    client.rpc->clock = [&now] { return now; };
+    assert(_AcpPumpUntil(client, [&] { return client.state == AcpState::CREATING_SESSION; }));
+    now += AcpRequestTimeoutMs("session/new") - 1;
+    client.Update();
+    assert(client.state == AcpState::CREATING_SESSION);
+    now += 1;
+    client.Update();
+    assert(client.state == AcpState::FAILED);
+    assert(client.status == "Couldn't open a session: No answer to session/new within 5 min");
+    assert(client.rpc->ids.empty());
+  }
+  {
+    // A turn has no deadline: it may run as long as the agent works.
+    AcpClient client(_FakeAgent("session/prompt"), dir);
+    U64 now = SDL_GetTicks();
+    client.rpc->clock = [&now] { return now; };
+    assert(_AcpPumpUntil(client, [&] { return client.state == AcpState::READY; }));
+    assert(client.SendPrompt("hello"));
+    assert(client.state == AcpState::PROMPTING);
+    now += 24ull * 3'600'000;
+    client.Update();
+    assert(client.state == AcpState::PROMPTING);
+    assert(client.rpc->ids.size() == 1 && client.rpc->ids[0].method == "session/prompt");
+  }
+}
+REGISTER_TEST(test_acp_hung_request_times_out);

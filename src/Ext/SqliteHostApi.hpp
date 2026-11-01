@@ -16,15 +16,20 @@ struct SqliteDbConn {
   Owned<sqlite3 *, sqlite3_close> db;
   std::string path;
   bool is_open = false;
+  // The runner (a plugin's LuaRunner or UmkaRunner) that opened it, or null.
+  const void *owner = nullptr;
 
   SqliteDbConn() = default;
-  explicit SqliteDbConn(sqlite3 *d, std::string p) : db(d), path(std::move(p)), is_open(d != nullptr) {}
+  explicit SqliteDbConn(sqlite3 *d, std::string p, const void *o = nullptr)
+    : db(d), path(std::move(p)), is_open(d != nullptr), owner(o) {}
 
   SqliteDbConn(const SqliteDbConn &) = delete;
   SqliteDbConn &operator=(const SqliteDbConn &) = delete;
 
-  SqliteDbConn(SqliteDbConn &&other) noexcept : db(std::move(other.db)), path(std::move(other.path)), is_open(other.is_open) {
+  SqliteDbConn(SqliteDbConn &&other) noexcept
+    : db(std::move(other.db)), path(std::move(other.path)), is_open(other.is_open), owner(other.owner) {
     other.is_open = false;
+    other.owner = nullptr;
   }
 
   SqliteDbConn &operator=(SqliteDbConn &&other) noexcept {
@@ -32,7 +37,9 @@ struct SqliteDbConn {
       db = std::move(other.db);
       path = std::move(other.path);
       is_open = other.is_open;
+      owner = other.owner;
       other.is_open = false;
+      other.owner = nullptr;
     }
     return *this;
   }
@@ -60,6 +67,11 @@ struct SqliteHostApi {
   // Opens or creates a SQLite database. Relative paths resolve against workspace_root.
   // Returns handle > 0 on success, or -1 on error.
   static int Open(void *runner_ptr, const std::string &path, const std::string &workspace_root, std::string &err_out);
+
+  // The handle if runner_ptr opened it, else 0, which is never a handle, so
+  // every function below treats it as closed. Handles are small sequential
+  // numbers: a plugin must not reach a database another plugin opened.
+  static int OwnHandle(const void *runner_ptr, int handle);
 
   // Closes an open database handle.
   static bool Close(int handle);
