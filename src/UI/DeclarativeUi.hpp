@@ -64,6 +64,7 @@ struct DeclarativeWidget {
   std::string icon;
   std::string placeholder;
   std::string value;
+  std::string image_base; // MARKDOWN: the folder its images' relative paths are in
   WidgetStyle style;
 
   std::vector<DeclarativeWidget> children;

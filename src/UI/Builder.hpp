@@ -114,12 +114,20 @@ struct UiArena
   void Destroy();
 };
 
+// A MARKDOWN element's document, and the folder its images' relative paths
+// are in (empty: only absolute paths and file:// URLs show).
+struct UiMarkdownSource
+{
+  RefCnt<const MdDoc> doc;
+  std::string image_base;
+};
+
 struct UiBuilderResult
 {
   UiBuilderElement *root = nullptr;
   UZ element_count = 0;
   ResourcePack *res = nullptr; // the fonts WRAP_TEXT and MARKDOWN are laid out in
-  std::vector<RefCnt<const MdDoc>> markdown_docs; // the MARKDOWN elements' documents (see MdParseCached)
+  std::vector<UiMarkdownSource> markdown_docs; // the MARKDOWN elements' documents (see MdParseCached)
   UiArena owned_arena;
   UiArena *arena = nullptr;
 
@@ -163,7 +171,7 @@ struct UiBuilder
   // width. Layout gives each one its real width and lays it out again, so this
   // is only the first guess.
   F32 wrap_width = 0;
-  std::vector<RefCnt<const MdDoc>> markdown_docs; // parsed as the elements are built; moved to the result
+  std::vector<UiMarkdownSource> markdown_docs; // parsed as the elements are built; moved to the result
   U64 IdSeed() const { return this->id_scope ? this->id_scope : Fnv64::HashInit(); }
 
   // Element creation
@@ -221,8 +229,9 @@ struct UiBuilder
   auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
   // Text broken into lines at the width the element is given (see Layout).
   auto WrapText(std::string_view resource, std::string_view text, Rgba color) -> void;
-  // Markdown laid out at the width the element is given (see Layout).
-  auto Markdown(std::string_view source, Rgba color) -> void;
+  // Markdown laid out at the width the element is given (see Layout). Its
+  // images show from files, relative paths under `image_base`.
+  auto Markdown(std::string_view source, Rgba color, std::string_view image_base = {}) -> void;
   auto MediaText(std::string_view resource, std::string_view text, ExactColor color) -> void;
 
   auto Leak() -> UiBuilderResult;

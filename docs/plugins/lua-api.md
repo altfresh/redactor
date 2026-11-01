@@ -142,7 +142,7 @@ local ui = require("redactor.ui")
 | `ui.newModal(id) -> handle` | A styled container meant to be passed to `showModal`. |
 | `ui.addChild(parent, child)` | Appends `child` to `parent`. No-op if either handle is invalid or `parent` isn't a container. |
 | `ui.text(content_or_table) -> table` | Declarative text widget. |
-| `ui.markdown(source) -> table` | Declarative markdown: headings, emphasis, lists, code and quotes are drawn as text (quotes are indented, without a bar). It wraps to the width of the sidebar panel it is in. Links are shown in the accent color but are not clickable, and code is one color (no syntax highlighting). Panels only. |
+| `ui.markdown(source, opts?) -> table` | Declarative markdown: headings, emphasis, lists, code and quotes are drawn as text (quotes are indented, without a bar). It wraps to the width of the sidebar panel it is in. Links are shown in the accent color but are not clickable, and code is one color (no syntax highlighting). An image alone in its paragraph (`![alt](path)`) is drawn from its file, shrunk to fit; `opts.base` is the folder relative image paths are in (without it only absolute paths and `file://` URLs show). Web images aren't fetched: they, and images that can't be loaded, show as their alt text. Panels only. |
 | `ui.button(label_or_id, [label], [onClick]) -> table` | Declarative button with optional inline closure callback. |
 | `ui.row(children_or_table) -> table` | Declarative horizontal container. |
 | `ui.column(children_or_table) -> table` | Declarative vertical container. `ui.col` is an alias. |

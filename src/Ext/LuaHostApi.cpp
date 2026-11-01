@@ -621,6 +621,7 @@ static DeclarativeWidget ParseLuaWidget(lua_State *L, int idx, const RefCnt<LuaR
 
     case WidgetKind::MARKDOWN: {
       w.text = get_str_field({"text", "content", "source"});
+      w.image_base = get_str_field({"base", "imageBase", "image_base"});
       break;
     }
 
@@ -826,15 +827,27 @@ static int Lua_UiColumn(lua_State *L)
   return 1;
 }
 
-// ui.markdown(source): markdown drawn as text, wrapped to the panel's width.
+// ui.markdown(source, opts): markdown drawn as text, wrapped to the panel's
+// width. opts.base: the folder its images' relative paths are in (a file's
+// own folder, for a preview); without it only absolute paths show.
 static int Lua_UiMarkdown(lua_State *L)
 {
   const char *source = luaL_optstring(L, 1, "");
+  std::string base;
+  if (lua_istable(L, 2)) {
+    lua_getfield(L, 2, "base");
+    if (lua_isstring(L, -1)) base = lua_tostring(L, -1);
+    lua_pop(L, 1);
+  }
   lua_newtable(L);
   lua_pushstring(L, "markdown");
   lua_setfield(L, -2, "kind");
   lua_pushstring(L, source);
   lua_setfield(L, -2, "text");
+  if (!base.empty()) {
+    lua_pushstring(L, base.c_str());
+    lua_setfield(L, -2, "base");
+  }
   return 1;
 }
 

@@ -129,9 +129,11 @@ struct MdLine
   int code_block = -1;
   size_t code_line = 0;
   size_t code_col = 0;
-  // IMAGE: the size it's drawn at, fitted to the width. Its one segment is
-  // the alt text (what copying it gives), linked to the image.
+  // IMAGE: the size it's drawn at, fitted to the width, and what the drawing
+  // code finds it by (MdImageExtent::id). Its one segment is the alt text
+  // (what copying it gives), linked to the image.
   F32 image_w = 0, image_h = 0;
+  std::string image;
 };
 
 // A code block's lines as laid out: '\r' dropped, tabs as four spaces. Byte
@@ -154,6 +156,7 @@ struct MdLayoutStyle
 struct MdImageExtent
 {
   F32 w = 0, h = 0;
+  std::string id; // what the drawing code looks the image up by (its file's path, say)
 };
 using MdImageSize = std::function<std::optional<MdImageExtent>(std::string_view src)>;
 

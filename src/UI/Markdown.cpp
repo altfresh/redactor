@@ -685,6 +685,7 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
         line.kind = MdLineKind::IMAGE;
         line.image_w = size->w * scale;
         line.image_h = size->h * scale;
+        line.image = std::move(size->id);
         std::string alt;
         int link = -1;
         for (const MdRun &run : block.runs) {

@@ -1,7 +1,8 @@
 -- Markdown Preview: renders the active markdown file in a sidebar panel.
 -- Demonstrates:
 --   - redactor.editor for the active buffer's path, language and text
---   - redactor.ui's ui.markdown widget, which wraps to the panel's width
+--   - redactor.ui's ui.markdown widget, which wraps to the panel's width and
+--     shows images (relative paths from `base`, here the file's folder)
 --   - redactor.panel's setRoot, called from the panel's render function
 --
 -- The panel re-renders after each edit, save and editor switch.
@@ -19,9 +20,11 @@ function renderPreview(panelId)
   else
     local path = editor.getFilePath()
     local name = path ~= "" and path:match("([^/\\]+)$") or "Untitled"
+    -- Images with relative paths are found next to the file.
+    local dir = path:match("^(.*)[/\\][^/\\]*$") or ""
     root = ui.column({
       ui.text(name),
-      ui.markdown(editor.getText()),
+      ui.markdown(editor.getText(), { base = dir }),
     })
   end
   panel.setRoot(root)
