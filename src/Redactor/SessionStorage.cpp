@@ -182,6 +182,10 @@ std::string SessionStorage::SerializeToJson(const SessionData &session) {
     cJSON_AddNumberToObject(e_obj, "scroll_y", (double)ed.scroll_y);
     cJSON_AddNumberToObject(e_obj, "scroll_x", (double)ed.scroll_x);
     cJSON_AddBoolToObject(e_obj, "is_table_view", ed.is_table_view);
+    cJSON *marks_arr = cJSON_AddArrayToObject(e_obj, "bookmarks");
+    for (int line : ed.bookmarks) {
+      cJSON_AddItemToArray(marks_arr, cJSON_CreateNumber(line));
+    }
     cJSON_AddItemToArray(eds_arr, e_obj);
   }
 
@@ -298,6 +302,13 @@ std::optional<SessionData> SessionStorage::DeserializeFromJson(const std::string
       if (sx && cJSON_IsNumber(sx)) es.scroll_x = (float)sx->valuedouble;
       cJSON *itv = cJSON_GetObjectItem(e_item, "is_table_view");
       if (itv && cJSON_IsBool(itv)) es.is_table_view = cJSON_IsTrue(itv);
+      cJSON *marks_arr = cJSON_GetObjectItem(e_item, "bookmarks");
+      if (marks_arr && cJSON_IsArray(marks_arr)) {
+        cJSON *m_item = nullptr;
+        cJSON_ArrayForEach(m_item, marks_arr) {
+          if (cJSON_IsNumber(m_item)) es.bookmarks.push_back((int)m_item->valuedouble);
+        }
+      }
       session.editors.push_back(std::move(es));
     }
   }

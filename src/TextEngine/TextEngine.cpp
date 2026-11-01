@@ -806,6 +806,15 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   Rect cur = CursorRect(res, this->cursor_a);
   gfx.AddRect(style_current_line.color, {view_box.x, cur.y, view_box.w, cur.h});
 
+  // A bookmark: a bar down the gutter's left edge, beside where a
+  // breakpoint's dot goes so a line can show both.
+  Rgba bookmark_color = this->hl.GetOr(this->hl.Map("editor.bookmark"), {0x7AA2F7FF}).color;
+  auto draw_bookmark = [&](I32 l, F32 y, F32 h) {
+    if (this->bookmarks && this->bookmarks->count(l)) {
+      gfx.AddRect(bookmark_color, {this->view_box.x + 1.0f, y + 2.0f, 3.0f, h - 4.0f});
+    }
+  };
+
   if (!word_wrap) {
     I32 visual_row = 0; // counts only visible lines from line_from
 
@@ -820,6 +829,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       char line_num_buf[32];
       SDL_itoa(l + 1, line_num_buf, 10);
       DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+
+      draw_bookmark(l, y, h);
 
       // Draw DAP breakpoint indicator (red dot) — in its own gutter column
       // so it never overlaps the fold chevron on a line that is both.
@@ -921,6 +932,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         SDL_itoa(row.logical_line + 1, line_num_buf, 10);
 
         DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+        draw_bookmark(row.logical_line, y, h);
+
 
         // Draw extension gutter icon decoration
         if (this->decorations) {

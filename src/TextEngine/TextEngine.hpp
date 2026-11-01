@@ -138,6 +138,8 @@ struct TextViewInfo
 
   // DAP Breakpoints & Execution Pointer
   const std::vector<int> *breakpoints = nullptr;
+  // Bookmarked lines (0-based) — nullptr when not used
+  const std::set<I32> *bookmarks = nullptr;
   int execution_line = -1; // 1-indexed stopped line, or -1
 
   // Block cursor (for Vim normal/visual modes)

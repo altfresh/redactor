@@ -295,6 +295,7 @@ Sessions::SessionData CaptureSession(RedactorWindow &window, const std::string &
       es.scroll_y = ed->target_scroll;
       es.scroll_x = ed->target_scroll_x;
       es.is_table_view = ed->IsTableShown();
+      es.bookmarks.assign(ed->bookmarks.begin(), ed->bookmarks.end());
       data.editors.push_back(std::move(es));
       old_to_new_idx[i] = new_idx++;
     }
@@ -355,6 +356,11 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
         ed->cursor_b = ed->cursor_a;
         ed->target_scroll = es.scroll_y;
         ed->target_scroll_x = es.scroll_x;
+        // As the file is now: lines it no longer has keep none.
+        ed->bookmarks.clear();
+        for (int line : es.bookmarks) {
+          if (line >= 0 && line < (int)ed->buffer.lines.size()) ed->bookmarks.insert(line);
+        }
       }
     }
 

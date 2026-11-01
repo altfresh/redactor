@@ -332,6 +332,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
+    .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
     .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
     .show_whitespace = editor.show_whitespace,
@@ -453,12 +454,46 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
 }
 
+// Moves the bookmarks with their lines' text for an edit about to be made
+// (a removal needs the lines as they still are). Lines broken off at a
+// line's start push it down; lines removed whole lose theirs; a line whose
+// tail joins the one above takes its bookmark there.
+static void _EdShiftBookmarks(Editor &editor, const TxtAction &edit)
+{
+  if (editor.bookmarks.empty()) return;
+  std::set<I32> moved;
+  if (edit.type == TxtAction::Type::INSERT) {
+    BufferCurs at = edit.range.from;
+    I32 added = (I32)std::count(edit.txt.begin(), edit.txt.end(), '\n');
+    if (added == 0) return;
+    for (I32 b : editor.bookmarks) {
+      moved.insert(b > at.line || (b == at.line && at.column == 0) ? b + added : b);
+    }
+  } else {
+    BufferCurs from = edit.range.from, to = edit.range.to;
+    if (to < from) std::swap(from, to);
+    I32 removed = to.line - from.line;
+    if (removed == 0) return;
+    bool to_left = to.column == 0 || to.column < editor.buffer.LineLength(to.line);
+    for (I32 b : editor.bookmarks) {
+      if (b < from.line) moved.insert(b);
+      else if (b == from.line) { if (from.column > 0) moved.insert(b); }
+      else if (b < to.line) continue;
+      else if (b == to.line) { if (to_left) moved.insert(from.line); }
+      else moved.insert(b - removed);
+    }
+  }
+  editor.bookmarks = std::move(moved);
+}
+
 static
 auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 {
   if (editor.is_diff || editor.read_only) {
     return;
   }
+
+  _EdShiftBookmarks(editor, edit);
 
   // Conflict hunks are refreshed only when the edit touches a marker line,
   // so typing stays free of a full-buffer scan (#436).
@@ -2619,10 +2654,16 @@ void Editor::DeleteLines()
   I32 column = cursor_a.column;
   I32 line = first;
   if (last + 1 >= (I32)buffer.lines.size() && first > 0) {
-    // The last lines have no break after them: take the one before.
+    // The last lines have no break after them: take the one before, from
+    // its end (its own text, and bookmark, stay where they are).
     line = first - 1;
-    std::string kept = buffer.lines[first - 1].data;  // a copy: the removal frees the line's own text
-    ReplaceLines(first - 1, last + 1, kept);
+    _EdStage(*this);
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::REMOVE,
+      .range = {{first - 1, buffer.LineLength(first - 1)}, {last, buffer.LineLength(last)}},
+      .txt = buffer.GetRange({{first - 1, buffer.LineLength(first - 1)}, {last, buffer.LineLength(last)}})
+    });
+    _EdAfterNonTypingEdit(*this);
   } else {
     ReplaceLines(first, last + 1, "");
   }
@@ -2744,6 +2785,38 @@ void Editor::FoldAll()
 void Editor::UnfoldAll()
 {
   folded_lines.clear();
+}
+
+void Editor::ToggleBookmark(I32 line)
+{
+  if (line < 0 || line >= (I32)buffer.lines.size()) return;
+  if (!bookmarks.erase(line)) bookmarks.insert(line);
+}
+
+void Editor::ClearBookmarks()
+{
+  bookmarks.clear();
+}
+
+bool Editor::JumpToBookmark(bool forward)
+{
+  if (bookmarks.empty()) return false;
+  I32 line;
+  if (forward) {
+    auto it = bookmarks.upper_bound(cursor_a.line);
+    line = it != bookmarks.end() ? *it : *bookmarks.begin();
+  } else {
+    auto it = bookmarks.lower_bound(cursor_a.line);
+    line = it != bookmarks.begin() ? *std::prev(it) : *bookmarks.rbegin();
+  }
+  // Open every fold that hides the line.
+  for (const FoldRange &range : fold_ranges) {
+    if (line > range.start_line && line <= range.end_line) folded_lines.erase(range.start_line);
+  }
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  cursor_a = cursor_b = {line, 0};
+  _EdFocusCursor(*this);
+  return true;
 }
 
 void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
