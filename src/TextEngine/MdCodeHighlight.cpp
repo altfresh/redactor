@@ -1,5 +1,6 @@
 #include "MdCodeHighlight.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/Utf8.hpp"
 #include "Ext/Treesitter.hpp"
 #include "TextEngine/Buffer.hpp"
 #include <unordered_map>
@@ -29,7 +30,9 @@ auto MdHighlightCode(const HighlightScopes &hl, const std::string &lang, const s
     for (const TextSeg &seg : line.segments) {
       size_t n = (size_t)seg.range.from.line;
       if (n >= colors.size() || seg.range.to.line != seg.range.from.line) continue;
-      colors[n].push_back({(U32)seg.range.from.column, (U32)seg.range.to.column, seg.color});
+      // Segment columns are characters; runs are bytes, as the laid-out lines' offsets are.
+      colors[n].push_back({(U32)Utf8::ByteOfGlyph(lines[n], (UZ)seg.range.from.column),
+                           (U32)Utf8::ByteOfGlyph(lines[n], (UZ)seg.range.to.column), seg.color});
     }
   }
   return colors;

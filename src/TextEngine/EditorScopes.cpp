@@ -4,6 +4,7 @@
 // Editor.cpp (it uses that file's helpers).
 #include "Editor.hpp"
 #include "Basics/Text.hpp"
+#include "Basics/Utf8.hpp"
 #include "TextEngine/Tabs.hpp"
 #include <algorithm>
 #include <cmath>
@@ -152,7 +153,10 @@ auto _EdDrawHeaderLine(Editor &editor, GfxBuilder &gfx, ResourcePack &resources,
   if (line < (I32)lines.size() && !lines[line].segments.empty()) {
     for (const TextSeg &seg : lines[line].segments) {
       if (seg.range.from.line != line) continue;
-      draw(seg.range.from.column, seg.range.to.line == line ? seg.range.to.column : (I32)data.size(), seg.color);
+      // Segment columns are characters; `draw` takes bytes of `data`.
+      I32 from = (I32)Utf8::ByteOfGlyph(data, (UZ)seg.range.from.column);
+      I32 to = seg.range.to.line == line ? (I32)Utf8::ByteOfGlyph(data, (UZ)seg.range.to.column) : (I32)data.size();
+      draw(from, to, seg.color);
     }
   } else {
     draw(0, (I32)data.size(), text_color);
