@@ -335,6 +335,26 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Sticky Scroll", text_color);
+      if (PutToggle(ui, "toggle_sticky_scroll", config.editor.sticky_scroll)) {
+        config.editor.sticky_scroll = !config.editor.sticky_scroll;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->sticky_scroll = config.editor.sticky_scroll;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Breadcrumbs", text_color);
+      if (PutToggle(ui, "toggle_breadcrumbs", config.editor.breadcrumbs)) {
+        config.editor.breadcrumbs = !config.editor.breadcrumbs;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_breadcrumbs = config.editor.breadcrumbs;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Font Ligatures", text_color);
       if (PutToggle(ui, "toggle_ligatures", config.editor.font_ligatures)) {
         config.editor.font_ligatures = !config.editor.font_ligatures;

@@ -335,6 +335,14 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
             if (fr.start_line == fold_line) { on_fold_chevron = true; break; }
           }
         }
+        // A block's crumb or a pinned header: a click goes to it.
+        auto over = [&](const Rect &r) { return mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h; };
+        for (const BreadcrumbHit &hit : hover_editor->breadcrumb_hits) {
+          if (hit.crumb.line >= 0 && over(hit.rect)) on_fold_chevron = true;
+        }
+        for (const StickyHit &hit : hover_editor->sticky_hits) {
+          if (my >= hover_editor->TextRect().y && over(hit.rect)) on_fold_chevron = true;
+        }
       }
 
       bool wants_pointer = false;
@@ -1008,7 +1016,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
           event.button.y,
           mm_editor->buffer,
           content_height,
-          mm_editor->rect.h
+          mm_editor->TextRect().h
         );
 
         minimap_handled = true;
@@ -1026,7 +1034,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         event.motion.y,
         mm_editor->buffer,
         content_height,
-        mm_editor->rect.h
+        mm_editor->TextRect().h
       );
 
       minimap_handled = true;

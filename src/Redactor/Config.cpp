@@ -405,6 +405,12 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     toml_value_t mm = toml_table_bool(editor_tab, "minimap");
     if (mm.ok) into.editor.minimap = mm.u.b;
 
+    toml_value_t ss = toml_table_bool(editor_tab, "sticky_scroll");
+    if (ss.ok) into.editor.sticky_scroll = ss.u.b;
+
+    toml_value_t bc = toml_table_bool(editor_tab, "breadcrumbs");
+    if (bc.ok) into.editor.breadcrumbs = bc.u.b;
+
     toml_value_t fl = toml_table_bool(editor_tab, "font_ligatures");
     if (fl.ok) into.editor.font_ligatures = fl.u.b;
 
@@ -611,6 +617,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "spellcheck", editor.spellcheck, base_ed.spellcheck, flag(editor.spellcheck));
   line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
   line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
+  line(ed, "sticky_scroll", editor.sticky_scroll, base_ed.sticky_scroll, flag(editor.sticky_scroll));
+  line(ed, "breadcrumbs", editor.breadcrumbs, base_ed.breadcrumbs, flag(editor.breadcrumbs));
   line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));
   line(ed, "tab_size", editor.tab_size, base_ed.tab_size, std::to_string(editor.tab_size));
   line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));

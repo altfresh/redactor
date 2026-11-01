@@ -143,6 +143,19 @@ RedactorApp::RedactorApp(std::span<char*> args)
     editor.show_whitespace = this->config.editor.show_whitespace;
     editor.show_indent_guides = this->config.editor.indent_guides;
     editor.spellcheck = this->config.editor.spellcheck;
+    editor.sticky_scroll = this->config.editor.sticky_scroll;
+    editor.show_breadcrumbs = this->config.editor.breadcrumbs;
+  };
+  // The breadcrumbs' path starts at the project folder of a window showing
+  // the file (the first window's otherwise).
+  Editor::project_root_for = [this](const Editor &editor) -> std::string {
+    std::string first;
+    for (auto &window : this->windows) {
+      std::string root = GetProjectRoot(*window);
+      if (first.empty()) first = root;
+      if (editor.file_target.filename.starts_with(root)) return root;
+    }
+    return first;
   };
   // Spellcheck: the user's words (next to redactor.toml) now; the system
   // dictionary only once an editor asks (SpellChecker::LoadLazily).
@@ -577,6 +590,7 @@ RedactorApp::~RedactorApp()
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;
   Editor::spell_checker = nullptr;
+  Editor::project_root_for = nullptr;
   this->dap.SetRemoteClient(nullptr);
   if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);

@@ -4,6 +4,7 @@
 #include "Editor.cpp"
 #include "EditorSpellcheck.cpp"
 #include "SpellChecker.cpp"
+#include "EditorScopes.cpp"
 #include "DiskSync.cpp"
 #include "TextEngine.cpp"
 #include "Buffer.cpp"
