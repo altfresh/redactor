@@ -32,11 +32,14 @@ jobs:
 
       - name: Run Unit Tests
         run: |
-          ./build/Debug/unit_tests -j
+          ./build/unit_tests -j
 
-      - name: Run Performance Benchmarks
+      - name: Benchmarks run cleanly under ASan
+        # Only checks that the benchmark code doesn't crash or leak, so one
+        # measured iteration each: Debug and ASan timings say nothing about
+        # speed. The timed comparison is benchmarks.yml.
         run: |
-          ./build/Debug/unit_tests --benchmark
+          ./build/unit_tests --benchmark --benchmark-iterations=1
 
       - name: GUI smoke test
         # Only checking that the real windowed app starts and runs a few
@@ -45,7 +48,7 @@ jobs:
         # that unit_tests' ASAN+LSAN run never encounters since it never
         # opens a real window; leak coverage stays with unit_tests.
         run: |
-          ASAN_OPTIONS=detect_leaks=0 timeout 60 xvfb-run -a --server-args="-screen 0 1280x800x24" ./build/Debug/redactor --smoke-test
+          ASAN_OPTIONS=detect_leaks=0 timeout 60 xvfb-run -a --server-args="-screen 0 1280x800x24" ./build/redactor --smoke-test
 
       - name: Build with coverage instrumentation
         run: |
@@ -54,7 +57,7 @@ jobs:
 
       - name: Run tests for coverage
         run: |
-          ./build/Debug/unit_tests -j
+          ./build/unit_tests -j
 
       - name: Generate coverage report
         run: |
