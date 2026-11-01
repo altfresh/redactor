@@ -399,6 +399,16 @@ void test_print_markdown_code_highlighted()
 }
 REGISTER_TEST(test_print_markdown_code_highlighted);
 
+// The highlighter's runs are byte offsets: after non-ASCII text the colors stay on their tokens.
+void test_print_markdown_code_highlighted_non_ascii()
+{
+  TestApp t({{"README.md", "```cpp\nint é = 1; return \"ok\";\n```\n"}}, "README.md");
+  std::string html = RenderPrintHtml(*_Open(t), _Opts());
+  assert(html.find("<span style=\"color:#880088\">return</span>") != std::string::npos);
+  assert(html.find("<span style=\"color:#008800\">&quot;ok&quot;</span>") != std::string::npos);
+}
+REGISTER_TEST(test_print_markdown_code_highlighted_non_ascii);
+
 // File: Print writes the page for the editor as it is (unsaved edits too) to
 // a temp .html file and hands its file:// URL to the opener, once; the
 // browser's print dialog does the rest. A selection prints alone.

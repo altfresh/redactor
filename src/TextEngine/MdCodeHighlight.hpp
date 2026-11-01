@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-// A colored run of one line of code: code-point columns in that line.
+// A colored run of one line of code: byte offsets in that line.
 struct MdCodeRun
 {
   U32 start, end;

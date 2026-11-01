@@ -123,21 +123,10 @@ static auto _PrintHighlightFences(const std::string &html) -> std::string
       out += lang;
       out += "\">";
       for (size_t n = 0; n < lines.size(); n++) {
-        // Runs are in code points; `advance` walks the line to a boundary.
         std::string_view text = lines[n];
-        size_t byte = 0;
-        U32 column = 0;
-        auto advance = [&](U32 to) -> size_t {
-          while (byte < text.size() && column < to) {
-            byte++;
-            while (byte < text.size() && ((unsigned char)text[byte] & 0xC0) == 0x80) byte++;
-            column++;
-          }
-          return byte;
-        };
         size_t printed = 0;
         for (const MdCodeRun &run : runs[n]) {
-          size_t from = advance(run.start), to = advance(run.end);
+          size_t from = std::min((size_t)run.start, text.size()), to = std::min((size_t)run.end, text.size());
           if (from < printed || to <= from) continue;
           _PrintEscape(out, text.substr(printed, from - printed));
           if (run.color != plain) {
