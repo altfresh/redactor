@@ -698,7 +698,7 @@ static void ExecuteDotRepeat(Editor &editor) {
       editor.Insert(std::string(1, toggled));
       col++;
     }
-    editor.cursor_a = { line, std::min(col, len - 1) };
+    editor.cursor_a = { line, std::max(0, std::min(col, len - 1)) };
     editor.cursor_b = editor.cursor_a;
     break;
   }
@@ -1323,7 +1323,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
           editor.Insert(std::string(1, toggled));
           col++;
         }
-        editor.cursor_a = { line, std::min(col, len - 1) };
+        editor.cursor_a = { line, std::max(0, std::min(col, len - 1)) };
         editor.cursor_b = editor.cursor_a;
         return true;
       }
