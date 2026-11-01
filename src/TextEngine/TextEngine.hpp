@@ -81,6 +81,22 @@ struct MaxLineWidthCache
   I32 tab_width = 0;
 };
 
+// The rows word wrap makes of the text, kept across frames like
+// MaxLineWidthCache: making them goes over every line, and several views a
+// frame ask.
+struct WrapRowsCache
+{
+  bool valid = false;
+  U64 buffer_revision = 0;
+  const void *font = nullptr;
+  F32 font_size = 0;
+  I32 tab_width = 0;
+  F32 max_w = 0;
+  F32 line_height = 0;
+  bool word_wrap = false;
+  std::vector<WrapRow> rows;
+};
+
 struct TextViewInfo
 {
   std::string_view font_id;
@@ -148,10 +164,15 @@ struct TextViewInfo
   bool show_whitespace = false;
   bool show_indent_guides = false;
   I32 indent_unit = 4;
+  // A large file (Editor::is_large_file): line widths (for the scroll range
+  // and word wrap) are counted in cells of the font rather than measured.
+  bool large_file = false;
 
   // Optional cross-frame cache for MaxLineWidth; nullptr means no caching beyond
   // this struct's own lifetime.
   MaxLineWidthCache *max_line_width_cache = nullptr;
+  // The same for GetWrapRows.
+  WrapRowsCache *wrap_rows_cache = nullptr;
 
   // The scrollbars Draw() lays out and draws, kept by the owner for the mouse;
   // nullptr: none.

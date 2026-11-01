@@ -48,6 +48,10 @@ struct EditorConfig
   // text under the cursor of someone still typing.
   std::string autosave = "off";
   int autosave_delay_ms = 1000;
+  // Files bigger than this many bytes open without syntax highlighting, fold
+  // detection or a language server (so do files with a very long line); 0:
+  // no size limit.
+  U64 large_file_threshold = 20ull * 1024 * 1024;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
 };
 

@@ -81,6 +81,8 @@ void RegisterEditorCommands(RedactorApp &app)
                [](Editor &ed) { ed.DuplicateLines(false); });
   line_command("editor.action.deleteLines", "Delete Line", "Ctrl+Shift+K",
                [](Editor &ed) { ed.DeleteLines(); });
+  // Ctrl+J, as in Sublime (and VS Code on macOS); Ctrl+K Ctrl+J stays unfold all.
+  line_command("editor.action.joinLines", "Join Lines", "Ctrl+J", [](Editor &ed) { ed.JoinLines(); });
   line_command("editor.action.indentLines", "Indent Line", "Ctrl+]", [](Editor &ed) { ed.IndentLines(); });
   line_command("editor.action.outdentLines", "Outdent Line", "Ctrl+[", [](Editor &ed) { ed.OutdentLines(); });
   line_command("editor.action.jumpToBracket", "Go to Matching Bracket", "Ctrl+Shift+\\", [](Editor &ed) { ed.GoToMatchingBracket(); });

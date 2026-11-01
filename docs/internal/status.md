@@ -57,6 +57,8 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Umka Lessons: a course (exercises.json) as rustlings-style lessons in a sidebar panel; checks run the bundled `umka` | `extensions/umka-lessons/`; bundled course in `courses/umka/` (`scripts/sync-course.sh`); host: `tasks::spawnWithInput` + `"@umka"`, `workspace::readText`/`installCourse`/`openFolder` (`files`), `json.um`, `regex.um` in `src/Ext/` |
 | Go to Line (Ctrl+G, the file switcher in line mode) | `src/Redactor/Redactor_Views_Modals.cpp` |
 | Duplicate / delete / insert line, delete word, Enter keeps indentation | `src/TextEngine/Editor.cpp`, `src/Redactor/RegisterEditorCommands.cpp` |
+| Join lines (Ctrl+J, `editor.action.joinLines`; unbound in the emacs preset) | `src/TextEngine/Editor.cpp` (`JoinLines`), `src/Redactor/RegisterEditorCommands.cpp` |
+| Large-file mode (`large_file_threshold`, or a line over `Editor::LONG_LINE_THRESHOLD`): no tree-sitter, folds, change gutter or LSP; long lines drawn and measured only where visible | `src/TextEngine/Editor.cpp` (`_EdCheckLargeFile`), `src/TextEngine/TextEngine.cpp` |
 | Save options (`trim_trailing_whitespace`, `insert_final_newline`), `.editorconfig` | `src/TextEngine/Editor.cpp` (`ApplySaveTransforms`), `src/Basics/EditorConfig.cpp`, hooks installed in `src/Redactor/RedactorApp.cpp` |
 | Autosave (`autosave`: off / after_delay / on_focus_change) | `src/Redactor/AutoSave.cpp` |
 | Vim mode | `src/TextEngine/VimEngine.cpp` |

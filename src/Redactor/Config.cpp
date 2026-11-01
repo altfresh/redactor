@@ -419,6 +419,9 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
     toml_value_t asd = toml_table_int(editor_tab, "autosave_delay_ms");
     if (asd.ok) into.editor.autosave_delay_ms = (int)asd.u.i;
+
+    toml_value_t lft = toml_table_int(editor_tab, "large_file_threshold");
+    if (lft.ok && lft.u.i >= 0) into.editor.large_file_threshold = (U64)lft.u.i;
   }
 
   toml_table_t *pr_tab = toml_table_table(toml, "pr");
@@ -612,6 +615,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "insert_final_newline", editor.insert_final_newline, base_ed.insert_final_newline, flag(editor.insert_final_newline));
   line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
   line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
+  line(ed, "large_file_threshold", editor.large_file_threshold, base_ed.large_file_threshold, std::to_string(editor.large_file_threshold));
   table(toml, "editor", ed);
 
   std::string prs;
@@ -685,8 +689,9 @@ void Config::SetTheme(std::string_view name)
 }
 
 // Only what each preset changes from the commands' defaults (the "standard"
-// keymap). Plain character keys can't start a shortcut (they're for typing),
-// so vim's are its Ctrl+W window commands.
+// keymap), by command id: an id no command has binds nothing (Keymap::Build
+// goes by the registered commands). Plain character keys can't start a
+// shortcut (they're for typing), so vim's are its Ctrl+W window commands.
 void Config::ApplyKeymapPreset(const std::string &preset)
 {
   this->keymap_preset = preset;
@@ -714,12 +719,19 @@ void Config::ApplyKeymapPreset(const std::string &preset)
     keybindings["workbench.action.closeActiveSplit"] = "Ctrl+X 0";
     keybindings["workbench.action.focusNextSplit"] = "Ctrl+X O";
     keybindings["workbench.action.exit"] = "Ctrl+X Ctrl+C";
+    // C-j is newline-and-indent in Emacs, and M-^ joins with the line above:
+    // neither is join lines, so it has no key here.
+    keybindings["editor.action.joinLines"] = "";
   } else if (preset == "sublime") {
     keybindings["workbench.action.toggleSidebar"] = "Ctrl+K Ctrl+B";
     keybindings["workbench.action.splitEditorRight"] = "Alt+Shift+2";
     keybindings["workbench.action.splitEditorDown"] = "Alt+Shift+8";
     keybindings["workbench.action.gotoSymbol"] = "Ctrl+R";
     keybindings["workbench.action.showAllSymbols"] = "Ctrl+Shift+R";
+    // Sublime's bookmark keys; rename gives up F2 for them (palette only).
+    keybindings["editor.action.nextBookmark"] = "F2";
+    keybindings["editor.action.previousBookmark"] = "Shift+F2";
+    keybindings["editor.action.rename"] = "";
   }
   // "standard": the defaults
 }

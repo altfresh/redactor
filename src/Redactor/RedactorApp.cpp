@@ -142,6 +142,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
     editor.auto_close_pairs = this->config.editor.auto_close_pairs;
     editor.show_whitespace = this->config.editor.show_whitespace;
     editor.show_indent_guides = this->config.editor.indent_guides;
+    editor.large_file_threshold = this->config.editor.large_file_threshold;
   };
   // A file's indentation and line endings: what .editorconfig says, over
   // what was detected in the text.
