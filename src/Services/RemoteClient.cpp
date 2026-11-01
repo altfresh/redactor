@@ -334,6 +334,36 @@ auto RemoteClient::FsReadFileString(const std::string &path) -> std::optional<st
   return std::string(bytes->begin(), bytes->end());
 }
 
+auto RemoteClient::FsReadFileRange(const std::string &path, U64 offset, U64 length) -> std::optional<FsRange>
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddNumberToObject(params, "offset", (double)offset);
+  cJSON_AddNumberToObject(params, "length", (double)length);
+
+  auto doc = Call("fs.readFile", params);
+  if (!doc || !doc->root) return std::nullopt;
+
+  cJSON *result = cJSON_GetObjectItem(doc->root, "result");
+  if (!result) return std::nullopt;
+
+  cJSON *content = cJSON_GetObjectItem(result, "content");
+  if (!content || !content->valuestring) return std::nullopt;
+
+  auto bytes = Base64::Decode(content->valuestring);
+  if (!bytes) return std::nullopt;
+  cJSON *size = cJSON_GetObjectItem(result, "size");
+  if (size && cJSON_IsNumber(size)) return FsRange{std::move(*bytes), (U64)size->valuedouble};
+
+  // The whole file.
+  FsRange range{{}, (U64)bytes->size()};
+  if (offset < bytes->size()) {
+    U64 end = offset + std::min<U64>(length, bytes->size() - offset);
+    range.bytes.assign(bytes->begin() + offset, bytes->begin() + end);
+  }
+  return range;
+}
+
 bool RemoteClient::FsWriteFile(const std::string &path, std::span<const U8> bytes)
 {
   if (direct_binary_dispatch) {

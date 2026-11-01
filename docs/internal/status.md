@@ -56,11 +56,12 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Whitespace marks, indent guides (`show_whitespace`, `indent_guides`); editor settings applied to new editors | `src/TextEngine/TextEngine.cpp` (`DrawLineMarks`), `Editor::apply_default_settings` (installed in `src/Redactor/RedactorApp.cpp`) |
 | Umka Lessons: a course (exercises.json) as rustlings-style lessons in a sidebar panel; checks run the bundled `umka` | `extensions/umka-lessons/`; bundled course in `courses/umka/` (`scripts/sync-course.sh`); host: `tasks::spawnWithInput` + `"@umka"`, `workspace::readText`/`installCourse`/`openFolder` (`files`), `json.um`, `regex.um` in `src/Ext/` |
 | Go to Line (Ctrl+G, the file switcher in line mode) | `src/Redactor/Redactor_Views_Modals.cpp` |
+| Hex view for binary files (sniffed from the head, read by page), Reopen as Hex / Text, Go to offset | `src/TextEngine/HexView.cpp`, `DocIsBinary` in `src/TextEngine/DocDetect.cpp`, `FS::ReadFileRange` / `FS::GetFileSize` (also `RemoteVfs`) |
 | Duplicate / delete / insert line, delete word, Enter keeps indentation | `src/TextEngine/Editor.cpp`, `src/Redactor/RegisterEditorCommands.cpp` |
 | Save options (`trim_trailing_whitespace`, `insert_final_newline`), `.editorconfig` | `src/TextEngine/Editor.cpp` (`ApplySaveTransforms`), `src/Basics/EditorConfig.cpp`, hooks installed in `src/Redactor/RedactorApp.cpp` |
 | Autosave (`autosave`: off / after_delay / on_focus_change) | `src/Redactor/AutoSave.cpp` |
 | Vim mode | `src/TextEngine/VimEngine.cpp` |
-| Tab/space detection, line-ending detection and normalization, binary file rejection | `src/TextEngine/DocDetect.cpp` |
+| Tab/space detection, line-ending detection and normalization, binary file detection | `src/TextEngine/DocDetect.cpp` |
 
 ### 2.2 Files, Tabs & Windows
 

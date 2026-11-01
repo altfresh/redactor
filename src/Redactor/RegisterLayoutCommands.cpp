@@ -420,6 +420,37 @@ void RegisterLayoutCommands(RedactorApp &app)
     }
   });
 
+  // A file tab as a hexdump and back, in place (#468).
+  reg.Register({
+    .id = "view.reopenAsHex",
+    .title = "Reopen Editor as Hex",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->ReopenAsHex();
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->file_target.is_file && !editor->IsHex() && !editor->is_dirty && !editor->IsSpecialTab();
+    }
+  });
+
+  reg.Register({
+    .id = "view.reopenAsText",
+    .title = "Reopen Editor as Text",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->ReopenAsText();
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->IsHex() && editor->Hex()->head_is_text;
+    }
+  });
+
   reg.Register({
     .id = "editor.action.toggleWordWrap",
     .title = "Toggle Word Wrap",

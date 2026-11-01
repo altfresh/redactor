@@ -118,6 +118,10 @@ struct RemoteClient
   auto FsListDir(const std::string &path) -> std::optional<std::vector<FS::Entry>>;
   auto FsReadFile(const std::string &path) -> std::optional<std::vector<U8>>;
   auto FsReadFileString(const std::string &path) -> std::optional<std::string>;
+  // Up to `length` bytes from `offset` of a file, and the file's whole size.
+  // A server that doesn't know ranges sends the whole file: it's cut here.
+  struct FsRange { std::vector<U8> bytes; U64 size = 0; };
+  auto FsReadFileRange(const std::string &path, U64 offset, U64 length) -> std::optional<FsRange>;
   bool FsWriteFile(const std::string &path, std::span<const U8> bytes);
   bool FsWriteFile(const std::string &path, std::string_view content);
   bool FsWriteFileBinary(const std::string &path, std::span<const U8> bytes);

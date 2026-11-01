@@ -15,6 +15,7 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/HexView.hpp"
 #include "TextEngine/ImageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
@@ -43,12 +44,6 @@ struct EditorEvent {
 };
 
 struct MergeView; // TextEngine/MergeView.hpp
-
-// Thrown when opening a file that isn't text (an image, a PDF...).
-struct BinaryFileError : std::runtime_error
-{
-  BinaryFileError() : std::runtime_error("Can't open a binary file") {}
-};
 
 struct EditorFileTarget
 {
@@ -131,6 +126,15 @@ struct Editor
   Box<ImageView> image_view;
   bool IsImage() const { return (bool)this->image_view; }
   ImageView *Image() const { return this->image_view.get(); }
+  // Set for a file shown as hex (one that isn't text, or any file reopened
+  // as hex): read-only, with an empty buffer, no LSP and no git gutter.
+  Box<HexView> hex_view;
+  bool IsHex() const { return (bool)this->hex_view; }
+  HexView *Hex() const { return this->hex_view.get(); }
+  // The same tab as hex, or back as text. False when it can't: hex needs a
+  // file without unsaved changes, text a hex tab whose file is text.
+  bool ReopenAsHex();
+  bool ReopenAsText();
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;

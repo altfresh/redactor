@@ -105,6 +105,46 @@ auto RemoteVfs::ReadRawFileString(std::string_view path) -> std::optional<std::s
   return std::string(bytes->begin(), bytes->end());
 }
 
+// Pieces aren't cached: a file read whole is, and is cut from.
+auto RemoteVfs::ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>>
+{
+  if (IsLocalPath(path)) return FS::Local::ReadFileRange(path, offset, length);
+  if (!client) return std::nullopt;
+  std::string norm = NormalizeRemotePath(path);
+
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = cache.find(norm);
+    if (it != cache.end()) {
+      const std::vector<U8> &bytes = it->second;
+      if (offset >= bytes.size()) return std::vector<U8>();
+      U64 end = offset + std::min<U64>(length, bytes.size() - offset);
+      return std::vector<U8>(bytes.begin() + offset, bytes.begin() + end);
+    }
+  }
+
+  auto range = client->FsReadFileRange(norm, offset, length);
+  if (!range) return std::nullopt;
+  return std::move(range->bytes);
+}
+
+auto RemoteVfs::GetFileSize(std::string_view path) -> std::optional<U64>
+{
+  if (IsLocalPath(path)) return FS::Local::GetFileSize(path);
+  if (!client) return std::nullopt;
+  std::string norm = NormalizeRemotePath(path);
+
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = cache.find(norm);
+    if (it != cache.end()) return (U64)it->second.size();
+  }
+
+  auto range = client->FsReadFileRange(norm, 0, 0);
+  if (!range) return std::nullopt;
+  return range->size;
+}
+
 bool RemoteVfs::WriteRawFile(std::string_view path, std::span<const U8> data)
 {
   if (IsLocalPath(path)) return FS::Local::WriteRawFile(path, data);

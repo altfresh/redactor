@@ -241,6 +241,7 @@ void AskSaveOverwrite(RedactorWindow &window, Editor &editor)
 void SaveFile(RedactorWindow &window)
 {
   Editor *editor = window.GetEditor();
+  if (editor && editor->IsHex()) return;  // read-only: nothing to save
   if (editor && editor->SaveWouldOverwrite()) {
     AskSaveOverwrite(window, *editor);
     return;
