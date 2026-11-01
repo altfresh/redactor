@@ -6,7 +6,7 @@ struct CommandContext;
 
 inline bool _EditorHasKeys(const CommandContext &ctx)
 {
-  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->table_view && !ctx.window->GetEditor()->web_view;
+  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->IsTableShown() && !ctx.window->GetEditor()->IsHex() && !ctx.window->GetEditor()->web_view;
 }
 
 #include "AgentFeature.hpp"
@@ -17,6 +17,7 @@ void RegisterWorkbenchCommands(RedactorApp &app);
 void RegisterLayoutCommands(RedactorApp &app);
 void RegisterGitCommands(RedactorApp &app);
 void RegisterEditorCommands(RedactorApp &app);
+void RegisterSpellcheckCommands(RedactorApp &app);
 void RegisterAiCommands(RedactorApp &app);
 void RegisterDapCommands(RedactorApp &app);
 void RegisterRoadmapCommands(RedactorApp &app);

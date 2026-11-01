@@ -18,14 +18,19 @@ struct ResourcePack;
 // What a point in the table view is over.
 struct TableHit
 {
-  enum class Kind { NONE, CORNER, CELL, COLUMN, ROW, COLUMN_BORDER, HIDDEN_MARKER };
+  enum class Kind { NONE, CORNER, CELL, COLUMN, ROW, COLUMN_BORDER, HIDDEN_MARKER, SORT, FILTER };
   Kind kind = Kind::NONE;
-  I32 row = -1;  // CELL, ROW: the file's row
-  I32 col = -1;  // CELL, COLUMN, COLUMN_BORDER: the column; HIDDEN_MARKER: the first hidden one
+  I32 row = -1;  // CELL, ROW: the row as shown (see TableView::FileRow)
+  I32 col = -1;  // CELL, COLUMN, COLUMN_BORDER, SORT, FILTER: the column; HIDDEN_MARKER: the first hidden one
 };
 
 // A CSV buffer shown as a table. The buffer stays the document: the view
 // reads it through `index` and draws only the rows on screen.
+//
+// The rows below the header can be sorted by a column and filtered by text
+// per column. Only the view changes: rows are addressed as shown (selection,
+// hits, the active cell), FileRow maps them to the file's rows, and the row
+// numbers keep showing each row's place in the file.
 struct TableView
 {
   static constexpr F32 PAD = 6;            // text inset, left and right
@@ -33,6 +38,7 @@ struct TableView
   static constexpr F32 MIN_COL_W = 40;
   static constexpr F32 MAX_AUTO_W = 400;   // measured widths stop here; resizing doesn't
   static constexpr F32 BORDER_GRAB = 4;    // px either side of a column border
+  static constexpr F32 SORT_W = 16;        // the sort arrow's spot at a header cell's right
 
   CsvIndex index;
   Vector2f scroll = {};        // pixels scrolled into the cells, never negative
@@ -79,7 +85,7 @@ struct TableView
   auto CopyText(Editor &editor) -> std::string;
   // The text position of the active cell, for switching back to the text.
   auto ActiveCellCursor(Editor &editor) -> BufferCurs;
-  auto LastRow() const -> I32 { return std::max(this->index.RowCount() - 1, 0); }
+  auto LastRow() const -> I32 { return std::max(this->ShownRowCount() - 1, 0); }
   // The last row the active cell may be on: a header with nothing under it
   // still has a row to type into.
   auto MaxRow() const -> I32 { return std::max(this->LastRow(), this->FirstDataRow()); }
@@ -112,7 +118,8 @@ struct TableView
   // The cell editor: its own copy of the text until committed.
   bool editing = false;
   TextInput edit_input;
-  I32 edit_row = -1, edit_col = -1;
+  I32 edit_row = -1, edit_col = -1;   // as shown
+  I32 edit_file_row = -1;
   I32 edit_row_count = 0;      // rows when the edit began
   std::string edit_row_text;   // its row's text then ("" for a row past the end)
 
@@ -137,11 +144,47 @@ struct TableView
   I32 drop_before = -1;     // while dragging rows: where they'd land
   Vector2f drag_from = {}, drag_at = {};
   bool drag_moved = false;  // past the 4 px that make a press a drag
+  Vector2f hover = {-1, -1};  // the mouse, for the sort arrow under it
+
+  // Sorting and filtering. Saved with the view settings.
+  I32 sort_col = -1;                 // -1: the file's order
+  bool sort_desc = false;
+  bool filter_row = false;           // the filter row shows under the column strip
+  std::vector<std::string> filters;  // per column; "" lets every row through
+  I32 editing_filter = -1;           // the column whose filter takes typing
+  TextInput filter_input;
+
+  // Sorted or filtered: the rows below the header come from `shown_rows`.
+  auto Reordered() const -> bool { return this->reordered; }
+  auto ShownRowCount() const -> I32;
+  // The file's row at a row as shown; past the shown rows, the rows that
+  // would follow the file's last.
+  auto FileRow(I32 row) const -> I32;
+  // Re-reads the buffer if it changed, and re-sorts and re-filters with it.
+  auto Sync(Editor &editor) -> void;
+  // col -1: back to the file's order.
+  auto SortBy(Editor &editor, I32 col, bool desc) -> void;
+  // Ascending, descending, then the file's order; a new column starts ascending.
+  auto CycleSort(Editor &editor, I32 col) -> void;
+  auto SetFilter(Editor &editor, I32 col, std::string text) -> void;
+  // Hiding the filter row clears the filters.
+  auto ShowFilterRow(Editor &editor, bool on) -> void;
+  auto BeginFilterEdit(I32 col) -> void;
 
 private:
+  bool reordered = false;
+  std::vector<I32> shown_rows;     // the file's rows below the header, as shown, when reordered
+  U64 shown_revision = 0;       // the buffer revision `shown_rows` is for
+  bool shown_stale = true;      // the sort, a filter or the header changed
+
+  auto Rebuild(Editor &editor) -> void;
+  auto ClampSelection() -> void;
+  // The selected rows as runs of consecutive file rows, first to last.
+  auto FileRowRuns(I32 row0, I32 row1) const -> std::vector<std::pair<I32, I32>>;
+  auto TopH() const -> F32 { return this->row_h * (this->filter_row ? 2 : 1); }
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;
   auto Layout() -> void;
   auto DropBeforeAt(F32 y) const -> I32;  // the row boundary nearest y
   auto ColAt(F32 x) const -> I32;  // x within the cells, scrolled; -1 past the last column
-  auto CellsOrigin() const -> Vector2f { return {this->viewport.x + this->gutter_w, this->viewport.y + this->row_h}; }
+  auto CellsOrigin() const -> Vector2f { return {this->viewport.x + this->gutter_w, this->viewport.y + this->TopH()}; }
 };

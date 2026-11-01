@@ -197,6 +197,31 @@ void test_settings_schema_serialization_and_defaults()
 }
 REGISTER_TEST(test_settings_schema_serialization_and_defaults);
 
+void test_keymap_preset_round_trip()
+{
+  Config cfg;
+  cfg.ApplyKeymapPreset("vim");
+  const auto vim_bindings = cfg.keybindings;
+
+  std::string temp_toml = (TestTempDir("cfg_keymap") / "keymap_preset.toml").string();
+  assert(cfg.Save(temp_toml));
+
+  auto loaded = Config::Load(temp_toml);
+  assert(std::holds_alternative<Config>(loaded));
+  const Config &reloaded = std::get<Config>(loaded);
+  assert(reloaded.keymap_preset == "vim");
+  assert(reloaded.keybindings == vim_bindings);
+
+  // The standard preset is the default, so it isn't written and loads back as the default.
+  Config standard;
+  standard.ApplyKeymapPreset("standard");
+  assert(standard.Save(temp_toml));
+  auto loaded_standard = Config::Load(temp_toml);
+  assert(std::holds_alternative<Config>(loaded_standard));
+  assert(std::get<Config>(loaded_standard).keymap_preset == "standard");
+}
+REGISTER_TEST(test_keymap_preset_round_trip);
+
 void test_keymap_presets_and_validation()
 {
   Config cfg;
@@ -2084,19 +2109,22 @@ void test_tab_size_default()
 REGISTER_TEST(test_tab_size_default);
 
 // [[panels]] need an id, a title and a render function; a panel missing one is
-// skipped, the way a command without an id is.
+// skipped, the way a command without an id is. `icon` is optional.
 void test_plugin_manifest_panels()
 {
   auto manifest = ExtHost::ParseManifest(
     "[plugin]\nname = \"kanban\"\npermissions = [\"storage\"]\n"
-    "[[panels]]\nid = \"board\"\ntitle = \"Kanban\"\nrender = \"renderBoard\"\n"
-    "[[panels]]\nid = \"nameless\"\nrender = \"renderNone\"\n");
+    "[[panels]]\nid = \"board\"\ntitle = \"Kanban\"\nrender = \"renderBoard\"\nicon = \"kanban\"\n"
+    "[[panels]]\nid = \"nameless\"\nrender = \"renderNone\"\n"
+    "[[panels]]\nid = \"plain\"\ntitle = \"Plain\"\nrender = \"renderPlain\"\n");
   assert(manifest);
   assert(manifest->permissions.size() == 1 && manifest->permissions[0] == "storage");
-  assert(manifest->panels.size() == 1);
+  assert(manifest->panels.size() == 2);
   assert(manifest->panels[0].id == "board");
   assert(manifest->panels[0].title == "Kanban");
   assert(manifest->panels[0].render_fn == "renderBoard");
+  assert(manifest->panels[0].icon == "kanban");
+  assert(manifest->panels[1].id == "plain" && manifest->panels[1].icon.empty());
 
   assert(ExtHost::ParseManifest("[plugin]\nname = \"x\"\n")->panels.empty());
 }
@@ -4899,6 +4927,51 @@ void test_lua_tasks_module()
 }
 REGISTER_TEST(test_lua_tasks_module);
 
+// A script timeout of 0 or less keeps the 30 s default (not "no deadline"),
+// and a large one is capped at 10 minutes. Both bindings share this rule.
+void test_script_task_timeout_default_and_cap()
+{
+  auto spec = [](long long timeout_ms) {
+    ScriptTaskSpec s;
+    s.command = "echo";
+    s.timeout_ms = timeout_ms;
+    return MakeScriptTaskRequest(std::move(s));
+  };
+  assert(spec(0).timeout_ms == 30000);
+  assert(spec(-1).timeout_ms == 30000);
+  assert(spec(1500).timeout_ms == 1500);
+  assert(spec(600000).timeout_ms == 600000);
+  assert(spec(9000000).timeout_ms == 600000);
+
+  // The Lua binding passes timeout_ms = 0 through the same builder: the task
+  // still runs to completion under the default deadline.
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(reinterpret_cast<RedactorWindow *>(0x1), {}, {}, {}, {});
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "lua_task_timeout_zero";
+  runner->permissions = {"tasks"};
+  assert(runner->Init("timeout_zero.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+  std::string script = R"(
+    local tasks = require("redactor.tasks")
+    function runZero()
+      local id = tasks.execute("echo", {"hi"}, { timeout_ms = 0 }, function(code, output)
+        assert(code == 0)
+      end)
+      assert(type(id) == "number" and id > 0)
+      return true
+    end
+  )";
+  assert(runner->LoadScript("timeout_zero.lua", script));
+  assert(runner->CallEntry("runZero"));
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetTaskHost(nullptr);
+}
+REGISTER_TEST(test_script_task_timeout_default_and_cap);
+
 void test_lua_async_process_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
@@ -5761,6 +5834,7 @@ void test_sqlite_extension_manifest()
   assert(manifest->panels[0].id == "explorer");
   assert(manifest->panels[0].title == "SQLite Explorer");
   assert(manifest->panels[0].render_fn == "renderSqlitePanel");
+  assert(manifest->panels[0].icon == "sqlite");
 
   // Commands
   auto find_cmd = [&](const std::string &id) -> const PluginCommand* {

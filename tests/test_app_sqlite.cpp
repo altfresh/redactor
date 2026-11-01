@@ -211,7 +211,7 @@ void test_sqlite_extension_cli_and_file_association_routing()
     // Verify a table editor was opened with the query results
     bool found_table = false;
     for (const auto &editor : t.app->editor_controller.editors) {
-      if (editor->is_table) {
+      if (editor->CanShowTable()) {
         found_table = true;
         break;
       }

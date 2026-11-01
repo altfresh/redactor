@@ -4,7 +4,6 @@
 
 GithubHost::GithubHost()
 {
-  queue = RefCnt<Queue>::Make();
   read = [](const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<PrInfo> &out) {
     return PrReadWithGh(cfg, cwd, repo, out);
   };
@@ -56,12 +55,6 @@ auto GithubHost::GrantOf(const std::string &plugin) const -> Grant
   return it == grants.end() ? Grant::UNASKED : it->second;
 }
 
-auto GithubHost::Generation(const std::string &plugin) const -> U64
-{
-  auto it = generations.find(plugin);
-  return it == generations.end() ? 0 : it->second;
-}
-
 bool GithubHost::Permitted(const UmkaRunner &runner) const
 {
   return Available() && runner.HasPermission("github") && GrantOf(runner.plugin_name) != Grant::DENIED;
@@ -71,12 +64,7 @@ bool GithubHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GithubRe
 {
   if (!runner || !Available() || !runner->HasPermission("github")) return false;
 
-  Pending pending;
-  pending.runner = runner;
-  pending.plugin = runner->plugin_name;
-  pending.generation = Generation(pending.plugin);
-  pending.window = window;
-  pending.request = std::move(request);
+  Pending pending = queue.NewPending(runner, window, std::move(request));
 
   switch (GrantOf(pending.plugin)) {
   case Grant::GRANTED:
@@ -84,13 +72,13 @@ bool GithubHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GithubRe
     break;
   case Grant::DENIED: {
     int id = pending.request.req_id;
-    Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use GitHub"});
+    queue.Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use GitHub"});
     break;
   }
   case Grant::UNASKED:
     if (!ask_consent) {
       int id = pending.request.req_id;
-      Finish(std::move(pending), {"denied", id, "No way to ask the user"});
+      queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
       break;
     }
     grants[pending.plugin] = Grant::ASKING;
@@ -113,12 +101,7 @@ bool GithubHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GithubReq
 {
   if (!runner || !Available() || !runner->HasPermission("github")) return false;
 
-  Pending pending;
-  pending.lua_runner = runner;
-  pending.plugin = runner->plugin_name;
-  pending.generation = Generation(pending.plugin);
-  pending.window = window;
-  pending.request = std::move(request);
+  Pending pending = queue.NewPending(runner, window, std::move(request));
 
   switch (GrantOf(pending.plugin)) {
   case Grant::GRANTED:
@@ -126,13 +109,13 @@ bool GithubHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GithubReq
     break;
   case Grant::DENIED: {
     int id = pending.request.req_id;
-    Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use GitHub"});
+    queue.Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use GitHub"});
     break;
   }
   case Grant::UNASKED:
     if (!ask_consent) {
       int id = pending.request.req_id;
-      Finish(std::move(pending), {"denied", id, "No way to ask the user"});
+      queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
       break;
     }
     grants[pending.plugin] = Grant::ASKING;
@@ -163,18 +146,18 @@ void GithubHost::Answer(const std::string &plugin, bool granted)
   }
   for (Pending &pending : mine) {
     if (granted) Start(std::move(pending));
-    else Finish(pending, {"denied", pending.request.req_id, "The user did not allow this plugin to use GitHub"});
+    else queue.Finish(pending, {"denied", pending.request.req_id, "The user did not allow this plugin to use GitHub"});
   }
 }
 
 void GithubHost::Reload(const std::string &plugin)
 {
-  generations[plugin] = Generation(plugin) + 1;
+  queue.Reload(plugin);
 }
 
 void GithubHost::ForgetWindow(void *window)
 {
-  std::erase_if(queue->answered, [&](const Answered &a) { return a.from.window == window; });
+  queue.ForgetWindow(window);
   std::erase_if(waiting_for_consent, [&](const Pending &p) { return p.window == window; });
   // A question put to a window that's gone will never be answered.
   for (auto &[plugin, grant] : grants) {
@@ -185,28 +168,14 @@ void GithubHost::ForgetWindow(void *window)
   }
 }
 
-void GithubHost::Finish(Pending pending, GithubResult result)
-{
-  queue->answered.push_back({std::move(pending), std::move(result)});
-}
-
-// What a worker fills in and the main thread reads once the job is over.
-struct GithubJob
-{
-  GithubResult result;
-};
-
 void GithubHost::Start(Pending pending)
 {
   PrConfig cfg = *config;
   std::string cwd = cwd_of ? cwd_of(pending.window) : ".";
-  GithubRequest request = pending.request;
   Reader reader = read;
   IssueReader issue_reader = read_issues;
 
-  RefCnt<GithubJob> job = RefCnt<GithubJob>::Make();
-  auto work = [job, cfg, cwd, request, reader, issue_reader]() {
-    GithubResult &out = job->result;
+  auto work = [cfg, cwd, reader, issue_reader](GithubResult &out, const GithubRequest &request) {
     out.req_id = request.req_id;
     if (request.kind == GithubRequest::ISSUES) {
       PrRepo repo;
@@ -253,47 +222,12 @@ void GithubHost::Start(Pending pending)
     out.payload = "That pull request is not in a stack";
   };
 
-  // The callback holds the queue and the job, never `this` or a window.
-  RefCnt<Queue> sink = queue;
-  auto done = [sink, job, pending]() { sink->answered.push_back({pending, job->result}); };
-  if (pool) {
-    pool->Enqueue(work, done);
-  } else {
-    work();
-    done();
-  }
+  queue.Start(pool, std::move(pending), work);
 }
 
 void GithubHost::Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua)
 {
-  if (delivering) return;
-  delivering = true;
-
-  std::vector<Answered> mine;
-  for (auto it = queue->answered.begin(); it != queue->answered.end();) {
-    if (it->from.window == window) {
-      mine.push_back(std::move(*it));
-      it = queue->answered.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  for (Answered &answer : mine) {
-    if (answer.from.generation != Generation(answer.from.plugin)) {
-      Doctor::LogWarning("GitHub answer for plugin '%s' dropped: plugin was reloaded or is gone", answer.from.plugin.c_str());
-      continue;
-    }
-    RefCnt<UmkaRunner> runner = answer.from.runner.Lock();
-    if (runner) {
-      if (deliver) deliver(runner, answer.result);
-      continue;
-    }
-    RefCnt<LuaRunner> lua_runner = answer.from.lua_runner.Lock();
-    if (lua_runner) {
-      if (deliver_lua) deliver_lua(lua_runner, answer.result);
-      continue;
-    }
-    Doctor::LogWarning("GitHub answer for plugin '%s' dropped: plugin was reloaded or is gone", answer.from.plugin.c_str());
-  }
-  delivering = false;
+  queue.Pump(window, deliver, [&](const RefCnt<LuaRunner> &runner, const GithubResult &result, const Queue::Pending &) {
+    if (deliver_lua) deliver_lua(runner, result);
+  });
 }

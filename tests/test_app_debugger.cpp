@@ -78,6 +78,31 @@ void test_app_debugger_breakpoint_step_and_run()
 }
 REGISTER_TEST(test_app_debugger_breakpoint_step_and_run);
 
+// A request the adapter refuses is reported in the console, and an evaluate
+// that is refused answers its caller with the message.
+void test_app_debugger_failed_request_reported()
+{
+  TestApp t({{"prog.fake", "one\ntwo\nthree\n"}}, "prog.fake");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  fs::path program = t.workspace / "prog.fake";
+
+  _StartFakeDebugger(t, program);
+  assert(_PausedAt(t, 1));  // no breakpoint: the fake stops at the entry
+  DapService &dap = t.app->dap;
+
+  std::string answer;
+  dap.EvaluateExpression("fail", [&](const std::string &result) { answer = result; });
+  assert(t.FramesUntil([&] { return !answer.empty(); }, 3000));
+  assert(answer == "error: cannot evaluate: no such thing");
+  bool in_console = false;
+  for (const std::string &line : dap.console_output) {
+    in_console |= line == "[DAP] evaluate failed: cannot evaluate: no such thing";
+  }
+  assert(in_console);
+  t.Frames(2);
+}
+REGISTER_TEST(test_app_debugger_failed_request_reported);
+
 // Quitting the app ends the adapter, even after its program finished (no
 // disconnect is sent then): its process is gone with the app, and its I/O
 // thread and process are freed (LeakSanitizer) — they weren't when the

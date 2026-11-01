@@ -1,4 +1,5 @@
 #include "AgentFeature.hpp"
+#include "AgentHost.hpp"
 #include "AgentView.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
@@ -61,7 +62,8 @@ bool AgentDropTarget(const RedactorWindow &window, F32 x, F32 y)
 void AgentAttachFile(RedactorWindow &window, const std::string &path)
 {
   if (!AgentEnabled(*window.app)) return;
-  window.ActiveAgentView().AttachFile(*window.app, path);
+  AgentView &view = window.ActiveAgentView();
+  view.AttachFile(path);
 }
 
 void AgentApplyEnabled(RedactorApp &app)
@@ -112,7 +114,7 @@ void RegisterAgentCommands(RedactorApp &app)
       .category = "Agent",
       .execute = [selection](CommandContext &ctx) {
         RedactorWindow &window = *ctx.window;
-        bool added = selection ? window.ActiveAgentView().AddSelection(window) : window.ActiveAgentView().AddCurrentFile(window);
+        bool added = selection ? window.ActiveAgentView().AddSelection() : window.ActiveAgentView().AddCurrentFile();
         if (!added) return false;
         _ShowPanel(window);
         if (Editor *ed = window.GetEditor()) ed->is_focused = false;

@@ -2,6 +2,7 @@
 
 #include "Ext/HighlightScopes.hpp"
 #include "Services/LspService.hpp"
+#include "Services/GhCli.hpp"
 #include "Terminal/TermColor.hpp"
 #include <string>
 #include <string_view>
@@ -27,8 +28,14 @@ struct EditorConfig
   // Faint marks over spaces and tabs, and a guide at each indentation level.
   bool show_whitespace = false;
   bool indent_guides = false;
+  // Misspelled words underlined in text files, Markdown and code comments.
+  bool spellcheck = true;
   bool line_numbers = true;
   bool minimap = true;
+  // The headers of the blocks scrolled past pinned over the text, and a bar
+  // above it with the file's path and the blocks at the cursor.
+  bool sticky_scroll = true;
+  bool breadcrumbs = true;
   bool font_ligatures = true;
   // How many columns a tab is drawn as (1-8).
   int tab_size = 4;
@@ -47,17 +54,11 @@ struct EditorConfig
   // text under the cursor of someone still typing.
   std::string autosave = "off";
   int autosave_delay_ms = 1000;
+  // Files bigger than this many bytes open without syntax highlighting, fold
+  // detection or a language server (so do files with a very long line); 0:
+  // no size limit.
+  U64 large_file_threshold = 20ull * 1024 * 1024;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
-};
-
-// GitHub pull requests, through the `gh` command line tool.
-struct PrConfig
-{
-  std::string gh_path = "gh";
-  // How a PR is merged: "squash", "merge" or "rebase".
-  std::string merge_method = "squash";
-  // How long to wait for GitHub to finish one merge.
-  int poll_timeout_s = 300;
 };
 
 struct Config
@@ -102,8 +103,11 @@ struct Config
   bool vim_mode = false;
   // Which side of the window the sidebar is on: "left" or "right".
   std::string sidebar_side = "left";
-  // Sidebar views left off the activity bar, by the names session.json uses.
-  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "extensions", "sqlite"};
+  // Activity bar entries left off it: built-in views by the names session.json
+  // uses, extension panels by "<plugin>/<panel id>" (see SidebarEntries).
+  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "sqlite"};
+  // The order of the activity bar entries named here; the rest follow in the default order.
+  std::vector<std::string> sidebar_order;
   LlmConfig llm;
   EditorConfig editor;
   PrConfig pr;
@@ -131,6 +135,9 @@ struct Config
 
   static
   auto ParseHex(std::string_view hex) -> std::optional<Rgba>;
+  // Every color a built-in theme ("dark" or "light") defines, without [colors].
+  static
+  auto ThemeColors(std::string_view theme) -> std::unordered_map<std::string, Rgba>;
 
   auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
   auto GetHighlightScopes() -> HighlightScopes;

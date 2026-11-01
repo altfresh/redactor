@@ -20,7 +20,11 @@ void RedactorWindow::ApplyCodeAction(const LspCodeAction &action)
   if (action.edit) {
     this->ApplyWorkspaceEdit(*action.edit);
   }
-  if (action.command) {
+  if (action.command && this->app->commands.Get(action.command->command)) {
+    // One of the app's own (spellcheck's "Add to dictionary"): run here.
+    CommandContext ctx(*this);
+    this->app->commands.Execute(action.command->command, ctx);
+  } else if (action.command) {
     if (Editor *ed = this->GetEditor()) {
       if (LspClient *client = ed->GetLSP()) {
         client->SendReqExecuteCommand(*action.command);

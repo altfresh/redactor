@@ -2,6 +2,7 @@
 #include "Basics/Paths.hpp"
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
+#include "Redactor_Views.hpp"
 #include "Button.hpp"
 #include "Basics/FS.hpp"
 #include "Gfx/SystemFonts.hpp"
@@ -269,6 +270,16 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Spellcheck", text_color);
+      if (PutToggle(ui, "toggle_spellcheck", config.editor.spellcheck)) {
+        config.editor.spellcheck = !config.editor.spellcheck;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->spellcheck = config.editor.spellcheck;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Auto-Close Pairs", text_color);
       if (PutToggle(ui, "toggle_auto_close", config.editor.auto_close_pairs)) {
         config.editor.auto_close_pairs = !config.editor.auto_close_pairs;
@@ -320,6 +331,26 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;
         window.minimap.show = config.editor.minimap;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Sticky Scroll", text_color);
+      if (PutToggle(ui, "toggle_sticky_scroll", config.editor.sticky_scroll)) {
+        config.editor.sticky_scroll = !config.editor.sticky_scroll;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->sticky_scroll = config.editor.sticky_scroll;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Breadcrumbs", text_color);
+      if (PutToggle(ui, "toggle_breadcrumbs", config.editor.breadcrumbs)) {
+        config.editor.breadcrumbs = !config.editor.breadcrumbs;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_breadcrumbs = config.editor.breadcrumbs;
+        }
         window.app->SaveConfig();
       }
     ui.End();
@@ -377,37 +408,38 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
-    struct SidebarToggle { SidebarViewKind kind; const char *label; };
-    static constexpr SidebarToggle sidebar_toggles[] = {
-      {SidebarViewKind::FILE_TREE, "File Tree"},
-      {SidebarViewKind::OUTLINE, "Outline"},
-      {SidebarViewKind::GIT, "Source Control"},
-      {SidebarViewKind::SEARCH, "Search"},
-      {SidebarViewKind::AGENT, "Agent"},
-      {SidebarViewKind::DOCTOR, "Diagnostics"},
-      {SidebarViewKind::EXTENSIONS, "Extensions"},
-      {SidebarViewKind::SQLITE, "SQLite"},
-      {SidebarViewKind::DEBUGGER, "Debugger"},
-      {SidebarViewKind::PULLS, "Pull Requests"},
-    };
-    for (const auto &toggle : sidebar_toggles) {
-      const char *name = SidebarKindToString(toggle.kind);
-      auto &hidden = config.sidebar_hidden;
-      bool is_agent = toggle.kind == SidebarViewKind::AGENT;
-      bool shown = std::find(hidden.begin(), hidden.end(), name) == hidden.end() && (!is_agent || config.agent_enabled);
-      PutSettingsRow(ui, toggle.label, text_color);
-        if (PutToggle(ui, TempStringBuf::Fmt("toggle_sidebar_view_%s", name).data, shown)) {
-          if (is_agent) {
-            // Not just hidden: off stops the agents and removes the panel and its commands.
-            config.agent_enabled = !shown;
-            if (config.agent_enabled) hidden.erase(std::remove(hidden.begin(), hidden.end(), name), hidden.end());
-            AgentApplyEnabled(*window.app);
-          } else if (shown) {
-            hidden.push_back(name);
-          } else {
-            hidden.erase(std::find(hidden.begin(), hidden.end(), name));
-          }
-          window.app->SaveConfig();
+    // Every activity bar entry but the File Tree, Extensions and Settings, which are always there.
+    ui.MediaText("font.ui", "File Tree, Extensions, Settings always show", 0x888888FF);
+    ui.InsertGap(0, 4);
+    std::vector<SidebarEntry> entries = SidebarEntries(window);
+    for (size_t i = 0; i < entries.size(); i++) {
+      const SidebarEntry &entry = entries[i];
+      bool shown = SidebarEntryShown(*window.app, entry.id);
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(0, 2);
+        ui.SetAlign(0.0f, 0.5f);
+        ui.MediaImage(entry.icon.c_str(), 16, shown ? 0xCCCCCCFF : 0x777777FF);
+        ui.InsertGap(8, 0);
+        ui.MediaText("font.ui", entry.title, shown ? text_color : 0x888888FF);
+        ui.Spring(1);
+        // Built per frame, so a move or toggle below only shows next frame.
+        // The first has no up and the last no down; a gap of a button's width keeps the columns.
+        if (i == 0) {
+          ui.InsertGap(14 + 20, 0);
+        } else if (PutIconButton(ui, "img.icons.up", 14, TempStringBuf::Fmt("sidebar_up_%s", entry.id.c_str()).data,
+                                 false, "Move up", true)) {
+          MoveSidebarEntry(window, entry.id, -1);
+        }
+        if (i + 1 == entries.size()) {
+          ui.InsertGap(14 + 20, 0);
+        } else if (PutIconButton(ui, "img.icons.down", 14, TempStringBuf::Fmt("sidebar_down_%s", entry.id.c_str()).data,
+                                 false, "Move down", true)) {
+          MoveSidebarEntry(window, entry.id, 1);
+        }
+        ui.InsertGap(8, 0);
+        if (PutToggle(ui, TempStringBuf::Fmt("toggle_sidebar_view_%s", entry.id.c_str()).data, shown)) {
+          SetSidebarEntryShown(window, entry.id, !shown);
         }
       ui.End();
     }

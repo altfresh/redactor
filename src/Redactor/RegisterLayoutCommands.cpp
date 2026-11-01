@@ -180,7 +180,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->table_view;
+      return editor && !editor->IsTableShown();
     }
   });
 
@@ -399,6 +399,28 @@ void RegisterLayoutCommands(RedactorApp &app)
   }
 
   reg.Register({
+    .id = "editor.action.toggleStickyScroll",
+    .title = "Toggle Sticky Scroll",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->sticky_scroll = !editor->sticky_scroll;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.toggleBreadcrumbs",
+    .title = "Toggle Breadcrumbs",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->show_breadcrumbs = !editor->show_breadcrumbs;
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "editor.action.toggleWhitespace",
     .title = "Toggle Show Whitespace",
     .category = "View",
@@ -416,6 +438,48 @@ void RegisterLayoutCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       if (auto *editor = ctx.window->GetEditor()) editor->show_indent_guides = !editor->show_indent_guides;
+      return true;
+    }
+  });
+
+  // A file tab as a hexdump and back, in place (#468).
+  reg.Register({
+    .id = "view.reopenAsHex",
+    .title = "Reopen Editor as Hex",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->ReopenAsHex();
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->file_target.is_file && !editor->IsHex() && !editor->is_dirty && !editor->IsSpecialTab();
+    }
+  });
+
+  reg.Register({
+    .id = "view.reopenAsText",
+    .title = "Reopen Editor as Text",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->ReopenAsText();
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      Editor *editor = ctx.window->GetEditor();
+      return editor && editor->IsHex() && editor->Hex()->head_is_text;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.toggleSpellcheck",
+    .title = "Toggle Spellcheck",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->spellcheck = !editor->spellcheck;
       return true;
     }
   });

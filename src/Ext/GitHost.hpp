@@ -3,6 +3,7 @@
 #include "Basics/AsyncJobPool.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
+#include "AsyncHostQueue.hpp"
 #include "Services/GitService.hpp"
 #include "UmkaRunner.hpp"
 
@@ -60,6 +61,30 @@ struct GitRequest
   bool staged = false;       // DIFF
   bool set_upstream = false; // PUSH
 };
+
+// Request builders for the script APIs (Lua and Umka): each binding unmarshals its
+// own arguments and calls one of these, so the operation and the fields it sets live once.
+auto GitStatusRequest(int req_id) -> GitRequest;
+auto GitBranchesRequest(int req_id) -> GitRequest;
+auto GitCommitsRequest(int req_id, int max_count, std::string ref) -> GitRequest;
+auto GitStashesRequest(int req_id) -> GitRequest;
+auto GitDiffRequest(int req_id, std::string path, bool staged) -> GitRequest;
+auto GitStageFileRequest(int req_id, std::string path) -> GitRequest;
+auto GitUnstageFileRequest(int req_id, std::string path) -> GitRequest;
+auto GitDiscardFileRequest(int req_id, std::string path) -> GitRequest;
+auto GitShowCommitRequest(int req_id, std::string ref) -> GitRequest;
+auto GitFileHistoryRequest(int req_id, std::string path, int max_count) -> GitRequest;
+auto GitShowCommitFileRequest(int req_id, std::string hash, std::string path) -> GitRequest;
+auto GitStageAllRequest(int req_id) -> GitRequest;
+auto GitCommitRequest(int req_id, std::string message) -> GitRequest;
+auto GitSwitchBranchRequest(int req_id, std::string branch) -> GitRequest;
+auto GitCreateBranchRequest(int req_id, std::string branch) -> GitRequest;
+auto GitStashRequest(int req_id, std::string message) -> GitRequest;
+auto GitStashPopRequest(int req_id, std::string stash_ref) -> GitRequest;
+auto GitStashDropRequest(int req_id, std::string stash_ref) -> GitRequest;
+auto GitFetchRequest(int req_id, std::string remote) -> GitRequest;
+auto GitPullRequest(int req_id, std::string remote, std::string branch) -> GitRequest;
+auto GitPushRequest(int req_id, std::string remote, std::string branch, bool set_upstream) -> GitRequest;
 
 // What goes back to the script. kind is "status", "branches", "commits",
 // "file_history" (commits that touched one file, same lines as "commits"),
@@ -178,38 +203,20 @@ struct GitHost
   void PumpChanged(void *window, const DeliverChanged &deliver, const DeliverChangedLua &deliver_lua = {});
 
 private:
-  struct Pending
-  {
-    WeakRef<UmkaRunner> runner;
-    WeakRef<LuaRunner> lua_runner;
-    std::string plugin;
-    U64 generation = 0;
-    void *window = nullptr;
-    GitRequest request;
-  };
-  struct Answered
-  {
-    Pending from;
-    GitResult result;
-  };
-  struct Queue
-  {
-    std::vector<Answered> answered;
-  };
-
-  RefCnt<Queue> queue;
-  std::vector<Pending> waiting_for_consent;
-  std::unordered_map<std::string, Grant> grants;
-  std::unordered_map<std::string, U64> generations;
   // The last runner of each plugin that asked for Git: who onGitChanged goes to.
   std::unordered_map<std::string, WeakRef<UmkaRunner>> umka_askers;
   std::unordered_map<std::string, WeakRef<LuaRunner>> lua_askers;
   std::set<void *> changed_windows;
-  bool delivering = false;
+
+  using Queue = AsyncHostQueue<GitRequest, GitResult>;
+  using Pending = Queue::Pending;
+
+  // Answers come back on the main thread, from the pool's completion callback.
+  Queue queue{"Git", AnswerThread::MAIN_THREAD};
+  std::vector<Pending> waiting_for_consent;
+  std::unordered_map<std::string, Grant> grants;
 
   void Start(Pending pending);
-  void Finish(Pending pending, GitResult result);
-  auto Generation(const std::string &plugin) const -> U64;
 };
 
 // Serialization helpers

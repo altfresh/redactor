@@ -3,6 +3,7 @@
 #include "Basics/Owned.hpp"
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cerrno>
 #include <filesystem>
@@ -308,18 +309,21 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
 }
 #endif
 
-TaskHost::TaskHost()
+TaskRequest MakeScriptTaskRequest(ScriptTaskSpec spec)
 {
-  queue = RefCnt<Queue>::Make();
+  constexpr long long MAX_TIMEOUT_MS = 600000;
+  TaskRequest req;
+  req.command = std::move(spec.command);
+  req.args = std::move(spec.args);
+  req.cwd = std::move(spec.cwd);
+  req.input = std::move(spec.input);
+  if (spec.timeout_ms > 0) req.timeout_ms = (int)std::min<long long>(spec.timeout_ms, MAX_TIMEOUT_MS);
+  return req;
 }
+
+TaskHost::TaskHost() = default;
 
 TaskHost::~TaskHost() = default;
-
-U64 TaskHost::Generation(const std::string &plugin) const
-{
-  auto it = generations.find(plugin);
-  return it == generations.end() ? 0 : it->second;
-}
 
 bool TaskHost::Permitted(const UmkaRunner &runner) const
 {
@@ -347,12 +351,8 @@ int TaskHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, TaskRequest
     request.cwd = cwd_of(window);
   }
 
-  Pending pending;
-  pending.runner = runner;
-  pending.plugin = runner->plugin_name;
-  pending.generation = Generation(runner->plugin_name);
-  pending.window = window;
-  pending.request = std::move(request);
+  Pending pending = queue.NewPending(runner, window, std::move(request));
+  pending.extra = -1;
 
   Start(std::move(pending));
   return id;
@@ -374,13 +374,8 @@ int TaskHost::Submit(const RefCnt<LuaRunner> &runner, void *window, TaskRequest 
     request.cwd = cwd_of(window);
   }
 
-  Pending pending;
-  pending.lua_runner = runner;
-  pending.plugin = runner->plugin_name;
-  pending.generation = Generation(runner->plugin_name);
-  pending.window = window;
-  pending.request = std::move(request);
-  pending.lua_cb_ref = lua_cb_ref;
+  Pending pending = queue.NewPending(runner, window, std::move(request));
+  pending.extra = lua_cb_ref;
 
   Start(std::move(pending));
   return id;
@@ -394,27 +389,14 @@ void TaskHost::Start(Pending pending)
     active_tasks[task_id] = true;
   }
 
-  auto work = [this, pending]() mutable {
-    TaskResult result = ExecuteTaskInternal(pending.request, tasks_mutex, active_pids);
-    Finish(std::move(pending), std::move(result));
-  };
-
-  if (pool) {
-    pool->Enqueue(work);
-  } else {
-    work();
-  }
-}
-
-void TaskHost::Finish(Pending pending, TaskResult result)
-{
-  {
+  // Runs on a worker: the job's answer is queued by the queue, after the task is no longer
+  // active.
+  queue.Start(pool, std::move(pending), [this, task_id](TaskResult &out, const TaskRequest &request) {
+    out = ExecuteTaskInternal(request, tasks_mutex, active_pids);
     std::lock_guard<std::mutex> lock(tasks_mutex);
-    active_tasks.erase(pending.request.task_id);
-    active_pids.erase(pending.request.task_id);
-  }
-  std::lock_guard<std::mutex> lock(queue_mutex);
-  queue->answered.push_back({std::move(pending), std::move(result)});
+    active_tasks.erase(task_id);
+    active_pids.erase(task_id);
+  });
 }
 
 bool TaskHost::Cancel(int task_id)
@@ -440,53 +422,17 @@ bool TaskHost::IsRunning(int task_id) const
 
 void TaskHost::Reload(const std::string &plugin)
 {
-  generations[plugin]++;
+  queue.Reload(plugin);
 }
 
 void TaskHost::ForgetWindow(void *window)
 {
-  std::lock_guard<std::mutex> lock(queue_mutex);
-  for (auto it = queue->answered.begin(); it != queue->answered.end();) {
-    if (it->from.window == window) {
-      it = queue->answered.erase(it);
-    } else {
-      ++it;
-    }
-  }
+  queue.ForgetWindow(window);
 }
 
 void TaskHost::Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua)
 {
-  if (delivering) return;
-  delivering = true;
-
-  std::vector<Answered> mine;
-  {
-    std::lock_guard<std::mutex> lock(queue_mutex);
-    for (auto it = queue->answered.begin(); it != queue->answered.end();) {
-      if (it->from.window == window) {
-        mine.push_back(std::move(*it));
-        it = queue->answered.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
-
-  for (Answered &ans : mine) {
-    if (ans.from.generation != Generation(ans.from.plugin)) {
-      Doctor::LogWarning("Task answer for plugin '%s' dropped: plugin was reloaded or is gone", ans.from.plugin.c_str());
-      continue;
-    }
-    if (RefCnt<UmkaRunner> u = ans.from.runner.Lock()) {
-      if (deliver) deliver(u, ans.result);
-      continue;
-    }
-    if (RefCnt<LuaRunner> l = ans.from.lua_runner.Lock()) {
-      if (deliver_lua) deliver_lua(l, ans.result, ans.from.lua_cb_ref);
-      continue;
-    }
-  }
-
-  delivering = false;
+  queue.Pump(window, deliver, [&](const RefCnt<LuaRunner> &runner, const TaskResult &result, const Queue::Pending &from) {
+    if (deliver_lua) deliver_lua(runner, result, from.extra);
+  });
 }

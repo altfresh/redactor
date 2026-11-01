@@ -1,5 +1,6 @@
 #include "FS.hpp"
 #include "Basics/Owned.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -90,6 +91,44 @@ struct LocalVFS : public IVFS
     return result;
   }
 
+  auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>> override
+  {
+    std::string _path{path};
+    Owned<FILE *, [](FILE *f) { fclose(f); }> file(fopen(_path.c_str(), "rb"));
+    if (!file) {
+      return std::nullopt;
+    }
+    std::optional<U64> size = this->GetFileSize(path);
+    if (!size) {
+      return std::nullopt;
+    }
+    std::vector<U8> result;
+    if (offset >= *size) {
+      return result;
+    }
+#ifdef _WIN32
+    if (_fseeki64(file, (long long)offset, SEEK_SET) != 0) {
+#else
+    if (fseeko(file, (off_t)offset, SEEK_SET) != 0) {
+#endif
+      return std::nullopt;
+    }
+    result.resize((size_t)std::min(length, *size - offset));
+    size_t read = fread(result.data(), 1, result.size(), file);
+    result.resize(read);
+    return result;
+  }
+
+  auto GetFileSize(std::string_view path) -> std::optional<U64> override
+  {
+    std::error_code ec;
+    auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+      return std::nullopt;
+    }
+    return (U64)size;
+  }
+
   bool WriteRawFile(std::string_view path, std::span<const U8> span) override
   {
     std::string _path{path};
@@ -172,6 +211,8 @@ namespace Local
   auto ListDir(std::string_view path) -> std::vector<Entry> { return s_local_vfs.ListDir(path); }
   auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> { return s_local_vfs.ReadRawFile(path); }
   auto ReadRawFileString(std::string_view path) -> std::optional<std::string> { return s_local_vfs.ReadRawFileString(path); }
+  auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>> { return s_local_vfs.ReadFileRange(path, offset, length); }
+  auto GetFileSize(std::string_view path) -> std::optional<U64> { return s_local_vfs.GetFileSize(path); }
   bool WriteRawFile(std::string_view path, std::span<const U8> data) { return s_local_vfs.WriteRawFile(path, data); }
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> { return s_local_vfs.GetFileModTime(path); }
   bool SamePath(std::string_view a, std::string_view b) { return s_local_vfs.SamePath(a, b); }
@@ -211,6 +252,16 @@ auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
 auto ReadRawFileString(std::string_view path) -> std::optional<std::string>
 {
   return GetBackend()->ReadRawFileString(path);
+}
+
+auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>>
+{
+  return GetBackend()->ReadFileRange(path, offset, length);
+}
+
+auto GetFileSize(std::string_view path) -> std::optional<U64>
+{
+  return GetBackend()->GetFileSize(path);
 }
 
 bool WriteRawFile(std::string_view path, std::span<const U8> span)

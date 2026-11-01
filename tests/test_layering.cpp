@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 
 // Lowest first. Modules on the same layer may include each other.
 const std::map<std::string, int> kLayers = {
-  {"Basics", 0}, {"Doctor", 0}, {"Structures", 0},
+  {"Basics", 0}, {"Doctor", 0},
   {"Gfx", 1}, {"LSP", 1},
   {"Acp", 2}, {"DAP", 2}, {"UI", 2}, {"Services", 2},
   {"TextEngine", 3}, {"Ext", 3},
@@ -26,10 +26,7 @@ const std::map<std::string, int> kLayers = {
 };
 
 // "src/<file> -> <included header>": known upward includes, to be removed.
-const std::set<std::string> kAllowed = {
-  // PrService reads the app's Config (its GitHub settings).
-  "src/Ext/GithubHost.hpp -> Redactor/PrService.hpp",
-};
+const std::set<std::string> kAllowed = {};
 
 } // namespace
 

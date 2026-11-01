@@ -3,7 +3,8 @@
 #include "Basics/AsyncJobPool.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
-#include "Redactor/PrService.hpp"
+#include "AsyncHostQueue.hpp"
+#include "Services/GhCli.hpp"
 #include "UmkaRunner.hpp"
 
 struct LuaRunner;
@@ -84,34 +85,15 @@ struct GithubHost
   void Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua = {});
 
 private:
-  struct Pending
-  {
-    WeakRef<UmkaRunner> runner;
-    WeakRef<LuaRunner> lua_runner;
-    std::string plugin;
-    U64 generation = 0;
-    void *window = nullptr;
-    GithubRequest request;
-  };
-  struct Answered
-  {
-    Pending from;
-    GithubResult result;
-  };
-  struct Queue
-  {
-    std::vector<Answered> answered;
-  };
+  using Queue = AsyncHostQueue<GithubRequest, GithubResult>;
+  using Pending = Queue::Pending;
 
-  RefCnt<Queue> queue;
+  // Answers come back on the main thread, from the pool's completion callback.
+  Queue queue{"GitHub", AnswerThread::MAIN_THREAD};
   std::vector<Pending> waiting_for_consent;
   std::unordered_map<std::string, Grant> grants;
-  std::unordered_map<std::string, U64> generations;
-  bool delivering = false;
 
   void Start(Pending pending);
-  void Finish(Pending pending, GithubResult result);
-  auto Generation(const std::string &plugin) const -> U64;
 };
 
 // What the script gets as the payload of a "pulls" answer, and of a "plan".

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AgentHost.hpp"
 #include "Acp/AcpClient.hpp"
 #include "Basics/Types.hpp"
 #include "Redactor/MarkdownView.hpp"
@@ -17,13 +18,6 @@ struct UiBuilder;
 struct AcpClient;
 struct AcpSlashCommand;
 
-// An agent the panel can start.
-struct AgentChoice
-{
-  std::string name;
-  std::vector<std::string> cmd;
-};
-
 // The built-in agents, and agent_cmd from the config as "Custom" when set.
 std::vector<AgentChoice> AgentChoices(const Config &config);
 
@@ -34,6 +28,10 @@ std::vector<AgentChoice> AgentChoices(const Config &config);
 struct AgentView
 {
   U64 id = 0;                // unique per window; names its review tabs
+  // The window's files and review tabs, filled when the window makes the view
+  // (MakeAgentHost). The window owns its views and the host's functions capture
+  // the window by reference, so a view must never outlive its window.
+  AgentHost host;
   Box<AcpClient> client;     // null until started
   std::string choice;        // AgentChoice::name it runs
   std::string chosen_model;  // User's preferred model, re-applied across sessions
@@ -76,9 +74,9 @@ struct AgentView
   struct Thumbnail { std::string res_id; F32 w = 0, h = 0; };
   std::unordered_map<U64, Thumbnail> thumbnails;
   // The active editor's file / selected lines. False if there's none.
-  bool AddCurrentFile(RedactorWindow &window);
-  bool AddSelection(RedactorWindow &window);
-  bool AttachFile(RedactorApp &app, const std::string &path);
+  bool AddCurrentFile();
+  bool AddSelection();
+  bool AttachFile(const std::string &path);
 
   // Sent prompts, oldest first. Up on the prompt's first line steps back
   // through them, Down forward again to what was being typed.
@@ -109,8 +107,8 @@ struct AgentView
   std::string mention_query;
   std::string mention_dismissed;
   // Indices into mention_files, best match first; empty: the popup is closed.
-  std::vector<size_t> MentionMatches(RedactorWindow &window, const AcpClient &agent);
-  void CompleteMention(RedactorWindow &window, const AcpClient &agent, const std::string &rel_path);
+  std::vector<size_t> MentionMatches(const AcpClient &agent);
+  void CompleteMention(const AcpClient &agent, const std::string &rel_path);
   // The open dropdown: an index into the agent's config_options, or one of these.
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
@@ -205,7 +203,7 @@ struct AgentView
   std::vector<MoreEntry> MoreEntries(const AcpClient &agent) const;
   bool DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width); // true: "New"
   bool DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width);
-  void PickerRows(RedactorApp &app, UiBuilder &ui, const AcpClient &agent, const std::vector<AgentChoice> &choices,
+  void PickerRows(UiBuilder &ui, const AcpClient &agent, const std::vector<AgentChoice> &choices,
                   const std::vector<MoreEntry> &more_entries, F32 width, std::vector<std::string> &picker_names, int &picker_current);
   bool HandlePick(RedactorWindow &window, AcpClient &agent, const std::vector<AgentChoice> &choices,
                   const std::vector<MoreEntry> &more_entries, int picked, int picker_current);

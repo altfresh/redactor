@@ -241,6 +241,7 @@ void AskSaveOverwrite(RedactorWindow &window, Editor &editor)
 void SaveFile(RedactorWindow &window)
 {
   Editor *editor = window.GetEditor();
+  if (editor && editor->IsHex()) return;  // read-only: nothing to save
   if (editor && editor->SaveWouldOverwrite()) {
     AskSaveOverwrite(window, *editor);
     return;
@@ -576,10 +577,10 @@ void TargetEditorAt(RedactorWindow &window, uint64_t leaf_id, F32 x, F32 y)
   Editor *ed = window.app->editor_controller.GetEditorAt(leaf->editor_index);
   if (!ed || ed->IsSpecialTab()) return;
   window.dock.active_leaf_id = leaf->id;
-  if (ed->table_view) {
+  if (ed->IsTableShown()) {
     // The window keeps this press from the editors while the menu is open, so
     // the table selects what was clicked here; its text cursor stays.
-    ed->table_view->SelectForMenu(*ed, {x, y});
+    ed->Table()->SelectForMenu(*ed, {x, y});
     return;
   }
   BufferCurs at = ed->CursorAt(window.res.pack, x, y);

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <string>
 #include "Basics/Clipboard.hpp"
+#include "Basics/StringSearch.hpp"
 #include "Ext/Extension.hpp"
 #include <optional>
 
@@ -266,7 +267,7 @@ static void PutTabContextMenu(RedactorWindow &window, ContextMenu &menu)
 
 static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Editor &editor)
 {
-  TableView &tv = *editor.table_view;
+  TableView &tv = *editor.Table();
   TableView::Sel sel = tv.Selection();
   if (menu.AddButton("Copy")) SDL_SetClipboardText(tv.CopyText(editor).c_str());
   bool editable = !editor.read_only;
@@ -278,8 +279,9 @@ static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Edito
       }
     }
     if (menu.AddButton("Clear")) tv.ClearSelection(editor);
-    if (menu.AddButton("Insert Row Above")) tv.InsertRows(editor, false);
-    if (menu.AddButton("Insert Row Below")) tv.InsertRows(editor, true);
+    // Sorted or filtered, the rows on screen have no place in the file between them.
+    if (menu.AddButton("Insert Row Above", !tv.Reordered())) tv.InsertRows(editor, false);
+    if (menu.AddButton("Insert Row Below", !tv.Reordered())) tv.InsertRows(editor, true);
     if (menu.AddButton("Delete Rows")) tv.DeleteRows(editor);
     if (menu.AddButton("Insert Column Left")) tv.InsertColumns(editor, false);
     if (menu.AddButton("Insert Column Right")) tv.InsertColumns(editor, true);
@@ -292,6 +294,13 @@ static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Edito
   }
   if (menu.AddButton("Show All Columns", !tv.hidden.empty())) tv.ShowAllColumns();
   if (menu.AddButton("Fit Column Width")) tv.FitColumn(editor, window.res.pack, tv.active_col);
+  if (menu.AddButton("Sort Ascending")) tv.SortBy(editor, tv.active_col, false);
+  if (menu.AddButton("Sort Descending")) tv.SortBy(editor, tv.active_col, true);
+  if (menu.AddButton("Clear Sort", tv.sort_col >= 0)) tv.SortBy(editor, -1, false);
+  if (menu.AddButton(tv.filter_row ? "Hide Filters" : "Filter Rows")) {
+    if (tv.filter_row) tv.ShowFilterRow(editor, false);
+    else tv.BeginFilterEdit(tv.active_col);
+  }
   if (menu.AddButton(tv.header ? "Don't Use First Row as Header" : "Use First Row as Header")) tv.SetHeader(!tv.header);
 }
 
@@ -300,7 +309,7 @@ static void PutEditorContextMenu(RedactorWindow &window, ContextMenu &menu)
   DockNode *leaf = window.dock.FindNode(window.context_menu.leaf_id);
   Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(leaf->editor_index) : nullptr;
   if (!editor) return;
-  if (editor->table_view) {
+  if (editor->IsTableShown()) {
     PutTableContextMenu(window, menu, *editor);
     return;
   }
@@ -428,6 +437,24 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
         case RedactorWindow::ContextZone::EDITOR:
           PutEditorContextMenu(window, context_menu);
           break;
+        case RedactorWindow::ContextZone::ACTIVITY_BAR: {
+          const std::string &id = window.context_menu.target_path;
+          if (context_menu.AddButton("Hide from Activity Bar")) {
+            // Hiding the open view shows the File Tree instead.
+            for (const SidebarEntry &entry : window.activity_bar) {
+              if (entry.id != id) continue;
+              bool open = entry.panel.empty() ? window.sidebar_view == entry.kind
+                                              : window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == entry.panel;
+              if (open) window.sidebar_view = SidebarViewKind::FILE_TREE;
+            }
+            SetSidebarEntryShown(window, id, false);
+          }
+          if (context_menu.AddButton("Configure Activity Bar...")) {
+            window.sidebar_view = SidebarViewKind::SETTINGS;
+            window.layout.show_sidebar_panel = true;
+          }
+          break;
+        }
         case RedactorWindow::ContextZone::NONE:
           break;
         }
@@ -942,9 +969,47 @@ static GotoTarget ParseGotoTarget(std::string_view text)
   return target;
 }
 
+// The switcher's ":" box in a hex tab: an offset, decimal or 0x hex.
+static void PutGotoOffset(RedactorWindow &window, UiBuilder &ui, HexView &hex)
+{
+  std::optional<U64> offset = HexView::ParseOffset(std::string_view(window.file_switcher.search.buf).substr(1));
+  bool valid = offset && hex.file_size > 0;
+
+  ActionMenu menu(ui, 550.0f, 76.0f);
+  bool exec_trigger = window.file_switcher.execute;
+  window.file_switcher.execute = false;
+  window.file_switcher.search.Render(ui, "Go to offset, decimal or 0x hex  (Ctrl+G)", true);
+
+  bool hovered = false;
+  if (valid) {
+    U64 at = std::min(*offset, hex.file_size - 1);
+    std::string label = TempStringBuf::Fmt("Go to offset 0x%llx (%llu) of %llu bytes", (unsigned long long)at,
+                                           (unsigned long long)at, (unsigned long long)hex.file_size).data;
+    hovered = menu.PutAction(label, [&window, at]() {
+      if (HexView *h = window.GetEditor() ? window.GetEditor()->Hex() : nullptr) h->GotoOffset(at);
+    }, true, exec_trigger);
+  } else {
+    ui.BeginRow();
+    ui.SetID("file_switcher_goto_hint");
+    ui.SetPadding(10, 10);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", hex.file_size ? "Type an offset (64 or 0x40)" : "The file is empty", 0x888888FF);
+    ui.End();
+  }
+
+  window.file_switcher.selected = 0;
+  window.file_switcher.open = menu.open;
+  window.file_switcher.hovered = hovered;
+  window.file_switcher.item_count = valid ? 1 : 0;
+}
+
 static void PutGotoLine(RedactorWindow &window, UiBuilder &ui)
 {
   Editor *editor = window.GetEditor();
+  if (HexView *hex = editor ? editor->Hex() : nullptr) {
+    PutGotoOffset(window, ui, *hex);
+    return;
+  }
   int line_count = editor ? (int)editor->buffer.lines.size() : 0;
   GotoTarget target = ParseGotoTarget(window.file_switcher.search.buf);
   bool valid = editor && target.line > 0;
@@ -995,18 +1060,6 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
     std::string query = window.file_switcher.search.buf;
     for (auto &c : query) c = std::tolower(c);
 
-    auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-      if (needle.empty()) return true;
-      size_t i = 0;
-      for (char c : text) {
-        if (std::tolower(c) == needle[i]) {
-          i++;
-          if (i == needle.size()) return true;
-        }
-      }
-      return false;
-    };
-
     std::string root_prefix = "";
     if (window.file_tree.has_value()) {
       root_prefix = window.file_tree->root_path;
@@ -1026,7 +1079,7 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
       if (!root_prefix.empty() && rel_path.rfind(root_prefix, 0) == 0) {
         rel_path = rel_path.substr(root_prefix.size());
       }
-      if (fuzzy_match(query, rel_path)) {
+      if (FuzzyMatch(query, rel_path)) {
         matching_files.push_back({ full_path, rel_path });
         if (matching_files.size() >= 50) break;
       }
@@ -1101,22 +1154,10 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   // are already filtered by the server for the query (UpdateSymbolPicker).
   std::string query = picker.search.buf;
   for (auto &c : query) c = std::tolower(c);
-  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-    if (needle.empty()) return true;
-    size_t i = 0;
-    for (char c : text) {
-      if (std::tolower(c) == needle[i]) {
-        i++;
-        if (i == needle.size()) return true;
-      }
-    }
-    return false;
-  };
-
   const size_t MAX_ROWS = 200;
   std::vector<size_t> matching;
   for (size_t i = 0; i < picker.symbols.size() && matching.size() < MAX_ROWS; i++) {
-    if (picker.workspace || fuzzy_match(query, picker.symbols[i].name)) {
+    if (picker.workspace || FuzzyMatch(query, picker.symbols[i].name)) {
       matching.push_back(i);
     }
   }
@@ -1599,18 +1640,6 @@ void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui)
   std::string query = picker.search.buf;
   for (auto &c : query) c = (char)std::tolower((unsigned char)c);
 
-  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-    if (needle.empty()) return true;
-    size_t i = 0;
-    for (char c : text) {
-      if ((char)std::tolower((unsigned char)c) == needle[i]) {
-        i++;
-        if (i == needle.size()) return true;
-      }
-    }
-    return false;
-  };
-
   std::vector<IZ> matching;
   for (IZ i = 0; i < (IZ)picker.items.size(); i++) {
     const auto &item = picker.items[i];
@@ -1618,7 +1647,7 @@ void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui)
     if (!item.description.empty()) {
       search_target += " " + item.description;
     }
-    if (fuzzy_match(query, search_target)) {
+    if (FuzzyMatch(query, search_target)) {
       matching.push_back(i);
       if (matching.size() >= 100) break;
     }

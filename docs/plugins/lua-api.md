@@ -226,7 +226,10 @@ A panel is a view in the sidebar's activity bar, with a button of its own. Decla
 id = "board"
 title = "Board"
 render = "renderBoard"
+icon = "kanban"   # optional
 ```
+
+`icon` picks the activity bar button's icon from the editor's built-in set; without it the panel gets the generic `panel` icon. Names: `outline`, `debugger`, `agent`, `pull_request`, `roadmap`, `panel`, `kanban`, `issues`, `preview`, `lessons`, `git`, `sqlite`, `search`, `file_tree`, `term`, `extensions`, `home`, `settings`.
 
 The `render` function (a global function, or one returned in the module table) runs each time the panel comes on screen, after each click on it, and after any plugin command runs. Only the panel on screen is rendered. It builds a widget tree with `redactor.ui` and hands the root to `redactor.panel`:
 
@@ -751,7 +754,7 @@ local tasks = require("redactor.tasks") -- or require("tasks")
 | Function | Synonyms | Description |
 | :--- | :--- | :--- |
 | `tasks.permitted()` | - | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
-| `tasks.spawn(command, [args], [cwd])` | - | Spawns a background process. `args` is an array of strings, `cwd` is optional working directory. Returns integer `taskId` (> 0) on success, or `0` on refusal/failure. |
+| `tasks.spawn(command, [args], [cwd])` | - | Spawns a background process. `args` is an array of strings, `cwd` is optional working directory. Returns integer `taskId` (> 0) on success, or `nil` on refusal/failure. |
 | `tasks.execute(command, [args], [opts_or_cb], [callback])` | - | Spawns a process with a direct callback: `cb(exitCode, output)`. Options table may specify `{ cwd = "..." }`. Returns `taskId`. |
 | `tasks.cancel(taskId)` | - | Terminates a running process task. Returns `true` if the cancellation signal was sent. |
 | `tasks.isRunning(taskId)` | `tasks.is_running` | Returns `true` if task `taskId` is currently running. |

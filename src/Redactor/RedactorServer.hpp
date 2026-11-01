@@ -10,6 +10,7 @@
 #include <deque>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 #include <chrono>
 #include <memory>
 
@@ -188,6 +189,9 @@ struct RedactorServer
   // git.* ignore it entirely, so tests that don't care can omit it.
   std::string HandleJsonRpc(const std::string &raw_json, const std::string &connection_id = "");
   std::string HandleBinary(const std::string &raw_binary);
+  // The method names HandleJsonRpc routes, in table order (tests check the
+  // clients' calls against this).
+  static auto MethodNames() -> std::vector<std::string>;
 
   // Call regularly (e.g. once per boot-loop tick) regardless of socket
   // traffic: drains LspClient's response/diagnostics queues (LspService::
@@ -208,6 +212,8 @@ struct RedactorServer
   auto ResolveWorkspacePath(const std::string &requested_path) const -> std::optional<std::string>;
 
 private:
+  struct Route;
+  static auto Routes() -> const std::vector<Route> &;
   struct GitTarget { std::string repo_root; std::string rel_path; };
   // requested_path resolved against the workspace root (as above), then
   // re-expressed relative to the repo root that contains it — the two

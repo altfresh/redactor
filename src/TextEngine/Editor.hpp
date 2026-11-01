@@ -15,11 +15,13 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/HexView.hpp"
 #include "TextEngine/ImageView.hpp"
 #include "TextEngine/WebPageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "TextEngine/SpellChecker.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/RefCnt.hpp"
 #include "TextEngine/VimEngine.hpp"
@@ -45,16 +47,83 @@ struct EditorEvent {
 
 struct MergeView; // TextEngine/MergeView.hpp
 
-// Thrown when opening a file that isn't text (an image, a PDF...).
-struct BinaryFileError : std::runtime_error
-{
-  BinaryFileError() : std::runtime_error("Can't open a binary file") {}
-};
-
 struct EditorFileTarget
 {
   bool is_file;
   std::string filename;
+};
+
+// The wait before an LSP request about the text, the cursor or the view is
+// sent: it starts over whenever that changes, and the request goes out once
+// the wait has run `delay_ms` without a change.
+struct DebouncedRequest
+{
+  U64 revision = 0; // the buffer revision the wait is for
+  U64 since = 0;    // when the wait started
+  bool asked = false;
+
+  // The key changed at `now`: the wait starts over.
+  void Restart(U64 now) { since = now; asked = false; }
+  // The wait is over and the request hasn't gone out yet.
+  bool Due(U64 now, U64 delay_ms) const { return !asked && now - since >= delay_ms; }
+};
+
+// An LLM completion shown after the cursor, dimmed, until it's accepted or
+// dismissed. Only the one asked for at `cursor` is kept: the text moves on
+// with the cursor's text only as far as the app's requests say.
+struct GhostText
+{
+  std::string text;
+  BufferCurs cursor = {0, 0};   // where the suggestion was asked for and is shown
+  uint64_t request_id = 0;      // the LLM request it is waiting on
+  bool pending = false;         // asked for: sent once the typing debounce has passed
+
+  // Asks for a suggestion at the next idle moment (after typing, or Ctrl+Space).
+  void Ask() { pending = true; }
+  // The app sends a request at `at`: the old suggestion goes, and `id` is the
+  // request the answer will come back under.
+  void Start(BufferCurs at, uint64_t id) { pending = false; cursor = at; text.clear(); request_id = id; }
+  // Forgets the suggestion and any request it was waiting on.
+  void Clear() { text.clear(); request_id = 0; }
+  bool Empty() const { return text.empty(); }
+  bool At(BufferCurs at) const { return at.line == cursor.line && at.column == cursor.column; }
+  // A streamed piece of the answer or the whole answer, kept if the cursor is
+  // still where the suggestion was asked for.
+  void Add(BufferCurs at, std::string_view delta) { if (At(at)) text += delta; }
+  void Set(BufferCurs at, std::string_view whole) { if (At(at)) text = whole; }
+  // The next word of the suggestion (leading blanks, then a run of word
+  // characters or else one other character) and what is left after it.
+  auto SplitWord() const -> std::pair<std::string, std::string>;
+};
+
+// A block of the text, from the fold ranges: its header line and the lines it
+// spans (inclusive), named by the header line (see Editor::ScopesAt).
+struct EditorScope
+{
+  I32 header_line;
+  I32 end_line;
+  std::string label;
+};
+
+// A pinned header of sticky scroll, as drawn (window coordinates).
+struct StickyHit
+{
+  I32 line;
+  Rect rect;
+};
+
+// A piece of the breadcrumb bar: a path segment (line -1) or a block around
+// the cursor (line: its header line).
+struct Breadcrumb
+{
+  std::string label;
+  I32 line;
+};
+
+struct BreadcrumbHit
+{
+  Breadcrumb crumb;
+  Rect rect;
 };
 
 struct Editor
@@ -71,13 +140,33 @@ struct Editor
   bool is_hovered;
   bool is_focused;
   EditorFileTarget file_target;
+  // Set for tabular files (CSV, or a result table an extension opened). The
+  // table is shown while table_view is set; the text is shown otherwise.
+  bool can_show_table = false;
   Box<TableView> table_view;
-  bool is_table;
+  bool CanShowTable() const { return this->can_show_table; }
+  void SetCanShowTable(bool can) { this->can_show_table = can; }
+  bool IsTableShown() const { return (bool)this->table_view; }
+  TableView *Table() const { return this->table_view.get(); }
+  // Makes this editor a table and shows it.
+  void ShowAsTable(ResourcePack &resources);
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
   // The rendered markdown, read-only, shown in place of the text.
-  bool is_image=false;
-  ImageView image_view;
+  // Set for image files, whether or not the image loaded: a failed load
+  // keeps the view, which shows its error.
+  Box<ImageView> image_view;
+  bool IsImage() const { return (bool)this->image_view; }
+  ImageView *Image() const { return this->image_view.get(); }
+  // Set for a file shown as hex (one that isn't text, or any file reopened
+  // as hex): read-only, with an empty buffer, no LSP and no git gutter.
+  Box<HexView> hex_view;
+  bool IsHex() const { return (bool)this->hex_view; }
+  HexView *Hex() const { return this->hex_view.get(); }
+  // The same tab as hex, or back as text. False when it can't: hex needs a
+  // file without unsaved changes, text a hex tab whose file is text.
+  bool ReopenAsHex();
+  bool ReopenAsText();
   // A web page (Browser: Open URL), shown in place of the text; not a file.
   Box<WebPageView> web_view;
   bool enable_completions=false;
@@ -117,8 +206,34 @@ struct Editor
 
   // Code folding
   MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
+  WrapRowsCache wrap_rows_cache;           // likewise
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
+  // Lines with a bookmark; edits carry them along with their line's text.
+  std::set<I32>          bookmarks;
+
+  // The blocks `line` is in, outermost first: one per header line (the
+  // widest fold range starting there; a lone "{" line takes the line above
+  // as its header). Empty for a line out of range.
+  auto ScopesAt(I32 line) const -> std::vector<EditorScope>;
+  // Sticky scroll: the headers of the blocks the top of the view is inside
+  // stay pinned over the text, each pushed up by its block's end.
+  bool sticky_scroll = true;
+  static constexpr int STICKY_SCROLL_MAX_LINES = 5;
+  std::vector<StickyHit> sticky_hits; // drawn last frame, outermost first
+  // Breadcrumbs: a bar above the text with the file's path under
+  // project_root and the blocks around the cursor. The text starts below it.
+  bool show_breadcrumbs = true;
+  auto Breadcrumbs(std::string_view project_root) const -> std::vector<Breadcrumb>;
+  static inline std::function<std::string(const Editor &)> project_root_for; // the app sets it
+  std::vector<BreadcrumbHit> breadcrumb_hits; // drawn last frame, left to right
+  // Where the text is drawn: rect, below the breadcrumb bar while it shows.
+  auto TextRect() const -> Rect;
+  // Draws the pinned headers and the bar over the text, and fills their hits.
+  void DrawScopeBars(GfxBuilder &gfx, ResourcePack &resources);
+  // A left click on the bar or a pinned header (a block's goes to its
+  // header): false if (x, y) is on neither.
+  bool ClickScopeBars(F32 x, F32 y);
 
   // Merge conflict markers (refreshed on edit, same cadence as fold_ranges),
   // and the same blocks as hunks (see HunksFromConflictBlocks).
@@ -172,13 +287,11 @@ struct Editor
   auto LineRect(ResourcePack &resources, I32 line) -> Rect;
 
   // LLM Ghost Text Completion
-  std::string ghost_text = "";
-  BufferCurs  ghost_cursor = {0, 0};
-  uint64_t    ghost_request_id = 0;
-  Uint64      last_edit_time = 0;
-  bool        ghost_pending = false;
+  GhostText ghost;
+  Uint64    last_edit_time = 0;
 
-  void ClearGhostText();
+  // Accepting inserts the text (or its next word) as one edit; false if there
+  // is no suggestion.
   bool AcceptGhostText();
   bool AcceptGhostTextWord();
 
@@ -235,6 +348,10 @@ struct Editor
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   std::vector<TextLine> plain_segments;
+  // What plain_segments were built for: rebuilt when the text or color changes,
+  // not on every call (several a frame).
+  U64 plain_segments_revision = 0;
+  Rgba plain_segments_color = 0;
   // The colored segments of every line, as the editor draws them (and the
   // minimap mirrors): the extension's highlights, the diff's, or plain text.
   auto GetHighlights() -> const std::vector<TextLine> &;
@@ -250,6 +367,14 @@ struct Editor
   // saved, navigated to or reported as the open file.
   bool IsSpecialTab() const { return is_home || is_settings || is_keybindings || is_roadmap || is_extension_detail; }
   bool is_sql_scratch=false; // SQLite query editor tab, not a real file on disk
+  // A file too big to treat as code: no syntax highlighting, folds, git
+  // gutter or language server, so loading, editing and drawing it stay
+  // proportional to what is on screen. Set on load when the file is over
+  // large_file_threshold bytes (0: no limit) or has a line longer than
+  // LONG_LINE_THRESHOLD (minified JSON, say).
+  static constexpr U64 LONG_LINE_THRESHOLD = 256 * 1024;
+  U64 large_file_threshold = 20ull * 1024 * 1024;  // from the settings (apply_default_settings)
+  bool is_large_file = false;
   bool is_focus_request;
   TxtActionLog action_log;
   ResourcePack &res;
@@ -388,9 +513,7 @@ struct Editor
   struct
   {
     BufferCurs cursor = {-1, -1};
-    U64 revision = 0;
-    U64 since = 0;      // when the cursor or text last changed
-    bool asked = false; // about this cursor and text
+    DebouncedRequest wait; // restarts when the cursor or text changes
   } highlight_state;
 
   // LSP Semantic Tokens
@@ -400,12 +523,7 @@ struct Editor
   std::vector<TextLine> semantic_highlight_lines;
   U64 semantic_highlight_revision = 0;
   bool semantic_highlight_valid = false;
-  struct
-  {
-    U64 revision = 0;
-    U64 since = 0;
-    bool asked = false;
-  } semantic_tokens_state;
+  DebouncedRequest semantic_tokens_state;
   void UpdateSemanticTokens(U64 now);
   void RebuildSemanticHighlights(const std::vector<TextLine> &base_lines);
 
@@ -415,9 +533,7 @@ struct Editor
   U64 lsp_inlay_hints_revision = 0;
   struct
   {
-    U64 revision = 0;
-    U64 since = 0;
-    bool asked = false;
+    DebouncedRequest wait; // restarts when the text or the visible lines change
     I64 top_line = -1;
     I64 bot_line = -1;
   } inlay_hints_state;
@@ -435,6 +551,11 @@ struct Editor
   // them with the indentation of the cursor's line.
   void DuplicateLines(bool below);
   void DeleteLines();
+  // Joins the cursor's line with the next, or all the lines a selection
+  // spans, at every cursor, as one undo step: each line break and the next
+  // line's leading blanks become one space (none after a blank or before a
+  // closing bracket). A cursor lands on its join; a selection keeps its text.
+  void JoinLines();
   void InsertLine(bool below);
   // Indent or outdent the cursor's line, or every line a selection touches,
   // a level, wherever the cursor is in them (Tab at the cursor inserts a level
@@ -451,6 +572,36 @@ struct Editor
   void UnfoldAtCursor();
   void FoldAll();
   void UnfoldAll();
+  // Bookmarks: toggled per line (none past the buffer's end), or all
+  // cleared. Jumping puts the cursor at the start of the next (or previous)
+  // bookmarked line, wrapping around and opening a fold that hides it; false
+  // if there are none.
+  void ToggleBookmark(I32 line);
+  void ClearBookmarks();
+  bool JumpToBookmark(bool forward);
+
+  // Spellcheck of the prose: every line of a file without a highlighter,
+  // Markdown outside its code and link targets, and the comments of any other
+  // file. Words are checked per frame for the lines in view (never inside an
+  // edit), and kept until the text or the checker's words change.
+  bool spellcheck = true;
+  static inline SpellChecker *spell_checker = nullptr;  // the app's; null: no spellcheck
+  // The misspellings found so far, by line then column; none while off.
+  auto SpellMarks() const -> const std::vector<SpellMark> &;
+  // The misspelling at `at` or touching it (`at` just after its last letter).
+  auto MisspellingAt(BufferCurs at) -> std::optional<SpellMark>;
+  // Selects the next/previous misspelling from cursor_a (cursor_b at its
+  // start, cursor_a at its end), wrapping around and checking the lines on the
+  // way that haven't been; false if there is none (the cursor stays).
+  bool NextMisspelling(bool forward);
+  void UpdateSpellcheck(TextViewInfo &view_info, ResourcePack &resources);
+  struct
+  {
+    std::vector<SpellMark> marks;
+    std::vector<U8> checked;       // per line: its marks are in `marks`
+    U64 buffer_revision = 0;       // what `marks` were found in
+    U64 words_revision = 0;        // and with
+  } spell_state;
 
   // Diagnostics (LSP and plugin/ext-provided)
   std::vector<LspDiagnostic> plugin_diagnostics;

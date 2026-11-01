@@ -509,7 +509,7 @@ void AgentView::DrawPermissions(RedactorWindow &window, UiBuilder &ui, AcpClient
     ui.InsertGap(0, 8);
     size_t before = agent.permissions.size();
     _AgentPutPermission(*this, ui, agent, i, width,
-                        _AgentFindReview(*window.app, this->id, agent.permissions[i].tool_call_id) != nullptr);
+                        _AgentReviewOpen(*this, agent.permissions[i].tool_call_id));
     if (agent.permissions.size() != before) break;
   }
 }

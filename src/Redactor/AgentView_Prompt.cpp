@@ -143,14 +143,14 @@ void AgentView::DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpC
 {
   // Commands matching what's typed after "/", or the chosen one's input hint.
   std::vector<size_t> matches = this->CommandMatches(agent);
-  std::vector<size_t> files = matches.empty() ? this->MentionMatches(window, agent) : std::vector<size_t>();
+  std::vector<size_t> files = matches.empty() ? this->MentionMatches(agent) : std::vector<size_t>();
   if (matches.empty() && files.empty()) this->popup_rows.clear();
   if (!matches.empty()) {
     ui.InsertGap(0, 6);
     _AgentPutCommandPopup(*this, window, ui, agent, matches, width);
   } else if (!files.empty()) {
     ui.InsertGap(0, 6);
-    _AgentPutFilePopup(*this, window, ui, agent, files, width);
+    _AgentPutFilePopup(*this, ui, agent, files, width);
   } else if (const AcpSlashCommand *typed = _AgentTypedCommand(*this, agent)) {
     ui.InsertGap(0, 6);
     ui.BeginRow();
@@ -260,14 +260,14 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
   }
   if (remove >= 0) this->attachments.erase(this->attachments.begin() + remove);
   {
-    ClaudeSelectionInfo selection = GetClaudeSelectionInfo(window);
+    AgentSelection selection = this->host.selection();
     bool has_selection = selection.has_file && !selection.text.empty();
     // Straight in the panel: the room a card's padding would take is theirs.
     int clicked = _AgentButtonRows(*this, ui, {{"Add file", "agent_add_file", selection.has_file ? AGENT_TEXT : AGENT_DIM},
                                                {"Add selection", "agent_add_selection", has_selection ? AGENT_TEXT : AGENT_DIM}},
                                    width + 24);
-    if (clicked == 0) this->AddCurrentFile(window);
-    if (clicked == 1) this->AddSelection(window);
+    if (clicked == 0) this->AddCurrentFile();
+    if (clicked == 1) this->AddSelection();
   }
 }
 

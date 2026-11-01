@@ -56,5 +56,11 @@ auto DocConvNext(DocConv &conv) -> U8;
 
 auto DocConvToStr(std::string_view doc, DocConvDir dir, DocInfo info) -> std::string;
 
+// How much of a file's head is looked at to tell text from binary.
+constexpr UZ DOC_SNIFF_BYTES = 8192;
+// Whether `head`, the start of a file, isn't text: it has a NUL, or isn't
+// UTF-8. A character cut off by the end of `head` doesn't count.
+auto DocIsBinary(std::string_view head) -> bool;
+
 auto DocDetect(std::string_view doc) -> DocInfo;
 auto DocInfoPrint(DocInfo info) -> void;

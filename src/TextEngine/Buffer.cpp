@@ -28,6 +28,15 @@ void _BufNoteEdit(Buffer &buffer, I32 first_line, I32 last_line)
 }
 
 
+// The characters in `line`. When Buffer counted as many as it has bytes
+// (none is longer than a byte), that count, rather than walking a line that
+// may be megabytes long; a line changed behind Buffer's back is counted.
+static
+auto _BufLineChars(const BufferLine &line) -> UZ
+{
+  return line.length == line.data.size() ? line.length : Utf8::LengthCStr(line.data.c_str());
+}
+
 static
 auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
 {
@@ -35,10 +44,10 @@ auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
     cursor.line = 0;
   } else if (cursor.line >= (int)buffer.lines.size()) {
     cursor.line = (int)(buffer.lines.size()-1);
-    cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
+    cursor.column = (int)_BufLineChars(buffer.lines[cursor.line]);
   }
 
-  UZ ulen = Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
+  UZ ulen = _BufLineChars(buffer.lines[cursor.line]);
 
   if (cursor.column < 0)
     cursor.column = 0;
@@ -77,6 +86,11 @@ auto _BufUtifyCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
   const char *line = buffer.lines[cursor.line].data.c_str();
   const char *line_original = line;
   UZ max = buffer.lines[cursor.line].data.size();
+  // All one-byte characters (see _BufLineChars): the column is the byte.
+  if (buffer.lines[cursor.line].length == max) {
+    cursor.column = cursor.column < 0 ? (int)max : (int)std::min<UZ>((UZ)cursor.column, max);
+    return cursor;
+  }
 
   while (cursor.column-- && Utf8::NextCStr(&line, &max)) 
     ;
@@ -299,26 +313,31 @@ auto Buffer::GetChar(BufferCurs at) const -> int
   return Utf8::NextCStr(&l, &max);
 }
 
+// Steps one byte (a line's end counts as one, its newline). The cursor's
+// column is in characters: it moves on once the last byte of a glyph is
+// passed, so a multi-byte character is one column.
 auto Buffer::NextByteIter(BufferByteIter &iter) const -> void
 {
+  auto glyph_at = [&](IZ line, IZ index) -> IZ {
+    const std::string &data = lines[line].data;
+    return (IZ)Utf8::GlyphLengthIn(data.data() + index, data.size() - index);
+  };
   if (!iter.started) {
-    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data.c_str());
-  }
-
-  iter.remaining_for_column--;
-  if (iter.remaining_for_column == 0) {
-    iter.cursor.column += 1;
-    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data.c_str()+iter.index_for_line);
+    iter.started = true;
+    iter.remaining_for_column = glyph_at(iter.cursor.line, iter.index_for_line);
   }
 
   if (iter.index_for_line < (IZ)lines[iter.cursor.line].data.size()) {
     iter.index_for_line += 1;
-  } else {
-    if (iter.cursor.line+1 < (IZ)lines.size()) {
-      iter.index_for_line = 0;
-      iter.cursor.line++;
-      iter.cursor.column = 0;
+    if (--iter.remaining_for_column <= 0) {
+      iter.cursor.column += 1;
+      iter.remaining_for_column = glyph_at(iter.cursor.line, iter.index_for_line);
     }
+  } else if (iter.cursor.line+1 < (IZ)lines.size()) {
+    iter.index_for_line = 0;
+    iter.cursor.line++;
+    iter.cursor.column = 0;
+    iter.remaining_for_column = glyph_at(iter.cursor.line, 0);
   }
 }
 
@@ -398,7 +417,7 @@ bool Buffer::IsValid() const
 auto Buffer::LineLength(int line) const -> int 
 {
   if (line >= 0 && line < (int)this->lines.size())
-    return (int)Utf8::LengthCStr(this->lines[line].data.c_str());
+    return (int)_BufLineChars(this->lines[line]);
   else
     return 0;
 }

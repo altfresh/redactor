@@ -81,6 +81,22 @@ struct MaxLineWidthCache
   I32 tab_width = 0;
 };
 
+// The rows word wrap makes of the text, kept across frames like
+// MaxLineWidthCache: making them goes over every line, and several views a
+// frame ask.
+struct WrapRowsCache
+{
+  bool valid = false;
+  U64 buffer_revision = 0;
+  const void *font = nullptr;
+  F32 font_size = 0;
+  I32 tab_width = 0;
+  F32 max_w = 0;
+  F32 line_height = 0;
+  bool word_wrap = false;
+  std::vector<WrapRow> rows;
+};
+
 struct TextViewInfo
 {
   std::string_view font_id;
@@ -129,6 +145,8 @@ struct TextViewInfo
   const std::vector<struct LspInlayHint> *inlay_hints = nullptr;
   // Extension decorations (line backgrounds, gutter icons, virtual text, inlay hints)
   const std::vector<Decoration> *decorations = nullptr;
+  // Misspelled words, underlined with a squiggle (spellcheck)
+  const std::vector<struct SpellMark> *spell_marks = nullptr;
 
   // Multi-cursor support
   const std::vector<CursorPair> *extra_cursors = nullptr;
@@ -138,6 +156,8 @@ struct TextViewInfo
 
   // DAP Breakpoints & Execution Pointer
   const std::vector<int> *breakpoints = nullptr;
+  // Bookmarked lines (0-based) — nullptr when not used
+  const std::set<I32> *bookmarks = nullptr;
   int execution_line = -1; // 1-indexed stopped line, or -1
 
   // Block cursor (for Vim normal/visual modes)
@@ -148,10 +168,15 @@ struct TextViewInfo
   bool show_whitespace = false;
   bool show_indent_guides = false;
   I32 indent_unit = 4;
+  // A large file (Editor::is_large_file): line widths (for the scroll range
+  // and word wrap) are counted in cells of the font rather than measured.
+  bool large_file = false;
 
   // Optional cross-frame cache for MaxLineWidth; nullptr means no caching beyond
   // this struct's own lifetime.
   MaxLineWidthCache *max_line_width_cache = nullptr;
+  // The same for GetWrapRows.
+  WrapRowsCache *wrap_rows_cache = nullptr;
 
   // The scrollbars Draw() lays out and draws, kept by the owner for the mouse;
   // nullptr: none.

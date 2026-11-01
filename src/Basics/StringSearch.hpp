@@ -13,6 +13,12 @@
 // vector for an empty query rather than looping forever on it.
 auto FindAllMatches(std::string_view text, std::string_view query, bool case_sensitive) -> std::vector<std::pair<size_t, size_t>>;
 
+// True when the characters of `needle` appear in `text` in order, not
+// necessarily adjacent ("fsw" matches "file_switcher"). An empty needle
+// matches everything. `needle` must already be lowercase: only `text` is
+// case-folded (ASCII), so the caller lowercases the query once.
+auto FuzzyMatch(std::string_view needle, std::string_view text) -> bool;
+
 struct SearchOptions
 {
   bool match_case = false;

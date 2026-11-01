@@ -108,6 +108,36 @@ auto DocConvToStr(std::string_view doc, DocConvDir dir, DocInfo info) -> std::st
   return buf;
 }
 
+auto DocIsBinary(std::string_view head) -> bool
+{
+  const U8 *s = (const U8 *)head.data();
+  UZ n = head.size();
+  for (UZ i = 0; i < n;) {
+    U8 c = s[i];
+    if (c == 0) return true;
+    if (c < 0x80) { i++; continue; }
+    // The lead byte's length, and the range its first continuation byte may
+    // take (no overlong forms, surrogates, or code points past U+10FFFF).
+    UZ len = 0;
+    U8 lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) len = 2;
+    else if (c == 0xE0) { len = 3; lo = 0xA0; }
+    else if (c == 0xED) { len = 3; hi = 0x9F; }
+    else if (c >= 0xE1 && c <= 0xEF) len = 3;
+    else if (c == 0xF0) { len = 4; lo = 0x90; }
+    else if (c == 0xF4) { len = 4; hi = 0x8F; }
+    else if (c >= 0xF1 && c <= 0xF3) len = 4;
+    else return true;
+    for (UZ k = 1; k < len; k++) {
+      if (i + k >= n) return false;  // cut off by the end of the head
+      U8 cc = s[i + k];
+      if (k == 1 ? (cc < lo || cc > hi) : (cc < 0x80 || cc > 0xBF)) return true;
+    }
+    i += len;
+  }
+  return false;
+}
+
 auto DocDetect(std::string_view doc) -> DocInfo
 {
   DocInfo info = {};

@@ -367,7 +367,9 @@ add_library(toml STATIC
   vendored/toml-c/toml.c)
 
 add_library(md4c STATIC
-  vendored/md4c/src/md4c.c)
+  vendored/md4c/src/md4c.c
+  vendored/md4c/src/md4c-html.c
+  vendored/md4c/src/entity.c)
 target_include_directories(md4c PUBLIC
   vendored/md4c/src)
 
@@ -402,7 +404,6 @@ set(REDACTOR_CORE_SOURCES
   src/UI/_amalgam.cpp
   src/Doctor/_amalgam.cpp
   src/TextEngine/_amalgam.cpp
-  src/Structures/_amalgam.cpp
   src/LSP/_amalgam.cpp
   src/Services/_amalgam.cpp
   src/DAP/_amalgam.cpp
@@ -594,6 +595,12 @@ add_executable(unit_tests
   tests/test_app_lessons.cpp
   tests/test_replace_in_files.cpp
   tests/test_whitespace_guides.cpp
+  tests/test_spellcheck.cpp
+  tests/test_hex_view.cpp
+  tests/test_sticky_scroll_breadcrumbs.cpp
+  tests/test_print.cpp
+  tests/test_bookmarks.cpp
+  tests/test_join_lines_large_files_keymaps.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp

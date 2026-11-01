@@ -50,10 +50,12 @@ struct TestApp
     this->app = Box<RedactorApp>::Make(std::span<char *>{this->argv.data(), this->argv.size()});
 
     // (--terminal and --agent windows open no folder: they have no project,
-    // so git is refused there.)
+    // so git is refused there. An app that has already quit, as
+    // --screenshot-and-exit does, runs nothing more.)
     bool single_panel = this->app->terminal_only || this->app->agent_only;
-    bool is_project = single_panel ||
-      this->FramesUntil([&] { return GetProjectRoot(this->Window()) == this->workspace.string(); });
+    bool is_project = single_panel || this->FramesUntil([&] {
+      return this->app->windows.empty() || GetProjectRoot(this->Window()) == this->workspace.string();
+    });
     if (!is_project) printf("project root: %s\n", GetProjectRoot(this->Window()).c_str());
     assert(is_project && "the app must work in the scratch workspace, never the checkout");
     if (!open.empty()) OpenFile(this->Window(), (this->workspace / open).string());
@@ -142,12 +144,13 @@ struct TestApp
     this->Frames(1);
   }
 
-  // Runs a registered command against the first window, as the palette does.
-  bool Command(std::string_view id)
+  // Runs a registered command against the first window, as the palette does,
+  // then `frames` frames (0 to see what the command itself did).
+  bool Command(std::string_view id, int frames = 1)
   {
     CommandContext ctx(this->Window());
     bool ran = this->app->commands.Execute(id, ctx);
-    this->Frames(1);
+    this->Frames(frames);
     return ran;
   }
 

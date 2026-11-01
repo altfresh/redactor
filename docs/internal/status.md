@@ -51,22 +51,29 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Code folding | `src/TextEngine/FoldDetector.cpp` |
 | Word wrap (toggle + `word_wrap` setting) | `src/TextEngine/TextEngine.cpp` |
 | Auto-closing brackets/quotes (`auto_close_pairs`) | `src/TextEngine/Editor.cpp` |
+| Sticky scroll and breadcrumbs (`sticky_scroll`, `breadcrumbs`); blocks from the fold ranges (`Editor::ScopesAt`), no tree-sitter or LSP | `src/TextEngine/EditorScopes.cpp`, `Editor::TextRect` (the text below the bar) |
 | Find and replace in the current file (Ctrl+F): match case, whole word, JavaScript-syntax regex over the whole buffer (multi-line), group substitutions | `src/Redactor/RedactorWindow.cpp`, `src/Basics/StringSearch.cpp`, `src/Basics/JsRegex.cpp` (QuickJS engine, 500 ms budget) |
 | Replace in Files (preview, then apply; open editors get one undo step) | `src/Redactor/ReplaceInFiles.cpp`, `src/Redactor/SearchView.cpp`, `src/Redactor/Redactor_Views_Sidebar.cpp` |
 | Whitespace marks, indent guides (`show_whitespace`, `indent_guides`); editor settings applied to new editors | `src/TextEngine/TextEngine.cpp` (`DrawLineMarks`), `Editor::apply_default_settings` (installed in `src/Redactor/RedactorApp.cpp`) |
+| Spellcheck of text files, Markdown prose and code comments (`spellcheck`); user dictionary, suggestions in the quick-fix menu | `src/TextEngine/SpellChecker.cpp`, `src/TextEngine/EditorSpellcheck.cpp` (prose from `TreeSitter::CaptureRanges`), `src/Redactor/RegisterSpellcheckCommands.cpp` |
+| Bookmarks: toggle, next/previous, Go to Bookmark, kept with sessions | `Editor::bookmarks` and `_EdShiftBookmarks` in `src/TextEngine/Editor.cpp`, gutter mark in `src/TextEngine/TextEngine.cpp`, commands in `src/Redactor/RegisterEditorCommands.cpp`, `src/Redactor/SessionStorage.cpp` |
 | Umka Lessons: a course (exercises.json) as rustlings-style lessons in a sidebar panel; checks run the bundled `umka` | `extensions/umka-lessons/`; bundled course in `courses/umka/` (`scripts/sync-course.sh`); host: `tasks::spawnWithInput` + `"@umka"`, `workspace::readText`/`installCourse`/`openFolder` (`files`), `json.um`, `regex.um` in `src/Ext/` |
 | Go to Line (Ctrl+G, the file switcher in line mode) | `src/Redactor/Redactor_Views_Modals.cpp` |
+| Hex view for binary files (sniffed from the head, read by page), Reopen as Hex / Text, Go to offset | `src/TextEngine/HexView.cpp`, `DocIsBinary` in `src/TextEngine/DocDetect.cpp`, `FS::ReadFileRange` / `FS::GetFileSize` (also `RemoteVfs`) |
 | Duplicate / delete / insert line, delete word, Enter keeps indentation | `src/TextEngine/Editor.cpp`, `src/Redactor/RegisterEditorCommands.cpp` |
+| Join lines (Ctrl+J, `editor.action.joinLines`; unbound in the emacs preset) | `src/TextEngine/Editor.cpp` (`JoinLines`), `src/Redactor/RegisterEditorCommands.cpp` |
+| Large-file mode (`large_file_threshold`, or a line over `Editor::LONG_LINE_THRESHOLD`): no tree-sitter, folds, change gutter or LSP; long lines drawn and measured only where visible | `src/TextEngine/Editor.cpp` (`_EdCheckLargeFile`), `src/TextEngine/TextEngine.cpp` |
 | Save options (`trim_trailing_whitespace`, `insert_final_newline`), `.editorconfig` | `src/TextEngine/Editor.cpp` (`ApplySaveTransforms`), `src/Basics/EditorConfig.cpp`, hooks installed in `src/Redactor/RedactorApp.cpp` |
 | Autosave (`autosave`: off / after_delay / on_focus_change) | `src/Redactor/AutoSave.cpp` |
 | Vim mode | `src/TextEngine/VimEngine.cpp` |
-| Tab/space detection, line-ending detection and normalization, binary file rejection | `src/TextEngine/DocDetect.cpp` |
+| Tab/space detection, line-ending detection and normalization, binary file detection | `src/TextEngine/DocDetect.cpp` |
 
 ### 2.2 Files, Tabs & Windows
 
 | Feature | Key files |
 |---------|-----------|
 | Tabs, open/save/save as, dirty-check on close | `src/Redactor/TabView.cpp`, `src/Redactor/EditorController.cpp` |
+| Print (Ctrl+Alt+P: an HTML page in a temp file, opened in the browser to print) and Export as HTML; light-theme colors, Markdown rendered by md4c-html | `src/Redactor/Print.cpp` (`RenderPrintHtml`), `RedactorApp::open_url` / `pick_save_path` |
 | Native and built-in file/folder pickers | `src/Redactor/RegisterBuiltinCommands.cpp` |
 | Fuzzy file switcher (Ctrl+P) | `src/Redactor/RegisterBuiltinCommands.cpp` |
 | Command palette with filtering (Ctrl+Shift+P) | `src/Services/CommandRegistry.cpp` |

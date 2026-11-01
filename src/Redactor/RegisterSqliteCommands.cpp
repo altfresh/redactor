@@ -79,12 +79,12 @@ void RegisterSqliteCommands(RedactorApp &app)
       std::string csv = SqliteHostApi::GetLastResultCsv();
       if (csv.empty()) {
         Editor *ed = ctx.window->GetEditor();
-        if (!ed || !ed->is_table) {
+        if (!ed || !ed->CanShowTable()) {
           for (auto &e : ctx.window->app->editor_controller.editors) {
-            if (e->is_table) { ed = e.get(); break; }
+            if (e->CanShowTable()) { ed = e.get(); break; }
           }
         }
-        if (ed && ed->is_table) {
+        if (ed && ed->CanShowTable()) {
           csv = ed->buffer.GetRange(ed->buffer.GetWholeRange());
         }
       }
@@ -109,12 +109,12 @@ void RegisterSqliteCommands(RedactorApp &app)
         std::string csv = SqliteHostApi::GetLastResultCsv();
         if (csv.empty()) {
           Editor *ed = ctx.window->GetEditor();
-          if (!ed || !ed->is_table) {
+          if (!ed || !ed->CanShowTable()) {
             for (auto &e : ctx.window->app->editor_controller.editors) {
-              if (e->is_table) { ed = e.get(); break; }
+              if (e->CanShowTable()) { ed = e.get(); break; }
             }
           }
-          if (ed && ed->is_table) {
+          if (ed && ed->CanShowTable()) {
             csv = ed->buffer.GetRange(ed->buffer.GetWholeRange());
           }
         }

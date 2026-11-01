@@ -32,6 +32,10 @@ struct IVFS
   virtual auto ListDir(std::string_view path) -> std::vector<Entry> = 0;
   virtual auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> = 0;
   virtual auto ReadRawFileString(std::string_view path) -> std::optional<std::string> = 0;
+  // Up to `length` bytes from `offset` (fewer at the end, none past it);
+  // nullopt if the file can't be read.
+  virtual auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>> = 0;
+  virtual auto GetFileSize(std::string_view path) -> std::optional<U64> = 0;
   virtual bool WriteRawFile(std::string_view path, std::span<const U8> data) = 0;
   virtual auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> = 0;
   virtual bool SamePath(std::string_view a, std::string_view b) = 0;
@@ -61,6 +65,8 @@ namespace Local
   auto ListDir(std::string_view path) -> std::vector<Entry>;
   auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
   auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
+  auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>>;
+  auto GetFileSize(std::string_view path) -> std::optional<U64>;
   bool WriteRawFile(std::string_view path, std::span<const U8> data);
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;
   bool SamePath(std::string_view a, std::string_view b);
@@ -77,6 +83,9 @@ void EntryListFree(EntryList *list);
 
 auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
 auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
+// A piece of a file, without reading the rest of it (see IVFS).
+auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>>;
+auto GetFileSize(std::string_view path) -> std::optional<U64>;
 bool WriteRawFile(std::string_view path, std::span<const U8> data);
 
 auto GetFileName(std::string_view path) -> std::string;

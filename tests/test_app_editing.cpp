@@ -660,8 +660,11 @@ void test_app_editing_mouse()
   t.Frames(2);
   SDL_FRect r = {ed->rect.x, ed->rect.y, ed->rect.w, ed->rect.h};
   assert(r.w > 0 && r.h > 0);
-  // Into line 0's text (well past the gutter), from a cursor elsewhere.
-  float x = r.x + r.w / 3, y = r.y + 10;
+  // Into line 0's text (well past the gutter), from a cursor elsewhere. (The
+  // text starts below the breadcrumb bar: measured where line 0 is drawn.)
+  Rect line0 = ed->LineRect(t.Window().res.pack, 0);
+  assert(line0.y >= r.y && line0.y < r.y + r.h / 2);
+  float x = r.x + r.w / 3, y = line0.y + line0.h / 2;
   _At(ed, 5, 0);
   t.Click(x, y);
   assert(ed->cursor_a.line == 0 && ed->cursor_a.column > 0);

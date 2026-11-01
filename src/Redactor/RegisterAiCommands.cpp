@@ -44,7 +44,7 @@ void RegisterAiCommands(RedactorApp &app)
       ctx.window->app->config.llm.enabled = !ctx.window->app->config.llm.enabled;
       if (!ctx.window->app->config.llm.enabled) {
         auto *editor = ctx.window->GetEditor();
-        if (editor) editor->ClearGhostText();
+        if (editor) editor->ghost.Clear();
       }
       return true;
     }
@@ -58,7 +58,7 @@ void RegisterAiCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       if (editor) {
-        editor->ghost_pending = true;
+        editor->ghost.Ask();
         editor->last_edit_time = 0;
       }
       return true;

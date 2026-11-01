@@ -636,7 +636,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         window.RegisterContextZone({.zone = RedactorWindow::ContextZone::EDITOR, .rect = editor->rect, .leaf_id = leaf_id});
         editor->vim_mode = window.app->config.vim_mode;
         // The minimap is its scrollbar (tables have none: see PutDockNode).
-        editor->show_vscrollbar = (!window.minimap.show || editor->is_table) && !editor->is_image && !editor->web_view;
+        editor->show_vscrollbar = (!window.minimap.show || editor->CanShowTable()) && !editor->IsImage() && !editor->IsHex() && !editor->web_view;
 
         if (editor == window.GetEditor() && window.search_view.pending_nav) {
           window.search_view.pending_nav = false;
@@ -651,26 +651,22 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
         if (editor == window.GetEditor() && window.app->config.llm.enabled && !editor->is_diff) {
           Uint64 now_ticks = SDL_GetTicks();
-          if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)window.app->config.llm.debounce_ms)) {
-            editor->ghost_pending = false;
+          if (editor->ghost.pending && (now_ticks - editor->last_edit_time >= (Uint64)window.app->config.llm.debounce_ms)) {
             I32 start_line = std::max(0, editor->cursor_a.line - 100);
             I32 end_line = std::min((I32)editor->buffer.lines.size() - 1, editor->cursor_a.line + 50);
 
             std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
             std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
 
-            editor->ghost_cursor = editor->cursor_a;
-            editor->ghost_text.clear();
-            editor->ghost_request_id = window.app->llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename);
+            editor->ghost.Start(editor->cursor_a,
+                window.app->llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename));
           }
 
           // Real-time streaming chunks
           LlmChunk chunk;
           while (window.app->llm_service.PollChunk(chunk)) {
-            if (chunk.id == editor->ghost_request_id && chunk.success) {
-              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
-                editor->ghost_text += chunk.delta;
-              }
+            if (chunk.id == editor->ghost.request_id && chunk.success) {
+              editor->ghost.Add(editor->cursor_a, chunk.delta);
             } else if (chunk.id == window.ai_edit.request_id && chunk.success) {
               window.ai_edit.proposed_code += chunk.delta;
               if (chunk.is_done) {
@@ -682,10 +678,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
           LlmResponse llm_resp;
           while (window.app->llm_service.PollResponse(llm_resp)) {
-            if (llm_resp.id == editor->ghost_request_id && llm_resp.success) {
-              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
-                editor->ghost_text = llm_resp.completion;
-              }
+            if (llm_resp.id == editor->ghost.request_id && llm_resp.success) {
+              editor->ghost.Set(editor->cursor_a, llm_resp.completion);
             } else if (llm_resp.id == window.ai_edit.request_id) {
               window.ai_edit.is_generating = false;
               if (llm_resp.success) {
@@ -735,7 +729,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       int ei = leaf ? leaf->editor_index : -1;
       auto editor = window.app->editor_controller.GetEditorAt(ei);
       
-      if (editor && !editor->is_table && !editor->is_image && !editor->web_view) {
+      if (editor && !editor->CanShowTable() && !editor->IsImage() && !editor->IsHex() && !editor->web_view) {
         if (leaf == window.dock.GetActiveLeaf()) {
           window.minimap.rect = obj->rect;
         }
@@ -748,7 +742,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         selections.push_back(editor->buffer.SanitizeRange({std::min(c.active, c.anchor), std::max(c.active, c.anchor)}));
       }
       DrawMinimap(gfx, obj->rect, editor->buffer, editor->GetHighlights(),
-                  editor->view.scroll, content_height, editor->rect.h, editor->hl, window.res.pack.tab_width, diffs, conflicts, &selections);
+                  editor->view.scroll, content_height, editor->TextRect().h, editor->hl, window.res.pack.tab_width, diffs, conflicts, &selections);
       }
     }
     if (window.layout.show_term && obj->element->id == "terminal_wrapper") {
@@ -972,6 +966,19 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   this->res.AddSubImage("img.icons.warning",      "img.icons", {64*8, 0, 64, 64});
   this->res.AddSubImage("img.icons.home",         "img.icons", {64*16, 0, 64, 64});
   this->res.AddSubImage("img.icons.settings",     "img.icons", {64*17, 0, 64, 64});
+  // Lucide icons, see assets/icons-src/README.md
+  this->res.AddSubImage("img.icons.outline",      "img.icons", {64*18, 0, 64, 64});
+  this->res.AddSubImage("img.icons.debugger",     "img.icons", {64*19, 0, 64, 64});
+  this->res.AddSubImage("img.icons.agent",        "img.icons", {64*20, 0, 64, 64});
+  this->res.AddSubImage("img.icons.pull_request", "img.icons", {64*21, 0, 64, 64});
+  this->res.AddSubImage("img.icons.roadmap",      "img.icons", {64*22, 0, 64, 64});
+  this->res.AddSubImage("img.icons.panel",        "img.icons", {64*23, 0, 64, 64});
+  this->res.AddSubImage("img.icons.kanban",       "img.icons", {64*24, 0, 64, 64});
+  this->res.AddSubImage("img.icons.issues",       "img.icons", {64*25, 0, 64, 64});
+  this->res.AddSubImage("img.icons.preview",      "img.icons", {64*26, 0, 64, 64});
+  this->res.AddSubImage("img.icons.lessons",      "img.icons", {64*27, 0, 64, 64});
+  this->res.AddSubImage("img.icons.up",           "img.icons", {64*28, 0, 64, 64});
+  this->res.AddSubImage("img.icons.down",         "img.icons", {64*29, 0, 64, 64});
 
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
@@ -1066,9 +1073,7 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 RedactorWindow::~RedactorWindow()
 {
   if (this->app) {
-    this->app->ext_host.github.ForgetWindow(this);
-    this->app->ext_host.git.ForgetWindow(this);
-    this->app->ext_host.tasks.ForgetWindow(this);
+    this->app->ext_host.ForgetWindow(this);
   }
   if (this->app && this->app->lsp_service) {
     this->app->lsp_service->CancelRequests(&this->symbol_picker);
@@ -1466,7 +1471,7 @@ bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
     Editor *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
     if (!ed) continue;
     if (ed->vscrollbar.Contains(x, y) || ed->hscrollbar.Contains(x, y)) return true;
-    if (ed->table_view && (ed->table_view->vscrollbar.Contains(x, y) || ed->table_view->hscrollbar.Contains(x, y))) return true;
+    if (ed->IsTableShown() && (ed->Table()->vscrollbar.Contains(x, y) || ed->Table()->hscrollbar.Contains(x, y))) return true;
   }
   if (this->layout.show_term) {
     if (this->split_terminal && this->GetRightTerminal() && this->GetRightTerminal()->scrollbar.Contains(x, y)) {

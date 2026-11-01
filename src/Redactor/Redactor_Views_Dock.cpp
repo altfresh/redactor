@@ -291,7 +291,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                   window.editor_tools_hash = ui.current->hash;
                   ui.SetColor(0x333333FF);
                   ui.SetBorder(0x444444FF);
-                  if (window.GetEditor()->is_table) {
+                  if (window.GetEditor()->CanShowTable()) {
                     if (Button(ui, "Table View")) {
                       window.GetEditor()->ToggleTableView(window.res.pack);
                       window.app->editor_controller.LoadTableSettings(*window.GetEditor());
@@ -680,16 +680,16 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               if (status_bar.AddButton("status_zoom_sidebar_in", "+")) window.ZoomInTarget("sidebar");
             }
 
-            if (editor->is_image) {
-              const auto &iv = editor->image_view;
+            if (ImageView *image = editor->Image()) {
+              ImageView &iv = *image;
               if (iv.loaded) {
                 status_bar.Add(TempStringBuf::Fmt("%dx%d px", (int)iv.image_w, (int)iv.image_h).data);
                 std::string zoom_str = TempStringBuf::Fmt("Zoom: %.0f%%%s", iv.zoom * 100.0f, iv.fit_mode ? " (Fit)" : "").data;
                 if (status_bar.AddButton("status_image_zoom", zoom_str)) {
-                  if (editor->image_view.fit_mode) {
-                    editor->image_view.SetZoom100();
+                  if (iv.fit_mode) {
+                    iv.SetZoom100();
                   } else {
-                    editor->image_view.SetFitMode(true);
+                    iv.SetFitMode(true);
                   }
                 }
                 if (iv.file_size > 0) {
@@ -703,6 +703,9 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               } else if (!iv.error_msg.empty()) {
                 status_bar.Add("Image: " + iv.error_msg);
               }
+            } else if (HexView *hex = editor->Hex()) {
+              status_bar.Add(hex->loaded ? hex->StatusText() : hex->error_msg);
+              status_bar.Add("Hex");
             } else if (editor->web_view) {
               status_bar.Add(editor->web_view->loading ? "Loading..." : "Web");
             } else {
@@ -1033,7 +1036,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->is_image && !editor->web_view && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->CanShowTable() && !editor->IsImage() && !editor->IsHex() && !editor->web_view && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

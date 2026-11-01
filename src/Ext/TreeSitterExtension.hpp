@@ -19,6 +19,8 @@ struct TreeSitterExtension : ExtensionAPI {
   void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) override;
   void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) override;
   auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & override;
+  auto GetCaptureRanges(ExtensionState &state, DocumentInfo &doc, const std::vector<std::string_view> &names,
+                        I32 line_from, I32 line_to) -> std::vector<BufferRange> override;
 };
 
 // Registers a highlighter for every language in the table (TreeSitter::Languages())

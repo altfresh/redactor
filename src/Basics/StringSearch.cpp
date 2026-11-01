@@ -3,6 +3,19 @@
 #include <cctype>
 #include <string>
 
+auto FuzzyMatch(std::string_view needle, std::string_view text) -> bool
+{
+  if (needle.empty()) return true;
+  size_t i = 0;
+  for (char c : text) {
+    if ((char)std::tolower((unsigned char)c) == needle[i]) {
+      i++;
+      if (i == needle.size()) return true;
+    }
+  }
+  return false;
+}
+
 auto FindAllMatches(std::string_view text, std::string_view query, bool case_sensitive) -> std::vector<std::pair<size_t, size_t>>
 {
   std::vector<std::pair<size_t, size_t>> matches;

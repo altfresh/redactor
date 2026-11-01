@@ -430,7 +430,7 @@ void test_editor_frees_table_view()
   {
     Editor ed(service, hl, res, registry);
     ed.buffer.Insert({0, 0}, "a,b\n1,2\n");
-    ed.is_table = true;
+    ed.SetCanShowTable(true);
     ed.ToggleTableView(res);
     assert(ed.table_view);
     ed.ToggleTableView(res);
@@ -581,12 +581,13 @@ void test_box_selection_from_drag_start()
   ed.is_hovered = true;
   ed.SetRect({0, 0, 800, 600});
   ed.buffer.Insert({0, 0}, "\tab\n    cd");
-  ed.ghost_cursor = {1, 0};  // a stale completion spot, not the drag's start
+  ed.ghost.cursor = {1, 0};  // a stale completion spot, not the drag's start
 
   // Text starts after the 92 px gutter; a click 1 px right of a column's
   // left edge lands on that column.
   F32 line_h = 16.0f * 1.5f;  // TextEngine.cpp's LINE_HEIGHT_SCALE
-  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, line * line_h + line_h / 2}; };
+  F32 top = ed.TextRect().y;  // below the breadcrumb bar
+  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, top + line * line_h + line_h / 2}; };
   Vector2f start = at(0, 4), end = at(1, 6);
   assert((ed.CursorAt(res, start.x, start.y) == BufferCurs{0, 1}));  // before a
   assert((ed.CursorAt(res, end.x, end.y) == BufferCurs{1, 6}));      // after d
@@ -690,29 +691,29 @@ void test_image_view_lifecycle_and_events()
     ed.is_hovered = true;
     ed.is_focused = true;
 
-    assert(ed.is_image);
-    assert(ed.image_view.file_path == "assets/logo.png");
-    assert(ed.image_view.file_size > 0);
-    assert(ed.image_view.fit_mode);
-    assert(ed.image_view.zoom == 1.0f);
-    assert(ed.image_view.pan_x == 0.0f && ed.image_view.pan_y == 0.0f);
+    assert(ed.IsImage());
+    assert(ed.Image()->file_path == "assets/logo.png");
+    assert(ed.Image()->file_size > 0);
+    assert(ed.Image()->fit_mode);
+    assert(ed.Image()->zoom == 1.0f);
+    assert(ed.Image()->pan_x == 0.0f && ed.Image()->pan_y == 0.0f);
 
     // 2. Zoom operations
-    ed.image_view.ZoomIn();
-    assert(!ed.image_view.fit_mode);
-    assert(ed.image_view.zoom > 1.0f);
+    ed.Image()->ZoomIn();
+    assert(!ed.Image()->fit_mode);
+    assert(ed.Image()->zoom > 1.0f);
 
-    float zoomed_in = ed.image_view.zoom;
-    ed.image_view.ZoomOut();
-    assert(ed.image_view.zoom < zoomed_in);
+    float zoomed_in = ed.Image()->zoom;
+    ed.Image()->ZoomOut();
+    assert(ed.Image()->zoom < zoomed_in);
 
-    ed.image_view.SetZoom100();
-    assert(!ed.image_view.fit_mode);
-    assert(ed.image_view.zoom == 1.0f);
-    assert(ed.image_view.pan_x == 0.0f && ed.image_view.pan_y == 0.0f);
+    ed.Image()->SetZoom100();
+    assert(!ed.Image()->fit_mode);
+    assert(ed.Image()->zoom == 1.0f);
+    assert(ed.Image()->pan_x == 0.0f && ed.Image()->pan_y == 0.0f);
 
-    ed.image_view.SetFitMode(true);
-    assert(ed.image_view.fit_mode);
+    ed.Image()->SetFitMode(true);
+    assert(ed.Image()->fit_mode);
 
     // 3. Wheel event zooms in
     SDL_Event wheel_ev = {};
@@ -720,41 +721,41 @@ void test_image_view_lifecycle_and_events()
     wheel_ev.wheel.y = 1.0f;
     wheel_ev.wheel.mouse_x = 100;
     wheel_ev.wheel.mouse_y = 100;
-    bool handled = ed.image_view.Event(ed, wheel_ev, res);
+    bool handled = ed.Image()->Event(ed, wheel_ev, res);
     assert(handled);
-    assert(!ed.image_view.fit_mode);
-    assert(ed.image_view.zoom > 1.0f);
+    assert(!ed.Image()->fit_mode);
+    assert(ed.Image()->zoom > 1.0f);
 
     // 4. Keyboard shortcuts (0: fit, 1: 100%, arrows: pan)
     SDL_Event key_0 = {};
     key_0.type = SDL_EVENT_KEY_DOWN;
     key_0.key.key = SDLK_0;
-    handled = ed.image_view.Event(ed, key_0, res);
+    handled = ed.Image()->Event(ed, key_0, res);
     assert(handled);
-    assert(ed.image_view.fit_mode);
+    assert(ed.Image()->fit_mode);
 
     SDL_Event key_1 = {};
     key_1.type = SDL_EVENT_KEY_DOWN;
     key_1.key.key = SDLK_1;
-    handled = ed.image_view.Event(ed, key_1, res);
+    handled = ed.Image()->Event(ed, key_1, res);
     assert(handled);
-    assert(!ed.image_view.fit_mode);
-    assert(ed.image_view.zoom == 1.0f);
+    assert(!ed.Image()->fit_mode);
+    assert(ed.Image()->zoom == 1.0f);
 
-    float prev_pan = ed.image_view.pan_x;
+    float prev_pan = ed.Image()->pan_x;
     SDL_Event key_right = {};
     key_right.type = SDL_EVENT_KEY_DOWN;
     key_right.key.key = SDLK_RIGHT;
-    handled = ed.image_view.Event(ed, key_right, res);
+    handled = ed.Image()->Event(ed, key_right, res);
     assert(handled);
-    assert(ed.image_view.pan_x < prev_pan);
+    assert(ed.Image()->pan_x < prev_pan);
 
     // Ctrl+C copies path to clipboard
     SDL_Event copy_ev = {};
     copy_ev.type = SDL_EVENT_KEY_DOWN;
     copy_ev.key.key = SDLK_C;
     copy_ev.key.mod = SDL_KMOD_CTRL;
-    handled = ed.image_view.Event(ed, copy_ev, res);
+    handled = ed.Image()->Event(ed, copy_ev, res);
     assert(handled);
     char *clip = SDL_GetClipboardText();
     if (clip) {
@@ -765,7 +766,7 @@ void test_image_view_lifecycle_and_events()
     }
 
     // Reload lifecycle
-    ed.image_view.Reload(res);
+    ed.Image()->Reload(res);
 
     // 5. Double click toggles fit mode
     SDL_Event dbl_click = {};
@@ -774,9 +775,9 @@ void test_image_view_lifecycle_and_events()
     dbl_click.button.clicks = 2;
     dbl_click.button.x = 200;
     dbl_click.button.y = 200;
-    handled = ed.image_view.Event(ed, dbl_click, res);
+    handled = ed.Image()->Event(ed, dbl_click, res);
     assert(handled);
-    assert(ed.image_view.fit_mode);
+    assert(ed.Image()->fit_mode);
 
     // 6. Mouse dragging
     SDL_Event mdown = {};
@@ -785,36 +786,67 @@ void test_image_view_lifecycle_and_events()
     mdown.button.clicks = 1;
     mdown.button.x = 100;
     mdown.button.y = 100;
-    handled = ed.image_view.Event(ed, mdown, res);
+    handled = ed.Image()->Event(ed, mdown, res);
     assert(handled);
-    assert(ed.image_view.is_panning);
+    assert(ed.Image()->is_panning);
 
     SDL_Event mmove = {};
     mmove.type = SDL_EVENT_MOUSE_MOTION;
     mmove.motion.x = 150;
     mmove.motion.y = 120;
-    handled = ed.image_view.Event(ed, mmove, res);
+    handled = ed.Image()->Event(ed, mmove, res);
     assert(handled);
-    assert(ed.image_view.pan_x == 50.0f); // pan_start (0) + (150 - 100) = 50
-    assert(ed.image_view.pan_y == 20.0f);
+    assert(ed.Image()->pan_x == 50.0f); // pan_start (0) + (150 - 100) = 50
+    assert(ed.Image()->pan_y == 20.0f);
 
     SDL_Event mup = {};
     mup.type = SDL_EVENT_MOUSE_BUTTON_UP;
     mup.button.button = SDL_BUTTON_LEFT;
-    handled = ed.image_view.Event(ed, mup, res);
+    handled = ed.Image()->Event(ed, mup, res);
     assert(handled);
-    assert(!ed.image_view.is_panning);
+    assert(!ed.Image()->is_panning);
   }
 
   // 7. Non-existent image handled gracefully
   {
     Editor ed_missing(lsp, hl, res, registry, "non_existent_image.png");
-    assert(ed_missing.is_image);
-    assert(!ed_missing.image_view.loaded);
-    assert(!ed_missing.image_view.error_msg.empty());
+    assert(ed_missing.IsImage());
+    assert(!ed_missing.Image()->loaded);
+    assert(!ed_missing.Image()->error_msg.empty());
   }
 }
 REGISTER_TEST(test_image_view_lifecycle_and_events);
+
+// A file with an image extension whose bytes don't decode still opens as an
+// image: the view stays, with no texture and the decode error to show.
+void test_image_view_undecodable_file_shows_error()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // no renderer: nothing decodes, so every file fails here
+  ExtensionRegistry registry;
+
+  std::filesystem::path dir = std::filesystem::temp_directory_path() / "redactor_image_view_test";
+  std::filesystem::create_directories(dir);
+  std::filesystem::path bad = dir / "not_really.png";
+  {
+    std::ofstream out(bad, std::ios::binary);
+    out << "this is not a png";
+  }
+
+  {
+    Editor ed(lsp, hl, res, registry, bad.string());
+    assert(ed.IsImage());
+    assert(ed.Image() != nullptr);
+    assert(!ed.Image()->loaded);
+    assert(ed.Image()->error_msg == "Could not decode image file");
+    assert(!ed.is_dirty);
+    assert(!ed.TracksDisk());
+  }
+
+  std::filesystem::remove_all(dir);
+}
+REGISTER_TEST(test_image_view_undecodable_file_shows_error);
 
 
 void test_typing_fires_document_change()
@@ -1292,47 +1324,47 @@ void test_ghost_text_keys()
 
   ed.buffer.Insert({0, 0}, "foo");
   ed.cursor_a = ed.cursor_b = {0, 3};
-  ed.ghost_text = "bar";
-  ed.ghost_cursor = {0, 3};
+  ed.ghost.text = "bar";
+  ed.ghost.cursor = {0, 3};
   EditorKey(ed, res, SDLK_TAB);
   assert(EditorText(ed) == "foobar");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
 
-  ed.ghost_text = "baz";
-  ed.ghost_cursor = {0, 6};
+  ed.ghost.text = "baz";
+  ed.ghost.cursor = {0, 6};
   EditorKey(ed, res, SDLK_ESCAPE);
   assert(EditorText(ed) == "foobar");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
 
   // Right arrow accepts only at the spot the suggestion was made for.
-  ed.ghost_text = "qux";
-  ed.ghost_cursor = {0, 6};
+  ed.ghost.text = "qux";
+  ed.ghost.cursor = {0, 6};
   ed.cursor_a = ed.cursor_b = {0, 5};
   EditorKey(ed, res, SDLK_RIGHT);
   assert((ed.cursor_a == BufferCurs{0, 6}));
-  assert(ed.ghost_text == "qux");
+  assert(ed.ghost.text == "qux");
   EditorKey(ed, res, SDLK_RIGHT);
   assert(EditorText(ed) == "foobarqux");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
 
   // Word by word: spaces and the word that follows, then the rest.
   ed.buffer.Remove(ed.buffer.GetWholeRange());
   ed.buffer.Insert({0, 0}, "x");
   ed.cursor_a = ed.cursor_b = {0, 1};
-  ed.ghost_text = "  foo bar";
+  ed.ghost.text = "  foo bar";
   assert(ed.AcceptGhostTextWord());
   assert(EditorText(ed) == "x  foo");
-  assert(ed.ghost_text == " bar");
+  assert(ed.ghost.text == " bar");
   assert(ed.AcceptGhostTextWord());
   assert(EditorText(ed) == "x  foo bar");
-  assert(ed.ghost_text.empty());
+  assert(ed.ghost.text.empty());
   assert(!ed.AcceptGhostTextWord());
 
   // Punctuation is taken one character at a time.
-  ed.ghost_text = "(x";
+  ed.ghost.text = "(x";
   assert(ed.AcceptGhostTextWord());
   assert(EditorText(ed) == "x  foo bar(");
-  assert(ed.ghost_text == "x");
+  assert(ed.ghost.text == "x");
 }
 REGISTER_TEST(test_ghost_text_keys);
 
@@ -1345,11 +1377,11 @@ void test_ctrl_space_requests_ghost_text()
   ExtensionRegistry registry;
   Editor ed(lsp, hl, res, registry);
   ed.is_focused = true;
-  ed.ghost_pending = false;
+  ed.ghost.pending = false;
   ed.last_edit_time = 12345;
 
   EditorKey(ed, res, SDLK_SPACE, SDL_KMOD_CTRL);
-  assert(ed.ghost_pending);
+  assert(ed.ghost.pending);
   assert(ed.last_edit_time == 0);
 }
 REGISTER_TEST(test_ctrl_space_requests_ghost_text);
@@ -1527,7 +1559,7 @@ void test_gutter_click_toggles_breakpoint()
   ev.button.button = SDL_BUTTON_LEFT;
   ev.button.clicks = 1;
   ev.button.x = 5;   // inside the breakpoint column
-  ev.button.y = 36;  // line 2 (0-based 1) at 24 px lines
+  ev.button.y = ed.TextRect().y + 36;  // line 2 (0-based 1) at 24 px lines, below the breadcrumb bar
   ed.Event(ev, res);
   assert((ed.breakpoints == std::vector<int>{2}));
   assert((reported == std::vector<int>{2}));
@@ -1552,8 +1584,10 @@ void test_mouse_text_selection_modes()
   ed.SetRect({0, 0, 800, 600});
   ed.buffer.Insert({0, 0}, "hello world\nsecond\nthird");
 
-  // Text starts after the 92 px gutter, 8 px a column, 24 px a line (no font).
-  auto at = [](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, line * 24.0f + 12}; };
+  // Text starts after the 92 px gutter and below the breadcrumb bar, 8 px a
+  // column, 24 px a line (no font).
+  F32 top = ed.TextRect().y;
+  auto at = [&](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, top + line * 24.0f + 12}; };
   auto click = [&](Vector2f p, I32 clicks) {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -1600,8 +1634,9 @@ void test_mouse_text_selection_modes()
 }
 REGISTER_TEST(test_mouse_text_selection_modes);
 
-// Opening a file that holds NUL bytes is refused rather than shown as text.
-void test_binary_file_is_refused()
+// A file that holds NUL bytes isn't shown as text: it opens as hex, with an
+// empty buffer, and saving it writes nothing (#468).
+void test_binary_file_opens_as_hex()
 {
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor binary file";
@@ -1614,16 +1649,18 @@ void test_binary_file_is_refused()
   HighlightScopes hl;
   ResourcePack res;
   ExtensionRegistry registry;
-  bool threw = false;
-  try {
+  {
     Editor ed(lsp, hl, res, registry, file.string());
-  } catch (const BinaryFileError &) {
-    threw = true;
+    assert(ed.IsHex() && !ed.is_dirty);
+    assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()).empty());
+    assert(!ed.Save());
   }
-  assert(threw);
+  std::ifstream in(file, std::ios::binary);
+  assert(std::string(std::istreambuf_iterator<char>(in), {}) == std::string("\x00\x01\x02\x03", 4));
+  in.close();
   fs::remove_all(dir);
 }
-REGISTER_TEST(test_binary_file_is_refused);
+REGISTER_TEST(test_binary_file_opens_as_hex);
 
 // Save writes the buffer to its file and clears dirty; a path that can't be
 // written fails and stays dirty. Save is refused for a tab with no file.

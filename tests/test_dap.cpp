@@ -160,6 +160,43 @@ void test_dap_response_parsing()
 }
 REGISTER_TEST(test_dap_response_parsing);
 
+void test_dap_response_correlation_and_failure()
+{
+  DapClient client;
+
+  // A variables response reports the variablesReference its request asked for.
+  int asked_ref = -1;
+  client.on_variables_response = [&asked_ref](int ref, const std::vector<DapVariable> &) {
+    asked_ref = ref;
+  };
+  int seq = client.RequestVariables(1001);
+  std::string vars_json =
+    "{\"seq\":9,\"type\":\"response\",\"request_seq\":" + std::to_string(seq) + ",\"command\":\"variables\","
+    "\"success\":true,\"body\":{\"variables\":[]}}";
+  client.HandleIncomingMessage(vars_json);
+  assert(asked_ref == 1001);
+
+  // A refused request reaches on_failed_response with the adapter's message,
+  // from body.error.format when there is one.
+  std::string failed_command, failed_message;
+  client.on_failed_response = [&](const std::string &command, const std::string &message) {
+    failed_command = command;
+    failed_message = message;
+  };
+  client.HandleIncomingMessage(
+    "{\"seq\":10,\"type\":\"response\",\"request_seq\":3,\"command\":\"stackTrace\",\"success\":false,"
+    "\"message\":\"notStopped\"}");
+  assert(failed_command == "stackTrace");
+  assert(failed_message == "notStopped");
+
+  client.HandleIncomingMessage(
+    "{\"seq\":11,\"type\":\"response\",\"request_seq\":4,\"command\":\"evaluate\",\"success\":false,"
+    "\"message\":\"evaluate\",\"body\":{\"error\":{\"id\":1,\"format\":\"No such name: {x}\"}}}");
+  assert(failed_command == "evaluate");
+  assert(failed_message == "No such name: {x}");
+}
+REGISTER_TEST(test_dap_response_correlation_and_failure);
+
 void test_dap_event_handling()
 {
   DapClient client;

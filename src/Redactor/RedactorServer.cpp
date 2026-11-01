@@ -479,12 +479,22 @@ cJSON *RedactorServer::FsReadFile(cJSON *params, cJSON *&error_out)
   auto resolved = ResolveWorkspacePath(req_path);
   if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
-  auto data = FS::Local::ReadRawFile(*resolved);
+  // With "offset" or "length": that piece only, and the file's "size".
+  cJSON *offset = cJSON_GetObjectItem(params, "offset");
+  cJSON *length = cJSON_GetObjectItem(params, "length");
+  bool ranged = (offset && cJSON_IsNumber(offset)) || (length && cJSON_IsNumber(length));
+  std::optional<U64> size = ranged ? FS::Local::GetFileSize(*resolved) : std::nullopt;
+  auto data = !ranged ? FS::Local::ReadRawFile(*resolved)
+            : size ? FS::Local::ReadFileRange(*resolved,
+                                              offset && cJSON_IsNumber(offset) ? (U64)offset->valuedouble : 0,
+                                              length && cJSON_IsNumber(length) ? (U64)length->valuedouble : *size)
+            : std::nullopt;
   if (!data) { error_out = MakeError(-32002, "File not found"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
   cJSON_AddStringToObject(result, "path", req_path.c_str());
   cJSON_AddStringToObject(result, "content", Base64::Encode(*data).c_str());
+  if (size) cJSON_AddNumberToObject(result, "size", (double)*size);
   return result;
 }
 
@@ -1584,6 +1594,93 @@ void RedactorServer::PumpSessions()
 
 // ---- dispatch ----
 
+using RouteHandler = cJSON *(*)(RedactorServer &self, cJSON *params, const std::string &connection_id, cJSON *&error_out);
+
+struct RedactorServer::Route
+{
+  const char *method;
+  RouteHandler handler;
+};
+
+namespace {
+
+// Adapt a member to RouteHandler. The member pointer is named inside
+// RedactorServer::Routes(), where the private members are accessible.
+template <auto Member>
+cJSON *Plain(RedactorServer &self, cJSON *params, const std::string &, cJSON *&error_out)
+{
+  return (self.*Member)(params, error_out);
+}
+
+template <auto Member>
+cJSON *WithConnection(RedactorServer &self, cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  return (self.*Member)(params, connection_id, error_out);
+}
+
+}
+
+auto RedactorServer::Routes() -> const std::vector<Route> &
+{
+  static const std::vector<Route> routes = {
+    {"fs.listDir", Plain<&RedactorServer::FsListDir>},
+    {"fs.readFile", Plain<&RedactorServer::FsReadFile>},
+    {"fs.writeFile", Plain<&RedactorServer::FsWriteFile>},
+    {"fs.stat", Plain<&RedactorServer::FsStat>},
+    {"git.status", Plain<&RedactorServer::GitStatus>},
+    {"git.diff", Plain<&RedactorServer::GitDiff>},
+    {"git.commits", Plain<&RedactorServer::GitCommits>},
+    {"git.stage", Plain<&RedactorServer::GitStage>},
+    {"git.unstage", Plain<&RedactorServer::GitUnstage>},
+    {"git.commit", Plain<&RedactorServer::GitCommit>},
+    {"git.branches", Plain<&RedactorServer::GitBranches>},
+    {"git.switchBranch", Plain<&RedactorServer::GitSwitchBranch>},
+    {"git.stageAll", Plain<&RedactorServer::GitStageAll>},
+    {"lsp.open", WithConnection<&RedactorServer::LspOpen>},
+    {"lsp.change", Plain<&RedactorServer::LspChange>},
+    {"lsp.close", Plain<&RedactorServer::LspClose>},
+    {"lsp.diagnostics", Plain<&RedactorServer::LspDiagnostics>},
+    {"lsp.attach", WithConnection<&RedactorServer::LspAttach>},
+    {"lsp.complete", Plain<&RedactorServer::LspComplete>},
+    {"lsp.hover", Plain<&RedactorServer::LspHover>},
+    {"lsp.definition", Plain<&RedactorServer::LspDefinition>},
+    {"lsp.rename", Plain<&RedactorServer::LspRename>},
+    {"lsp.send", Plain<&RedactorServer::LspSend>},
+    {"lsp.poll", Plain<&RedactorServer::LspPoll>},
+    {"dap.start", WithConnection<&RedactorServer::DapStart>},
+    {"dap.toggleBreakpoint", Plain<&RedactorServer::DapToggleBreakpoint>},
+    {"dap.breakpoints", Plain<&RedactorServer::DapBreakpoints>},
+    // DapControl takes which DapService action to run; these adapt each one.
+    {"dap.continue", [](RedactorServer &self, cJSON *params, const std::string &, cJSON *&error_out) {
+      return self.DapControl(params, error_out, &DapService::Continue); }},
+    {"dap.stepOver", [](RedactorServer &self, cJSON *params, const std::string &, cJSON *&error_out) {
+      return self.DapControl(params, error_out, &DapService::StepOver); }},
+    {"dap.stepInto", [](RedactorServer &self, cJSON *params, const std::string &, cJSON *&error_out) {
+      return self.DapControl(params, error_out, &DapService::StepInto); }},
+    {"dap.stepOut", [](RedactorServer &self, cJSON *params, const std::string &, cJSON *&error_out) {
+      return self.DapControl(params, error_out, &DapService::StepOut); }},
+    {"dap.pause", [](RedactorServer &self, cJSON *params, const std::string &, cJSON *&error_out) {
+      return self.DapControl(params, error_out, &DapService::Pause); }},
+    {"dap.evaluate", Plain<&RedactorServer::DapEvaluate>},
+    {"dap.state", Plain<&RedactorServer::DapState>},
+    {"dap.stop", Plain<&RedactorServer::DapStop>},
+    {"dap.attach", WithConnection<&RedactorServer::DapAttach>},
+    {"term.start", WithConnection<&RedactorServer::TermStart>},
+    {"term.write", Plain<&RedactorServer::TermWrite>},
+    {"term.resize", Plain<&RedactorServer::TermResize>},
+    {"term.stop", Plain<&RedactorServer::TermStop>},
+    {"term.attach", WithConnection<&RedactorServer::TermAttach>},
+  };
+  return routes;
+}
+
+auto RedactorServer::MethodNames() -> std::vector<std::string>
+{
+  std::vector<std::string> names;
+  for (const Route &route : Routes()) names.emplace_back(route.method);
+  return names;
+}
+
 std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std::string &connection_id)
 {
   JsonDocument req_doc(cJSON_Parse(raw_json.c_str()));
@@ -1611,48 +1708,14 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
 
   cJSON *error = nullptr;
   cJSON *result = nullptr;
-
-  if (method == "fs.listDir") result = FsListDir(params_item, error);
-  else if (method == "fs.readFile") result = FsReadFile(params_item, error);
-  else if (method == "fs.writeFile") result = FsWriteFile(params_item, error);
-  else if (method == "fs.stat") result = FsStat(params_item, error);
-  else if (method == "git.status") result = GitStatus(params_item, error);
-  else if (method == "git.diff") result = GitDiff(params_item, error);
-  else if (method == "git.commits") result = GitCommits(params_item, error);
-  else if (method == "git.stage") result = GitStage(params_item, error);
-  else if (method == "git.unstage") result = GitUnstage(params_item, error);
-  else if (method == "git.commit") result = GitCommit(params_item, error);
-  else if (method == "git.branches") result = GitBranches(params_item, error);
-  else if (method == "git.switchBranch") result = GitSwitchBranch(params_item, error);
-  else if (method == "git.stageAll") result = GitStageAll(params_item, error);
-  else if (method == "lsp.open") result = LspOpen(params_item, connection_id, error);
-  else if (method == "lsp.change") result = LspChange(params_item, error);
-  else if (method == "lsp.close") result = LspClose(params_item, error);
-  else if (method == "lsp.diagnostics") result = LspDiagnostics(params_item, error);
-  else if (method == "lsp.attach") result = LspAttach(params_item, connection_id, error);
-  else if (method == "lsp.complete") result = LspComplete(params_item, error);
-  else if (method == "lsp.hover") result = LspHover(params_item, error);
-  else if (method == "lsp.definition") result = LspDefinition(params_item, error);
-  else if (method == "lsp.rename") result = LspRename(params_item, error);
-  else if (method == "lsp.send") result = LspSend(params_item, error);
-  else if (method == "lsp.poll") result = LspPoll(params_item, error);
-  else if (method == "dap.start") result = DapStart(params_item, connection_id, error);
-  else if (method == "dap.toggleBreakpoint") result = DapToggleBreakpoint(params_item, error);
-  else if (method == "dap.breakpoints") result = DapBreakpoints(params_item, error);
-  else if (method == "dap.continue") result = DapControl(params_item, error, &DapService::Continue);
-  else if (method == "dap.stepOver") result = DapControl(params_item, error, &DapService::StepOver);
-  else if (method == "dap.stepInto") result = DapControl(params_item, error, &DapService::StepInto);
-  else if (method == "dap.stepOut") result = DapControl(params_item, error, &DapService::StepOut);
-  else if (method == "dap.pause") result = DapControl(params_item, error, &DapService::Pause);
-  else if (method == "dap.evaluate") result = DapEvaluate(params_item, error);
-  else if (method == "dap.state") result = DapState(params_item, error);
-  else if (method == "dap.stop") result = DapStop(params_item, error);
-  else if (method == "dap.attach") result = DapAttach(params_item, connection_id, error);
-  else if (method == "term.start") result = TermStart(params_item, connection_id, error);
-  else if (method == "term.write") result = TermWrite(params_item, error);
-  else if (method == "term.resize") result = TermResize(params_item, error);
-  else if (method == "term.stop") result = TermStop(params_item, error);
-  else if (method == "term.attach") result = TermAttach(params_item, connection_id, error);
+  const Route *route = nullptr;
+  for (const Route &candidate : Routes()) {
+    if (method == candidate.method) {
+      route = &candidate;
+      break;
+    }
+  }
+  if (route) result = route->handler(*this, params_item, connection_id, error);
   else error = MakeError(-32601, "Method not found");
 
   if (error) cJSON_AddItemToObject(resp, "error", error);

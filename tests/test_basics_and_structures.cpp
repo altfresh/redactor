@@ -28,6 +28,7 @@
 #include "Terminal/VtWindow.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Utf8.hpp"
+#include "Basics/Text.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "cJSON.h"
 #include "sqlite3.h"
@@ -803,8 +804,13 @@ void test_structures_and_fold_detection()
   auto large_folds = DetectFoldRanges(large_buf);
   auto t_end = std::chrono::high_resolution_clock::now();
   double elapsed_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
+  printf("  fold detection, 15000 lines: %.1f ms\n", elapsed_ms);
   assert(large_folds.size() >= 5000);
-  assert(elapsed_ms < 200.0); // O(N) executes in a few milliseconds
+  // O(N): a few milliseconds when optimized. Unoptimized with sanitizers it is
+  // ~40x slower and over the limit under parallel load, so timed only there.
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+  assert(elapsed_ms < 200.0);
+#endif
 }
 REGISTER_TEST(test_structures_and_fold_detection);
 
@@ -1610,7 +1616,7 @@ void test_table_view_measures_with_the_render_font()
   ExtensionRegistry registry;
   Editor ed(lsp, hl, pack, registry);
   ed.buffer.Insert({0, 0}, "id,email\n1,someone@example.com\n2,x\n");
-  ed.is_table = true;
+  ed.SetCanShowTable(true);
   ed.ToggleTableView(pack);
   assert(pack.font_phase == FontPhase::LAYOUT);              // the caller's phase is put back
   assert(ed.table_view->ColWidth(1) >= needed(widest) - 0.5f); // wide enough for the drawn text
@@ -1773,7 +1779,15 @@ void test_search_matcher_regex_survives_hostile_input()
     SearchMatcher m("[\\s\\S]*zzz", opts);
     m.FindAll(big);  // no match, quadratic: whichever way it ends, it ends
     SearchMatcher found("compute\\((\\d+)\\);\\nint", opts);
-    assert(!found.FindAll(big).empty());
+    auto hits = found.FindAll(big);
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+    assert(!hits.empty());
+#else
+    // Unoptimized with sanitizers, the regex engine can use up the search's
+    // 500 ms budget on a megabyte: then it says so instead of finding nothing.
+    assert(!hits.empty() || found.TimedOut());
+#endif
+    assert(!found.FindAll(big.substr(0, 20000)).empty());
   }
 }
 REGISTER_TEST(test_search_matcher_regex_survives_hostile_input);
@@ -1949,6 +1963,16 @@ void test_rank_paths()
   assert(RankPaths(paths, "", 3).size() == 3);
   assert(RankPaths(paths, "zzz", 10).empty());
 }
+void test_fuzzy_match()
+{
+  assert(FuzzyMatch("", "anything"));
+  assert(FuzzyMatch("fsw", "file_switcher"));
+  assert(FuzzyMatch("gam", "beta/gamma.txt"));
+  assert(!FuzzyMatch("wsf", "file_switcher"));  // order matters
+  assert(!FuzzyMatch("zzz", "alpha.txt"));
+  assert(!FuzzyMatch("a", ""));
+  assert(FuzzyMatch("ab", "A_B"));  // text is case-folded; the needle is already lowercase
+}
 void test_toast_queue()
 {
   ToastQueue queue;
@@ -2016,6 +2040,7 @@ fn run*() {
 REGISTER_TEST(test_umka_notifications_reach_the_hook);
 REGISTER_TEST(test_toast_queue);
 REGISTER_TEST(test_rank_paths);
+REGISTER_TEST(test_fuzzy_match);
 
 void test_scratch_arena_dynamic_chunks()
 {
@@ -2352,3 +2377,38 @@ REGISTER_TEST(test_lsp_jsonrpc_refcnt_semantics);
 
 
 
+
+void test_split_lines_keep_eol()
+{
+  using V = std::vector<std::string_view>;
+  assert((SplitLinesKeepEol("") == V{}));
+  assert((SplitLinesKeepEol("a") == V{"a"}));
+  assert((SplitLinesKeepEol("a\n") == V{"a\n"}));
+  assert((SplitLinesKeepEol("a\nb") == V{"a\n", "b"}));
+  assert((SplitLinesKeepEol("\n\n") == V{"\n", "\n"}));
+}
+REGISTER_TEST(test_split_lines_keep_eol);
+
+void test_trim_space()
+{
+  assert(TrimSpace("") == "");
+  assert(TrimSpace(" \t\r\n\v\f") == "");
+  assert(TrimSpace("  a b  ") == "a b");
+  assert(TrimSpace("\n x\r\n") == "x");
+  assert(TrimSpace("x") == "x");
+}
+REGISTER_TEST(test_trim_space);
+
+void test_join_path()
+{
+  assert(JoinPath("a", "b") == "a/b");
+  assert(JoinPath("a/b", "c.toml") == "a/b/c.toml");
+  assert(JoinPath("a/", "b") == "a/b");
+  assert(JoinPath("", "b") == "b");
+  assert(JoinPath("/", "b") == "/b");
+  assert(JoinPath("a", "") == "a/");
+  assert(JoinPath("", "") == "");
+  assert(JoinPath("a", "/b") == "a//b");
+  assert(JoinPath("a", "x/y") == "a/x/y");
+}
+REGISTER_TEST(test_join_path);
