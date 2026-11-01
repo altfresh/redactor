@@ -369,8 +369,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         SDL_SetCursor(this->cursor_ns_resize);
       } else if (on_editor && hover_editor->IsTableShown()) {
         TableHit hit = hover_editor->Table()->HitTest({mx, my});
-        SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->Table()->drag == TableView::Drag::RESIZE
-                        ? this->cursor_ew_resize : this->cursor_default);
+        hover_editor->Table()->hover = {mx, my};  // for the sort arrow under the mouse
+        if (hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->Table()->drag == TableView::Drag::RESIZE) {
+          SDL_SetCursor(this->cursor_ew_resize);
+        } else {
+          SDL_SetCursor(hit.kind == TableHit::Kind::SORT ? this->cursor_pointer : this->cursor_default);
+        }
       } else if (on_editor || on_terminal) {
         SDL_SetCursor(this->cursor_text);
       } else {
