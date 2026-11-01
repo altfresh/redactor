@@ -33,6 +33,9 @@ Frame _Draw(TestApp &t, Editor *ed)
 }
 
 // The rects in `with` that `without` has none like: what a setting added.
+// Colors are compared without their alpha: the focused cursor pulses (its
+// alpha follows the clock), so it can differ between two draws a few
+// milliseconds apart without anything having been added.
 std::vector<GfxCmd> _Added(const Frame &without, const Frame &with)
 {
   std::vector<GfxCmd> pool = without.rects, added;
