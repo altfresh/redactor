@@ -376,6 +376,39 @@ void test_print_markdown_rendered()
 }
 REGISTER_TEST(test_print_markdown_rendered);
 
+// Fenced code in printed Markdown is colored like a printed code file (the
+// light theme's keyword/string colors); an unknown or missing tag stays plain.
+void test_print_markdown_code_highlighted()
+{
+  const std::string text = "# T\n\n```cpp\nint x = 1; // a < b\nreturn \"s\";\n```\n\n```nosuchlang\nreturn 1 < 2;\n```\n\n```\nreturn 3;\n```\n";
+  TestApp t({{"README.md", text}}, "README.md");
+  Editor *ed = _Open(t);
+  std::string html = RenderPrintHtml(*ed, _Opts());
+
+  size_t cpp = html.find("<pre><code class=\"language-cpp\">");
+  size_t cpp_end = html.find("</code></pre>", cpp);
+  assert(cpp != std::string::npos && cpp_end != std::string::npos);
+  std::string block = html.substr(cpp, cpp_end - cpp);
+  assert(block.find("<span style=\"color:#880088\">return</span>") != std::string::npos);  // keyword
+  assert(block.find("color:#008800") != std::string::npos);                                 // string
+  assert(block.find("a &lt; b") != std::string::npos);                                      // still escaped
+  assert(block.find("&amp;lt;") == std::string::npos);
+
+  assert(html.find("<pre><code class=\"language-nosuchlang\">return 1 &lt; 2;\n</code></pre>") != std::string::npos);
+  assert(html.find("<pre><code>return 3;\n</code></pre>") != std::string::npos);
+}
+REGISTER_TEST(test_print_markdown_code_highlighted);
+
+// The highlighter's runs are byte offsets: after non-ASCII text the colors stay on their tokens.
+void test_print_markdown_code_highlighted_non_ascii()
+{
+  TestApp t({{"README.md", "```cpp\nint é = 1; return \"ok\";\n```\n"}}, "README.md");
+  std::string html = RenderPrintHtml(*_Open(t), _Opts());
+  assert(html.find("<span style=\"color:#880088\">return</span>") != std::string::npos);
+  assert(html.find("<span style=\"color:#008800\">&quot;ok&quot;</span>") != std::string::npos);
+}
+REGISTER_TEST(test_print_markdown_code_highlighted_non_ascii);
+
 // File: Print writes the page for the editor as it is (unsaved edits too) to
 // a temp .html file and hands its file:// URL to the opener, once; the
 // browser's print dialog does the rest. A selection prints alone.
