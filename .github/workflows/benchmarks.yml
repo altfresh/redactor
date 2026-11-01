@@ -1,0 +1,101 @@
+name: Benchmarks
+
+# Builds the base and the head in release, without sanitizers, runs both on
+# this one runner and compares them (#456). Absolute times differ between
+# runners, so there is no stored baseline: the base is rebuilt every time.
+#
+# Manual runs only for now, to save runner minutes on a private repo (#149).
+# Start one with `gh workflow run benchmarks.yml --ref <branch>` (optionally
+# `-f base=<ref> -f threshold=<percent>`), or restore the trigger below to run
+# it on every pull request.
+on:
+  # pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Branch, tag or commit to compare against
+        default: main
+      threshold:
+        description: Percent slower that counts as a regression
+        default: "25"
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      # A pull request compares against the commit it would merge into.
+      BASE_REF: ${{ github.event.pull_request.base.sha || inputs.base || 'main' }}
+      # Shared runners are noisier than a quiet machine (where two runs differ
+      # by up to ~10%), so the bar starts above the script's 15% default.
+      THRESHOLD: ${{ inputs.threshold || '25' }}
+      # Alternating base and head runs, best of each compared: a slow patch on
+      # the runner then hits both sides instead of one.
+      ROUNDS: 3
+    steps:
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          path: head
+          submodules: true
+          fetch-depth: 0
+
+      - name: Checkout base
+        # The full history is already fetched; a branch name is read as the
+        # remote's branch, anything else (a commit, a tag) as given.
+        run: |
+          ref="$BASE_REF"
+          if git -C head rev-parse -q --verify "origin/$ref^{commit}" >/dev/null; then ref="origin/$ref"; fi
+          git -C head worktree add --detach ../base "$ref"
+          git -C base submodule update --init --depth 1
+          echo "Base: $(git -C base log --oneline -1)"
+          echo "Head: $(git -C head log --oneline -1)"
+
+      - name: Install Dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y --no-install-recommends build-essential git cmake ninja-build gnome-desktop-testing libasound2-dev libpulse-dev libaudio-dev libjack-dev libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev fcitx-libs-dev libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev libfreetype-dev libharfbuzz-dev libxtst-dev xvfb pkg-config
+
+      - name: Install SDL
+        # The same pinned releases a developer gets from the script, installed
+        # system-wide for both builds.
+        working-directory: head
+        run: bash misc/get_deps.sh
+
+      - name: Build base and head
+        run: |
+          for side in base head; do
+            cmake -S $side -B $side/build -G Ninja -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            cmake --build $side/build -j$(nproc) --target unit_tests
+          done
+
+      - name: Run benchmarks
+        # Each from its own checkout, where its resources are.
+        run: |
+          mkdir -p results
+          for round in $(seq 1 "$ROUNDS"); do
+            for side in base head; do
+              echo "::group::$side, round $round"
+              (cd $side && ./build/unit_tests --benchmark \
+                --benchmark-output="$GITHUB_WORKSPACE/results/$side-$round.json")
+              echo "::endgroup::"
+            done
+          done
+
+      - name: Compare
+        # Advisory until the noise on shared runners is known: a regression
+        # shows in the summary and the log, but doesn't fail the run.
+        # The fastest iteration (min_ms), since other load on the machine only
+        # adds time: on a loaded machine it flagged a quarter as many false
+        # regressions between two runs of one binary as the mean did.
+        continue-on-error: true
+        run: |
+          python3 head/scripts/check_bench_regression.py \
+            --baseline results/base-*.json --current results/head-*.json \
+            --metric min_ms --threshold "$THRESHOLD" --markdown "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: results/

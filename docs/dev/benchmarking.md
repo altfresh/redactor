@@ -137,9 +137,11 @@ BENCHMARK(IncrementalEdit)
 
 ---
 
-## 3. Detecting Regressions in CI
+## 3. Detecting Regressions
 
-Use the bundled `scripts/check_bench_regression.py` script to compare baseline and current benchmark JSON runs:
+`scripts/check_bench_regression.py` compares two builds' benchmark JSON. Each
+side takes one or more runs; with several, each benchmark's best value is
+compared, which steadies the numbers more than a single run.
 
 ```bash
 # Capture baseline on main
@@ -151,14 +153,41 @@ git checkout feat-branch
 ./build/unit_tests --benchmark --benchmark-output=current.json
 
 # Compare results (fails with exit code 1 if any benchmark regresses > 15%)
-python3 scripts/check_bench_regression.py --baseline=baseline.json --current=current.json --threshold=15.0
+python3 scripts/check_bench_regression.py --baseline baseline.json --current current.json --threshold=15.0
+
+# Several runs per side, best of each compared; also write a Markdown table
+python3 scripts/check_bench_regression.py --baseline base-*.json --current head-*.json --markdown report.md
 ```
 
 Two back-to-back runs of the same build differ by up to about 10% on the
 noisiest benchmarks (the Umka boundary ones) and by under 3% on the editor
 ones, so the default 15% threshold holds on one machine. Compare only runs from
-the same machine and build type: the CI job builds Debug with ASan, whose
-numbers are not comparable to a release build's.
+the same machine and build type: Debug and ASan timings are not comparable to a
+release build's.
+
+### In CI
+
+`.github/workflows/benchmarks.yml` builds the base (`main`, or the pull
+request's base) and the head in RelWithDebInfo without sanitizers, runs them
+alternately three times each on the same runner, and compares the best of each
+side by `min_ms`, each benchmark's fastest iteration. Other load on the machine
+only adds time, so the minimum holds up best: comparing two runs of one binary
+on a heavily loaded machine, `mean_ms` flagged 4 of 29 benchmarks as 25%+
+regressions and `min_ms` flagged 1. No baseline is stored: absolute times differ between runners, so the base
+is rebuilt and rerun every time. The report goes to the run's summary page and
+the JSON is uploaded as the `benchmark-results` artifact.
+
+Shared runners are noisier than a quiet machine, so the threshold starts at
+25%, and the check is advisory: a regression shows in the report but does not
+fail the run. Like the other workflows it is manual-only for now (#149):
+
+```bash
+gh workflow run benchmarks.yml --ref my-branch                      # against main
+gh workflow run benchmarks.yml --ref my-branch -f base=<commit> -f threshold=15
+```
+
+The unit-test workflow still runs every benchmark once in its Debug+ASan
+build, only to catch crashes and leaks in benchmark code.
 
 ### Evaluating Migration Overhead
 
