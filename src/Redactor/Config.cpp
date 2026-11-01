@@ -230,6 +230,16 @@ static auto _HasKey(const toml_table_t *table, const char *key) -> bool
   return false;
 }
 
+// The number at `key`: a float, or an integer (`ui_scale = 2` by hand).
+static auto _TomlNumber(const toml_table_t *table, const char *key) -> std::optional<double>
+{
+  toml_value_t d = toml_table_double(table, key);
+  if (d.ok) return d.u.d;
+  toml_value_t i = toml_table_int(table, key);
+  if (i.ok) return (double)i.u.i;
+  return std::nullopt;
+}
+
 // `out` replaced by the array of strings at `key`, if the table has one.
 static auto _LoadStrings(const toml_table_t *table, const char *key, std::vector<std::string> &out,
                          const std::string &name) -> std::optional<Config::Error>
@@ -305,9 +315,8 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     into.claude_acp_package = *package;
   }
 
-  toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
-  if (ui_scale.ok) {
-    into.ui_scale = ui_scale.u.d;
+  if (std::optional<double> ui_scale = _TomlNumber(toml, "ui_scale")) {
+    into.ui_scale = (F32)*ui_scale;
   }
 
   for (auto [key, out] : {std::pair{"font_ui", &into.font_ui}, std::pair{"font_code", &into.font_code},
@@ -383,8 +392,7 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     toml_value_t max_tok = toml_table_int(llm_tab, "max_tokens");
     if (max_tok.ok) into.llm.max_tokens = (int)max_tok.u.i;
 
-    toml_value_t temp = toml_table_double(llm_tab, "temperature");
-    if (temp.ok) into.llm.temperature = (float)temp.u.d;
+    if (std::optional<double> temp = _TomlNumber(llm_tab, "temperature")) into.llm.temperature = (float)*temp;
   }
 
   toml_table_t *editor_tab = toml_table_table(toml, "editor");
@@ -438,6 +446,11 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
     toml_value_t lft = toml_table_int(editor_tab, "large_file_threshold");
     if (lft.ok && lft.u.i >= 0) into.editor.large_file_threshold = (U64)lft.u.i;
+
+    if (std::optional<Error> error = _LoadStrings(editor_tab, "file_exclude", into.editor.file_exclude,
+                                                  "editor.file_exclude")) {
+      return error;
+    }
   }
 
   toml_table_t *pr_tab = toml_table_table(toml, "pr");
@@ -538,13 +551,29 @@ auto Config::GetHighlightScopes() -> HighlightScopes
   return result;
 }
 
-// A TOML basic string: quoted, with quotes and backslashes (Windows paths) escaped.
+// A TOML basic string: quoted, with quotes and backslashes (Windows paths)
+// escaped, and control characters too: a basic string can't hold a line
+// break, and one written as it is (an agent template is a whole prompt) left
+// a file that didn't load at all.
 static auto _TomlString(std::string_view text) -> std::string
 {
   std::string out = "\"";
   for (char c : text) {
-    if (c == '"' || c == '\\') out += '\\';
-    out += c;
+    switch (c) {
+    case '"':  out += "\\\""; break;
+    case '\\': out += "\\\\"; break;
+    case '\n': out += "\\n"; break;
+    case '\t': out += "\\t"; break;
+    case '\r': out += "\\r"; break;
+    default:
+      if ((unsigned char)c < 0x20 || c == 0x7F) {
+        char buf[8];
+        snprintf(buf, sizeof buf, "\\u%04X", (unsigned)(unsigned char)c);
+        out += buf;
+      } else {
+        out += c;
+      }
+    }
   }
   return out + "\"";
 }
@@ -635,6 +664,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
   line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
   line(ed, "large_file_threshold", editor.large_file_threshold, base_ed.large_file_threshold, std::to_string(editor.large_file_threshold));
+  line(ed, "file_exclude", editor.file_exclude, base_ed.file_exclude, string_array(editor.file_exclude));
   table(toml, "editor", ed);
 
   std::string prs;
