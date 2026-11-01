@@ -171,7 +171,9 @@ auto MarkdownView::ContentWidth(RedactorWindow &window, UiBuilder &ui, U64 key, 
   for (const MdLine &line : entry.lines) {
     F32 w = line.indent;
     if (line.kind == MdLineKind::CODE) w += 2 * layout_style.code_padding;
-    if (!line.segments.empty()) {
+    if (line.kind == MdLineKind::IMAGE) {
+      w += line.image_w;
+    } else if (!line.segments.empty()) {
       const MdSegment &last = line.segments.back();
       w += last.x + this->Measure(ui, window.scale, last.style, last.text);
     }
@@ -198,6 +200,7 @@ auto MarkdownView::ContentHeight(UiBuilder &ui, U64 key, size_t max_lines) -> F3
     total += line.gap_before;
     if (line.kind == MdLineKind::RULE) total += 9;
     else if (line.kind == MdLineKind::CODE) total += code_h;
+    else if (line.kind == MdLineKind::IMAGE) total += line.image_h;
     else total += line.heading >= 1 && line.heading <= 3 ? heading_h[line.heading] : text_h;
   }
   return total;

@@ -376,6 +376,34 @@ void test_print_markdown_rendered()
 }
 REGISTER_TEST(test_print_markdown_rendered);
 
+// The printed page is written somewhere else, so a Markdown image's relative
+// path is made a file:// URL in the printed file's folder; web URLs, data:
+// URLs and absolute paths stay as they are, and code isn't touched.
+void test_print_markdown_images_resolved()
+{
+  const std::string text =
+    "![arch](img/arch%20v2.png)\n\n"
+    "![web](https://example.com/a.png)\n\n"
+    "![data](data:image/png;base64,AAAA)\n\n"
+    "![abs](/opt/pic.png)\n\n"
+    "`<img src=\"x.png\">`\n";
+  TestApp t({{"docs/README.md", text}}, "docs/README.md");
+  Editor *ed = _Open(t);
+  std::string html = RenderPrintHtml(*ed, _Opts());
+
+  size_t at = html.find("<img src=\"file://");
+  assert(at != std::string::npos);
+  std::string url = html.substr(at + strlen("<img src=\""));
+  url = url.substr(0, url.find('"'));
+  assert(_PathFromFileUrl(url) == (t.workspace / "docs" / "img" / "arch v2.png").generic_string());
+
+  assert(html.find("<img src=\"https://example.com/a.png\"") != std::string::npos);
+  assert(html.find("<img src=\"data:image/png;base64,AAAA\"") != std::string::npos);
+  assert(html.find("<img src=\"file:///opt/pic.png\"") != std::string::npos);
+  assert(html.find("<code>&lt;img src=&quot;x.png&quot;&gt;</code>") != std::string::npos);
+}
+REGISTER_TEST(test_print_markdown_images_resolved);
+
 // Fenced code in printed Markdown is colored like a printed code file (the
 // light theme's keyword/string colors); an unknown or missing tag stays plain.
 void test_print_markdown_code_highlighted()
