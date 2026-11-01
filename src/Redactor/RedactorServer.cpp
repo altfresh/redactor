@@ -479,12 +479,22 @@ cJSON *RedactorServer::FsReadFile(cJSON *params, cJSON *&error_out)
   auto resolved = ResolveWorkspacePath(req_path);
   if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
-  auto data = FS::Local::ReadRawFile(*resolved);
+  // With "offset" or "length": that piece only, and the file's "size".
+  cJSON *offset = cJSON_GetObjectItem(params, "offset");
+  cJSON *length = cJSON_GetObjectItem(params, "length");
+  bool ranged = (offset && cJSON_IsNumber(offset)) || (length && cJSON_IsNumber(length));
+  std::optional<U64> size = ranged ? FS::Local::GetFileSize(*resolved) : std::nullopt;
+  auto data = !ranged ? FS::Local::ReadRawFile(*resolved)
+            : size ? FS::Local::ReadFileRange(*resolved,
+                                              offset && cJSON_IsNumber(offset) ? (U64)offset->valuedouble : 0,
+                                              length && cJSON_IsNumber(length) ? (U64)length->valuedouble : *size)
+            : std::nullopt;
   if (!data) { error_out = MakeError(-32002, "File not found"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
   cJSON_AddStringToObject(result, "path", req_path.c_str());
   cJSON_AddStringToObject(result, "content", Base64::Encode(*data).c_str());
+  if (size) cJSON_AddNumberToObject(result, "size", (double)*size);
   return result;
 }
 

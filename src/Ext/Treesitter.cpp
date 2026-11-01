@@ -530,6 +530,56 @@ static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl,
   }
 }
 
+// Adds to `out` the byte ranges (in the document) of the captures of `ts`'s query
+// named one of `names` over `root`, then those of the languages injected into
+// it, within [range_start, range_end). `root` was parsed from `data`, which
+// starts `offset` bytes into the document.
+static void _TS_CollectCaptures(const TreeSitter &ts, const std::vector<std::string_view> &names,
+                                TSNode root, U32 offset, const _TS_Text &data,
+                                U32 range_start, U32 range_end, std::vector<std::pair<U32, U32>> &out)
+{
+  const TSQuery *query = ts.query;
+  std::vector<bool> wanted(ts_query_capture_count(query));
+  for (U32 i = 0; i < wanted.size(); i++) {
+    U32 length;
+    const char *chars = ts_query_capture_name_for_id(query, i, &length);
+    std::string_view name(chars, length);
+    for (std::string_view w : names) {
+      if (name == w || (name.size() > w.size() && name.starts_with(w) && name[w.size()] == '.')) wanted[i] = true;
+    }
+  }
+
+  uint32_t q_start = range_start > offset ? range_start - offset : 0;
+  uint32_t q_end = range_end > offset ? std::min(range_end - offset, data.size) : 0;
+  if (q_start >= q_end) return;
+  TsQueryCursor cursor;
+  ts_query_cursor_set_byte_range(cursor, q_start, q_end);
+  ts_query_cursor_exec(cursor, query, root);
+  TSQueryMatch match;
+  while (ts_query_cursor_next_match(cursor, &match)) {
+    std::string_view unused_language;
+    if (!_TS_EvalPredicates(query, match, data, &unused_language)) continue;
+    for (U32 i = 0; i < match.capture_count; i++) {
+      if (!wanted[match.captures[i].index]) continue;
+      U32 start = std::max(offset + ts_node_start_byte(match.captures[i].node), range_start);
+      U32 end = std::min(offset + ts_node_end_byte(match.captures[i].node), range_end);
+      if (start < end) out.push_back({start, end});
+    }
+  }
+
+  if (!ts.injection_query) return;
+  std::vector<_TS_Injection> injections;
+  _TS_CollectInjections(ts, data, root, injections, q_start, q_end);
+  for (const _TS_Injection &injection : injections) {
+    TreeSitter *inner = ts.GetInjected(injection.language->language);
+    _TS_Text text = data.Sub(injection.start, injection.end);
+    TsTree inner_tree(_TS_Parse(inner->parser, nullptr, text));
+    if (!inner_tree) continue;
+    _TS_CollectCaptures(*inner, names, ts_tree_root_node(inner_tree), offset + injection.start, text,
+                        range_start, range_end, out);
+  }
+}
+
 // Highlights a range of whole lines [start_line, end_line] within buf.
 static bool _TS_TokenizeRange(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf,
                               const _TS_Text &data, int start_line, int end_line,
@@ -880,3 +930,40 @@ auto TreeSitter::GetSegments() const -> const std::vector<TextLine> &
   return this->lines;
 }
 
+
+auto TreeSitter::CaptureRanges(const Buffer &buf, const std::vector<std::string_view> &names,
+                               int line_from, int line_to) const -> std::vector<BufferRange>
+{
+  std::vector<BufferRange> ranges;
+  line_from = std::max(line_from, 0);
+  line_to = std::min(line_to, (int)buf.lines.size() - 1);
+  if (!tree || line_from > line_to) return ranges;
+
+  // Where each line of the range starts in the document.
+  std::vector<U32> starts;
+  U32 at = 0;
+  for (int l = 0; l < line_from; l++) at += (U32)buf.lines[l].data.size() + 1;
+  for (int l = line_from; l <= line_to; l++) {
+    starts.push_back(at);
+    at += (U32)buf.lines[l].data.size() + 1;
+  }
+  U32 range_start = starts.front();
+  U32 range_end = at - 1;  // the last line's end, not past its newline
+  if (range_end <= range_start) return ranges;
+
+  _TS_Doc doc(buf);
+  std::vector<std::pair<U32, U32>> bytes;
+  _TS_CollectCaptures(*this, names, ts_tree_root_node(tree), 0, _TS_Text::Whole(doc), range_start, range_end, bytes);
+
+  // A byte of the range as a cursor: its line, and the characters before it there.
+  auto cursor_at = [&](U32 byte) -> BufferCurs {
+    int i = (int)(std::upper_bound(starts.begin(), starts.end(), byte) - starts.begin()) - 1;
+    const std::string &data = buf.lines[line_from + i].data;
+    U32 in_line = std::min<U32>(byte - starts[i], (U32)data.size());
+    int column = 0;
+    for (U32 b = 0; b < in_line; b++) column += ((unsigned char)data[b] & 0xC0) != 0x80;
+    return {line_from + i, column};
+  };
+  for (auto [start, end] : bytes) ranges.push_back({cursor_at(start), cursor_at(end)});
+  return ranges;
+}

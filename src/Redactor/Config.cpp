@@ -90,6 +90,7 @@ static const std::pair<const char *, Rgba> _DARK_PALETTE[] = {
   {"editor.scope.operator",       0xD4D4D4FF},
   {"editor.inlay_hint.text",       0x888888FF},
   {"editor.inlay_hint.background", 0x33333388},
+  {"editor.spellcheck.underline",  0x4FA8FFDD},
 
   {"editor.gutter.border",    0x444444FF},
   {"editor.gutter.text",      0xBBBBBBFF},
@@ -158,6 +159,7 @@ static const std::pair<const char *, Rgba> _LIGHT_PALETTE[] = {
   {"editor.scope.operator",       0x444444FF},
   {"editor.inlay_hint.text",       0x888888FF},
   {"editor.inlay_hint.background", 0xDDDDDD88},
+  {"editor.spellcheck.underline",  0x1A6FD8DD},
 
   {"editor.gutter.border",    0xCCCCCCFF},
   {"editor.gutter.text",      0x888888FF},
@@ -182,6 +184,11 @@ static auto _ThemePalette(std::string_view name) -> std::unordered_map<std::stri
     for (auto &[key, color] : _DARK_PALETTE) palette[key] = color;
   }
   return palette;
+}
+
+auto Config::ThemeColors(std::string_view theme) -> std::unordered_map<std::string, Rgba>
+{
+  return _ThemePalette(theme);
 }
 
 // Colors the themes had before their palettes were complete, where they
@@ -394,11 +401,20 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     toml_value_t ig = toml_table_bool(editor_tab, "indent_guides");
     if (ig.ok) into.editor.indent_guides = ig.u.b;
 
+    toml_value_t sc = toml_table_bool(editor_tab, "spellcheck");
+    if (sc.ok) into.editor.spellcheck = sc.u.b;
+
     toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
     if (ln.ok) into.editor.line_numbers = ln.u.b;
 
     toml_value_t mm = toml_table_bool(editor_tab, "minimap");
     if (mm.ok) into.editor.minimap = mm.u.b;
+
+    toml_value_t ss = toml_table_bool(editor_tab, "sticky_scroll");
+    if (ss.ok) into.editor.sticky_scroll = ss.u.b;
+
+    toml_value_t bc = toml_table_bool(editor_tab, "breadcrumbs");
+    if (bc.ok) into.editor.breadcrumbs = bc.u.b;
 
     toml_value_t fl = toml_table_bool(editor_tab, "font_ligatures");
     if (fl.ok) into.editor.font_ligatures = fl.u.b;
@@ -419,6 +435,9 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
     toml_value_t asd = toml_table_int(editor_tab, "autosave_delay_ms");
     if (asd.ok) into.editor.autosave_delay_ms = (int)asd.u.i;
+
+    toml_value_t lft = toml_table_int(editor_tab, "large_file_threshold");
+    if (lft.ok && lft.u.i >= 0) into.editor.large_file_threshold = (U64)lft.u.i;
   }
 
   toml_table_t *pr_tab = toml_table_table(toml, "pr");
@@ -603,8 +622,11 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "auto_close_pairs", editor.auto_close_pairs, base_ed.auto_close_pairs, flag(editor.auto_close_pairs));
   line(ed, "show_whitespace", editor.show_whitespace, base_ed.show_whitespace, flag(editor.show_whitespace));
   line(ed, "indent_guides", editor.indent_guides, base_ed.indent_guides, flag(editor.indent_guides));
+  line(ed, "spellcheck", editor.spellcheck, base_ed.spellcheck, flag(editor.spellcheck));
   line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
   line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
+  line(ed, "sticky_scroll", editor.sticky_scroll, base_ed.sticky_scroll, flag(editor.sticky_scroll));
+  line(ed, "breadcrumbs", editor.breadcrumbs, base_ed.breadcrumbs, flag(editor.breadcrumbs));
   line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));
   line(ed, "tab_size", editor.tab_size, base_ed.tab_size, std::to_string(editor.tab_size));
   line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
@@ -612,6 +634,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "insert_final_newline", editor.insert_final_newline, base_ed.insert_final_newline, flag(editor.insert_final_newline));
   line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
   line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
+  line(ed, "large_file_threshold", editor.large_file_threshold, base_ed.large_file_threshold, std::to_string(editor.large_file_threshold));
   table(toml, "editor", ed);
 
   std::string prs;
@@ -685,8 +708,9 @@ void Config::SetTheme(std::string_view name)
 }
 
 // Only what each preset changes from the commands' defaults (the "standard"
-// keymap). Plain character keys can't start a shortcut (they're for typing),
-// so vim's are its Ctrl+W window commands.
+// keymap), by command id: an id no command has binds nothing (Keymap::Build
+// goes by the registered commands). Plain character keys can't start a
+// shortcut (they're for typing), so vim's are its Ctrl+W window commands.
 void Config::ApplyKeymapPreset(const std::string &preset)
 {
   this->keymap_preset = preset;
@@ -714,12 +738,19 @@ void Config::ApplyKeymapPreset(const std::string &preset)
     keybindings["workbench.action.closeActiveSplit"] = "Ctrl+X 0";
     keybindings["workbench.action.focusNextSplit"] = "Ctrl+X O";
     keybindings["workbench.action.exit"] = "Ctrl+X Ctrl+C";
+    // C-j is newline-and-indent in Emacs, and M-^ joins with the line above:
+    // neither is join lines, so it has no key here.
+    keybindings["editor.action.joinLines"] = "";
   } else if (preset == "sublime") {
     keybindings["workbench.action.toggleSidebar"] = "Ctrl+K Ctrl+B";
     keybindings["workbench.action.splitEditorRight"] = "Alt+Shift+2";
     keybindings["workbench.action.splitEditorDown"] = "Alt+Shift+8";
     keybindings["workbench.action.gotoSymbol"] = "Ctrl+R";
     keybindings["workbench.action.showAllSymbols"] = "Ctrl+Shift+R";
+    // Sublime's bookmark keys; rename gives up F2 for them (palette only).
+    keybindings["editor.action.nextBookmark"] = "F2";
+    keybindings["editor.action.previousBookmark"] = "Shift+F2";
+    keybindings["editor.action.rename"] = "";
   }
   // "standard": the defaults
 }

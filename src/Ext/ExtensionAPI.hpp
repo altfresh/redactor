@@ -41,4 +41,9 @@ struct ExtensionAPI {
   virtual auto GetDiagnostics(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<LspDiagnostic> { return {}; }
   virtual auto Format(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<LspTextEdit> { return {}; }
   virtual auto ExecuteCommand(ExtensionState &/*state*/, DocumentInfo &/*doc*/, std::string_view /*cmd*/) -> bool { return false; }
+  // The parts of lines [line_from, line_to] the highlighting captures as one of
+  // `names` ("comment", "text.literal"...), clipped to those lines; spellcheck
+  // finds a file's prose with it. None if the extension can't tell.
+  virtual auto GetCaptureRanges(ExtensionState &/*state*/, DocumentInfo &/*doc*/, const std::vector<std::string_view> &/*names*/,
+                                I32 /*line_from*/, I32 /*line_to*/) -> std::vector<BufferRange> { return {}; }
 };

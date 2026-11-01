@@ -11,23 +11,6 @@
 #include <algorithm>
 #include <filesystem>
 
-// A file the editor can't show (an image, a PDF...): hand it to the
-// system's app for it, rather than doing nothing.
-static void _EcOpenExternally(std::string_view path)
-{
-#ifdef __EMSCRIPTEN__
-  Doctor::LogError("Can't open %.*s: not a text file", (int)path.size(), path.data());
-#else
-  std::error_code ec;
-  std::string abs = std::filesystem::absolute(std::filesystem::path(path), ec).lexically_normal().string();
-  if (ec) abs = std::string(path);
-  Doctor::LogInfo("Not a text file, opening in the system's app: %s", abs.c_str());
-  if (!SDL_OpenURL(NormalizePath(abs).c_str())) {
-    Doctor::LogError("Failed to open %s externally: %s", abs.c_str(), SDL_GetError());
-  }
-#endif
-}
-
 void EditorController::SetResources(ResourcePack &resources)
 {
   this->res = &resources;
@@ -90,8 +73,6 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
       std::string path_str = std::string(path);
       editors.push_back(std::move(editor));
       UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, path_str);
-    } catch(const BinaryFileError &) {
-      _EcOpenExternally(path);
     } catch(const std::exception &e) {
       Doctor::LogError("Failed to open %s: %s", std::string(path).c_str(), e.what());
     }

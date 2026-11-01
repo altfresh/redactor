@@ -28,8 +28,14 @@ struct EditorConfig
   // Faint marks over spaces and tabs, and a guide at each indentation level.
   bool show_whitespace = false;
   bool indent_guides = false;
+  // Misspelled words underlined in text files, Markdown and code comments.
+  bool spellcheck = true;
   bool line_numbers = true;
   bool minimap = true;
+  // The headers of the blocks scrolled past pinned over the text, and a bar
+  // above it with the file's path and the blocks at the cursor.
+  bool sticky_scroll = true;
+  bool breadcrumbs = true;
   bool font_ligatures = true;
   // How many columns a tab is drawn as (1-8).
   int tab_size = 4;
@@ -48,6 +54,10 @@ struct EditorConfig
   // text under the cursor of someone still typing.
   std::string autosave = "off";
   int autosave_delay_ms = 1000;
+  // Files bigger than this many bytes open without syntax highlighting, fold
+  // detection or a language server (so do files with a very long line); 0:
+  // no size limit.
+  U64 large_file_threshold = 20ull * 1024 * 1024;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
 };
 
@@ -125,6 +135,9 @@ struct Config
 
   static
   auto ParseHex(std::string_view hex) -> std::optional<Rgba>;
+  // Every color a built-in theme ("dark" or "light") defines, without [colors].
+  static
+  auto ThemeColors(std::string_view theme) -> std::unordered_map<std::string, Rgba>;
 
   auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
   auto GetHighlightScopes() -> HighlightScopes;

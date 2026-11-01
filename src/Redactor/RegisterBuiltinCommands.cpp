@@ -4,11 +4,13 @@
 #include "RegisterLayoutCommands.cpp"
 #include "RegisterGitCommands.cpp"
 #include "RegisterEditorCommands.cpp"
+#include "RegisterSpellcheckCommands.cpp"
 #include "RegisterAiCommands.cpp"
 #include "RegisterDapCommands.cpp"
 #include "RegisterSqliteCommands.cpp"
 #include "RegisterRoadmapCommands.cpp"
 #include "RegisterWindowCommands.cpp"
+#include "Print.hpp"
 
 void RegisterBuiltinCommands(RedactorApp &app)
 {
@@ -16,9 +18,11 @@ void RegisterBuiltinCommands(RedactorApp &app)
   RegisterLayoutCommands(app);
   RegisterGitCommands(app);
   RegisterEditorCommands(app);
+  RegisterSpellcheckCommands(app);
   RegisterAgentCommands(app);
   RegisterAiCommands(app);
   RegisterDapCommands(app);
   RegisterSqliteCommands(app);
   RegisterRoadmapCommands(app);
+  RegisterPrintCommands(app);
 }

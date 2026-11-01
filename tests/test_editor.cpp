@@ -586,7 +586,8 @@ void test_box_selection_from_drag_start()
   // Text starts after the 92 px gutter; a click 1 px right of a column's
   // left edge lands on that column.
   F32 line_h = 16.0f * 1.5f;  // TextEngine.cpp's LINE_HEIGHT_SCALE
-  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, line * line_h + line_h / 2}; };
+  F32 top = ed.TextRect().y;  // below the breadcrumb bar
+  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, top + line * line_h + line_h / 2}; };
   Vector2f start = at(0, 4), end = at(1, 6);
   assert((ed.CursorAt(res, start.x, start.y) == BufferCurs{0, 1}));  // before a
   assert((ed.CursorAt(res, end.x, end.y) == BufferCurs{1, 6}));      // after d
@@ -1558,7 +1559,7 @@ void test_gutter_click_toggles_breakpoint()
   ev.button.button = SDL_BUTTON_LEFT;
   ev.button.clicks = 1;
   ev.button.x = 5;   // inside the breakpoint column
-  ev.button.y = 36;  // line 2 (0-based 1) at 24 px lines
+  ev.button.y = ed.TextRect().y + 36;  // line 2 (0-based 1) at 24 px lines, below the breadcrumb bar
   ed.Event(ev, res);
   assert((ed.breakpoints == std::vector<int>{2}));
   assert((reported == std::vector<int>{2}));
@@ -1583,8 +1584,10 @@ void test_mouse_text_selection_modes()
   ed.SetRect({0, 0, 800, 600});
   ed.buffer.Insert({0, 0}, "hello world\nsecond\nthird");
 
-  // Text starts after the 92 px gutter, 8 px a column, 24 px a line (no font).
-  auto at = [](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, line * 24.0f + 12}; };
+  // Text starts after the 92 px gutter and below the breadcrumb bar, 8 px a
+  // column, 24 px a line (no font).
+  F32 top = ed.TextRect().y;
+  auto at = [&](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, top + line * 24.0f + 12}; };
   auto click = [&](Vector2f p, I32 clicks) {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -1631,8 +1634,9 @@ void test_mouse_text_selection_modes()
 }
 REGISTER_TEST(test_mouse_text_selection_modes);
 
-// Opening a file that holds NUL bytes is refused rather than shown as text.
-void test_binary_file_is_refused()
+// A file that holds NUL bytes isn't shown as text: it opens as hex, with an
+// empty buffer, and saving it writes nothing (#468).
+void test_binary_file_opens_as_hex()
 {
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor binary file";
@@ -1645,16 +1649,18 @@ void test_binary_file_is_refused()
   HighlightScopes hl;
   ResourcePack res;
   ExtensionRegistry registry;
-  bool threw = false;
-  try {
+  {
     Editor ed(lsp, hl, res, registry, file.string());
-  } catch (const BinaryFileError &) {
-    threw = true;
+    assert(ed.IsHex() && !ed.is_dirty);
+    assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()).empty());
+    assert(!ed.Save());
   }
-  assert(threw);
+  std::ifstream in(file, std::ios::binary);
+  assert(std::string(std::istreambuf_iterator<char>(in), {}) == std::string("\x00\x01\x02\x03", 4));
+  in.close();
   fs::remove_all(dir);
 }
-REGISTER_TEST(test_binary_file_is_refused);
+REGISTER_TEST(test_binary_file_opens_as_hex);
 
 // Save writes the buffer to its file and clears dirty; a path that can't be
 // written fails and stays dirty. Save is refused for a tab with no file.

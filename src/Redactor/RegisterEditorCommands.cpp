@@ -81,6 +81,8 @@ void RegisterEditorCommands(RedactorApp &app)
                [](Editor &ed) { ed.DuplicateLines(false); });
   line_command("editor.action.deleteLines", "Delete Line", "Ctrl+Shift+K",
                [](Editor &ed) { ed.DeleteLines(); });
+  // Ctrl+J, as in Sublime (and VS Code on macOS); Ctrl+K Ctrl+J stays unfold all.
+  line_command("editor.action.joinLines", "Join Lines", "Ctrl+J", [](Editor &ed) { ed.JoinLines(); });
   line_command("editor.action.indentLines", "Indent Line", "Ctrl+]", [](Editor &ed) { ed.IndentLines(); });
   line_command("editor.action.outdentLines", "Outdent Line", "Ctrl+[", [](Editor &ed) { ed.OutdentLines(); });
   line_command("editor.action.jumpToBracket", "Go to Matching Bracket", "Ctrl+Shift+\\", [](Editor &ed) { ed.GoToMatchingBracket(); });
@@ -88,6 +90,65 @@ void RegisterEditorCommands(RedactorApp &app)
   line_command("editor.action.unfold", "Unfold", "Ctrl+Shift+]", [](Editor &ed) { ed.UnfoldAtCursor(); });
   line_command("editor.action.foldAll", "Fold All", "Ctrl+K Ctrl+0", [](Editor &ed) { ed.FoldAll(); });
   line_command("editor.action.unfoldAll", "Unfold All", "Ctrl+K Ctrl+J", [](Editor &ed) { ed.UnfoldAll(); });
+  // Bookmarks. F2 is Rename, so next/previous take Visual Studio's chords.
+  line_command("editor.action.toggleBookmark", "Toggle Bookmark", "Ctrl+F2",
+               [](Editor &ed) { ed.ToggleBookmark(ed.cursor_a.line); });
+  line_command("editor.action.nextBookmark", "Next Bookmark", "Ctrl+K Ctrl+N",
+               [](Editor &ed) { ed.JumpToBookmark(true); });
+  line_command("editor.action.previousBookmark", "Previous Bookmark", "Ctrl+K Ctrl+P",
+               [](Editor &ed) { ed.JumpToBookmark(false); });
+  line_command("editor.action.clearBookmarks", "Clear Bookmarks", "", [](Editor &ed) { ed.ClearBookmarks(); });
+  reg.Register({
+    .id = "editor.action.goToBookmark",
+    .title = "Go to Bookmark...",
+    .category = "Editor",
+    .execute = [](CommandContext &ctx) {
+      // Every open file's bookmarks, as "file:line" and the line's text.
+      struct Target { std::string path; I32 line; };
+      std::vector<Target> targets;
+      std::vector<RedactorWindow::PluginQuickPickItem> items;
+      std::filesystem::path root = GetProjectRoot(*ctx.window);
+      for (const auto &ed : ctx.window->app->editor_controller.editors) {
+        if (!ed || !ed->file_target.is_file || ed->IsSpecialTab()) continue;
+        std::string rel = std::filesystem::path(ed->file_target.filename).lexically_relative(root).generic_string();
+        if (rel.empty() || rel.starts_with("..")) rel = ed->file_target.filename;
+        for (I32 line : ed->bookmarks) {
+          const std::string &text = ed->buffer.lines[line].data;
+          size_t indent = text.find_first_not_of(" \t");
+          items.push_back({std::to_string(targets.size()), rel + ":" + std::to_string(line + 1),
+                           indent == std::string::npos ? "" : text.substr(indent)});
+          targets.push_back({ed->file_target.filename, line});
+        }
+      }
+      if (items.empty()) return false;
+
+      RedactorWindow *w = ctx.window;
+      auto &pick = w->plugin_quick_pick;
+      if (pick.open && pick.on_select) pick.on_select(nullptr);
+      pick.open = true;
+      pick.selected = 0;
+      pick.item_count = (IZ)items.size();
+      pick.execute = false;
+      pick.hovered = false;
+      pick.search.buf.clear();
+      pick.search.cursor = 0;
+      pick.search.sel_start = (size_t)-1;
+      pick.search.focused = true;
+      pick.placeholder = "Go to bookmark";
+      pick.items = std::move(items);
+      pick.on_select = [w, targets](const RedactorWindow::PluginQuickPickItem *item) {
+        if (!item) return;
+        const Target &target = targets[std::stoul(item->id)];
+        w->PushNavLocation();
+        TryOpenFile(*w, target.path);
+        Editor *ed = w->GetEditor();
+        if (!ed || ed->file_target.filename != target.path) return;
+        ed->cursor_a = ed->cursor_b = {Math::Min(target.line, (I32)ed->buffer.lines.size() - 1), 0};
+        ed->CenterScrollToCursor();
+      };
+      return true;
+    },
+  });
   // For the Edit menu: the editor handles these keys itself, so no shortcut.
   line_command("editor.action.cut", "Cut", "", [](Editor &ed) { if (!ed.read_only) ed.Cut(); });
   line_command("editor.action.copy", "Copy", "", [](Editor &ed) { ed.Copy(); });

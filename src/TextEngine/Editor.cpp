@@ -269,17 +269,22 @@ auto Editor::GetHighlights() -> const std::vector<TextLine> &
   } else if (this->is_diff) {
     return this->diff_segments;
   } else {
-    // Build plain text segments for files without syntax highlighting
+    // Plain text segments for files without syntax highlighting, built
+    // again only when the text or its color changed.
     Rgba text_color = this->hl.GetOr(this->hl.Map("editor.text"), {0xEEEEEEFF}).color;
-    this->plain_segments.resize(this->buffer.lines.size());
-    for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
-      auto &tl = this->plain_segments[i];
-      tl.style = TextLine::Style::DEFAULT;
-      I32 col_end = (I32)this->buffer.lines[i].length;
-      if (col_end > 0) {
-        tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
-      } else {
-        tl.segments.clear();
+    if (this->plain_segments_revision != this->buffer.revision || this->plain_segments_color != text_color) {
+      this->plain_segments_revision = this->buffer.revision;
+      this->plain_segments_color = text_color;
+      this->plain_segments.resize(this->buffer.lines.size());
+      for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
+        auto &tl = this->plain_segments[i];
+        tl.style = TextLine::Style::DEFAULT;
+        I32 col_end = (I32)this->buffer.lines[i].length;
+        if (col_end > 0) {
+          tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+        } else {
+          tl.segments.clear();
+        }
       }
     }
     base_lines = &this->plain_segments;
@@ -297,13 +302,15 @@ auto Editor::GetHighlights() -> const std::vector<TextLine> &
 static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
-  auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
+  // Not in a large file: the search can run to its end, every frame.
+  auto [mb_a, mb_b] = editor.is_large_file ? std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>>{}
+                                           : _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
 
   TextViewInfo view {
     .font_id = "font.code",
     .scroll = editor.view.scroll,
     .scroll_x = editor.view.scroll_x,
-    .view_box = editor.rect,
+    .view_box = editor.TextRect(), // below the breadcrumb bar
     .buffer = editor.buffer,
     .cursor_a = editor.cursor_a,
     .cursor_b = editor.cursor_b,
@@ -329,9 +336,11 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .symbol_highlights = &editor.lsp_highlights,
     .inlay_hints = &editor.lsp_inlay_hints,
     .decorations = editor.GetPluginDecorations(),
+    .spell_marks = &editor.SpellMarks(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
+    .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
     .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
     .show_whitespace = editor.show_whitespace,
@@ -339,7 +348,9 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     // A level is a tab stop in a file indented with tabs, else its indent size.
     .indent_unit = editor.doc_info.indent_style == DocIndentStyle::SPACES && editor.doc_info.indent_size > 0
                      ? (I32)editor.doc_info.indent_size : editor.res.tab_width,
+    .large_file = editor.is_large_file,
     .max_line_width_cache = &editor.max_line_width_cache,
+    .wrap_rows_cache = &editor.wrap_rows_cache,
     .vscrollbar = editor.show_vscrollbar ? &editor.vscrollbar : nullptr,
     .hscrollbar = editor.show_hscrollbar ? &editor.hscrollbar : nullptr,
   };
@@ -432,8 +443,9 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
   editor.enable_completions = true;
 
-  // Redetect foldable ranges; prune any folded_lines that no longer exist
-  editor.fold_ranges = DetectFoldRanges(editor.buffer);
+  // Redetect foldable ranges; prune any folded_lines that no longer exist.
+  // A large file has none: that would scan all of it on every edit.
+  editor.fold_ranges = editor.is_large_file ? std::vector<FoldRange>{} : DetectFoldRanges(editor.buffer);
   std::set<I32> valid_folded;
   for (I32 sl : editor.folded_lines) {
     for (const auto &fr : editor.fold_ranges) {
@@ -453,12 +465,46 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
 }
 
+// Moves the bookmarks with their lines' text for an edit about to be made
+// (a removal needs the lines as they still are). Lines broken off at a
+// line's start push it down; lines removed whole lose theirs; a line whose
+// tail joins the one above takes its bookmark there.
+static void _EdShiftBookmarks(Editor &editor, const TxtAction &edit)
+{
+  if (editor.bookmarks.empty()) return;
+  std::set<I32> moved;
+  if (edit.type == TxtAction::Type::INSERT) {
+    BufferCurs at = edit.range.from;
+    I32 added = (I32)std::count(edit.txt.begin(), edit.txt.end(), '\n');
+    if (added == 0) return;
+    for (I32 b : editor.bookmarks) {
+      moved.insert(b > at.line || (b == at.line && at.column == 0) ? b + added : b);
+    }
+  } else {
+    BufferCurs from = edit.range.from, to = edit.range.to;
+    if (to < from) std::swap(from, to);
+    I32 removed = to.line - from.line;
+    if (removed == 0) return;
+    bool to_left = to.column == 0 || to.column < editor.buffer.LineLength(to.line);
+    for (I32 b : editor.bookmarks) {
+      if (b < from.line) moved.insert(b);
+      else if (b == from.line) { if (from.column > 0) moved.insert(b); }
+      else if (b < to.line) continue;
+      else if (b == to.line) { if (to_left) moved.insert(from.line); }
+      else moved.insert(b - removed);
+    }
+  }
+  editor.bookmarks = std::move(moved);
+}
+
 static
 auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 {
   if (editor.is_diff || editor.read_only) {
     return;
   }
+
+  _EdShiftBookmarks(editor, edit);
 
   // Conflict hunks are refreshed only when the edit touches a marker line,
   // so typing stays free of a full-buffer scan (#436).
@@ -863,6 +909,23 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
+// Sees whether a file just loaded (`bytes` on disk) is large, and if so lets
+// go of what would work on all of it: the language extension (a tree-sitter
+// parse of the whole text on open and on every edit) and markdown tables.
+static
+auto _EdCheckLargeFile(Editor &editor, U64 bytes) -> void
+{
+  bool large = editor.large_file_threshold > 0 && bytes > editor.large_file_threshold;
+  for (UZ l = 0; !large && l < editor.buffer.lines.size(); l++) {
+    large = editor.buffer.lines[l].data.size() > Editor::LONG_LINE_THRESHOLD;
+  }
+  editor.is_large_file = large;
+  if (!large) return;
+  editor.ext_state = Box<ExtensionState>();
+  editor.extension = nullptr;
+  editor.is_markdown = false;
+}
+
 static
 void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
   // Gather ranges and text
@@ -899,6 +962,19 @@ void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
   });
 }
 
+
+// Shows the editor's file as hex, in place of any text: nothing to edit or
+// save, and nothing for a language server or the gutter to look at.
+static
+void _EdShowHex(Editor &editor)
+{
+  editor.can_show_table = false;
+  editor.is_markdown = false;
+  editor.is_dirty = false;
+  editor.enable_completions = false;
+  editor.hex_view = Box<HexView>::Make();
+  editor.hex_view->Open(editor.file_target.filename);
+}
 
 Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry)
   : lsp_service(lsp), hl(highlights), res(resources)
@@ -969,6 +1045,12 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     // is what later changes are measured against.
     DiskRecordPath(this->disk, this->file_target.filename);
   } else {
+    // Binary by its head: shown as hex, without reading it whole.
+    std::optional<std::vector<U8>> head = FS::ReadFileRange(filename, 0, DOC_SNIFF_BYTES);
+    if (head && DocIsBinary({(const char *)head->data(), head->size()})) {
+      _EdShowHex(*this);
+      return;
+    }
     // Stamped before reading: a write in between shows as a change later.
     std::optional<FS::FileStamp> stamp = DiskStampOf(filename);
     Doctor::Profile("Editor::LoadFile", [&]{
@@ -983,8 +1065,9 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 
   this->doc_info = DocDetect(*file);
-  if (this->doc_info.type == DocType::BINARY) {
-    throw BinaryFileError();
+  if (this->doc_info.type == DocType::BINARY) {  // past the head
+    _EdShowHex(*this);
+    return;
   }
 
   _EdNormalizeDocInfo(this->doc_info);
@@ -1002,12 +1085,12 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     }
   } else {
     this->buffer.Insert({}, conv_str);
+    _EdCheckLargeFile(*this, file->size());
 
     // didOpen before anything else about the file: _EdInvalidateSrc sends a
     // didChange, which rust-analyzer drops for a file it wasn't told is open
     // (and then never analyzes it).
-    LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
-    if (lsp_client) {
+    if (LspClient *lsp_client = this->GetLSP()) {
       lsp_client->SendOpenFile({
         .path = filename,
         .file = conv_str
@@ -1023,7 +1106,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
 
 bool Editor::Save()
 {
-  if (this->file_target.is_file) {
+  if (this->file_target.is_file && !this->hex_view) {
     auto text = RefCnt<const std::string>::Make(buffer.GetRange(buffer.GetWholeRange()));
     std::string buf_conv = DocConvToStr(*text, DocConvDir::WRITE, this->doc_info);
     bool existed = FS::GetFileModTime(this->file_target.filename).has_value();
@@ -1071,7 +1154,7 @@ Editor::~Editor()
   }
 
   if (this->file_target.is_file) {
-    LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
+    LspClient *lsp_client = this->GetLSP();  // none for a large file or a hex tab: never opened there
     if (lsp_client) {
       lsp_client->SendCloseFile({
         .path = this->file_target.filename,
@@ -1143,6 +1226,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
   if (this->image_view) {
     return this->image_view->Event(*this, event, resources);
+  }
+  if (this->hex_view) {
+    return this->hex_view->Event(*this, event, resources);
   }
 
   // The table handles its own input; keys mustn't edit the hidden text.
@@ -1522,7 +1608,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdStage(*this);
         TTF_Font *font = resources.GetFont("font.code");
         F32 line_height = TTF_GetFontSize(font) * 1.5f;
-        int page_lines = (int)(rect.h / line_height);
+        int page_lines = (int)(TextRect().h / line_height);
         if (page_lines < 1) page_lines = 1;
         MoveCursor(0, -page_lines);
         return true;
@@ -1531,7 +1617,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdStage(*this);
         TTF_Font *font = resources.GetFont("font.code");
         F32 line_height = TTF_GetFontSize(font) * 1.5f;
-        int page_lines = (int)(rect.h / line_height);
+        int page_lines = (int)(TextRect().h / line_height);
         if (page_lines < 1) page_lines = 1;
         MoveCursor(0, page_lines);
         return true;
@@ -1746,6 +1832,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     this->is_dragging = true;
     this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
+      if (this->ClickScopeBars(event.button.x, event.button.y)) {
+        this->is_dragging = false;
+        return true;
+      }
       for (const ReviewHit &hit : this->review_hits) {
         const Rect &r = hit.rect;
         F32 mx = event.button.x, my = event.button.y;
@@ -1778,7 +1868,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
           F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
-          I32 clicked_line = (I32)std::floor((event.button.y - rect.y + view.scroll) / line_height);
+          I32 clicked_line = (I32)std::floor((event.button.y - TextRect().y + view.scroll) / line_height);
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.lines.size() - 1);
 
 
@@ -1876,7 +1966,7 @@ bool Editor::IsFile(std::string_view path) const
 
 LspClient *Editor::GetLSP()
 {
-  if (this->file_target.is_file) {
+  if (this->file_target.is_file && !this->hex_view && !this->is_large_file) {
     return this->lsp_service.GetClient(this->file_target.filename);
   }
 
@@ -1929,6 +2019,7 @@ static void _EdAfterNonTypingEdit(Editor &editor)
 
 void Editor::Undo()
 {
+  if (this->hex_view) return;  // read-only
   Doctor::LogInfo("Undo");
   _EdUndo(*this);
   _EdAfterNonTypingEdit(*this);
@@ -1936,6 +2027,7 @@ void Editor::Undo()
 
 void Editor::Redo()
 {
+  if (this->hex_view) return;
   Doctor::LogInfo("Redo");
   _EdRedo(*this);
   _EdAfterNonTypingEdit(*this);
@@ -2152,7 +2244,7 @@ bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_l
   F32 line_height = TTF_GetFontSize(font) * 1.5f;
   if (line_height <= 0.0f) return false;
 
-  I32 line = (I32)std::floor((y - rect.y + view.scroll) / line_height);
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
   line = Math::Clamp<I32>(line, 0, (I32)buffer.lines.size() - 1);
 
   if (out_line) *out_line = line;
@@ -2166,7 +2258,8 @@ void Editor::RefreshGitBaseline()
   this->git_repo_root.clear();
   this->gutter_diff_dirty = true;
 
-  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff) {
+  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff || this->hex_view ||
+      this->is_large_file) {
     return;
   }
 
@@ -2199,7 +2292,8 @@ void Editor::RefreshGitBaseline()
 
 void Editor::UpdateGutterDiff()
 {
-  if (this->is_diff || this->IsSpecialTab()) {
+  // A large file's diff would copy and compare all of it every two seconds.
+  if (this->is_diff || this->IsSpecialTab() || this->hex_view || this->is_large_file) {
     this->gutter_diffs.clear();
     return;
   }
@@ -2400,11 +2494,13 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  bool replaces_text = this->table_view || this->image_view;
+  bool replaces_text = this->table_view || this->image_view || this->hex_view;
   if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
   if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
   if (this->image_view) {
     this->image_view->Draw(*this, this->rect, gfx, resources);
+  } else if (this->hex_view) {
+    this->hex_view->Draw(*this, this->rect, gfx, resources);
   } else if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {
@@ -2417,9 +2513,11 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
+    this->UpdateSpellcheck(vi, resources);
     vi.Draw(gfx, resources);
     this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
   }
+  this->DrawScopeBars(gfx, resources);
 }
 
 void Editor::ShowAsTable(ResourcePack &resources)
@@ -2444,6 +2542,62 @@ void Editor::ToggleTableView(ResourcePack &resources)
     this->table_view = Box<TableView>::Make();
     this->table_view->Open(*this, resources);
   }
+}
+
+bool Editor::ReopenAsHex()
+{
+  if (this->hex_view || this->is_dirty || !this->file_target.is_file || this->file_target.filename.empty() ||
+      this->is_diff || this->review || this->merge_view || this->IsSpecialTab()) {
+    return false;
+  }
+  if (this->image_view) {
+    this->image_view->Close(this->res);
+    this->image_view = Box<ImageView>();
+  } else if (LspClient *lsp_client = this->GetLSP()) {
+    lsp_client->SendCloseFile({.path = this->file_target.filename});
+  }
+  this->table_view = Box<TableView>();
+  this->buffer = Buffer();
+  this->action_log.Clear();
+  this->cursor_a = this->cursor_b = {};
+  this->extra_cursors.clear();
+  this->fold_ranges.clear();
+  this->folded_lines.clear();
+  _EdShowHex(*this);
+  return true;
+}
+
+bool Editor::ReopenAsText()
+{
+  if (!this->hex_view || !this->hex_view->head_is_text) return false;
+  const std::string &filename = this->file_target.filename;
+  std::optional<FS::FileStamp> stamp = DiskStampOf(filename);
+  std::optional<std::string> file = FS::ReadRawFileString(filename);
+  if (!file) return false;
+  DocInfo info = DocDetect(*file);
+  if (info.type == DocType::BINARY) return false;  // past the head
+
+  this->hex_view = Box<HexView>();
+  DiskRecordBytes(this->disk, stamp, *file);
+  _EdNormalizeDocInfo(info);
+  this->doc_info = info;
+  if (doc_info_override) doc_info_override(filename, this->doc_info);
+  std::string ext = std::filesystem::path(filename).extension().string();
+  this->can_show_table = ext == ".csv";
+  this->is_markdown = ext == ".md" || ext == ".markdown";
+  std::string text = DocConvToStr(*file, DocConvDir::READ, info);
+  this->buffer.Insert({}, text);
+  this->action_log.Clear();
+  this->cursor_a = this->cursor_b = {};
+  if (LspClient *lsp_client = this->GetLSP()) {
+    lsp_client->SendOpenFile({.path = filename, .file = text});
+  }
+  _EdInvalidateSrc(*this);
+  this->is_dirty = false;
+  this->enable_completions = false;
+  this->RefreshGitBaseline();
+  this->UpdateGutterDiff();
+  return true;
 }
 
 auto Editor::GetCursorRect(ResourcePack &/*res*/) -> Rect
@@ -2619,15 +2773,98 @@ void Editor::DeleteLines()
   I32 column = cursor_a.column;
   I32 line = first;
   if (last + 1 >= (I32)buffer.lines.size() && first > 0) {
-    // The last lines have no break after them: take the one before.
+    // The last lines have no break after them: take the one before, from
+    // its end (its own text, and bookmark, stay where they are).
     line = first - 1;
-    std::string kept = buffer.lines[first - 1].data;  // a copy: the removal frees the line's own text
-    ReplaceLines(first - 1, last + 1, kept);
+    _EdStage(*this);
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::REMOVE,
+      .range = {{first - 1, buffer.LineLength(first - 1)}, {last, buffer.LineLength(last)}},
+      .txt = buffer.GetRange({{first - 1, buffer.LineLength(first - 1)}, {last, buffer.LineLength(last)}})
+    });
+    _EdAfterNonTypingEdit(*this);
   } else {
     ReplaceLines(first, last + 1, "");
   }
   line = Math::Min(line, (I32)buffer.lines.size() - 1);
   cursor_a = cursor_b = {line, Math::Min(column, buffer.LineLength(line))};
+  _EdFocusCursor(*this);
+}
+
+// Lines [first, last] made into one: line first + i of them starts at column
+// starts[i] of it, minus the leads[i] blanks it lost.
+struct _EdJoin
+{
+  I32 first, last;
+  std::vector<I32> starts, leads;
+};
+
+void Editor::JoinLines()
+{
+  if (this->is_diff || this->read_only) return;
+  // Each cursor's lines (a range needs two), merged where they share one.
+  std::vector<CursorPair> cursors = GetAllCursors();
+  std::vector<std::pair<I32, I32>> ranges;
+  I32 last_line = (I32)buffer.lines.size() - 1;
+  for (CursorPair &cp : cursors) {
+    I32 first = Math::Min(cp.active.line, cp.anchor.line);
+    I32 last = Math::Min(Math::Max(Math::Max(cp.active.line, cp.anchor.line), first + 1), last_line);
+    if (first >= last) continue;
+    ranges.push_back({first, last});
+    // A cursor goes to its join: where its line ends now.
+    if (cp.active == cp.anchor) cp.active = cp.anchor = {first, buffer.LineLength(first)};
+  }
+  if (ranges.empty()) return;
+  std::sort(ranges.begin(), ranges.end());
+  std::vector<_EdJoin> joins;
+  for (auto [first, last] : ranges) {
+    if (!joins.empty() && first <= joins.back().last) {
+      joins.back().last = Math::Max(joins.back().last, last);
+    } else {
+      joins.push_back({first, last, {0}, {0}});
+    }
+  }
+
+  auto blank = [](char c) { return c == ' ' || c == '\t'; };
+  _EdStage(*this);
+  // Bottom up, so the joins above keep their places; each one top down.
+  for (auto join = joins.rbegin(); join != joins.rend(); ++join) {
+    for (I32 l = join->first + 1; l <= join->last; l++) {
+      const std::string &line = buffer.lines[join->first].data;
+      const std::string &next = buffer.lines[join->first + 1].data;
+      I32 lead = 0;
+      while (lead < (I32)next.size() && blank(next[lead])) lead++;
+      bool space = !line.empty() && !blank(line.back()) && lead < (I32)next.size() && next[lead] != ')' && next[lead] != ']';
+      BufferCurs at = {join->first, buffer.LineLength(join->first)};  // in characters; blanks are one byte
+      join->starts.push_back(at.column + (space ? 1 : 0));
+      join->leads.push_back(lead);
+      BufferRange range = {at, {join->first + 1, lead}};
+      _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buffer.GetRange(range)});
+      if (space) _EdDo(*this, TxtAction{.type = TxtAction::Type::INSERT, .range = {at, at}, .txt = " "});
+    }
+  }
+  _EdStage(*this);
+
+  // Every cursor end goes with its text, up by the lines joined above it.
+  auto map = [&joins](BufferCurs at) {
+    I32 removed = 0;
+    for (const _EdJoin &join : joins) {
+      if (at.line > join.last) {
+        removed += join.last - join.first;
+        continue;
+      }
+      I32 i = at.line - join.first;
+      if (i > 0) at = {join.first, join.starts[i] + Math::Max(0, at.column - join.leads[i])};
+      break;
+    }
+    return BufferCurs{at.line - removed, at.column};
+  };
+  for (CursorPair &cp : cursors) cp = {map(cp.active), map(cp.anchor)};
+  cursor_a = cursors[0].active;
+  cursor_b = cursors[0].anchor;
+  extra_cursors.assign(cursors.begin() + 1, cursors.end());
+  MergeCursors();
+  _EdAfterNonTypingEdit(*this);
   _EdFocusCursor(*this);
 }
 
@@ -2744,6 +2981,38 @@ void Editor::FoldAll()
 void Editor::UnfoldAll()
 {
   folded_lines.clear();
+}
+
+void Editor::ToggleBookmark(I32 line)
+{
+  if (line < 0 || line >= (I32)buffer.lines.size()) return;
+  if (!bookmarks.erase(line)) bookmarks.insert(line);
+}
+
+void Editor::ClearBookmarks()
+{
+  bookmarks.clear();
+}
+
+bool Editor::JumpToBookmark(bool forward)
+{
+  if (bookmarks.empty()) return false;
+  I32 line;
+  if (forward) {
+    auto it = bookmarks.upper_bound(cursor_a.line);
+    line = it != bookmarks.end() ? *it : *bookmarks.begin();
+  } else {
+    auto it = bookmarks.lower_bound(cursor_a.line);
+    line = it != bookmarks.begin() ? *std::prev(it) : *bookmarks.rbegin();
+  }
+  // Open every fold that hides the line.
+  for (const FoldRange &range : fold_ranges) {
+    if (line > range.start_line && line <= range.end_line) folded_lines.erase(range.start_line);
+  }
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  cursor_a = cursor_b = {line, 0};
+  _EdFocusCursor(*this);
+  return true;
 }
 
 void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,

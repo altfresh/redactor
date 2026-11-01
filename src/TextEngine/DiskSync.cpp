@@ -105,7 +105,7 @@ auto DiskProbe(Editor &editor, const DiskRecord &record, bool dirty, DiskNow &no
 bool Editor::TracksDisk() const
 {
   return this->file_target.is_file && !this->file_target.filename.empty() && !this->is_diff && !this->review &&
-         !this->read_only && !this->IsImage() && !this->is_sql_scratch && !this->IsSpecialTab() && FS::IsBackendLocal();
+         !this->read_only && !this->IsImage() && !this->IsHex() && !this->is_sql_scratch && !this->IsSpecialTab() && FS::IsBackendLocal();
 }
 
 bool Editor::SaveWouldOverwrite()

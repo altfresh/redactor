@@ -15,10 +15,12 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/HexView.hpp"
 #include "TextEngine/ImageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "TextEngine/SpellChecker.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/RefCnt.hpp"
 #include "TextEngine/VimEngine.hpp"
@@ -43,12 +45,6 @@ struct EditorEvent {
 };
 
 struct MergeView; // TextEngine/MergeView.hpp
-
-// Thrown when opening a file that isn't text (an image, a PDF...).
-struct BinaryFileError : std::runtime_error
-{
-  BinaryFileError() : std::runtime_error("Can't open a binary file") {}
-};
 
 struct EditorFileTarget
 {
@@ -99,6 +95,36 @@ struct GhostText
   auto SplitWord() const -> std::pair<std::string, std::string>;
 };
 
+// A block of the text, from the fold ranges: its header line and the lines it
+// spans (inclusive), named by the header line (see Editor::ScopesAt).
+struct EditorScope
+{
+  I32 header_line;
+  I32 end_line;
+  std::string label;
+};
+
+// A pinned header of sticky scroll, as drawn (window coordinates).
+struct StickyHit
+{
+  I32 line;
+  Rect rect;
+};
+
+// A piece of the breadcrumb bar: a path segment (line -1) or a block around
+// the cursor (line: its header line).
+struct Breadcrumb
+{
+  std::string label;
+  I32 line;
+};
+
+struct BreadcrumbHit
+{
+  Breadcrumb crumb;
+  Rect rect;
+};
+
 struct Editor
 {
   Buffer buffer;
@@ -131,6 +157,15 @@ struct Editor
   Box<ImageView> image_view;
   bool IsImage() const { return (bool)this->image_view; }
   ImageView *Image() const { return this->image_view.get(); }
+  // Set for a file shown as hex (one that isn't text, or any file reopened
+  // as hex): read-only, with an empty buffer, no LSP and no git gutter.
+  Box<HexView> hex_view;
+  bool IsHex() const { return (bool)this->hex_view; }
+  HexView *Hex() const { return this->hex_view.get(); }
+  // The same tab as hex, or back as text. False when it can't: hex needs a
+  // file without unsaved changes, text a hex tab whose file is text.
+  bool ReopenAsHex();
+  bool ReopenAsText();
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
@@ -168,8 +203,34 @@ struct Editor
 
   // Code folding
   MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
+  WrapRowsCache wrap_rows_cache;           // likewise
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
+  // Lines with a bookmark; edits carry them along with their line's text.
+  std::set<I32>          bookmarks;
+
+  // The blocks `line` is in, outermost first: one per header line (the
+  // widest fold range starting there; a lone "{" line takes the line above
+  // as its header). Empty for a line out of range.
+  auto ScopesAt(I32 line) const -> std::vector<EditorScope>;
+  // Sticky scroll: the headers of the blocks the top of the view is inside
+  // stay pinned over the text, each pushed up by its block's end.
+  bool sticky_scroll = true;
+  static constexpr int STICKY_SCROLL_MAX_LINES = 5;
+  std::vector<StickyHit> sticky_hits; // drawn last frame, outermost first
+  // Breadcrumbs: a bar above the text with the file's path under
+  // project_root and the blocks around the cursor. The text starts below it.
+  bool show_breadcrumbs = true;
+  auto Breadcrumbs(std::string_view project_root) const -> std::vector<Breadcrumb>;
+  static inline std::function<std::string(const Editor &)> project_root_for; // the app sets it
+  std::vector<BreadcrumbHit> breadcrumb_hits; // drawn last frame, left to right
+  // Where the text is drawn: rect, below the breadcrumb bar while it shows.
+  auto TextRect() const -> Rect;
+  // Draws the pinned headers and the bar over the text, and fills their hits.
+  void DrawScopeBars(GfxBuilder &gfx, ResourcePack &resources);
+  // A left click on the bar or a pinned header (a block's goes to its
+  // header): false if (x, y) is on neither.
+  bool ClickScopeBars(F32 x, F32 y);
 
   // Merge conflict markers (refreshed on edit, same cadence as fold_ranges),
   // and the same blocks as hunks (see HunksFromConflictBlocks).
@@ -284,6 +345,10 @@ struct Editor
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   std::vector<TextLine> plain_segments;
+  // What plain_segments were built for: rebuilt when the text or color changes,
+  // not on every call (several a frame).
+  U64 plain_segments_revision = 0;
+  Rgba plain_segments_color = 0;
   // The colored segments of every line, as the editor draws them (and the
   // minimap mirrors): the extension's highlights, the diff's, or plain text.
   auto GetHighlights() -> const std::vector<TextLine> &;
@@ -299,6 +364,14 @@ struct Editor
   // saved, navigated to or reported as the open file.
   bool IsSpecialTab() const { return is_home || is_settings || is_keybindings || is_roadmap || is_extension_detail; }
   bool is_sql_scratch=false; // SQLite query editor tab, not a real file on disk
+  // A file too big to treat as code: no syntax highlighting, folds, git
+  // gutter or language server, so loading, editing and drawing it stay
+  // proportional to what is on screen. Set on load when the file is over
+  // large_file_threshold bytes (0: no limit) or has a line longer than
+  // LONG_LINE_THRESHOLD (minified JSON, say).
+  static constexpr U64 LONG_LINE_THRESHOLD = 256 * 1024;
+  U64 large_file_threshold = 20ull * 1024 * 1024;  // from the settings (apply_default_settings)
+  bool is_large_file = false;
   bool is_focus_request;
   TxtActionLog action_log;
   ResourcePack &res;
@@ -475,6 +548,11 @@ struct Editor
   // them with the indentation of the cursor's line.
   void DuplicateLines(bool below);
   void DeleteLines();
+  // Joins the cursor's line with the next, or all the lines a selection
+  // spans, at every cursor, as one undo step: each line break and the next
+  // line's leading blanks become one space (none after a blank or before a
+  // closing bracket). A cursor lands on its join; a selection keeps its text.
+  void JoinLines();
   void InsertLine(bool below);
   // Indent or outdent the cursor's line, or every line a selection touches,
   // a level, wherever the cursor is in them (Tab at the cursor inserts a level
@@ -491,6 +569,36 @@ struct Editor
   void UnfoldAtCursor();
   void FoldAll();
   void UnfoldAll();
+  // Bookmarks: toggled per line (none past the buffer's end), or all
+  // cleared. Jumping puts the cursor at the start of the next (or previous)
+  // bookmarked line, wrapping around and opening a fold that hides it; false
+  // if there are none.
+  void ToggleBookmark(I32 line);
+  void ClearBookmarks();
+  bool JumpToBookmark(bool forward);
+
+  // Spellcheck of the prose: every line of a file without a highlighter,
+  // Markdown outside its code and link targets, and the comments of any other
+  // file. Words are checked per frame for the lines in view (never inside an
+  // edit), and kept until the text or the checker's words change.
+  bool spellcheck = true;
+  static inline SpellChecker *spell_checker = nullptr;  // the app's; null: no spellcheck
+  // The misspellings found so far, by line then column; none while off.
+  auto SpellMarks() const -> const std::vector<SpellMark> &;
+  // The misspelling at `at` or touching it (`at` just after its last letter).
+  auto MisspellingAt(BufferCurs at) -> std::optional<SpellMark>;
+  // Selects the next/previous misspelling from cursor_a (cursor_b at its
+  // start, cursor_a at its end), wrapping around and checking the lines on the
+  // way that haven't been; false if there is none (the cursor stays).
+  bool NextMisspelling(bool forward);
+  void UpdateSpellcheck(TextViewInfo &view_info, ResourcePack &resources);
+  struct
+  {
+    std::vector<SpellMark> marks;
+    std::vector<U8> checked;       // per line: its marks are in `marks`
+    U64 buffer_revision = 0;       // what `marks` were found in
+    U64 words_revision = 0;        // and with
+  } spell_state;
 
   // Diagnostics (LSP and plugin/ext-provided)
   std::vector<LspDiagnostic> plugin_diagnostics;

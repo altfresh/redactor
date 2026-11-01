@@ -270,6 +270,16 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Spellcheck", text_color);
+      if (PutToggle(ui, "toggle_spellcheck", config.editor.spellcheck)) {
+        config.editor.spellcheck = !config.editor.spellcheck;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->spellcheck = config.editor.spellcheck;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Auto-Close Pairs", text_color);
       if (PutToggle(ui, "toggle_auto_close", config.editor.auto_close_pairs)) {
         config.editor.auto_close_pairs = !config.editor.auto_close_pairs;
@@ -321,6 +331,26 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;
         window.minimap.show = config.editor.minimap;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Sticky Scroll", text_color);
+      if (PutToggle(ui, "toggle_sticky_scroll", config.editor.sticky_scroll)) {
+        config.editor.sticky_scroll = !config.editor.sticky_scroll;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->sticky_scroll = config.editor.sticky_scroll;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Breadcrumbs", text_color);
+      if (PutToggle(ui, "toggle_breadcrumbs", config.editor.breadcrumbs)) {
+        config.editor.breadcrumbs = !config.editor.breadcrumbs;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_breadcrumbs = config.editor.breadcrumbs;
+        }
         window.app->SaveConfig();
       }
     ui.End();

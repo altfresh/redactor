@@ -119,4 +119,10 @@ struct TreeSitter
   static auto InputEdit(const Buffer &buf, const TextEdit &edit) -> TSInputEdit;
   auto Reparse(const HighlightScopes &hl, const Buffer &buf) -> void;
   auto GetSegments() const -> const std::vector<TextLine> &;
+  // What the highlight query captures as one of `names` (a name stands for
+  // itself and "<name>.<more>"), in the injected languages too, on lines
+  // [line_from, line_to] and clipped to them. Spellcheck reads a file's
+  // "comment" this way, and leaves Markdown's code ("text.literal") alone.
+  auto CaptureRanges(const Buffer &buf, const std::vector<std::string_view> &names,
+                     int line_from, int line_to) const -> std::vector<BufferRange>;
 };
