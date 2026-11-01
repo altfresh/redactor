@@ -3361,7 +3361,7 @@ static int Lua_SqliteClose(lua_State *L)
 static int Lua_SqliteIsOpen(lua_State *L)
 {
   int handle = (int)luaL_checkinteger(L, 1);
-  bool ok = SqliteHostApi::IsOpen(handle);
+  bool ok = SqliteCallerPermitted(L) && SqliteHostApi::IsOpen(handle);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -3369,7 +3369,8 @@ static int Lua_SqliteIsOpen(lua_State *L)
 static int Lua_SqliteLastError(lua_State *L)
 {
   int handle = (int)luaL_checkinteger(L, 1);
-  std::string err = SqliteHostApi::GetLastError(handle);
+  std::string err = SqliteCallerPermitted(L) ? SqliteHostApi::GetLastError(handle)
+                                             : "Permission denied: 'sqlite' or 'database' required";
   lua_pushstring(L, err.c_str());
   return 1;
 }

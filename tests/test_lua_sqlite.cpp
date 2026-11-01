@@ -186,6 +186,8 @@ void test_lua_sqlite_needs_permission()
       assert(#sqlite.tables(h) == 0)
       assert(sqlite.schema(h, "secrets") == "")
       assert(#sqlite.tableInfo(h, "secrets") == 0)
+      assert(not sqlite.isOpen(h))
+      assert(sqlite.lastError(h):find("Permission"))
       assert(not sqlite.close(h))
       return true
     end
