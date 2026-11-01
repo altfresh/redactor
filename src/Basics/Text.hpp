@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cctype>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -28,4 +29,15 @@ inline auto TrimSpace(std::string_view text) -> std::string_view
   size_t end = text.size();
   while (end > start && std::isspace((unsigned char)text[end - 1])) end--;
   return text.substr(start, end - start);
+}
+
+// Joins two path pieces with a single '/'. An empty `dir` gives `name` (not
+// "/name"), and a `dir` that already ends in '/' gets no second one. Neither
+// piece is otherwise touched: `name` may be absolute or empty ("dir/").
+inline auto JoinPath(std::string_view dir, std::string_view name) -> std::string
+{
+  std::string out(dir);
+  if (!out.empty() && out.back() != '/') out += '/';
+  out += name;
+  return out;
 }
