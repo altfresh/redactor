@@ -236,11 +236,13 @@ void test_app_editor_commands_ghost_text()
   assert(TestApp::Text(*ed) == "x foo bar\n");
   assert(ed->ghost.text.empty());
 
-  // Trigger asks for a suggestion: pending until the next frame sends the
-  // request (when the LLM is on), so either shows it was asked for.
-  auto request_before = ed->ghost.request_id;
-  assert(t.Command("llm.triggerCompletion"));
-  assert(ed->ghost.pending || ed->ghost.request_id != request_before);
+  // Trigger asks for a suggestion: pending, with the debounce already past.
+  // Checked before any frame runs: a frame sends the request once the app has
+  // been up longer than the debounce, and with no LLM running in tests that
+  // clears `pending` and leaves no request id to look at.
+  assert(t.Command("llm.triggerCompletion", 0));
+  assert(ed->ghost.pending);
+  assert(ed->last_edit_time == 0);
 }
 REGISTER_TEST(test_app_editor_commands_ghost_text);
 

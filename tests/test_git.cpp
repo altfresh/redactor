@@ -291,12 +291,12 @@ void test_git_service()
   }
 
   // 5b. Test GetFileHistory and GetCommitFileDiff on a file with known history
-  auto file_history = GitService::GetFileHistory(*repo, "src/Redactor/GitService.cpp", 5);
+  auto file_history = GitService::GetFileHistory(*repo, "src/Services/GitService.cpp", 5);
   assert(!file_history.empty());
   assert(!file_history[0].hash.empty());
   assert(!file_history[0].summary.empty());
 
-  std::string commit_file_diff = GitService::GetCommitFileDiff(*repo, file_history[0].hash, "src/Redactor/GitService.cpp");
+  std::string commit_file_diff = GitService::GetCommitFileDiff(*repo, file_history[0].hash, "src/Services/GitService.cpp");
   assert(!commit_file_diff.empty());
   assert(commit_file_diff.find("GitService.cpp") != std::string::npos);
 

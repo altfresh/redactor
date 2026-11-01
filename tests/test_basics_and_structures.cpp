@@ -804,8 +804,13 @@ void test_structures_and_fold_detection()
   auto large_folds = DetectFoldRanges(large_buf);
   auto t_end = std::chrono::high_resolution_clock::now();
   double elapsed_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
+  printf("  fold detection, 15000 lines: %.1f ms\n", elapsed_ms);
   assert(large_folds.size() >= 5000);
-  assert(elapsed_ms < 200.0); // O(N) executes in a few milliseconds
+  // O(N): a few milliseconds when optimized. Unoptimized with sanitizers it is
+  // ~40x slower and over the limit under parallel load, so timed only there.
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+  assert(elapsed_ms < 200.0);
+#endif
 }
 REGISTER_TEST(test_structures_and_fold_detection);
 
@@ -1774,7 +1779,15 @@ void test_search_matcher_regex_survives_hostile_input()
     SearchMatcher m("[\\s\\S]*zzz", opts);
     m.FindAll(big);  // no match, quadratic: whichever way it ends, it ends
     SearchMatcher found("compute\\((\\d+)\\);\\nint", opts);
-    assert(!found.FindAll(big).empty());
+    auto hits = found.FindAll(big);
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+    assert(!hits.empty());
+#else
+    // Unoptimized with sanitizers, the regex engine can use up the search's
+    // 500 ms budget on a megabyte: then it says so instead of finding nothing.
+    assert(!hits.empty() || found.TimedOut());
+#endif
+    assert(!found.FindAll(big.substr(0, 20000)).empty());
   }
 }
 REGISTER_TEST(test_search_matcher_regex_survives_hostile_input);

@@ -15,6 +15,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: true
+          # The git tests read this repository's own history (a file's log,
+          # HEAD~1), which a one-commit checkout doesn't have.
+          fetch-depth: 0
 
       - name: Install Dependencies
         run: |

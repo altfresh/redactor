@@ -144,12 +144,13 @@ struct TestApp
     this->Frames(1);
   }
 
-  // Runs a registered command against the first window, as the palette does.
-  bool Command(std::string_view id)
+  // Runs a registered command against the first window, as the palette does,
+  // then `frames` frames (0 to see what the command itself did).
+  bool Command(std::string_view id, int frames = 1)
   {
     CommandContext ctx(this->Window());
     bool ran = this->app->commands.Execute(id, ctx);
-    this->Frames(1);
+    this->Frames(frames);
     return ran;
   }
 

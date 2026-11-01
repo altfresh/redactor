@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "Services/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
+#include "Services/LspService.hpp"
 #include "Basics/FS.hpp"
 #include <cassert>
 #include <filesystem>
@@ -88,6 +89,16 @@ void test_remote_client_direct_lsp_and_term()
 
   RedactorServer server;
   server.workspace_dir = fs::weakly_canonical(root).string();
+#ifndef _WIN32
+  // A language server for .cpp that reads and never answers, so the test
+  // doesn't need clangd installed: open, change, attach and close only track
+  // the session on the server.
+  LspLaunch launch;
+  launch.name = "fake";
+  launch.lang_ids = {{".cpp", "cpp"}};
+  launch.args = {"sh", "-c", "cat > /dev/null"};
+  server.custom_lsp_launches = {launch};
+#endif
 
   RemoteClient client;
   client.SetDirectDispatcher([&server](const std::string &raw, const std::string &cid) {
