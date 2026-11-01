@@ -90,7 +90,9 @@ void RegisterAiCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->NavigateBack();
       return true;
-    }
+    },
+    // Alt+Left/Right in a find, REPL or picker field must not move the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({
@@ -101,7 +103,9 @@ void RegisterAiCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->NavigateForward();
       return true;
-    }
+    },
+    // Alt+Left/Right in a find, REPL or picker field must not move the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
   });
 
   reg.Register({

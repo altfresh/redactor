@@ -65,8 +65,9 @@ void RegisterSqliteCommands(RedactorApp &app)
       ExtHost::CallScope scope(ctx.window->app->ext_host, ctx.window);
       return ctx.window->app->ext_host.ExecuteCommand("sqlite.runQuery");
     },
+    // Ctrl+Enter in a REPL, agent or picker field must not run the query in the editor behind it.
     .when = [](const CommandContext &ctx) {
-      return ctx.window->app->ext_host.IsPluginEnabled("sqlite");
+      return ctx.window->app->ext_host.IsPluginEnabled("sqlite") && !ctx.window->TextFieldHasKeys();
     }
   });
 

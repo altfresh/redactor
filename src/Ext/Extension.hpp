@@ -107,6 +107,11 @@ struct ExtHost
   // doesn't need RedactorWindow's full (SDL-heavy, test-target-excluded)
   // definition.
   std::function<Editor*(RedactorWindow*)> get_active_editor;
+  // Whether a text field (find box, REPL, picker...) or the terminal has the
+  // window's keys: then a plugin command's shortcut leaves the key to it
+  // instead of acting on the editor behind. Set by RedactorApp; null (unit
+  // tests): never.
+  std::function<bool(RedactorWindow*)> field_has_keys;
 
   // Actually shows a widget tree as a modal dialog on a window — set by
   // RedactorApp at startup, invoked by UmkaHostApi's ui::showModal

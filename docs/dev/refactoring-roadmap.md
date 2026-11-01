@@ -38,13 +38,24 @@ Fixed:
 - `Config::Validate()` had no caller outside tests, and let NaN through. The app now clamps the
   loaded settings (`Config::ClampToValid`) and warns in the log and a toast.
 - F9 in the find box or DAP REPL set a breakpoint on the editor line behind it. (#494)
+- F7, Shift+F7 and Ctrl+Alt+1/2/3 moved through or resolved merge hunks behind a focused field. (#518)
+- The shortcut audit's other leaks behind a focused field: Alt+Left/Right went back or forward in the
+  editor, Ctrl+Enter ran the SQLite query, and plugin shortcuts (Ctrl+/ comment toggle, Ctrl+Shift+U
+  and Ctrl+Alt+L case transform, Ctrl+Enter `sqlite.runQuery`) changed the editor's text; Ctrl+Shift+U
+  did that from the terminal too. (#525)
 - `std::tolower` on a signed `char` in the picker matchers (UB for bytes >= 0x80). (#493)
 - The LSP and ACP clients had no request timeouts: a hung server kept pending entries forever.
   Requests now have per-method deadlines and come back once as `timed_out`. (Track 6)
 
 Open:
 - WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
-- F7 `merge.nextConflict` has no `when` gate, like F9 had. Other shortcut commands are unaudited.
+- Text fields don't keep the keys they don't use. Opening the find box or clicking the REPL leaves
+  the editor focused, so a key that neither the field nor a shortcut takes (Ctrl+L, or Ctrl+Alt+L
+  now that its plugin shortcut is gated) still reaches the editor's own key handling behind it.
+  Belongs to the `InputLayer` stage below.
+- A sequence prefix (Ctrl+K; vim's Ctrl+W; emacs's Ctrl+X) is taken by `Keymap::Feed` before any
+  `when` runs, so in a field handled after the shortcuts (REPL, agent prompt, outline filter) the
+  prefix never reaches it: emacs's Ctrl+X doesn't cut there.
 - `DapService` puts every variables response into one flat list, so nested variables can't be shown.
 - Tests that fail now and then under full-suite load and pass alone:
   `test_whitespace_and_guides_together`, `test_app_connect_frames_read_local_project`,
@@ -100,8 +111,10 @@ About 130 of the 287 binding functions were parallel copies, and the shared core
 
 ### 4. App shell and input
 - Done: `FuzzyMatch` and `HandlePickerNavKey` (#493), the F9 gate and input tests (#494).
-- Next: audit every shortcut-bound command for a missing `when` gate, F7 first. S.
-- Then: an explicit, ordered `InputLayer` table over the existing `Handle*` functions in
+- Done: the `when` gate audit of every shortcut-bound command, all presets and the bundled plugins'
+  (#518 for the merge keys, then #525), pinned by
+  `test_app_editor_commands_gated_keys_with_field_focused`.
+- Next: an explicit, ordered `InputLayer` table over the existing `Handle*` functions in
   `RedactorWindow::Event` (about 150 lines). The window and mouse pre-passes stay outside it; the AI
   edit block splits into a modal half and a filter half. M.
 - Then: typed facades on `CommandContext` (`ctx.Editor()` first, 49 uses), one command group at a

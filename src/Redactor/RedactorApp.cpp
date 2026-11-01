@@ -215,6 +215,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   // Load extensions
   this->ext_host.get_active_editor = [](RedactorWindow *w) { return w ? w->GetEditor() : nullptr; };
+  this->ext_host.field_has_keys = [](RedactorWindow *w) { return w && (w->TextFieldHasKeys() || w->TerminalHasKeys()); };
   this->ext_host.show_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
       WeakRef<UmkaRunner> runner, std::string on_result_fn) {
     if (!w) return;
