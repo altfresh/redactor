@@ -429,6 +429,24 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
         case RedactorWindow::ContextZone::EDITOR:
           PutEditorContextMenu(window, context_menu);
           break;
+        case RedactorWindow::ContextZone::ACTIVITY_BAR: {
+          const std::string &id = window.context_menu.target_path;
+          if (context_menu.AddButton("Hide from Activity Bar")) {
+            // Hiding the open view shows the File Tree instead.
+            for (const SidebarEntry &entry : window.activity_bar) {
+              if (entry.id != id) continue;
+              bool open = entry.panel.empty() ? window.sidebar_view == entry.kind
+                                              : window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == entry.panel;
+              if (open) window.sidebar_view = SidebarViewKind::FILE_TREE;
+            }
+            SetSidebarEntryShown(window, id, false);
+          }
+          if (context_menu.AddButton("Configure Activity Bar...")) {
+            window.sidebar_view = SidebarViewKind::SETTINGS;
+            window.layout.show_sidebar_panel = true;
+          }
+          break;
+        }
         case RedactorWindow::ContextZone::NONE:
           break;
         }

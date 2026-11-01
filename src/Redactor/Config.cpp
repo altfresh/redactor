@@ -270,6 +270,7 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
   for (auto [key, out] : {std::pair{"terminal_cmd", &into.terminal_cmd}, std::pair{"agent_cmd", &into.agent_cmd},
                           std::pair{"sidebar_hidden", &into.sidebar_hidden},
+                          std::pair{"sidebar_order", &into.sidebar_order},
                           std::pair{"agent_templates", &into.agent_templates},
                           std::pair{"font_fallback", &into.font_fallback}}) {
     if (std::optional<Error> error = _LoadStrings(toml, key, *out, key)) return error;
@@ -589,6 +590,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "vim_mode", vim_mode, defaults.vim_mode, flag(vim_mode));
   line(top, "sidebar_side", sidebar_side, defaults.sidebar_side, _TomlString(sidebar_side));
   line(top, "sidebar_hidden", sidebar_hidden, defaults.sidebar_hidden, string_array(sidebar_hidden));
+  line(top, "sidebar_order", sidebar_order, defaults.sidebar_order, string_array(sidebar_order));
   if (!top.empty()) toml += "\n" + top;
 
   std::string debug;

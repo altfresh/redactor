@@ -23,6 +23,14 @@ bool SelectGitPanel(RedactorWindow &window);
 bool SelectSqlitePanel(RedactorWindow &window);
 // Opens a SQLite database via the extension explorer, falling back to native SqliteView if disabled.
 bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path);
+// The activity bar's configurable entries in their configured order, hidden ones too.
+// The File Tree, Extensions and Settings are always shown and aren't among them.
+std::vector<SidebarEntry> SidebarEntries(RedactorWindow &window);
+bool SidebarEntryShown(const RedactorApp &app, const std::string &id);
+// Shows or hides an entry (the Agent one turns the agent feature on or off) and saves the config.
+void SetSidebarEntryShown(RedactorWindow &window, const std::string &id, bool shown);
+// Moves an entry delta places along the configured order and saves the config.
+void MoveSidebarEntry(RedactorWindow &window, const std::string &id, int delta);
 
 // Popups, Menus, Modals & Pickers (implemented in Redactor_Views_Modals.cpp)
 void PutCompletions(RedactorWindow &window, UiBuilder &ui);

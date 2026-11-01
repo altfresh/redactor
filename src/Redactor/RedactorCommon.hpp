@@ -29,6 +29,16 @@ enum class SidebarViewKind
 // The name a view is saved and configured under ("file_tree", "doctor", ...). Defined in SessionStorage.cpp.
 const char *SidebarKindToString(SidebarViewKind kind);
 
+// One icon on the activity bar: a built-in view or an extension's panel.
+struct SidebarEntry
+{
+  std::string id;    // what sidebar_hidden and sidebar_order name it by: SidebarKindToString, or the panel key
+  std::string title;
+  std::string icon;  // image resource
+  SidebarViewKind kind = SidebarViewKind::FILE_TREE; // PLUGIN_PANEL for an extension's panel
+  std::string panel; // the panel key ("<plugin>/<panel id>") it shows, if a panel (Source Control, SQLite are too)
+};
+
 enum class FilePickerMode
 {
   NONE,

@@ -10,6 +10,7 @@ permissions = ["git"]
 id = "git"
 title = "Source Control"
 render = "renderGitPanel"
+icon = "git"
 
 [[commands]]
 id = "git.refresh"

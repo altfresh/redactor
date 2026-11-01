@@ -69,6 +69,7 @@ struct RedactorWindow
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
+  std::vector<SidebarEntry> activity_bar; // this frame's activity bar icons (Redactor_Views_Sidebar.cpp)
   std::string last_active_document_path;
   UiArena ui_arena; // Recycled linear arena for UI elements across frames (#112)
 
@@ -270,7 +271,7 @@ struct RedactorWindow
 
   // What was right-clicked decides the menu; anywhere else (minimap, title
   // bar, status bar, terminal...) gets none.
-  enum class ContextZone { NONE, FILE_TREE, TAB, EDITOR };
+  enum class ContextZone { NONE, FILE_TREE, TAB, EDITOR, ACTIVITY_BAR };
 
   // A place that owns a context menu. Registered while the UI is built (and
   // while the editors are laid out); a right-click picks the last one
@@ -281,7 +282,7 @@ struct RedactorWindow
     U64 hash = 0;                   // the element whose rect it is (looked up at click time, so it follows scrolling) ...
     Rect rect = {};                 // ... or, with hash 0, this rect
     bool exact = false;             // with a hash: only when it is also the smallest interactive element under the click (so what is drawn over it shadows it)
-    std::string target_path = "";   // FILE_TREE
+    std::string target_path = "";   // FILE_TREE; ACTIVITY_BAR: the entry's id
     uint64_t leaf_id = 0;           // TAB, EDITOR
     int tab_pos = -1;               // TAB
   };
@@ -294,7 +295,7 @@ struct RedactorWindow
     bool open = false;
     Vector2f pos = Vector2f{0, 0};
     ContextZone zone = ContextZone::NONE;
-    std::string target_path = "";  // FILE_TREE: the row's path
+    std::string target_path = "";  // FILE_TREE: the row's path; ACTIVITY_BAR: the entry's id
     uint64_t leaf_id = 0;           // TAB, EDITOR: the pane
     int tab_pos = -1;               // TAB: position in the pane's tab bar
     bool closing = false;           // left button released: close after this frame

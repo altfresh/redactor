@@ -93,8 +93,11 @@ struct Config
   bool vim_mode = false;
   // Which side of the window the sidebar is on: "left" or "right".
   std::string sidebar_side = "left";
-  // Sidebar views left off the activity bar, by the names session.json uses.
-  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "extensions", "sqlite"};
+  // Activity bar entries left off it: built-in views by the names session.json
+  // uses, extension panels by "<plugin>/<panel id>" (see SidebarEntries).
+  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "sqlite"};
+  // The order of the activity bar entries named here; the rest follow in the default order.
+  std::vector<std::string> sidebar_order;
   LlmConfig llm;
   EditorConfig editor;
   PrConfig pr;

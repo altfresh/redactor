@@ -10,6 +10,7 @@ permissions = ["sqlite", "storage"]
 id = "explorer"
 title = "SQLite Explorer"
 render = "renderSqlitePanel"
+icon = "sqlite"
 
 [[commands]]
 id = "sqlite.openDatabase"
