@@ -1,5 +1,5 @@
 // The Umka plugins' sqlite module (UmkaHostApi, "sqlite.um"): the 'sqlite'
-// permission on every function.
+// permission and handle ownership on every function.
 
 #include "test_common.hpp"
 #include "Basics/RefCnt.hpp"
@@ -106,3 +106,46 @@ void test_umka_sqlite_needs_permission()
   assert(_Call(owner, "finish", handle));
 }
 REGISTER_TEST(test_umka_sqlite_needs_permission);
+
+// A plugin with the permission still can't use a handle another plugin opened,
+// with any function; the owner still can. A plugin's handles close with it.
+void test_umka_sqlite_handle_belongs_to_its_plugin()
+{
+  RefCnt<UmkaRunner> owner = _SqliteRunner("umka_sqlite_handle_owner", {"sqlite"}, OWNER_SCRIPT);
+  std::string err;
+  int handle = SqliteHostApi::Open(owner.get(), ":memory:", "", err);
+  assert(handle > 0);
+  assert(_Call(owner, "setup", handle));
+
+  RefCnt<UmkaRunner> other = _SqliteRunner("umka_sqlite_handle_other", {"sqlite"}, R"UM(
+    const invalid = "Invalid or closed sqlite handle"
+    fn refused*(h: int) {
+      check(sqlite::permitted(), "permitted")
+      check(!sqlite::isOpen(h), "isOpen")
+      check(sqlite::lastError(h) == "Invalid database handle", "lastError")
+      r := sqlite::execute(h, "DELETE FROM secrets")
+      check(!r.success && r.error == invalid, "execute: " + r.error)
+      q := sqlite::query(h, "SELECT v FROM secrets")
+      check(q.csv == "" && q.rows == 0 && q.error == invalid, "query: " + q.error)
+      check(sqlite::queryCsv(h, "SELECT v FROM secrets") == "", "queryCsv")
+      check(sqlite::queryJson(h, "SELECT v FROM secrets") == "[]", "queryJson")
+      check(len(sqlite::getTables(h)) == 0, "getTables")
+      check(sqlite::getTableSchema(h, "secrets") == "", "getTableSchema")
+      check(len(sqlite::getTableColumns(h, "secrets")) == 0, "getTableColumns")
+      check(!sqlite::close(h), "close")
+
+      // its own databases still work
+      mine := sqlite::open(":memory:")
+      check(mine > 0 && mine != h && sqlite::isOpen(mine), "open")
+      check(sqlite::close(mine), "close own")
+    }
+  )UM");
+  assert(_Call(other, "refused", handle));
+  assert(_Call(owner, "stillThere", handle));
+  assert(SqliteHostApi::IsOpen(handle));
+
+  // Unloading the owner, or reloading it (which makes a new runner), closes its handles.
+  owner = RefCnt<UmkaRunner>();
+  assert(!SqliteHostApi::IsOpen(handle));
+}
+REGISTER_TEST(test_umka_sqlite_handle_belongs_to_its_plugin);

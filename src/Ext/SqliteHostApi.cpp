@@ -16,7 +16,7 @@ namespace {
   std::mutex g_sqlite_mutex;
   int g_next_handle = 1;
   std::unordered_map<int, RefCnt<SqliteDbConn>> g_connections;
-  std::unordered_map<void*, std::vector<int>> g_runner_connections;
+  std::unordered_map<const void *, std::vector<int>> g_runner_connections;
   std::string g_last_query_csv;
   std::string g_last_query_json;
 
@@ -82,11 +82,20 @@ int SqliteHostApi::Open(void *runner_ptr, const std::string &path, const std::st
 
   std::lock_guard<std::mutex> lock(g_sqlite_mutex);
   int handle = g_next_handle++;
-  auto conn = RefCnt<SqliteDbConn>::Make(db.Release(), full_path);
+  auto conn = RefCnt<SqliteDbConn>::Make(db.Release(), full_path, runner_ptr);
   g_connections[handle] = conn;
   if (runner_ptr) {
     g_runner_connections[runner_ptr].push_back(handle);
   }
+  return handle;
+}
+
+int SqliteHostApi::OwnHandle(const void *runner_ptr, int handle)
+{
+  if (!runner_ptr) return 0;
+  std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+  auto it = g_connections.find(handle);
+  if (it == g_connections.end() || !it->second || it->second->owner != runner_ptr) return 0;
   return handle;
 }
 
@@ -95,6 +104,14 @@ bool SqliteHostApi::Close(int handle)
   std::lock_guard<std::mutex> lock(g_sqlite_mutex);
   auto it = g_connections.find(handle);
   if (it == g_connections.end()) return false;
+  if (it->second && it->second->owner) {
+    auto owned = g_runner_connections.find(it->second->owner);
+    if (owned != g_runner_connections.end()) {
+      std::vector<int> &handles = owned->second;
+      handles.erase(std::remove(handles.begin(), handles.end(), handle), handles.end());
+      if (handles.empty()) g_runner_connections.erase(owned);
+    }
+  }
   g_connections.erase(it);
   return true;
 }

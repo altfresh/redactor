@@ -197,3 +197,81 @@ void test_lua_sqlite_needs_permission()
   SqliteHostApi::CleanupRunner(owner.get());
 }
 REGISTER_TEST(test_lua_sqlite_needs_permission);
+
+// A plugin with the permission still can't use a handle another plugin opened,
+// with any function; the owner still can. A plugin's handles close with it.
+void test_lua_sqlite_handle_belongs_to_its_plugin()
+{
+  RefCnt<LuaRunner> owner = _SqliteRunner("lua_sqlite_handle_owner", {"sqlite"});
+  assert(owner->LoadScript("owner.lua", R"LUA(
+    local sqlite = require("redactor.sqlite")
+    function setup(h)
+      h = tonumber(h)
+      assert(sqlite.execute(h, "CREATE TABLE secrets (v TEXT); INSERT INTO secrets VALUES ('s3cret')").success)
+      return true
+    end
+    function still_there(h)
+      h = tonumber(h)
+      assert(sqlite.isOpen(h))
+      assert(not sqlite.lastError(h):find("handle"))
+      assert(sqlite.execute(h, "UPDATE secrets SET v = v").success)
+      assert(sqlite.execute(h, "UPDATE secrets SET v = ?", {"s3cret"}).success)
+      local q = sqlite.query(h, "SELECT v FROM secrets")
+      assert(#q.rows == 1 and q.rows[1][1] == "s3cret", q.error)
+      local objs = sqlite.queryObjects(h, "SELECT v FROM secrets")
+      assert(#objs == 1 and objs[1].v == "s3cret")
+      local csv, rows, cols, cerr = sqlite.queryCsv(h, "SELECT v FROM secrets")
+      assert(cerr == nil and rows == 1 and csv:find("s3cret"), cerr)
+      local json, jerr = sqlite.queryJson(h, "SELECT v FROM secrets")
+      assert(jerr == nil and json:find("s3cret"), jerr)
+      assert(#sqlite.tables(h) == 1)
+      assert(sqlite.schema(h, "secrets"):find("CREATE TABLE"))
+      assert(#sqlite.tableInfo(h, "secrets") == 1)
+      return true
+    end
+  )LUA"));
+  std::string err;
+  int handle = SqliteHostApi::Open(owner.get(), ":memory:", "", err);
+  assert(handle > 0);
+  assert(_Call(owner, "setup", {std::to_string(handle)}));
+
+  RefCnt<LuaRunner> other = _SqliteRunner("lua_sqlite_handle_other", {"sqlite"});
+  assert(other->LoadScript("other.lua", R"LUA(
+    local sqlite = require("redactor.sqlite")
+    function check(h)
+      h = tonumber(h)
+      assert(sqlite.permitted())
+      assert(not sqlite.isOpen(h))
+      assert(sqlite.lastError(h):find("handle"))
+      local r = sqlite.execute(h, "DELETE FROM secrets")
+      assert(not r.success and r.error:find("handle"), r.error)
+      r = sqlite.execute(h, "DELETE FROM secrets", {})
+      assert(not r.success and r.error:find("handle"), r.error)
+      local q = sqlite.query(h, "SELECT v FROM secrets")
+      assert(#q.rows == 0 and q.error:find("handle"))
+      assert(#sqlite.queryObjects(h, "SELECT v FROM secrets") == 0)
+      local csv, rows, cols, cerr = sqlite.queryCsv(h, "SELECT v FROM secrets")
+      assert(csv == "" and cerr:find("handle"))
+      local json, jerr = sqlite.queryJson(h, "SELECT v FROM secrets")
+      assert(json == "[]" and jerr:find("handle"), json)
+      assert(#sqlite.tables(h) == 0)
+      assert(sqlite.schema(h, "secrets") == "")
+      assert(#sqlite.tableInfo(h, "secrets") == 0)
+      assert(not sqlite.close(h))
+
+      -- its own databases still work
+      local mine = sqlite.open(":memory:")
+      assert(mine > 0 and mine ~= h and sqlite.isOpen(mine))
+      assert(sqlite.close(mine))
+      return true
+    end
+  )LUA"));
+  assert(_Call(other, "check", {std::to_string(handle)}));
+  assert(_Call(owner, "still_there", {std::to_string(handle)}));
+  assert(SqliteHostApi::IsOpen(handle));
+
+  // Unloading the owner, or reloading it (which makes a new runner), closes its handles.
+  owner = RefCnt<LuaRunner>();
+  assert(!SqliteHostApi::IsOpen(handle));
+}
+REGISTER_TEST(test_lua_sqlite_handle_belongs_to_its_plugin);

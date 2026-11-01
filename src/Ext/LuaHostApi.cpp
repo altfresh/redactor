@@ -3323,6 +3323,15 @@ static bool SqliteCallerPermitted(lua_State *L)
   return runner && SqliteHostApi::Permitted(*runner);
 }
 
+// The handle argument as the calling plugin may use it: its own handle, or 0
+// (never a handle, so it reads as closed) for one another plugin opened.
+static int SqliteCallerHandle(lua_State *L, int arg)
+{
+  int handle = (int)luaL_checkinteger(L, arg);
+  RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+  return runner ? SqliteHostApi::OwnHandle(runner.get(), handle) : 0;
+}
+
 static int Lua_SqlitePermitted(lua_State *L)
 {
   lua_pushboolean(L, SqliteCallerPermitted(L) ? 1 : 0);
@@ -3352,7 +3361,7 @@ static int Lua_SqliteOpen(lua_State *L)
 
 static int Lua_SqliteClose(lua_State *L)
 {
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   bool ok = SqliteCallerPermitted(L) && SqliteHostApi::Close(handle);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -3360,7 +3369,7 @@ static int Lua_SqliteClose(lua_State *L)
 
 static int Lua_SqliteIsOpen(lua_State *L)
 {
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   bool ok = SqliteCallerPermitted(L) && SqliteHostApi::IsOpen(handle);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -3368,7 +3377,7 @@ static int Lua_SqliteIsOpen(lua_State *L)
 
 static int Lua_SqliteLastError(lua_State *L)
 {
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   std::string err = SqliteCallerPermitted(L) ? SqliteHostApi::GetLastError(handle)
                                              : "Permission denied: 'sqlite' or 'database' required";
   lua_pushstring(L, err.c_str());
@@ -3386,7 +3395,7 @@ static int Lua_SqliteExecute(lua_State *L)
     lua_pushstring(L, "Permission denied: 'sqlite' or 'database' permission required"); lua_setfield(L, -2, "error");
     return 1;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *sql = luaL_checkstring(L, 2);
   sqlite3 *db = SqliteHostApi::GetDb(handle);
   if (!db) {
@@ -3440,7 +3449,7 @@ static int Lua_SqliteQuery(lua_State *L)
     lua_pushstring(L, "Permission denied: 'sqlite' or 'database' permission required"); lua_setfield(L, -2, "error");
     return 1;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *sql = luaL_checkstring(L, 2);
   sqlite3 *db = SqliteHostApi::GetDb(handle);
   if (!db) {
@@ -3510,7 +3519,7 @@ static int Lua_SqliteQueryObjects(lua_State *L)
     lua_newtable(L);
     return 1;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *sql = luaL_checkstring(L, 2);
   sqlite3 *db = SqliteHostApi::GetDb(handle);
   if (!db) {
@@ -3568,7 +3577,7 @@ static int Lua_SqliteQueryJson(lua_State *L)
     lua_pushstring(L, "Permission denied: 'sqlite' or 'database' required");
     return 2;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *sql = luaL_checkstring(L, 2);
   std::string err;
   std::string json = SqliteHostApi::QueryJson(handle, sql ? sql : "", err);
@@ -3586,7 +3595,7 @@ static int Lua_SqliteTables(lua_State *L)
     lua_newtable(L);
     return 1;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   std::vector<std::string> tbls = SqliteHostApi::GetTables(handle);
   lua_createtable(L, (int)tbls.size(), 0);
   for (size_t i = 0; i < tbls.size(); i++) {
@@ -3602,7 +3611,7 @@ static int Lua_SqliteSchema(lua_State *L)
     lua_pushstring(L, "");
     return 1;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *table = luaL_checkstring(L, 2);
   std::string ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
   lua_pushstring(L, ddl.c_str());
@@ -3615,7 +3624,7 @@ static int Lua_SqliteTableInfo(lua_State *L)
     lua_newtable(L);
     return 1;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *table = luaL_checkstring(L, 2);
   std::vector<SqliteColumnDef> cols = SqliteHostApi::GetTableColumns(handle, table ? table : "");
   lua_createtable(L, (int)cols.size(), 0);
@@ -3640,7 +3649,7 @@ static int Lua_SqliteQueryCsv(lua_State *L)
     lua_pushstring(L, "Permission denied: 'sqlite' or 'database' required");
     return 4;
   }
-  int handle = (int)luaL_checkinteger(L, 1);
+  int handle = SqliteCallerHandle(L, 1);
   const char *sql = luaL_checkstring(L, 2);
   std::string err;
   int rows = 0;
