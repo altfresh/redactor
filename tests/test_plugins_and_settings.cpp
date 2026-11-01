@@ -11,7 +11,9 @@
 #include "Ext/UmkaHostApi.hpp"
 #include "Ext/LuaRunner.hpp"
 #include "Ext/LuaHostApi.hpp"
+#if REDACTOR_QUICKJS
 #include "Ext/QuickJsRunner.hpp"
+#endif
 #include "Ext/Notify.hpp"
 extern "C" {
 #include "lua.h"
@@ -1389,6 +1391,7 @@ void test_lua_editor_module_reads_and_edits()
   assert(applied.size() > 0);
 }
 
+#if REDACTOR_QUICKJS
 void test_quickjs_editor_module_reads_and_edits()
 {
   Buffer buf;
@@ -1494,6 +1497,7 @@ void test_quickjs_host_api_degrades_and_checks_arguments()
   assert(notified[1] == "1|Slow|still running");
   assert(notified[2] == "2|Failed|boom");
 }
+#endif
 
 void test_lua_ui_module_widgets_and_zoom()
 {
@@ -1661,6 +1665,7 @@ void test_lua_plugin_hot_reload()
   std::filesystem::remove_all(root);
 }
 
+#if REDACTOR_QUICKJS
 static void WriteJsPlugin(const std::filesystem::path &dir, const std::string &name,
     const std::string &toml_extra, const std::string &script)
 {
@@ -1808,22 +1813,27 @@ void test_js_plugin_hot_reload()
 
   std::filesystem::remove_all(root);
 }
+#endif
 
 REGISTER_TEST(test_lua_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_lua_runner_reports_syntax_and_missing_entry);
 REGISTER_TEST(test_lua_sandbox_hides_the_system);
 REGISTER_TEST(test_lua_runaway_script_is_stopped);
 REGISTER_TEST(test_lua_editor_module_reads_and_edits);
+#if REDACTOR_QUICKJS
 REGISTER_TEST(test_quickjs_editor_module_reads_and_edits);
 REGISTER_TEST(test_quickjs_host_api_degrades_and_checks_arguments);
+#endif
 REGISTER_TEST(test_lua_ui_module_widgets_and_zoom);
 REGISTER_TEST(test_lua_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_lua_plugin_hot_reload);
+#if REDACTOR_QUICKJS
 REGISTER_TEST(test_js_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_js_plugin_command_edits_through_host_api);
 REGISTER_TEST(test_js_plugin_syntax_error_binds_nothing);
 REGISTER_TEST(test_js_plugin_disabled_command_is_ignored);
 REGISTER_TEST(test_js_plugin_hot_reload);
+#endif
 REGISTER_TEST(test_umka_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_umka_runner_reports_compile_errors);
 REGISTER_TEST(test_umka_runner_reports_missing_entry);
@@ -4740,6 +4750,7 @@ void test_bundled_course_is_complete()
 }
 REGISTER_TEST(test_bundled_course_is_complete);
 
+#if REDACTOR_QUICKJS
 // json.um reads a JSON text by path; regex.um tests a pattern (JavaScript's
 // syntax, as in the find bar). Both are for plugins that read data: a lesson
 // reads its course's manifest and checks a program's output.
@@ -4820,6 +4831,7 @@ fn run*() {
   UmkaHostApi::SetActiveRunner({});
 }
 REGISTER_TEST(test_umka_json_and_regex_modules);
+#endif
 
 void test_lua_tasks_module()
 {

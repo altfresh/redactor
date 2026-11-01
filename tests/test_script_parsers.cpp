@@ -2,7 +2,9 @@
 #include "Ext/GitHost.hpp"
 #include "Ext/GithubHost.hpp"
 #include "Ext/LuaRunner.hpp"
+#if REDACTOR_QUICKJS
 #include "Ext/QuickJsRunner.hpp"
+#endif
 #include "Ext/UmkaHostApi.hpp"
 #include "Ext/UmkaRunner.hpp"
 extern "C" {
@@ -329,6 +331,7 @@ fn run*(status, nobranch, branches, commits, stashes, pulls, nopulls, issues, pl
 }
 REGISTER_TEST(test_umka_git_and_github_parsers);
 
+#if REDACTOR_QUICKJS
 void test_quickjs_git_and_github_parsers()
 {
   QuickJsRunner runner;
@@ -387,3 +390,4 @@ void test_quickjs_git_and_github_parsers()
   ExpectSame("JavaScript", runner.GetGlobalString("result"));
 }
 REGISTER_TEST(test_quickjs_git_and_github_parsers);
+#endif

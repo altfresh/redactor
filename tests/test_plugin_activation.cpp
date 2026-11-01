@@ -46,8 +46,10 @@ std::vector<RuntimeCase> RuntimeCases()
     {"act-lua", "main.lua", "Lua", "run",
      "local editor = require(\"redactor.editor\")\nfunction run() editor.insertText(0, 0, \"lua\") end\n",
      "function run(\n", "lua"},
+#if REDACTOR_QUICKJS
     {"act-js", "main.js", "JavaScript", "run",
      "function run() { redactor.editor.insertText(0, 0, \"js\"); }\n", "function run( {\n", "js"},
+#endif
   };
 }
 

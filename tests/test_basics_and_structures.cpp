@@ -1705,6 +1705,7 @@ void test_search_matcher_whole_word()
 }
 REGISTER_TEST(test_search_matcher_whole_word);
 
+#if REDACTOR_QUICKJS
 // Regular expressions: ECMAScript syntax, a match never empty, a bad pattern
 // reported and matching nothing.
 void test_search_matcher_regex()
@@ -1838,6 +1839,7 @@ void test_search_matcher_regex_javascript_syntax()
   assert(SearchMatcher("(a)", opts).Expand("a", 0, "$10") == "a0");
 }
 REGISTER_TEST(test_search_matcher_regex_javascript_syntax);
+#endif
 
 // .editorconfig globs: * stays in a directory, ** crosses them, ? and [..]
 // take one character, {a,b} and {1..3} choose; a glob without a slash means
@@ -1928,6 +1930,7 @@ void test_editorconfig_directory_chain()
 }
 REGISTER_TEST(test_editorconfig_directory_chain);
 
+#if REDACTOR_QUICKJS
 // A regex replacement may use the match's groups; a plain one is literal.
 void test_search_matcher_expand_replacement()
 {
@@ -1941,6 +1944,7 @@ void test_search_matcher_expand_replacement()
   assert(plain.Expand("mail me@site now", 5, "$1 and $&") == "$1 and $&");
 }
 REGISTER_TEST(test_search_matcher_expand_replacement);
+#endif
 
 void test_rank_paths()
 {

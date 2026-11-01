@@ -2,7 +2,9 @@
 #include "Basics/Box.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Basics/Owned.hpp"
+#if REDACTOR_QUICKJS
 #include "Basics/JsValue.hpp"
+#endif
 #include <cassert>
 #include <type_traits>
 #include <thread>
@@ -239,6 +241,7 @@ void test_owned()
 }
 REGISTER_TEST(test_owned);
 
+#if REDACTOR_QUICKJS
 void test_js_value()
 {
   JsRuntimeOwned rt(JS_NewRuntime());
@@ -258,3 +261,4 @@ void test_js_value()
   // in debug builds of QuickJS, and the context and runtime go here.
 }
 REGISTER_TEST(test_js_value);
+#endif

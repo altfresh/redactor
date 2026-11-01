@@ -28,6 +28,9 @@ git submodule update --init --recursive
 > On Windows you'll need to enable [developer mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development), for some reason making a symlink requires this enabled. 
 
 >[!NOTE]
+> QuickJS doesn't build on Windows, so it's off there by default (`-DREDACTOR_QUICKJS=OFF`). Without it, JavaScript plugins don't load and regex search in the find bar is unavailable.
+
+>[!NOTE]
 > On linux, you will need to install SDL3, SDL3_image, and SDL3_ttf.
 >   - On Ubuntu or Debian, run `sudo apt-get install libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev`
 >   - If that didn't work, run `misc/get_deps.sh`, this will build and install SDL3 on your system. 

@@ -188,12 +188,14 @@ void test_lessons_check_exercises()
 
   // A regex exercise.
   lessons.Click("select:2");
+#if REDACTOR_QUICKJS  // regex.um runs on JsRegex
   lessons.Run("umkaLessons.check");
   assert(lessons.WaitFor("Passed!"));
   assert(lessons.Says("3 of 4 done"));
   WriteFile(t.workspace / "exercises/03_words.um", "fn main() {\n    printf(\"Hello\\nwords total: 4\\n\")\n}\n");
   lessons.Run("umkaLessons.check");
   assert(lessons.WaitFor("nothing matching: total:"));
+#endif
 
   // A program that doesn't compile shows the interpreter's message.
   WriteFile(t.workspace / "exercises/03_words.um", kBroken);

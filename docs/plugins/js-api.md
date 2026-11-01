@@ -2,6 +2,8 @@
 
 JavaScript plugins run in an embedded QuickJS engine. Each script runs in its own context with the standard built-ins, console output goes to the log, and promise jobs (`then`, `async`/`await`) run to completion after each load or call. There is no file or network access and no `require` of files from disk. Each entry point is bounded in time, so a runaway script stops with an error instead of freezing the UI.
 
+QuickJS is a build option, `REDACTOR_QUICKJS`. It's on by default everywhere except Windows. A build without it can't load JavaScript plugins, and their load error says so.
+
 The host API is a global object, `redactor`, with one member per module:
 
 - `redactor.commands`

@@ -171,6 +171,7 @@ BENCHMARK_WITH_CONFIG(Search_Plain_20k_Lines, 10, 1)
   _BenchSearch(state, "compute(1", SearchOptions{}, 11111);
 }
 
+#if REDACTOR_QUICKJS
 BENCHMARK_WITH_CONFIG(Search_Regex_20k_Lines, 5, 1)
 {
   SearchOptions opts;
@@ -184,3 +185,4 @@ BENCHMARK_WITH_CONFIG(Search_Regex_NoMatch_20k_Lines, 5, 1)
   opts.regex = true;
   _BenchSearch(state, "value_\\d+ = missing", opts, 0);
 }
+#endif

@@ -17,7 +17,9 @@
 #include "LuaRunner.hpp"
 #include "LuaHostApi.hpp"
 #include "UmkaHostApi.hpp"
+#if REDACTOR_QUICKJS
 #include "QuickJsRunner.hpp"
+#endif
 
 struct UmkaRunner;
 struct LuaRunner;
@@ -87,9 +89,11 @@ struct ExtHost
 {
   std::vector<Ext> extensions;
   std::unordered_map<std::string, std::function<bool()>> script_bindings;
+#if REDACTOR_QUICKJS
   // The live QuickJS runner of each JavaScript plugin, by plugin name. Kept
   // here so the runner outlives the load call; a reload replaces it.
   std::unordered_map<std::string, RefCnt<QuickJsRunner>> js_runners;
+#endif
   WasmRunner wasm_runner;
   // What github.um reaches (see GithubHost.hpp); the app fills in its hooks.
   GithubHost github;

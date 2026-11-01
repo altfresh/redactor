@@ -259,25 +259,39 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(lua PRIVATE dl)
 endif()
 
-# The QuickJS engine (vendored/quickjs, see its README): the JavaScript runner.
-add_library(quickjs STATIC
-  vendored/quickjs/cutils.c
-  vendored/quickjs/dtoa.c
-  vendored/quickjs/libregexp.c
-  vendored/quickjs/libunicode.c
-  vendored/quickjs/quickjs.c)
-# Its VERSION file would shadow <version> on case-insensitive file systems (macOS),
-# so consumers see the folder only for "quickjs.h"-style includes.
-target_include_directories(quickjs PRIVATE vendored/quickjs)
-if(MSVC)
-  target_include_directories(quickjs INTERFACE vendored/quickjs)
+# The QuickJS engine (vendored/quickjs, see its README): the JavaScript plugin
+# runner and the find bar's regex engine. It doesn't build on Windows, so it's
+# off there by default; without it, JavaScript plugins fail to load and regex
+# search reports that it's unavailable.
+if(WIN32)
+  set(REDACTOR_QUICKJS_DEFAULT OFF)
 else()
-  target_compile_options(quickjs INTERFACE -iquote ${CMAKE_CURRENT_SOURCE_DIR}/vendored/quickjs)
+  set(REDACTOR_QUICKJS_DEFAULT ON)
 endif()
-target_compile_definitions(quickjs PRIVATE _GNU_SOURCE CONFIG_VERSION="2026-09-29")
-# Android's libc provides pthread, so it has no separate library to link.
-if(UNIX AND NOT ANDROID)
-  target_link_libraries(quickjs PRIVATE m pthread)
+option(REDACTOR_QUICKJS "Build the QuickJS engine (JavaScript plugins, regex search)" ${REDACTOR_QUICKJS_DEFAULT})
+if(REDACTOR_QUICKJS)
+  add_library(quickjs STATIC
+    vendored/quickjs/cutils.c
+    vendored/quickjs/dtoa.c
+    vendored/quickjs/libregexp.c
+    vendored/quickjs/libunicode.c
+    vendored/quickjs/quickjs.c)
+  # Its VERSION file would shadow <version> on case-insensitive file systems (macOS),
+  # so consumers see the folder only for "quickjs.h"-style includes.
+  target_include_directories(quickjs PRIVATE vendored/quickjs)
+  if(MSVC)
+    target_include_directories(quickjs INTERFACE vendored/quickjs)
+  else()
+    target_compile_options(quickjs INTERFACE -iquote ${CMAKE_CURRENT_SOURCE_DIR}/vendored/quickjs)
+  endif()
+  target_compile_definitions(quickjs PRIVATE _GNU_SOURCE CONFIG_VERSION="2026-09-29")
+  # Android's libc provides pthread, so it has no separate library to link.
+  if(UNIX AND NOT ANDROID)
+    target_link_libraries(quickjs PRIVATE m pthread)
+  endif()
+  set(REDACTOR_QUICKJS_LIBRARIES quickjs)
+else()
+  set(REDACTOR_QUICKJS_LIBRARIES)
 endif()
 
 # Compiles a grammar's generated parser (plus its scanner, if it has one) into a
@@ -432,7 +446,8 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   vendored/umka/src
   vendored/lua
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE lua quickjs)
+target_link_libraries(${PROJECT_NAME} PRIVATE lua ${REDACTOR_QUICKJS_LIBRARIES})
+target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>)
 target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -535,7 +550,6 @@ add_executable(unit_tests
   tests/test_bench_extension.cpp
   tests/test_bench_editor.cpp
   tests/prof_frame_allocs.cpp
-  tests/test_quickjs_runner.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
   tests/test_csv.cpp
@@ -635,7 +649,11 @@ target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/umka/src
   vendored/lua
 )
-target_link_libraries(unit_tests PRIVATE lua quickjs)
+target_link_libraries(unit_tests PRIVATE lua ${REDACTOR_QUICKJS_LIBRARIES})
+target_compile_definitions(unit_tests PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>)
+if(REDACTOR_QUICKJS)
+  target_sources(unit_tests PRIVATE tests/test_quickjs_runner.cpp)
+endif()
 target_compile_options(unit_tests PRIVATE ${REDACTOR_WARNING_FLAGS})
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)

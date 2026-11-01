@@ -220,6 +220,7 @@ void test_app_editor_commands_gated_keys_with_field_focused()
 }
 REGISTER_TEST(test_app_editor_commands_gated_keys_with_field_focused);
 
+#if REDACTOR_QUICKJS
 // The find bar's whole-word and regex toggles narrow the matches, an invalid
 // pattern says so, and Replace All uses the groups of a regex match (#460).
 void test_app_editor_commands_find_regex_and_whole_word()
@@ -317,6 +318,7 @@ void test_app_editor_commands_find_regex_across_lines()
   assert(w.search.matches.size() == 3);
 }
 REGISTER_TEST(test_app_editor_commands_find_regex_across_lines);
+#endif
 
 // Rename opens its box with the word under the cursor.
 void test_app_editor_commands_rename_prefills_word()

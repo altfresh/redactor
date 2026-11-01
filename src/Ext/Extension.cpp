@@ -331,6 +331,12 @@ EntryCaller StartJs(ExtHost &host, const PluginManifest &manifest, const std::st
     error = "can't read " + script_path;
     return {};
   }
+#if !REDACTOR_QUICKJS
+  (void)host;
+  (void)manifest;
+  error = "JavaScript plugins aren't available in this build (built without QuickJS)";
+  return {};
+#else
   auto runner = RefCnt<QuickJsRunner>::Make();
   runner->plugin_name = manifest.name;
   runner->permissions = manifest.permissions;
@@ -349,6 +355,7 @@ EntryCaller StartJs(ExtHost &host, const PluginManifest &manifest, const std::st
         pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
     return ok;
   };
+#endif
 }
 
 const PluginRuntime kPluginRuntimes[] = {
@@ -855,7 +862,9 @@ void ExtHost::Destroy()
   wasm_runner.Destroy();
   extensions.clear();
   script_bindings.clear();
+#if REDACTOR_QUICKJS
   js_runners.clear();
+#endif
 }
 
 void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,

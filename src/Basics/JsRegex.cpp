@@ -1,4 +1,6 @@
 #include "JsRegex.hpp"
+
+#if REDACTOR_QUICKJS
 #include "JsValue.hpp"
 
 #include <algorithm>
@@ -225,3 +227,28 @@ auto JsRegex::Expand(std::string_view text, size_t pos, std::string_view replace
   JsCString out(s.ctx, result.get());
   return std::string(out ? out.view() : replacement);
 }
+
+#else  // !REDACTOR_QUICKJS
+
+// Built without QuickJS (the default on Windows): no regex engine, so every
+// pattern reports that and matches nothing; a replacement stays literal.
+struct JsRegex::Impl
+{
+  std::string error = "regular expressions aren't available in this build (built without QuickJS)";
+};
+
+JsRegex::JsRegex(std::string_view, bool, bool) : impl_(Box<Impl>::Make()) {}
+JsRegex::~JsRegex() = default;
+
+bool JsRegex::Ok() const { return false; }
+const std::string &JsRegex::Error() const { return impl_->error; }
+bool JsRegex::TimedOut() const { return false; }
+
+auto JsRegex::FindAll(std::string_view) -> std::vector<std::pair<size_t, size_t>> { return {}; }
+
+auto JsRegex::Expand(std::string_view, size_t, std::string_view replacement) -> std::string
+{
+  return std::string(replacement);
+}
+
+#endif
