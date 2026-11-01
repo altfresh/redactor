@@ -780,6 +780,17 @@ auto TableView::SettingsJson() const -> std::string
   for (I32 c : this->hidden) cJSON_AddItemToArray(hidden_json, cJSON_CreateNumber(c));
   cJSON *widths = cJSON_AddObjectToObject(root, "widths");
   for (const auto &[col, w] : this->manual_w) cJSON_AddNumberToObject(widths, std::to_string(col).c_str(), w);
+  if (this->sort_col >= 0) {
+    cJSON *sort = cJSON_AddObjectToObject(root, "sort");
+    cJSON_AddNumberToObject(sort, "col", this->sort_col);
+    cJSON_AddBoolToObject(sort, "desc", this->sort_desc);
+  }
+  if (!this->filters.empty()) {
+    cJSON *filters_json = cJSON_AddObjectToObject(root, "filters");
+    for (I32 c = 0; c < (I32)this->filters.size(); c++) {
+      if (!this->filters[c].empty()) cJSON_AddStringToObject(filters_json, std::to_string(c).c_str(), this->filters[c].c_str());
+    }
+  }
   return JsonPrint(root).value_or("{}");
 }
 
@@ -800,7 +811,28 @@ auto TableView::LoadSettingsJson(std::string_view json) -> void
     if (cJSON_IsNumber(item) && item->string) this->manual_w.push_back({std::atoi(item->string), (F32)item->valuedouble});
   }
   std::sort(this->manual_w.begin(), this->manual_w.end());
-  this->shown_stale = true;  // the header may have changed
+  this->sort_col = -1;
+  this->sort_desc = false;
+  if (cJSON *sort = cJSON_GetObjectItem(root, "sort")) {
+    if (cJSON *col = cJSON_GetObjectItem(sort, "col"); cJSON_IsNumber(col) && col->valuedouble >= 0) {
+      this->sort_col = (I32)col->valuedouble;
+    }
+    if (cJSON *desc = cJSON_GetObjectItem(sort, "desc"); cJSON_IsBool(desc)) {
+      this->sort_desc = cJSON_IsTrue(desc);
+    }
+  }
+  this->filters.clear();
+  this->filter_row = false;
+  // Only columns the file has: a stale or damaged key can't grow the vector.
+  cJSON_ArrayForEach(item, cJSON_GetObjectItem(root, "filters")) {
+    if (!cJSON_IsString(item) || !item->string || !item->valuestring[0]) continue;
+    I32 col = std::atoi(item->string);
+    if (col < 0 || col >= this->index.ColCount()) continue;
+    if ((I32)this->filters.size() <= col) this->filters.resize(col + 1);
+    this->filters[col] = item->valuestring;
+    this->filter_row = true;
+  }
+  this->shown_stale = true;  // the header, sort, or filters may have changed
   // Columns the file no longer has are ignored where it matters: IsHidden and
   // ColWidth are only asked about columns below index.ColCount().
   if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();
@@ -987,7 +1019,7 @@ auto TableView::ShiftColumnSettings(I32 at, I32 delta) -> void
   for (const auto &[c, w] : this->manual_w) if (!gone(c)) widths_now.push_back({moved(c), w});
   this->manual_w = widths_now;
   this->settings_changed = true;
-  // The sort and the filters too, though they aren't saved.
+  // The sort and the filters are also saved.
   if (this->sort_col >= 0) this->sort_col = gone(this->sort_col) ? -1 : moved(this->sort_col);
   std::vector<std::string> filters_now;
   for (I32 c = 0; c < (I32)this->filters.size(); c++) {
@@ -1147,6 +1179,7 @@ auto TableView::SortBy(Editor &editor, I32 col, bool desc) -> void
   if (this->editing) this->CommitEdit(editor);
   this->sort_col = col >= 0 && col < this->index.ColCount() ? col : -1;
   this->sort_desc = desc;
+  this->settings_changed = true;
   this->shown_stale = true;
   this->Sync(editor);
 }
@@ -1165,6 +1198,7 @@ auto TableView::SetFilter(Editor &editor, I32 col, std::string text) -> void
   if (this->filters[col] == text) return;
   if (this->editing) this->CommitEdit(editor);
   this->filters[col] = std::move(text);
+  this->settings_changed = true;
   this->shown_stale = true;
   this->Sync(editor);
 }
@@ -1175,6 +1209,7 @@ auto TableView::ShowFilterRow(Editor &editor, bool on) -> void
   if (on) return;
   this->editing_filter = -1;
   this->filters.clear();
+  this->settings_changed = true;
   this->shown_stale = true;
   this->Sync(editor);
 }

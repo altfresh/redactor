@@ -315,6 +315,54 @@ void test_table_settings_round_trip()
 }
 REGISTER_TEST(test_table_settings_round_trip);
 
+void test_table_sort_and_filter_round_trip()
+{
+  TableFixture f("name,age\nann,31\nbob,42\ncarol,25\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  // Sort by age column (1) descending.
+  tv.SortBy(f.ed, 1, true);
+  assert(tv.settings_changed);
+  tv.settings_changed = false;
+  // Show the filter row and filter the name column to rows containing 'a'.
+  tv.filter_row = true;
+  tv.SetFilter(f.ed, 0, "a");
+  assert(tv.settings_changed && tv.filter_row);
+  tv.settings_changed = false;
+  f.Draw();
+  // Capture the sorted and filtered order.
+  std::vector<I32> order_f;
+  for (I32 r = 0; r < tv.ShownRowCount(); r++) order_f.push_back(tv.FileRow(r));
+  assert(tv.Reordered());
+  std::string json = tv.SettingsJson();
+
+  TableFixture g("name,age\nann,31\nbob,42\ncarol,25\n");
+  g.tv().LoadSettingsJson(json);
+  assert(!g.tv().settings_changed);  // loading isn't a change to save
+  assert(g.tv().sort_col == 1 && g.tv().sort_desc && g.tv().filter_row);
+  assert(g.tv().filters.size() > 0 && g.tv().filters[0] == "a");
+  g.Draw();
+  // The order should match after loading.
+  std::vector<I32> order_g;
+  for (I32 r = 0; r < g.tv().ShownRowCount(); r++) order_g.push_back(g.tv().FileRow(r));
+  assert(order_f == order_g && g.tv().Reordered());
+  // No header: "name" is text, so first when descending; bob has no 'a'.
+  assert((order_g == std::vector<I32>{0, 1, 3}));
+  // Keys the file can't have are ignored.
+  g.tv().LoadSettingsJson(R"({"filters":{"-1":"x","99999999":"y","1":"3"},"sort":{"col":-4}})");
+  assert(g.tv().sort_col == -1 && g.tv().filters.size() == 2 && g.tv().filters[1] == "3");
+  // Verify settings_changed becomes true after sort and filter changes.
+  g.tv().SortBy(g.ed, 0, false);
+  assert(g.tv().settings_changed);
+  g.tv().settings_changed = false;
+  g.tv().SetFilter(g.ed, 1, "4");
+  assert(g.tv().settings_changed);
+  g.tv().settings_changed = false;
+  g.tv().ShowFilterRow(g.ed, false);
+  assert(g.tv().settings_changed);
+}
+REGISTER_TEST(test_table_sort_and_filter_round_trip);
+
 void test_table_settings_saved_per_file()
 {
   std::string db = "test_table_settings.db";

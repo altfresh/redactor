@@ -146,7 +146,7 @@ struct TableView
   bool drag_moved = false;  // past the 4 px that make a press a drag
   Vector2f hover = {-1, -1};  // the mouse, for the sort arrow under it
 
-  // Sorting and filtering. Neither is saved with the view settings.
+  // Sorting and filtering. Saved with the view settings.
   I32 sort_col = -1;                 // -1: the file's order
   bool sort_desc = false;
   bool filter_row = false;           // the filter row shows under the column strip
