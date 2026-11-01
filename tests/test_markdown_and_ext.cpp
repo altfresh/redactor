@@ -2,6 +2,7 @@
 #include "test_app.hpp"
 #include "Ext/Treesitter.hpp"
 #include "Ext/HighlightScopes.hpp"
+#include "Redactor/Config.hpp"
 #include "Redactor/MarkdownView.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/FoldDetector.hpp"
@@ -61,6 +62,35 @@ void test_treesitter_sync_edits()
   assert(!segments_after_remove.empty());
 }
 REGISTER_TEST(test_treesitter_sync_edits);
+
+// Segment columns are characters, like every BufferCurs: a multi-byte
+// character is one column, and a line that starts with one is still colored.
+void test_treesitter_segments_count_characters()
+{
+  HighlightScopes hl;
+  for (auto &[scope, color] : Config::ThemeColors("light")) hl.Register(scope, {.color = color});
+  TreeSitter ts(TreeSitter::Language::CPP);
+  Buffer buf;
+  buf.Insert({0, 0}, "int \xC3\xA9 = 1; return 2;\n\xC3\xA9 = 3;\n");
+  ts.Reparse(hl, buf);
+  auto lines = ts.GetSegments();
+  assert(lines.size() >= 2);
+  for (int l = 0; l < 2; l++) {
+    assert(!lines[l].segments.empty());
+    int last = 0;
+    for (const TextSeg &seg : lines[l].segments) {
+      if (seg.range.from.line != l) continue;
+      assert(seg.range.from.column >= last && seg.range.to.column >= seg.range.from.column);
+      if (seg.range.to.line == l) last = seg.range.to.column;
+    }
+    assert(last == buf.LineLength(l)); // in bytes it would be one more
+  }
+  // The keyword `return` is characters 11-17 (bytes 12-18).
+  bool found = false;
+  for (const TextSeg &seg : lines[0].segments) found |= seg.range.from.column == 11 && seg.range.to.column == 17;
+  assert(found);
+}
+REGISTER_TEST(test_treesitter_segments_count_characters);
 
 void test_html_highlighting()
 {

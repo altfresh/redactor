@@ -409,6 +409,16 @@ void test_print_markdown_code_highlighted_non_ascii()
 }
 REGISTER_TEST(test_print_markdown_code_highlighted_non_ascii);
 
+// A code file with non-ASCII text prints its colors on their tokens.
+void test_print_code_highlighted_non_ascii()
+{
+  TestApp t({{"main.cpp", "int \xC3\xA9 = 1; return \"ok\";\n"}}, "main.cpp");
+  std::string html = RenderPrintHtml(*_Open(t), _Opts());
+  assert(html.find("<span style=\"color:#880088\">return</span>") != std::string::npos);
+  assert(html.find("<span style=\"color:#008800\">&quot;ok&quot;</span>") != std::string::npos);
+}
+REGISTER_TEST(test_print_code_highlighted_non_ascii);
+
 // File: Print writes the page for the editor as it is (unsaved edits too) to
 // a temp .html file and hands its file:// URL to the opener, once; the
 // browser's print dialog does the rest. A selection prints alone.

@@ -104,4 +104,12 @@ static inline UZ Length(std::string_view s)
   return len;
 }
 
+// The byte where glyph `glyphs` of s starts (s.size() past its end).
+static inline UZ ByteOfGlyph(std::string_view s, UZ glyphs)
+{
+  UZ byte = 0;
+  for (UZ g = 0; g < glyphs && byte < s.size(); g++) byte += GlyphLengthIn(s.data() + byte, s.size() - byte);
+  return byte;
+}
+
 }
