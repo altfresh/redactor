@@ -607,6 +607,7 @@ add_executable(unit_tests
   tests/test_join_lines_large_files_keymaps.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
+  tests/test_plugin_activation.cpp
   tests/test_app_sqlite.cpp
   tests/test_app_agent.cpp
   tests/test_app_editing.cpp
