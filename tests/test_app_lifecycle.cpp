@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <fstream>
 #include <optional>
-#include <span>
 
 namespace {
 
@@ -79,29 +78,13 @@ void test_app_args_smoke_test_count()
 }
 REGISTER_TEST(test_app_args_smoke_test_count);
 
-// The app started from `args` (argv[0] is added here), as the command line starts
-// it. Used where TestApp's project check can't hold: a terminal, agent or
-// screenshot window opens no folder of its own. The app's resources load from
-// the working directory, so that is left alone.
-static Box<RedactorApp> _StartApp(std::vector<std::string> args)
-{
-  args.insert(args.begin(), "redactor");
-  std::vector<char *> argv;
-  for (std::string &a : args) argv.push_back(a.data());
-  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-  SDL_SetHint(SDL_HINT_FILE_DIALOG_DRIVER, "none");
-  SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
-  return Box<RedactorApp>::Make(std::span<char *>{argv.data(), argv.size()});
-}
-
 // --screenshot-and-exit saves the first frame as a BMP, then the app quits on its own.
 void test_app_args_screenshot_and_exit()
 {
-  fs::path dir = TestTempDir("lifecycle_shot");
-  fs::path shot = dir / "frame.bmp";
-  Box<RedactorApp> app = _StartApp({"--screenshot-and-exit=" + shot.string(), dir.string()});
-  for (int i = 0; i < 300 && app->Iterate() == SDL_APP_CONTINUE; i++) {}
-  assert(app->windows.empty());
+  fs::path shot = TestTempDir("lifecycle_shot") / "frame.bmp";
+  TestApp t({}, "", {"--screenshot-and-exit=" + shot.string()});
+  t.Frames(300);
+  assert(t.app->windows.empty());
   std::string bmp = TestApp::ReadFile(shot);
   assert(bmp.size() > 54);
   assert(bmp.substr(0, 2) == "BM");
@@ -112,12 +95,11 @@ REGISTER_TEST(test_app_args_screenshot_and_exit);
 // given on the command line.
 void test_app_args_terminal_mode()
 {
-  fs::path dir = TestTempDir("lifecycle_terminal");
-  Box<RedactorApp> app = _StartApp({"--terminal", dir.string()});
-  assert(app->terminal_only);
-  assert(app->terminal_dir == dir.string());
-  assert(app->windows.size() == 1);
-  RedactorWindow &w = *app->windows[0];
+  TestApp t({}, "", {"--terminal"});
+  assert(t.app->terminal_only);
+  assert(t.app->terminal_dir == t.workspace.string());
+  assert(t.app->windows.size() == 1);
+  RedactorWindow &w = t.Window();
   assert(w.layout.show_term);
   assert(w.GetActiveTerminal()->is_focused);
   assert(std::string(SDL_GetWindowTitle(w.sdl_window)) == "Redactor Terminal");
@@ -128,12 +110,11 @@ REGISTER_TEST(test_app_args_terminal_mode);
 // given on the command line.
 void test_app_args_agent_mode()
 {
-  fs::path dir = TestTempDir("lifecycle_agent");
-  Box<RedactorApp> app = _StartApp({"--agent", dir.string()});
-  assert(app->agent_only);
-  assert(app->agent_dir == dir.string());
-  assert(app->windows.size() == 1);
-  RedactorWindow &w = *app->windows[0];
+  TestApp t({}, "", {"--agent"});
+  assert(t.app->agent_only);
+  assert(t.app->agent_dir == t.workspace.string());
+  assert(t.app->windows.size() == 1);
+  RedactorWindow &w = t.Window();
   assert(std::string(SDL_GetWindowTitle(w.sdl_window)) == "Redactor Agent");
   assert(!w.agent_views.empty());
   assert(w.ActiveAgentView().prompt_input.focused);
