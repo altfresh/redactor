@@ -20,6 +20,39 @@ inline auto SplitLinesKeepEol(std::string_view text) -> std::vector<std::string_
   return lines;
 }
 
+// The lines of `text` without their '\n', leaving out empty ones. A '\r'
+// stays on its line.
+inline auto NonEmptyLines(std::string_view text) -> std::vector<std::string_view>
+{
+  std::vector<std::string_view> lines;
+  size_t start = 0;
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+    if (!line.empty()) lines.push_back(line);
+  }
+  return lines;
+}
+
+// Splits a line at each '\t'. A trailing tab adds no empty last column, and
+// "" gives no columns: "a\t\tb" is "a", "", "b" but "a\t" is just "a".
+inline auto SplitTabs(std::string_view line) -> std::vector<std::string_view>
+{
+  std::vector<std::string_view> cols;
+  size_t col_start = 0;
+  while (col_start < line.size()) {
+    size_t col_end = line.find('\t', col_start);
+    if (col_end == std::string_view::npos) {
+      cols.push_back(line.substr(col_start));
+      break;
+    }
+    cols.push_back(line.substr(col_start, col_end - col_start));
+    col_start = col_end + 1;
+  }
+  return cols;
+}
+
 // Drops leading and trailing whitespace (C locale isspace: space, \t, \n, \v,
 // \f, \r). The result views into `text`.
 inline auto TrimSpace(std::string_view text) -> std::string_view

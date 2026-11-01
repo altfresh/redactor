@@ -1,7 +1,75 @@
 #include "GitHost.hpp"
 #include "LuaRunner.hpp"
+#include "Basics/Text.hpp"
+#include <charconv>
 #include <filesystem>
 #include "Doctor/Doctor.hpp"
+
+auto ParseGitStatusText(std::string_view text) -> GitStatusPayload
+{
+  GitStatusPayload out;
+  for (std::string_view line : NonEmptyLines(text)) {
+    std::vector<std::string_view> cols = SplitTabs(line);
+    if (cols.empty()) continue;
+    if (cols[0] == "branch" && cols.size() >= 5) {
+      out.has_branch = true;
+      out.branch = std::string(cols[1]);
+      int ahead = 0, behind = 0;
+      std::from_chars(cols[2].data(), cols[2].data() + cols[2].size(), ahead);
+      std::from_chars(cols[3].data(), cols[3].data() + cols[3].size(), behind);
+      out.ahead = ahead;
+      out.behind = behind;
+      out.upstream = std::string(cols[4]);
+    } else if (cols[0] == "file" && cols.size() >= 4) {
+      GitStatusFileRow row;
+      row.staged = (cols[1] == "1");
+      row.state = std::string(cols[2]);
+      row.path = std::string(cols[3]);
+      out.files.push_back(std::move(row));
+    }
+  }
+  return out;
+}
+
+auto ParseGitBranchesText(std::string_view text) -> GitBranchesPayload
+{
+  GitBranchesPayload out;
+  for (std::string_view line : NonEmptyLines(text)) {
+    size_t tab = line.find('\t');
+    if (tab == std::string_view::npos) continue;
+    std::string_view key = line.substr(0, tab);
+    std::string_view val = line.substr(tab + 1);
+    if (key == "current") {
+      out.has_current = true;
+      out.current = std::string(val);
+    } else if (key == "branch") {
+      out.branches.emplace_back(val);
+    }
+  }
+  return out;
+}
+
+auto ParseGitCommitsText(std::string_view text) -> std::vector<GitCommitRow>
+{
+  std::vector<GitCommitRow> out;
+  for (std::string_view line : NonEmptyLines(text)) {
+    std::vector<std::string_view> cols = SplitTabs(line);
+    if (cols.size() < 5) continue;
+    out.push_back({std::string(cols[0]), std::string(cols[1]), std::string(cols[2]), std::string(cols[3]), std::string(cols[4])});
+  }
+  return out;
+}
+
+auto ParseGitStashesText(std::string_view text) -> std::vector<GitStashRow>
+{
+  std::vector<GitStashRow> out;
+  for (std::string_view line : NonEmptyLines(text)) {
+    std::vector<std::string_view> cols = SplitTabs(line);
+    if (cols.size() < 3) continue;
+    out.push_back({std::string(cols[0]), std::string(cols[1]), std::string(cols[2])});
+  }
+  return out;
+}
 
 auto GitFileStateStr(GitFileStatus::State state) -> std::string
 {

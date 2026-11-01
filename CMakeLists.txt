@@ -548,6 +548,7 @@ add_executable(unit_tests
   tests/test_pr_service.cpp
   tests/test_github_host.cpp
   tests/test_git_host.cpp
+  tests/test_script_parsers.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_sessions.cpp

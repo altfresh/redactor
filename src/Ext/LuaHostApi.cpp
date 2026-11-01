@@ -1463,219 +1463,98 @@ static int Lua_GitPush(lua_State *L)
   return 1;
 }
 
-// Serialization parsers for Lua plugins
+// Parsers for the payloads of onGitResult (shared with Umka and JS: ParseGit*Text).
+static void PushLuaString(lua_State *L, const std::string &s)
+{
+  lua_pushlstring(L, s.data(), s.size());
+}
+
 static int Lua_GitParseStatus(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  GitStatusPayload status = ParseGitStatusText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-
-  lua_newtable(L);
-  int files_idx = lua_gettop(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int file_counter = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (line.empty()) continue;
-
-    std::vector<std::string_view> cols;
-    size_t col_start = 0;
-    while (col_start < line.size()) {
-      size_t col_end = line.find('\t', col_start);
-      if (col_end == std::string_view::npos) {
-        cols.push_back(line.substr(col_start));
-        break;
-      }
-      cols.push_back(line.substr(col_start, col_end - col_start));
-      col_start = col_end + 1;
-    }
-
-    if (cols.empty()) continue;
-
-    if (cols[0] == "branch" && cols.size() >= 5) {
-      lua_pushlstring(L, cols[1].data(), cols[1].size());
-      lua_setfield(L, -3, "branch");
-
-      int ahead = 0, behind = 0;
-      std::from_chars(cols[2].data(), cols[2].data() + cols[2].size(), ahead);
-      std::from_chars(cols[3].data(), cols[3].data() + cols[3].size(), behind);
-
-      lua_pushinteger(L, ahead);
-      lua_setfield(L, -3, "ahead");
-
-      lua_pushinteger(L, behind);
-      lua_setfield(L, -3, "behind");
-
-      lua_pushlstring(L, cols[4].data(), cols[4].size());
-      lua_setfield(L, -3, "upstream");
-    } else if (cols[0] == "file" && cols.size() >= 4) {
-      lua_newtable(L);
-      bool staged = (cols[1] == "1");
-      lua_pushboolean(L, staged);
-      lua_setfield(L, -2, "staged");
-
-      lua_pushlstring(L, cols[2].data(), cols[2].size());
-      lua_setfield(L, -2, "state");
-
-      lua_pushlstring(L, cols[3].data(), cols[3].size());
-      lua_setfield(L, -2, "path");
-
-      lua_rawseti(L, files_idx, file_counter++);
-    }
+  if (status.has_branch) {
+    PushLuaString(L, status.branch);
+    lua_setfield(L, -2, "branch");
+    lua_pushinteger(L, status.ahead);
+    lua_setfield(L, -2, "ahead");
+    lua_pushinteger(L, status.behind);
+    lua_setfield(L, -2, "behind");
+    PushLuaString(L, status.upstream);
+    lua_setfield(L, -2, "upstream");
   }
-
-  lua_pushvalue(L, files_idx);
-  lua_setfield(L, -3, "files");
-  lua_pop(L, 1);
-
+  lua_newtable(L);
+  for (size_t i = 0; i < status.files.size(); i++) {
+    const GitStatusFileRow &file = status.files[i];
+    lua_newtable(L);
+    lua_pushboolean(L, file.staged);
+    lua_setfield(L, -2, "staged");
+    PushLuaString(L, file.state);
+    lua_setfield(L, -2, "state");
+    PushLuaString(L, file.path);
+    lua_setfield(L, -2, "path");
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  lua_setfield(L, -2, "files");
   return 1;
 }
 
 static int Lua_GitParseBranches(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  GitBranchesPayload parsed = ParseGitBranchesText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-
-  lua_newtable(L);
-  int branches_idx = lua_gettop(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int branch_counter = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (line.empty()) continue;
-
-    size_t tab = line.find('\t');
-    if (tab == std::string_view::npos) continue;
-
-    std::string_view key = line.substr(0, tab);
-    std::string_view val = line.substr(tab + 1);
-
-    if (key == "current") {
-      lua_pushlstring(L, val.data(), val.size());
-      lua_setfield(L, -3, "current");
-    } else if (key == "branch") {
-      lua_pushlstring(L, val.data(), val.size());
-      lua_rawseti(L, branches_idx, branch_counter++);
-    }
+  if (parsed.has_current) {
+    PushLuaString(L, parsed.current);
+    lua_setfield(L, -2, "current");
   }
-
-  lua_pushvalue(L, branches_idx);
-  lua_setfield(L, -3, "branches");
-  lua_pop(L, 1);
-
+  lua_newtable(L);
+  for (size_t i = 0; i < parsed.branches.size(); i++) {
+    PushLuaString(L, parsed.branches[i]);
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  lua_setfield(L, -2, "branches");
   return 1;
 }
 
 static int Lua_GitParseCommits(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  std::vector<GitCommitRow> commits = ParseGitCommitsText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-  int arr_idx = lua_gettop(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int count = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (line.empty()) continue;
-
-    std::vector<std::string_view> cols;
-    size_t col_start = 0;
-    while (col_start < line.size()) {
-      size_t col_end = line.find('\t', col_start);
-      if (col_end == std::string_view::npos) {
-        cols.push_back(line.substr(col_start));
-        break;
-      }
-      cols.push_back(line.substr(col_start, col_end - col_start));
-      col_start = col_end + 1;
-    }
-
-    if (cols.size() >= 5) {
-      lua_newtable(L);
-      lua_pushlstring(L, cols[0].data(), cols[0].size());
-      lua_setfield(L, -2, "hash");
-
-      lua_pushlstring(L, cols[1].data(), cols[1].size());
-      lua_setfield(L, -2, "short_hash");
-      lua_pushlstring(L, cols[1].data(), cols[1].size());
-      lua_setfield(L, -2, "shortHash");
-
-      lua_pushlstring(L, cols[2].data(), cols[2].size());
-      lua_setfield(L, -2, "author");
-
-      lua_pushlstring(L, cols[3].data(), cols[3].size());
-      lua_setfield(L, -2, "date");
-
-      lua_pushlstring(L, cols[4].data(), cols[4].size());
-      lua_setfield(L, -2, "summary");
-
-      lua_rawseti(L, arr_idx, count++);
-    }
+  for (size_t i = 0; i < commits.size(); i++) {
+    const GitCommitRow &c = commits[i];
+    lua_newtable(L);
+    PushLuaString(L, c.hash);
+    lua_setfield(L, -2, "hash");
+    PushLuaString(L, c.short_hash);
+    lua_setfield(L, -2, "short_hash");
+    PushLuaString(L, c.short_hash);
+    lua_setfield(L, -2, "shortHash");
+    PushLuaString(L, c.author);
+    lua_setfield(L, -2, "author");
+    PushLuaString(L, c.date);
+    lua_setfield(L, -2, "date");
+    PushLuaString(L, c.summary);
+    lua_setfield(L, -2, "summary");
+    lua_rawseti(L, -2, (int)i + 1);
   }
-
   return 1;
 }
 
 static int Lua_GitParseStashes(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  std::vector<GitStashRow> stashes = ParseGitStashesText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-  int arr_idx = lua_gettop(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int count = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (line.empty()) continue;
-
-    std::vector<std::string_view> cols;
-    size_t col_start = 0;
-    while (col_start < line.size()) {
-      size_t col_end = line.find('\t', col_start);
-      if (col_end == std::string_view::npos) {
-        cols.push_back(line.substr(col_start));
-        break;
-      }
-      cols.push_back(line.substr(col_start, col_end - col_start));
-      col_start = col_end + 1;
-    }
-
-    if (cols.size() >= 3) {
-      lua_newtable(L);
-      lua_pushlstring(L, cols[0].data(), cols[0].size());
-      lua_setfield(L, -2, "index");
-
-      lua_pushlstring(L, cols[1].data(), cols[1].size());
-      lua_setfield(L, -2, "date");
-
-      lua_pushlstring(L, cols[2].data(), cols[2].size());
-      lua_setfield(L, -2, "message");
-
-      lua_rawseti(L, arr_idx, count++);
-    }
+  for (size_t i = 0; i < stashes.size(); i++) {
+    const GitStashRow &s = stashes[i];
+    lua_newtable(L);
+    PushLuaString(L, s.index);
+    lua_setfield(L, -2, "index");
+    PushLuaString(L, s.date);
+    lua_setfield(L, -2, "date");
+    PushLuaString(L, s.message);
+    lua_setfield(L, -2, "message");
+    lua_rawseti(L, -2, (int)i + 1);
   }
-
   return 1;
 }
 
@@ -1832,182 +1711,77 @@ static int Lua_GithubPlanMerge(lua_State *L)
   return 1;
 }
 
+// Parsers for the payloads of onGithubResult (shared with Umka and JS: ParseGithub*Text).
 static int Lua_GithubParsePulls(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  GithubPullsPayload parsed = ParseGithubPullsText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-
-  lua_newtable(L);
-  int pulls_idx = lua_gettop(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int pull_counter = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (line.empty()) continue;
-
-    if (line.rfind("repo ", 0) == 0) {
-      std::string_view repo = line.substr(5);
-      lua_pushlstring(L, repo.data(), repo.size());
-      lua_setfield(L, -3, "repo");
-      continue;
-    }
-
-    std::vector<std::string_view> cols;
-    size_t col_start = 0;
-    while (col_start < line.size()) {
-      size_t col_end = line.find('\t', col_start);
-      if (col_end == std::string_view::npos) {
-        cols.push_back(line.substr(col_start));
-        break;
-      }
-      cols.push_back(line.substr(col_start, col_end - col_start));
-      col_start = col_end + 1;
-    }
-
-    if (cols.size() >= 4) {
-      lua_newtable(L);
-
-      int num = 0;
-      std::from_chars(cols[0].data(), cols[0].data() + cols[0].size(), num);
-      lua_pushinteger(L, num);
-      lua_setfield(L, -2, "number");
-
-      lua_pushlstring(L, cols[1].data(), cols[1].size());
-      lua_setfield(L, -2, "head");
-
-      lua_pushlstring(L, cols[2].data(), cols[2].size());
-      lua_setfield(L, -2, "base");
-
-      bool draft = (cols[3] == "true");
-      lua_pushboolean(L, draft);
-      lua_setfield(L, -2, "draft");
-
-      lua_rawseti(L, pulls_idx, pull_counter++);
-    }
+  if (parsed.has_repo) {
+    PushLuaString(L, parsed.repo);
+    lua_setfield(L, -2, "repo");
   }
-
-  lua_pushvalue(L, pulls_idx);
-  lua_setfield(L, -3, "pulls");
-  lua_pop(L, 1);
-
+  lua_newtable(L);
+  for (size_t i = 0; i < parsed.pulls.size(); i++) {
+    const GithubPullRow &pr = parsed.pulls[i];
+    lua_newtable(L);
+    lua_pushinteger(L, pr.number);
+    lua_setfield(L, -2, "number");
+    PushLuaString(L, pr.head);
+    lua_setfield(L, -2, "head");
+    PushLuaString(L, pr.base);
+    lua_setfield(L, -2, "base");
+    lua_pushboolean(L, pr.draft);
+    lua_setfield(L, -2, "draft");
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  lua_setfield(L, -2, "pulls");
   return 1;
 }
 
 static int Lua_GithubParseIssues(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  GithubIssuesPayload parsed = ParseGithubIssuesText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-
-  lua_newtable(L);
-  int issues_idx = lua_gettop(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int issue_counter = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (line.empty()) continue;
-
-    if (line.rfind("repo ", 0) == 0) {
-      std::string_view repo = line.substr(5);
-      lua_pushlstring(L, repo.data(), repo.size());
-      lua_setfield(L, -3, "repo");
-      continue;
-    }
-
-    std::vector<std::string_view> cols;
-    size_t col_start = 0;
-    while (col_start < line.size()) {
-      size_t col_end = line.find('\t', col_start);
-      if (col_end == std::string_view::npos) {
-        cols.push_back(line.substr(col_start));
-        break;
-      }
-      cols.push_back(line.substr(col_start, col_end - col_start));
-      col_start = col_end + 1;
-    }
-
-    if (cols.size() >= 6) {
-      lua_newtable(L);
-
-      int num = 0;
-      std::from_chars(cols[0].data(), cols[0].data() + cols[0].size(), num);
-      lua_pushinteger(L, num);
-      lua_setfield(L, -2, "number");
-
-      lua_pushlstring(L, cols[1].data(), cols[1].size());
-      lua_setfield(L, -2, "title");
-
-      lua_pushlstring(L, cols[2].data(), cols[2].size());
-      lua_setfield(L, -2, "author");
-
-      lua_newtable(L);
-      std::string_view raw_labels = cols[3];
-      int label_counter = 1;
-      size_t l_start = 0;
-      while (l_start < raw_labels.size()) {
-        size_t l_end = raw_labels.find(',', l_start);
-        std::string_view label = (l_end == std::string_view::npos) ? raw_labels.substr(l_start) : raw_labels.substr(l_start, l_end - l_start);
-        if (!label.empty()) {
-          lua_pushlstring(L, label.data(), label.size());
-          lua_rawseti(L, -2, label_counter++);
-        }
-        if (l_end == std::string_view::npos) break;
-        l_start = l_end + 1;
-      }
-      lua_setfield(L, -2, "labels");
-
-      lua_pushlstring(L, cols[4].data(), cols[4].size());
-      lua_setfield(L, -2, "url");
-
-      int64_t updated_at = 0;
-      std::from_chars(cols[5].data(), cols[5].data() + cols[5].size(), updated_at);
-      lua_pushinteger(L, updated_at);
-      lua_setfield(L, -2, "updatedAt");
-      lua_pushinteger(L, updated_at);
-      lua_setfield(L, -2, "updated_at");
-
-      lua_rawseti(L, issues_idx, issue_counter++);
-    }
+  if (parsed.has_repo) {
+    PushLuaString(L, parsed.repo);
+    lua_setfield(L, -2, "repo");
   }
-
-  lua_pushvalue(L, issues_idx);
-  lua_setfield(L, -3, "issues");
-  lua_pop(L, 1);
-
+  lua_newtable(L);
+  for (size_t i = 0; i < parsed.issues.size(); i++) {
+    const GithubIssueRow &issue = parsed.issues[i];
+    lua_newtable(L);
+    lua_pushinteger(L, issue.number);
+    lua_setfield(L, -2, "number");
+    PushLuaString(L, issue.title);
+    lua_setfield(L, -2, "title");
+    PushLuaString(L, issue.author);
+    lua_setfield(L, -2, "author");
+    lua_newtable(L);
+    for (size_t k = 0; k < issue.labels.size(); k++) {
+      PushLuaString(L, issue.labels[k]);
+      lua_rawseti(L, -2, (int)k + 1);
+    }
+    lua_setfield(L, -2, "labels");
+    PushLuaString(L, issue.url);
+    lua_setfield(L, -2, "url");
+    lua_pushinteger(L, issue.updated_at);
+    lua_setfield(L, -2, "updatedAt");
+    lua_pushinteger(L, issue.updated_at);
+    lua_setfield(L, -2, "updated_at");
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  lua_setfield(L, -2, "issues");
   return 1;
 }
 
 static int Lua_GithubParsePlan(lua_State *L)
 {
-  const char *payload = luaL_optstring(L, 1, "");
+  std::vector<std::string> steps = ParseGithubPlanText(luaL_optstring(L, 1, ""));
   lua_newtable(L);
-
-  std::string_view text(payload);
-  size_t start = 0;
-  int step_counter = 1;
-
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
-    start = (end == std::string_view::npos) ? text.size() : end + 1;
-
-    if (!line.empty()) {
-      lua_pushlstring(L, line.data(), line.size());
-      lua_rawseti(L, -2, step_counter++);
-    }
+  for (size_t i = 0; i < steps.size(); i++) {
+    PushLuaString(L, steps[i]);
+    lua_rawseti(L, -2, (int)i + 1);
   }
-
   return 1;
 }
 
