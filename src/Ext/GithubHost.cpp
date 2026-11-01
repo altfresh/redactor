@@ -1,6 +1,68 @@
 #include "GithubHost.hpp"
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Text.hpp"
+#include <charconv>
+
+auto ParseGithubPullsText(std::string_view text) -> GithubPullsPayload
+{
+  GithubPullsPayload out;
+  for (std::string_view line : NonEmptyLines(text)) {
+    if (line.rfind("repo ", 0) == 0) {
+      out.has_repo = true;
+      out.repo = std::string(line.substr(5));
+      continue;
+    }
+    std::vector<std::string_view> cols = SplitTabs(line);
+    if (cols.size() < 4) continue;
+    GithubPullRow row;
+    std::from_chars(cols[0].data(), cols[0].data() + cols[0].size(), row.number);
+    row.head = std::string(cols[1]);
+    row.base = std::string(cols[2]);
+    row.draft = (cols[3] == "true");
+    out.pulls.push_back(std::move(row));
+  }
+  return out;
+}
+
+auto ParseGithubIssuesText(std::string_view text) -> GithubIssuesPayload
+{
+  GithubIssuesPayload out;
+  for (std::string_view line : NonEmptyLines(text)) {
+    if (line.rfind("repo ", 0) == 0) {
+      out.has_repo = true;
+      out.repo = std::string(line.substr(5));
+      continue;
+    }
+    std::vector<std::string_view> cols = SplitTabs(line);
+    if (cols.size() < 6) continue;
+    GithubIssueRow row;
+    std::from_chars(cols[0].data(), cols[0].data() + cols[0].size(), row.number);
+    row.title = std::string(cols[1]);
+    row.author = std::string(cols[2]);
+    // Comma-separated; empty names (",," or a trailing comma) are left out.
+    std::string_view raw_labels = cols[3];
+    size_t l_start = 0;
+    while (l_start < raw_labels.size()) {
+      size_t l_end = raw_labels.find(',', l_start);
+      std::string_view label = (l_end == std::string_view::npos) ? raw_labels.substr(l_start) : raw_labels.substr(l_start, l_end - l_start);
+      if (!label.empty()) row.labels.emplace_back(label);
+      if (l_end == std::string_view::npos) break;
+      l_start = l_end + 1;
+    }
+    row.url = std::string(cols[4]);
+    std::from_chars(cols[5].data(), cols[5].data() + cols[5].size(), row.updated_at);
+    out.issues.push_back(std::move(row));
+  }
+  return out;
+}
+
+auto ParseGithubPlanText(std::string_view text) -> std::vector<std::string>
+{
+  std::vector<std::string> out;
+  for (std::string_view line : NonEmptyLines(text)) out.emplace_back(line);
+  return out;
+}
 
 GithubHost::GithubHost()
 {

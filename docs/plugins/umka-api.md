@@ -347,6 +347,53 @@ the new script didn't ask for it, and so is one whose plugin is gone.
 
 The `req_id` is yours: use it to match answers to requests.
 
+**Parsers.** Three functions read a payload into typed values, so a plugin
+doesn't split the lines itself. They need no permission (they only read the
+text you pass), skip empty lines and lines with too few columns, and give 0 for
+a number that doesn't parse. They are the same parsers as Lua's
+`github.parsePulls` etc.
+
+```umka
+type Pull* = struct {
+  number: int
+  head: str
+  base: str
+  draft: bool
+}
+type Pulls* = struct {
+  hasRepo: bool      // the payload had a "repo" line
+  repo: str          // owner/name
+  pulls: []Pull
+}
+type Issue* = struct {
+  number: int
+  title: str
+  author: str
+  labels: []str      // empty names left out
+  url: str
+  updatedAt: int     // Unix seconds, UTC
+}
+type Issues* = struct {
+  hasRepo: bool
+  repo: str
+  issues: []Issue
+}
+
+fn parsePulls*(payload: str): Pulls     // a "pulls" payload
+fn parseIssues*(payload: str): Issues   // an "issues" payload
+fn parsePlan*(payload: str): []str      // a "plan" payload: one command per element, empty lines left out
+```
+
+```umka
+fn onGithubResult*(kind: str, reqId: int, payload: str) {
+  if kind == "pulls" {
+    for _, pr in github::parsePulls(payload).pulls {
+      printf("#%d %s -> %s\n", pr.number, pr.head, pr.base)
+    }
+  }
+}
+```
+
 ---
 
 ## 5b. Host API: `git.um`
@@ -430,6 +477,58 @@ and only when the plugin exports it.
 | `"push"`          | Git message or `"ok"` on success |
 | `"error"`         | What went wrong (e.g. `"Not a git repository"`, `"No folder is open"` in a window without a folder (git then isn't run), conflict, execution failure) |
 | `"denied"`        | The user refused Git access |
+
+**Parsers.** Four functions read a payload into typed values. They need no
+permission, skip empty lines and lines with too few columns, and give 0 for a
+number that doesn't parse. They are the same parsers as Lua's `git.parseStatus`
+etc.
+
+```umka
+type StatusFile* = struct {
+  staged: bool
+  state: str         // "modified", "untracked", ... as in the table above
+  path: str
+}
+type Status* = struct {
+  hasBranch: bool    // the payload had a "branch" line; the next four come from it
+  branch: str
+  ahead: int
+  behind: int
+  upstream: str
+  files: []StatusFile
+}
+type Branches* = struct {
+  hasCurrent: bool   // the payload had a "current" line
+  current: str
+  branches: []str
+}
+type Commit* = struct {
+  hash: str
+  shortHash: str
+  author: str
+  date: str
+  summary: str
+}
+type Stash* = struct {
+  index: str         // "stash@{0}"
+  date: str
+  message: str
+}
+
+fn parseStatus*(payload: str): Status
+fn parseBranches*(payload: str): Branches
+fn parseCommits*(payload: str): []Commit   // also reads a "file_history" payload
+fn parseStashes*(payload: str): []Stash
+```
+
+```umka
+fn onGitResult*(kind: str, reqId: int, payload: str) {
+  if kind == "status" {
+    s := git::parseStatus(payload)
+    printf("%s: %d changed, %d ahead\n", s.branch, len(s.files), s.ahead)
+  }
+}
+```
 
 **Consent.** The Source Control extension that ships with Redactor is trusted and
 never asked. For any other plugin, the first time it calls any `git.um` function in

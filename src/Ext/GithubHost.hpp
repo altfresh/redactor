@@ -10,6 +10,7 @@
 struct LuaRunner;
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -101,3 +102,44 @@ auto GithubPullsText(const PrRepo &repo, const std::vector<PrInfo> &prs) -> std:
 // What the script gets as the payload of an "issues" answer: the repo line,
 // then one tab-separated line per issue (see docs/plugins/umka-api.md).
 auto GithubIssuesText(const PrRepo &repo, const std::vector<IssueInfo> &issues) -> std::string;
+
+// Those payloads read back into plain structs: what github.parsePulls and the
+// other parse helpers give a script (Lua, Umka and JavaScript all call these).
+// Empty lines and lines with too few columns are skipped; a number that doesn't
+// parse is 0.
+struct GithubPullRow
+{
+  int number = 0;
+  std::string head;
+  std::string base;
+  bool draft = false;
+};
+
+struct GithubPullsPayload
+{
+  bool has_repo = false; // a "repo " line was there
+  std::string repo;
+  std::vector<GithubPullRow> pulls;
+};
+
+struct GithubIssueRow
+{
+  int number = 0;
+  std::string title;
+  std::string author;
+  std::vector<std::string> labels;
+  std::string url;
+  int64_t updated_at = 0; // Unix seconds
+};
+
+struct GithubIssuesPayload
+{
+  bool has_repo = false; // a "repo " line was there
+  std::string repo;
+  std::vector<GithubIssueRow> issues;
+};
+
+auto ParseGithubPullsText(std::string_view text) -> GithubPullsPayload;
+auto ParseGithubIssuesText(std::string_view text) -> GithubIssuesPayload;
+// A "plan" payload: its non-empty lines, one command each.
+auto ParseGithubPlanText(std::string_view text) -> std::vector<std::string>;

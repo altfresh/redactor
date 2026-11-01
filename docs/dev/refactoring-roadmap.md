@@ -66,9 +66,9 @@ Open:
 ### 1. Script host (Lua, Umka, WASM)
 About 130 of the 287 binding functions were parallel copies, and the shared core is the
 `UmkaHostApi` namespace, which the Lua binding includes.
-- Done: shared task request builder (#491), shared git request builders (#492).
-- Next: move the 17 Lua-only `git.parse*` functions into the shared layer, so Umka gets them too. M.
-- Then: rename the shared statics out of `UmkaHostApi` into a runtime-neutral `ScriptHost`, so Lua
+- Done: shared task request builder (#491), shared git request builders (#492), shared git and
+  GitHub payload parsers (`ParseGit*Text`, `ParseGithub*Text`), which Umka and JS now have too.
+- Next: rename the shared statics out of `UmkaHostApi` into a runtime-neutral `ScriptHost`, so Lua
   stops including the Umka binding. L, mostly mechanical.
 - Then: route WASM's editor and UI hosts through the same layer, with the manifest gate
   (decision 3). M.

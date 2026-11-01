@@ -373,7 +373,7 @@ end
 
 ### Parsers
 
-Convenience parsers are provided to transform raw tab-delimited Git payloads into Lua tables:
+Convenience parsers turn the tab-separated Git payloads into Lua tables. They skip empty lines and lines with too few columns, and a number that doesn't parse is 0. Umka (`git::parseStatus` etc. in `umka-api.md`) and JavaScript (`redactor.git.parseStatus` etc. in `js-api.md`) call the same parsers.
 
 - `git.parseStatus(payload: string) -> table`
   Returns:
@@ -389,6 +389,7 @@ Convenience parsers are provided to transform raw tab-delimited Git payloads int
     }
   }
   ```
+  `branch`, `ahead`, `behind` and `upstream` are `nil` when the payload has no `branch` line.
 
 - `git.parseBranches(payload: string) -> table`
   Returns:
@@ -398,15 +399,17 @@ Convenience parsers are provided to transform raw tab-delimited Git payloads int
     branches = { "main", "dev" }
   }
   ```
+  `current` is `nil` when the payload has no `current` line.
 
 - `git.parseCommits(payload: string) -> table`
-  Returns array of commit records:
+  Returns array of commit records (also reads a `"file_history"` payload):
   ```lua
   {
     { hash = "...", shortHash = "...", author = "...", date = "...", summary = "..." },
     ...
   }
   ```
+  Each record also has `short_hash`, the same value as `shortHash`.
 
 - `git.parseStashes(payload: string) -> table`
   Returns array of stash records:
@@ -454,9 +457,11 @@ end
 | `github.listPulls(reqId) -> boolean` | Asks for open PRs in the repository. Dispatches `"pulls"` result. |
 | `github.listIssues(reqId) -> boolean` | Asks for open issues in the repository. Dispatches `"issues"` result. |
 | `github.planMerge(reqId, upto, [method]) -> boolean` | Asks for the merge commands up to PR `#upto` (`method` is `"squash"`, `"merge"`, or `"rebase"`). Dispatches `"plan"` result. |
-| `github.parsePulls(payload) -> table` | Parses `"pulls"` payload into `{ repo = "owner/name", pulls = { { number, head, base, draft }, ... } }`. |
-| `github.parseIssues(payload) -> table` | Parses `"issues"` payload into `{ repo = "owner/name", issues = { { number, title, author, labels = {...}, url, updatedAt }, ... } }`. |
-| `github.parsePlan(payload) -> table` | Parses `"plan"` payload into a 1-indexed array of command strings: `{ "gh pr merge ...", ... }`. |
+| `github.parsePulls(payload) -> table` | Parses `"pulls"` payload into `{ repo = "owner/name", pulls = { { number, head, base, draft }, ... } }`. `repo` is `nil` when the payload has no `repo` line. |
+| `github.parseIssues(payload) -> table` | Parses `"issues"` payload into `{ repo = "owner/name", issues = { { number, title, author, labels = {...}, url, updatedAt }, ... } }`. Each issue also has `updated_at`, the same value as `updatedAt`; empty label names are left out. |
+| `github.parsePlan(payload) -> table` | Parses `"plan"` payload into a 1-indexed array of command strings: `{ "gh pr merge ...", ... }`. Empty lines are left out. |
+
+`listPulls`, `listIssues`, `planMerge` and the three parsers also have snake_case names (`list_pulls`, `parse_issues`, ...). The parsers skip empty lines and lines with too few columns, and a number that doesn't parse is 0; Umka (`github::parsePulls` etc.) and JavaScript (`redactor.github.parsePulls` etc.) call the same parsers.
 
 ### Example
 
