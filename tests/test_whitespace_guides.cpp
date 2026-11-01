@@ -37,8 +37,9 @@ std::vector<GfxCmd> _Added(const Frame &without, const Frame &with)
 {
   std::vector<GfxCmd> pool = without.rects, added;
   for (const GfxCmd &cmd : with.rects) {
+    // Alpha aside: the focused cursor's blink changes it between two draws.
     auto same = [&](const GfxCmd &o) {
-      return o.color == cmd.color && o.rect.x == cmd.rect.x && o.rect.y == cmd.rect.y && o.rect.w == cmd.rect.w && o.rect.h == cmd.rect.h;
+      return (o.color | 0xFF) == (cmd.color | 0xFF) && o.rect.x == cmd.rect.x && o.rect.y == cmd.rect.y && o.rect.w == cmd.rect.w && o.rect.h == cmd.rect.h;
     };
     auto it = std::find_if(pool.begin(), pool.end(), same);
     if (it != pool.end()) pool.erase(it);
