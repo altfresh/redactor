@@ -8,6 +8,8 @@
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 
@@ -89,6 +91,10 @@ auto TableView::HitTest(Vector2f p) const -> TableHit
   F32 cx = p.x - o.x + this->scroll.x;
   if (p.y < o.y) {
     if (p.x < o.x) return {.kind = TableHit::Kind::CORNER};
+    if (p.y >= v.y + this->row_h) {  // the filter row
+      I32 col = this->ColAt(cx);
+      return col < 0 ? TableHit{} : TableHit{.kind = TableHit::Kind::FILTER, .col = col};
+    }
     // A run of hidden columns leaves a marker at its place (upper half of the strip).
     if (p.y < v.y + this->row_h / 2) {
       for (I32 c = 0; c < this->index.ColCount(); c++) {
@@ -102,10 +108,13 @@ auto TableView::HitTest(Vector2f p) const -> TableHit
       }
     }
     I32 col = this->ColAt(cx);
+    if (col >= 0 && this->ColWidth(col) >= SORT_W * 2 && cx >= this->col_x[col + 1] - SORT_W) {
+      return {.kind = TableHit::Kind::SORT, .col = col};
+    }
     return col < 0 ? TableHit{} : TableHit{.kind = TableHit::Kind::COLUMN, .col = col};
   }
   I32 row = this->FirstDataRow() + (I32)std::floor((p.y - o.y + this->scroll.y) / this->row_h);
-  if (row >= this->index.RowCount()) return {};
+  if (row >= this->ShownRowCount()) return {};
   if (p.x < o.x) return {.kind = TableHit::Kind::ROW, .row = row};
   I32 col = this->ColAt(cx);
   return col < 0 ? TableHit{} : TableHit{.kind = TableHit::Kind::CELL, .row = row, .col = col};
@@ -113,7 +122,7 @@ auto TableView::HitTest(Vector2f p) const -> TableHit
 
 auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void
 {
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   // After any edit, visible rows are measured again: a longer value widens its column.
   if (this->measured_revision != editor.buffer.revision) {
     this->row_measured.assign(this->index.RowCount(), false);
@@ -128,12 +137,12 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   }
 
   I32 first_data = this->FirstDataRow();
-  I32 data_rows = std::max(this->index.RowCount() - first_data, 0);
+  I32 data_rows = std::max(this->ShownRowCount() - first_data, 0);
   Vector2f o = this->CellsOrigin();
   F32 cells_w = view.x + view.w - o.x, cells_h = view.y + view.h - o.y;
   I32 first = first_data + (I32)std::floor(this->scroll.y / this->row_h);
-  I32 last = std::min(this->index.RowCount() - 1, first + (I32)std::ceil(cells_h / this->row_h));
-  for (I32 r = first; r <= last; r++) this->Measure(editor, res, r);
+  I32 last = std::min(this->ShownRowCount() - 1, first + (I32)std::ceil(cells_h / this->row_h));
+  for (I32 r = first; r <= last; r++) this->Measure(editor, res, this->FileRow(r));
   this->Layout();
 
   // Dragging rows near the top or bottom edge scrolls.
@@ -147,11 +156,11 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   this->scroll.x = std::clamp(this->scroll.x, 0.0f, std::max(0.0f, content_w - cells_w));
   this->scroll.y = std::clamp(this->scroll.y, 0.0f, std::max(0.0f, data_rows * this->row_h - cells_h));
   first = first_data + (I32)std::floor(this->scroll.y / this->row_h);
-  last = std::min(this->index.RowCount() - 1, first + (I32)std::ceil(cells_h / this->row_h));
+  last = std::min(this->ShownRowCount() - 1, first + (I32)std::ceil(cells_h / this->row_h));
 
   const Rgba grid = Th(0x555555FF), text = Th(0xEEEEEEFF), dim = Th(0x999999FF), strip = Th(0x2A2A2AFF);
   gfx.BeginClip(view);
-  gfx.AddRect(strip, {view.x, view.y, view.w, this->row_h});
+  gfx.AddRect(strip, {view.x, view.y, view.w, this->TopH()});
   gfx.AddRect(strip, {view.x, view.y, this->gutter_w, view.h});
   gfx.EndClip();
 
@@ -169,15 +178,49 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     gfx.AddRectLine(grid, {x, view.y, w, this->row_h});
     std::string label = this->header ? _OneLine(this->index.Cell(editor.buffer, 0, c)) : std::to_string(c + 1);
     gfx.AddText("font.ui", label, this->header ? text : dim, {x + PAD, view.y + PAD_Y, 0, 0});
+    // The sort arrow: on the sorted column, and dimmed on the one under the mouse.
+    bool hovered = this->hover.y >= view.y && this->hover.y < view.y + this->row_h && this->hover.x >= o.x &&
+                   this->ColAt(this->hover.x - o.x + this->scroll.x) == c;
+    if (w >= SORT_W * 2 && (c == this->sort_col || hovered)) {
+      F32 ax = x + w - SORT_W;
+      gfx.AddRect(strip, {ax, view.y + 1, SORT_W - 1, this->row_h - 2});
+      // A triangle from rects, so it doesn't depend on the font having arrows.
+      const I32 size = 5;
+      bool down = c == this->sort_col && this->sort_desc;
+      F32 cx = ax + SORT_W / 2, top = view.y + (this->row_h - size) / 2;
+      for (I32 i = 0; i < size; i++) {
+        F32 half = (F32)(down ? size - 1 - i : i);
+        gfx.AddRect(c == this->sort_col ? text : dim, {std::floor(cx - half), top + i, half * 2 + 1, 1});
+      }
+    }
     gfx.EndClip();
+    if (this->filter_row) {
+      F32 fy = view.y + this->row_h;
+      bool editing_this = c == this->editing_filter;
+      gfx.BeginClip({clip_x, fy, clip_r - clip_x, this->row_h});
+      gfx.AddRectLine(editing_this ? active_line : grid, {x, fy, w, this->row_h});
+      const std::string &filter = editing_this ? this->filter_input.buf : (c < (I32)this->filters.size() ? this->filters[c] : std::string());
+      if (!filter.empty()) {
+        gfx.AddText("font.ui", _OneLine(filter), text, {x + PAD, fy + PAD_Y, 0, 0});
+      } else if (!editing_this) {
+        gfx.AddText("font.ui", "filter", dim, {x + PAD, fy + PAD_Y, 0, 0});
+      }
+      if (editing_this) {
+        ScopedFontPhase render_phase(res, FontPhase::RENDER);
+        F32 cx = x + PAD + GetTextSize(res, "font.ui", filter.substr(0, this->filter_input.cursor)).x;
+        gfx.AddRect(text, {cx, fy + PAD_Y, 1, this->row_h - PAD_Y * 2});
+      }
+      gfx.EndClip();
+    }
     gfx.BeginClip({clip_x, o.y, clip_r - clip_x, cells_h});
     for (I32 r = first; r <= last; r++) {
       Rect cell = this->CellRect(r, c);
+      I32 file_row = this->FileRow(r);
       if (r >= sel.row0 && r <= sel.row1 && c >= sel.col0 && c <= sel.col1) gfx.AddRect(sel_fill, cell);
       gfx.AddRectLine(grid, cell);
       if (r == this->active_row && c == this->active_col) gfx.AddRectLine(active_line, cell);
-      if (c < this->index.CellCount(r)) {
-        gfx.AddText("font.ui", _OneLine(this->index.Cell(editor.buffer, r, c)), text, {cell.x + PAD, cell.y + PAD_Y, 0, 0});
+      if (c < this->index.CellCount(file_row)) {
+        gfx.AddText("font.ui", _OneLine(this->index.Cell(editor.buffer, file_row, c)), text, {cell.x + PAD, cell.y + PAD_Y, 0, 0});
       } else {
         gfx.AddRect(Th(0x00000040), cell);  // past a short row's end
       }
@@ -197,7 +240,7 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   for (I32 r = first; r <= last; r++) {
     Rect cell = this->CellRect(r, 0);
     if (this->sel_mode == SelMode::ROWS && r >= sel.row0 && r <= sel.row1) gfx.AddRect(sel_fill, {view.x, cell.y, this->gutter_w, cell.h});
-    gfx.AddText("font.ui", std::to_string(r + 1), dim, {view.x + PAD, cell.y + PAD_Y, 0, 0});
+    gfx.AddText("font.ui", std::to_string(this->FileRow(r) + 1), dim, {view.x + PAD, cell.y + PAD_Y, 0, 0});
   }
   gfx.EndClip();
 
@@ -261,7 +304,7 @@ auto TableView::Contains(Vector2f p) const -> bool
 
 auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool
 {
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
 
   // The scrollbars first: a press on one, and the drag it starts.
   for (Scrollbar *bar : {&this->vscrollbar, &this->hscrollbar}) {
@@ -281,6 +324,11 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
       bar->Release();
       return true;
     }
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_MOTION) {
+    Vector2f at = {event.motion.x, event.motion.y};
+    this->hover = this->Contains(at) ? at : Vector2f{-1, -1};
   }
 
   switch (event.type) {
@@ -304,6 +352,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     }
     TableHit hit = this->HitTest(at);
     bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
+    if (hit.kind != TableHit::Kind::FILTER) this->editing_filter = -1;
     if (event.button.button == SDL_BUTTON_RIGHT) {
       this->SelectForMenu(editor, at);
       return false;  // the window opens the menu
@@ -314,7 +363,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     case TableHit::Kind::ROW: {
       Sel s = this->Selection();
       bool in_rows = this->sel_mode == SelMode::ROWS && hit.row >= s.row0 && hit.row <= s.row1;
-      if (in_rows && !shift && !editor.read_only) {
+      if (in_rows && !shift && !editor.read_only && !this->reordered) {
         this->drag = Drag::MOVE_ROWS;
         this->drag_from = this->drag_at = at;
         this->drag_moved = false;
@@ -338,6 +387,8 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
       }
       break;
     case TableHit::Kind::HIDDEN_MARKER: this->ShowHiddenAt(hit.col); break;
+    case TableHit::Kind::SORT: this->CycleSort(editor, hit.col); break;
+    case TableHit::Kind::FILTER: this->BeginFilterEdit(hit.col); break;
     default: break;
     }
     return hit.kind != TableHit::Kind::NONE;
@@ -388,6 +439,29 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     if (!editor.is_focused) return false;
     bool shift = event.key.mod & SDL_KMOD_SHIFT, ctrl = event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI);
     bool editable = !editor.read_only;
+    if (this->editing_filter >= 0) {
+      I32 col = this->editing_filter;
+      switch (event.key.key) {
+      case SDLK_ESCAPE:
+      case SDLK_RETURN:
+      case SDLK_KP_ENTER:
+        this->editing_filter = -1;
+        return true;
+      case SDLK_TAB: {
+        I32 next = col;
+        do next += shift ? -1 : 1; while (next >= 0 && next <= this->LastCol() && this->IsHidden(next));
+        if (next >= 0 && next <= this->LastCol()) {
+          this->BeginFilterEdit(next);
+          this->EnsureVisible(this->active_row, next);
+        }
+        return true;
+      }
+      default:
+        this->filter_input.HandleEvent(event);
+        this->SetFilter(editor, col, this->filter_input.buf);
+        return true;  // nothing else moves while typing into a filter
+      }
+    }
     if (this->editing) {
       switch (event.key.key) {
       case SDLK_ESCAPE: this->CancelEdit(); return true;
@@ -410,13 +484,13 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
         return true;
       }
     }
-    I32 page = std::max(1, (I32)((this->viewport.h - this->row_h) / this->row_h) - 1);
+    I32 page = std::max(1, (I32)((this->viewport.h - this->TopH()) / this->row_h) - 1);
     switch (event.key.key) {
     case SDLK_UP:
       if (event.key.mod & SDL_KMOD_ALT) {
         Sel s = this->Selection();
         I32 top = this->sel_mode == SelMode::ROWS ? s.row0 : this->active_row;
-        if (top > this->FirstDataRow()) this->MoveSelectedRows(editor, top - 1);
+        if (top > this->FirstDataRow() && !this->reordered) this->MoveSelectedRows(editor, top - 1);
         return true;
       }
       this->MoveActive(-1, 0, shift);
@@ -425,7 +499,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
       if (event.key.mod & SDL_KMOD_ALT) {
         Sel s = this->Selection();
         I32 bottom = this->sel_mode == SelMode::ROWS ? s.row1 : this->active_row;
-        if (bottom + 1 < this->index.RowCount()) this->MoveSelectedRows(editor, bottom + 2);
+        if (bottom + 1 < this->index.RowCount() && !this->reordered) this->MoveSelectedRows(editor, bottom + 2);
         return true;
       }
       this->MoveActive(1, 0, shift);
@@ -476,7 +550,10 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   }
   case SDL_EVENT_TEXT_INPUT:
     if (!editor.is_focused) return false;
-    if (this->editing) {
+    if (this->editing_filter >= 0) {
+      this->filter_input.HandleEvent(event);
+      this->SetFilter(editor, this->editing_filter, this->filter_input.buf);
+    } else if (this->editing) {
       this->edit_input.HandleEvent(event);
     } else {
       this->BeginEdit(editor, event.text.text, true);
@@ -567,17 +644,17 @@ auto TableView::EnsureVisible(I32 row, I32 col) -> void
 
 auto TableView::CopyText(Editor &editor) -> std::string
 {
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   Sel s = this->Selection();
   std::string out;
-  for (I32 r = s.row0; r <= s.row1 && r < this->index.RowCount(); r++) {
+  for (I32 r = s.row0; r <= s.row1 && r < this->ShownRowCount(); r++) {
     if (r > s.row0) out += '\n';
     bool first = true;
     for (I32 c = s.col0; c <= s.col1; c++) {
       if (this->IsHidden(c)) continue;
       if (!first) out += '\t';
       first = false;
-      out += CsvQuote(this->index.Cell(editor.buffer, r, c), '\t');
+      out += CsvQuote(this->index.Cell(editor.buffer, this->FileRow(r), c), '\t');
     }
   }
   return out;
@@ -585,9 +662,9 @@ auto TableView::CopyText(Editor &editor) -> std::string
 
 auto TableView::ActiveCellCursor(Editor &editor) -> BufferCurs
 {
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   if (this->index.RowCount() == 0) return {0, 0};
-  I32 row = std::min(this->active_row, this->LastRow());
+  I32 row = std::min(this->FileRow(std::min(this->active_row, this->LastRow())), this->index.RowCount() - 1);
   if (auto range = this->index.CellRange(editor.buffer, row, this->active_col)) return range->from;
   BufferRange whole = this->index.RowRange(editor.buffer, row);
   return whole.to;
@@ -636,6 +713,7 @@ auto TableView::SetHeader(bool on) -> void
 {
   this->header = on;
   this->settings_changed = true;
+  this->shown_stale = true;
   if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
 }
 
@@ -679,7 +757,7 @@ auto TableView::SetColumnWidth(I32 col, F32 w) -> void
 
 auto TableView::FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void
 {
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   ScopedFontPhase render_phase(res, FontPhase::RENDER);
   F32 w = MIN_COL_W;
   auto fit = [&](I32 r) { w = std::max(w, GetTextSize(res, "font.ui", _OneLine(this->index.Cell(editor.buffer, r, col))).x + PAD * 2); };
@@ -688,7 +766,7 @@ auto TableView::FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void
   for (I32 i = 0; rows > 100 && i < 100; i++) fit(100 + (I32)((I64)(rows - 100) * i / 100));
   Vector2f o = this->CellsOrigin();
   I32 first = this->FirstDataRow() + (I32)(this->scroll.y / this->row_h);
-  for (I32 r = first; r < rows && (r - first) * this->row_h < this->viewport.y + this->viewport.h - o.y; r++) fit(r);
+  for (I32 r = first; r < this->ShownRowCount() && (r - first) * this->row_h < this->viewport.y + this->viewport.h - o.y; r++) fit(this->FileRow(r));
   this->SetColumnWidth(col, w);
   this->settings_changed = true;
 }
@@ -722,6 +800,7 @@ auto TableView::LoadSettingsJson(std::string_view json) -> void
     if (cJSON_IsNumber(item) && item->string) this->manual_w.push_back({std::atoi(item->string), (F32)item->valuedouble});
   }
   std::sort(this->manual_w.begin(), this->manual_w.end());
+  this->shown_stale = true;  // the header may have changed
   // Columns the file no longer has are ignored where it matters: IsHidden and
   // ColWidth are only asked about columns below index.ColCount().
   if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();
@@ -748,10 +827,11 @@ auto TableView::BeginEdit(Editor &editor, std::string text, bool replace) -> voi
   this->editing = true;
   this->edit_row = this->active_row;
   this->edit_col = this->active_col;
-  this->edit_input.buf = replace ? std::move(text) : this->index.Cell(editor.buffer, this->edit_row, this->edit_col);
+  this->edit_file_row = this->FileRow(this->active_row);
+  this->edit_input.buf = replace ? std::move(text) : this->index.Cell(editor.buffer, this->edit_file_row, this->edit_col);
   // What the cell belongs to, to tell on commit whether the text moved under it.
   this->edit_row_count = this->index.RowCount();
-  this->edit_row_text = this->edit_row < this->edit_row_count ? this->index.Row(editor.buffer, this->edit_row).text : "";
+  this->edit_row_text = this->edit_file_row < this->edit_row_count ? this->index.Row(editor.buffer, this->edit_file_row).text : "";
   this->edit_input.cursor = this->edit_input.buf.size();
   this->edit_input.sel_start = (size_t)-1;
   this->edit_input.focused = true;
@@ -762,44 +842,53 @@ auto TableView::CommitEdit(Editor &editor) -> void
 {
   if (!this->editing) return;
   this->editing = false;
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   // The text may have changed underneath (undo, an agent, a reload): the edit
   // is written only if its row is still where it was, so it never lands on
   // another record.
-  if (this->edit_row < this->edit_row_count) {
-    if (this->edit_row >= this->index.RowCount()) return;
-    if (this->index.Row(editor.buffer, this->edit_row).text != this->edit_row_text) return;
+  I32 row = this->edit_file_row;
+  if (row < this->edit_row_count) {
+    if (row >= this->index.RowCount()) return;
+    if (this->index.Row(editor.buffer, row).text != this->edit_row_text) return;
   } else if (this->index.RowCount() != this->edit_row_count) {
     return;  // a new row past the end, and the rows changed meanwhile
   }
-  if (this->index.Cell(editor.buffer, this->edit_row, this->edit_col) == this->edit_input.buf) return;
-  editor.ApplyEditsAsOneStep(CsvSetCell(this->index, editor.buffer, this->edit_row, this->edit_col, this->edit_input.buf));
+  if (this->index.Cell(editor.buffer, row, this->edit_col) == this->edit_input.buf) return;
+  editor.ApplyEditsAsOneStep(CsvSetCell(this->index, editor.buffer, row, this->edit_col, this->edit_input.buf));
 }
 
 auto TableView::CancelEdit() -> void { this->editing = false; }
 
 auto TableView::ClearSelection(Editor &editor) -> void
 {
-  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  this->Sync(editor);  // the text may have changed since the last frame
   Sel s = this->Selection();
-  editor.ApplyEditsAsOneStep(CsvClearCells(this->index, editor.buffer, {s.row0, s.col0, s.row1, s.col1}));
+  std::vector<LspTextEdit> edits;
+  for (auto [first, last] : this->FileRowRuns(s.row0, s.row1)) {
+    for (LspTextEdit &e : CsvClearCells(this->index, editor.buffer, {first, s.col0, last, s.col1})) edits.push_back(std::move(e));
+  }
+  editor.ApplyEditsAsOneStep(std::move(edits));
 }
 
 auto TableView::DeleteRows(Editor &editor) -> void
 {
-  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  this->Sync(editor);  // the text may have changed since the last frame
   Sel s = this->Selection();
-  editor.ApplyEditsAsOneStep(CsvDeleteRows(this->index, editor.buffer, s.row0, s.row1 - s.row0 + 1));
-  this->index.Sync(editor.buffer);
+  std::vector<LspTextEdit> edits;
+  for (auto [first, last] : this->FileRowRuns(s.row0, s.row1)) {
+    for (LspTextEdit &e : CsvDeleteRows(this->index, editor.buffer, first, last - first + 1)) edits.push_back(std::move(e));
+  }
+  editor.ApplyEditsAsOneStep(std::move(edits));
+  this->Sync(editor);
   this->Select(s.row0, this->active_col, false);
 }
 
 auto TableView::DeleteColumns(Editor &editor) -> void
 {
-  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  this->Sync(editor);  // the text may have changed since the last frame
   Sel s = this->Selection();
   editor.ApplyEditsAsOneStep(CsvDeleteColumns(this->index, editor.buffer, s.col0, s.col1 - s.col0 + 1));
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   // Settings for columns after the deleted ones move left with them.
   this->ShiftColumnSettings(s.col0, -(s.col1 - s.col0 + 1));
   // As when loading settings: never every column hidden.
@@ -817,16 +906,35 @@ auto TableView::DeleteSelection(Editor &editor) -> void
 
 auto TableView::Paste(Editor &editor, std::string_view text) -> void
 {
-  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  this->Sync(editor);  // the text may have changed since the last frame
   auto values = CsvParseClipboard(text, this->index.delimiter);
   if (values.empty()) return;
   Sel s = this->Selection();
-  editor.ApplyEditsAsOneStep(CsvPasteBlock(this->index, editor.buffer, s.row0, s.col0, values));
+  if (!this->reordered) {
+    editor.ApplyEditsAsOneStep(CsvPasteBlock(this->index, editor.buffer, s.row0, s.col0, values));
+    return;
+  }
+  // Row by row into the rows as shown; what goes past them, after the file's last row.
+  std::vector<LspTextEdit> edits;
+  std::vector<std::vector<std::string>> past_end;
+  for (I32 i = 0; i < (I32)values.size(); i++) {
+    I32 row = this->FileRow(s.row0 + i);
+    if (row >= this->index.RowCount()) {
+      past_end.push_back(values[i]);
+      continue;
+    }
+    for (LspTextEdit &e : CsvPasteBlock(this->index, editor.buffer, row, s.col0, {values[i]})) edits.push_back(std::move(e));
+  }
+  if (!past_end.empty()) {
+    for (LspTextEdit &e : CsvPasteBlock(this->index, editor.buffer, this->index.RowCount(), s.col0, past_end)) edits.push_back(std::move(e));
+  }
+  editor.ApplyEditsAsOneStep(std::move(edits));
 }
 
 auto TableView::InsertRows(Editor &editor, bool below) -> void
 {
-  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  if (this->reordered) return;  // no place in the file between rows as shown
+  this->Sync(editor);  // the text may have changed since the last frame
   Sel s = this->Selection();
   I32 count = this->sel_mode == SelMode::ROWS ? s.row1 - s.row0 + 1 : 1;
   editor.ApplyEditsAsOneStep(CsvInsertRows(this->index, editor.buffer, below ? s.row1 + 1 : s.row0, count));
@@ -834,7 +942,7 @@ auto TableView::InsertRows(Editor &editor, bool below) -> void
 
 auto TableView::InsertColumns(Editor &editor, bool right) -> void
 {
-  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  this->Sync(editor);  // the text may have changed since the last frame
   Sel s = this->Selection();
   I32 count = this->sel_mode == SelMode::COLUMNS ? s.col1 - s.col0 + 1 : 1;
   I32 at = right ? s.col1 + 1 : s.col0;
@@ -844,7 +952,7 @@ auto TableView::InsertColumns(Editor &editor, bool right) -> void
 
 auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
 {
-  if (editor.read_only) return;
+  if (editor.read_only || this->reordered) return;
   Sel s = this->Selection();
   I32 first = this->sel_mode == SelMode::ROWS ? s.row0 : this->active_row;
   I32 count = this->sel_mode == SelMode::ROWS ? s.row1 - s.row0 + 1 : 1;
@@ -852,7 +960,7 @@ auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
   std::vector<LspTextEdit> edits = CsvMoveRows(this->index, editor.buffer, first, count, before);
   if (edits.empty()) return;
   editor.ApplyEditsAsOneStep(std::move(edits));
-  this->index.Sync(editor.buffer);
+  this->Sync(editor);
   // The selection moves with the rows.
   I32 new_first = before < first ? before : before - count;
   this->anchor_row += new_first - first;
@@ -879,6 +987,18 @@ auto TableView::ShiftColumnSettings(I32 at, I32 delta) -> void
   for (const auto &[c, w] : this->manual_w) if (!gone(c)) widths_now.push_back({moved(c), w});
   this->manual_w = widths_now;
   this->settings_changed = true;
+  // The sort and the filters too, though they aren't saved.
+  if (this->sort_col >= 0) this->sort_col = gone(this->sort_col) ? -1 : moved(this->sort_col);
+  std::vector<std::string> filters_now;
+  for (I32 c = 0; c < (I32)this->filters.size(); c++) {
+    if (gone(c) || this->filters[c].empty()) continue;
+    I32 to = moved(c);
+    if ((I32)filters_now.size() <= to) filters_now.resize(to + 1);
+    filters_now[to] = std::move(this->filters[c]);
+  }
+  this->filters = std::move(filters_now);
+  this->editing_filter = -1;
+  this->shown_stale = true;
 }
 
 auto TableView::LeaveHiddenColumn() -> void
@@ -886,4 +1006,185 @@ auto TableView::LeaveHiddenColumn() -> void
   if (!this->IsHidden(this->active_col)) return;
   this->MoveActive(0, 1, false);
   if (this->IsHidden(this->active_col)) this->MoveActive(0, -1, false);
+}
+
+auto TableView::ShownRowCount() const -> I32
+{
+  if (!this->reordered) return this->index.RowCount();
+  return this->FirstDataRow() + (I32)this->shown_rows.size();
+}
+
+auto TableView::FileRow(I32 row) const -> I32
+{
+  if (!this->reordered || row < this->FirstDataRow()) return row;
+  I32 i = row - this->FirstDataRow();
+  if (i < (I32)this->shown_rows.size()) return this->shown_rows[i];
+  return this->index.RowCount() + i - (I32)this->shown_rows.size();
+}
+
+auto TableView::Sync(Editor &editor) -> void
+{
+  this->index.Sync(editor.buffer);
+  // A sort or filter on a column the file no longer has does nothing, but is
+  // kept: a column delete shifts it (ShiftColumnSettings) after this runs.
+  bool sorted = this->sort_col >= 0 && this->sort_col < this->index.ColCount();
+  bool filtered = false;
+  for (I32 c = 0; c < std::min((I32)this->filters.size(), this->index.ColCount()); c++) filtered |= !this->filters[c].empty();
+  if (!sorted && !filtered) {
+    if (this->reordered) {
+      this->reordered = false;
+      this->shown_rows.clear();
+      this->ClampSelection();
+    }
+    this->shown_stale = false;
+    return;
+  }
+  if (this->reordered && !this->shown_stale && this->shown_revision == editor.buffer.revision) return;
+  this->Rebuild(editor);
+}
+
+// Whether text contains needle, ignoring ASCII case; needle is lowercase.
+static auto _ContainsIgnoringCase(std::string_view text, std::string_view needle) -> bool
+{
+  auto it = std::search(text.begin(), text.end(), needle.begin(), needle.end(),
+                        [](char a, char b) { return std::tolower((unsigned char)a) == b; });
+  return it != text.end();
+}
+
+auto TableView::Rebuild(Editor &editor) -> void
+{
+  std::vector<std::pair<I32, std::string>> needles;
+  for (I32 c = 0; c < std::min((I32)this->filters.size(), this->index.ColCount()); c++) {
+    if (this->filters[c].empty()) continue;
+    std::string needle = this->filters[c];
+    for (char &ch : needle) ch = (char)std::tolower((unsigned char)ch);
+    needles.emplace_back(c, std::move(needle));
+  }
+
+  // Each row's key is worked out once: numbers compare as numbers (9 < 10),
+  // text ignoring case, numbers come before text, and empty cells stay last
+  // whichever way the column is sorted. Ties keep the file's order.
+  bool sorted = this->sort_col >= 0 && this->sort_col < this->index.ColCount();
+  enum Kind : U8 { NUMBER, TEXT, EMPTY };
+  struct Entry { double number; U32 text; I32 row; Kind kind; };
+  std::vector<Entry> entries;
+  std::vector<std::string> texts;
+  const Buffer &buffer = editor.buffer;
+  for (I32 r = this->FirstDataRow(); r < this->index.RowCount(); r++) {
+    // Parsed here rather than through the index, whose cache keeps only the rows on screen.
+    std::string text;
+    for (I32 l = this->index.RowFirstLine(r); l <= this->index.RowLastLine(r); l++) {
+      if (l > this->index.RowFirstLine(r)) text += '\n';
+      text += buffer.lines[l].data;
+    }
+    CsvRow row = CsvParseRow(text, this->index.delimiter);
+    auto value = [&](I32 c) -> std::string_view { return c < (I32)row.cells.size() ? std::string_view(row.cells[c].value) : std::string_view(); };
+    bool passes = true;
+    for (const auto &[c, needle] : needles) passes = passes && _ContainsIgnoringCase(value(c), needle);
+    if (!passes) continue;
+    Entry entry = {0, 0, r, EMPTY};
+    if (sorted) {
+      std::string_view v = value(this->sort_col);
+      size_t b = v.find_first_not_of(" \t");
+      if (b != std::string_view::npos) {
+        v = v.substr(b, v.find_last_not_of(" \t") - b + 1);
+        auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), entry.number);
+        if (ec == std::errc() && end == v.data() + v.size() && std::isfinite(entry.number)) {
+          entry.kind = NUMBER;
+        } else {
+          entry.kind = TEXT;
+          entry.text = (U32)texts.size();
+          std::string &lower = texts.emplace_back(v);
+          for (char &ch : lower) ch = (char)std::tolower((unsigned char)ch);
+        }
+      }
+    }
+    entries.push_back(entry);
+  }
+  if (sorted) {
+    bool desc = this->sort_desc;
+    std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+      if ((a.kind == EMPTY) != (b.kind == EMPTY)) return b.kind == EMPTY;
+      if (a.kind != b.kind) return desc ? a.kind > b.kind : a.kind < b.kind;
+      if (a.kind == NUMBER) return desc ? a.number > b.number : a.number < b.number;
+      if (a.kind == TEXT) return desc ? texts[a.text] > texts[b.text] : texts[a.text] < texts[b.text];
+      return false;
+    });
+  }
+
+  this->shown_rows.resize(entries.size());
+  for (size_t i = 0; i < entries.size(); i++) this->shown_rows[i] = entries[i].row;
+  this->reordered = true;
+  this->shown_revision = editor.buffer.revision;
+  this->shown_stale = false;
+  this->ClampSelection();
+}
+
+auto TableView::ClampSelection() -> void
+{
+  this->active_row = std::clamp(this->active_row, this->FirstDataRow(), this->MaxRow());
+  this->anchor_row = std::clamp(this->anchor_row, this->FirstDataRow(), this->MaxRow());
+}
+
+auto TableView::FileRowRuns(I32 row0, I32 row1) const -> std::vector<std::pair<I32, I32>>
+{
+  std::vector<I32> rows;
+  for (I32 r = row0; r <= row1; r++) {
+    I32 f = this->FileRow(r);
+    if (f >= 0 && f < this->index.RowCount()) rows.push_back(f);
+  }
+  std::sort(rows.begin(), rows.end());
+  std::vector<std::pair<I32, I32>> runs;
+  for (I32 f : rows) {
+    if (!runs.empty() && runs.back().second + 1 == f) runs.back().second = f;
+    else runs.push_back({f, f});
+  }
+  return runs;
+}
+
+auto TableView::SortBy(Editor &editor, I32 col, bool desc) -> void
+{
+  if (this->editing) this->CommitEdit(editor);
+  this->sort_col = col >= 0 && col < this->index.ColCount() ? col : -1;
+  this->sort_desc = desc;
+  this->shown_stale = true;
+  this->Sync(editor);
+}
+
+auto TableView::CycleSort(Editor &editor, I32 col) -> void
+{
+  if (col != this->sort_col) this->SortBy(editor, col, false);
+  else if (!this->sort_desc) this->SortBy(editor, col, true);
+  else this->SortBy(editor, -1, false);
+}
+
+auto TableView::SetFilter(Editor &editor, I32 col, std::string text) -> void
+{
+  if (col < 0 || col >= this->index.ColCount()) return;
+  if ((I32)this->filters.size() <= col) this->filters.resize(col + 1);
+  if (this->filters[col] == text) return;
+  if (this->editing) this->CommitEdit(editor);
+  this->filters[col] = std::move(text);
+  this->shown_stale = true;
+  this->Sync(editor);
+}
+
+auto TableView::ShowFilterRow(Editor &editor, bool on) -> void
+{
+  this->filter_row = on;
+  if (on) return;
+  this->editing_filter = -1;
+  this->filters.clear();
+  this->shown_stale = true;
+  this->Sync(editor);
+}
+
+auto TableView::BeginFilterEdit(I32 col) -> void
+{
+  this->filter_row = true;
+  this->editing_filter = col;
+  this->filter_input.buf = col < (I32)this->filters.size() ? this->filters[col] : "";
+  this->filter_input.cursor = this->filter_input.buf.size();
+  this->filter_input.sel_start = (size_t)-1;
+  this->filter_input.focused = true;
 }

@@ -955,7 +955,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     return;
   }
 
-  if (ext == ".csv") {  // not .tsv yet: the buffer turns tabs into spaces (#234)
+  if (ext == ".csv" || ext == ".tsv") {
     this->can_show_table = true;
   }
   if (ext == ".md" || ext == ".markdown") {

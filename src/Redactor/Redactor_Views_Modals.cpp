@@ -279,8 +279,9 @@ static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Edito
       }
     }
     if (menu.AddButton("Clear")) tv.ClearSelection(editor);
-    if (menu.AddButton("Insert Row Above")) tv.InsertRows(editor, false);
-    if (menu.AddButton("Insert Row Below")) tv.InsertRows(editor, true);
+    // Sorted or filtered, the rows on screen have no place in the file between them.
+    if (menu.AddButton("Insert Row Above", !tv.Reordered())) tv.InsertRows(editor, false);
+    if (menu.AddButton("Insert Row Below", !tv.Reordered())) tv.InsertRows(editor, true);
     if (menu.AddButton("Delete Rows")) tv.DeleteRows(editor);
     if (menu.AddButton("Insert Column Left")) tv.InsertColumns(editor, false);
     if (menu.AddButton("Insert Column Right")) tv.InsertColumns(editor, true);
@@ -293,6 +294,13 @@ static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Edito
   }
   if (menu.AddButton("Show All Columns", !tv.hidden.empty())) tv.ShowAllColumns();
   if (menu.AddButton("Fit Column Width")) tv.FitColumn(editor, window.res.pack, tv.active_col);
+  if (menu.AddButton("Sort Ascending")) tv.SortBy(editor, tv.active_col, false);
+  if (menu.AddButton("Sort Descending")) tv.SortBy(editor, tv.active_col, true);
+  if (menu.AddButton("Clear Sort", tv.sort_col >= 0)) tv.SortBy(editor, -1, false);
+  if (menu.AddButton(tv.filter_row ? "Hide Filters" : "Filter Rows")) {
+    if (tv.filter_row) tv.ShowFilterRow(editor, false);
+    else tv.BeginFilterEdit(tv.active_col);
+  }
   if (menu.AddButton(tv.header ? "Don't Use First Row as Header" : "Use First Row as Header")) tv.SetHeader(!tv.header);
 }
 

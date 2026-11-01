@@ -652,3 +652,167 @@ void test_editor_diagnostics_integration()
 }
 REGISTER_TEST(test_editor_diagnostics_integration);
 
+
+void test_table_sort()
+{
+  TableFixture f("name,qty\nb,10\na,9\nc,\nd,x\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  f.Draw();
+  std::string text = f.Text();
+
+  // Numbers as numbers and before text; empty cells last either way.
+  tv.SortBy(f.ed, 1, false);
+  f.Draw();
+  assert(tv.Reordered() && tv.ShownRowCount() == 5);
+  assert(tv.FileRow(0) == 0 && tv.FileRow(1) == 2 && tv.FileRow(2) == 1 && tv.FileRow(3) == 4 && tv.FileRow(4) == 3);
+  tv.SelectAll();
+  assert(tv.CopyText(f.ed) == "a\t9\nb\t10\nd\tx\nc\t");  // copy follows what's shown
+  tv.SortBy(f.ed, 1, true);
+  f.Draw();
+  assert(tv.FileRow(1) == 4 && tv.FileRow(2) == 1 && tv.FileRow(3) == 2 && tv.FileRow(4) == 3);
+
+  // The arrow at a header cell's right cycles ascending, descending, off.
+  Rect cell = tv.CellRect(1, 0);
+  Vector2f arrow = {cell.x + cell.w - TableView::SORT_W / 2, f.ed.rect.y + 2};
+  assert(tv.HitTest(arrow).kind == TableHit::Kind::SORT && tv.HitTest(arrow).col == 0);
+  f.Click(arrow);
+  assert(tv.sort_col == 0 && !tv.sort_desc);
+  assert(tv.FileRow(1) == 2 && tv.FileRow(2) == 1 && tv.FileRow(3) == 3 && tv.FileRow(4) == 4);
+  f.Click(arrow);
+  assert(tv.sort_col == 0 && tv.sort_desc && tv.FileRow(1) == 4);
+  f.Click(arrow);
+  assert(tv.sort_col == -1 && !tv.Reordered() && tv.FileRow(1) == 1);
+  // The rest of the header cell still selects the column.
+  f.Click({cell.x + 4, f.ed.rect.y + 2});
+  assert(tv.sel_mode == TableView::SelMode::COLUMNS && tv.sort_col == -1);
+
+  assert(f.Text() == text);  // only the view changed
+}
+REGISTER_TEST(test_table_sort);
+
+void test_table_filter()
+{
+  TableFixture f("name,qty\nann,1\nbob,2\nAnna,3\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  f.Draw();
+  std::string text = f.Text();
+
+  tv.BeginFilterEdit(0);
+  f.Draw();
+  assert(tv.filter_row);
+  Rect cell = tv.CellRect(1, 1);
+  TableHit hit = tv.HitTest({cell.x + 4, f.ed.rect.y + tv.row_h * 1.5f});
+  assert(hit.kind == TableHit::Kind::FILTER && hit.col == 1);
+
+  f.Type("AN");  // ignoring case
+  assert(tv.filters[0] == "AN" && tv.ShownRowCount() == 3);
+  assert(tv.FileRow(1) == 1 && tv.FileRow(2) == 3);
+  f.Key(SDLK_DOWN);  // typing into the filter moves nothing
+  assert(tv.active_row == 1);
+  f.Key(SDLK_ESCAPE);
+  assert(tv.editing_filter == -1 && tv.filters[0] == "AN");
+
+  // Filters combine: every column has to contain its own.
+  f.Click({cell.x + 4, f.ed.rect.y + tv.row_h * 1.5f});
+  assert(tv.editing_filter == 1);
+  f.Type("3");
+  assert(tv.ShownRowCount() == 2 && tv.FileRow(1) == 3);
+  f.Key(SDLK_BACKSPACE);
+  assert(tv.ShownRowCount() == 3);
+
+  // Filtered to nothing, the header still shows.
+  f.Type("9");
+  assert(tv.ShownRowCount() == 1);
+  f.Key(SDLK_RETURN);
+
+  tv.ShowFilterRow(f.ed, false);  // hiding the row drops the filters
+  f.Draw();
+  assert(!tv.Reordered() && tv.ShownRowCount() == 4);
+  assert(f.Text() == text);
+}
+REGISTER_TEST(test_table_filter);
+
+void test_table_edits_through_a_sorted_view()
+{
+  TableFixture f("k,v\n3,c\n1,a\n2,b\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  tv.SortBy(f.ed, 0, false);  // 1,a  2,b  3,c
+  f.Draw();
+
+  // A cell edit lands on the row shown.
+  tv.Select(1, 1, false);
+  f.Type("z");
+  f.Key(SDLK_RETURN);
+  assert(f.Text() == "k,v\n3,c\n1,z\n2,b\n");
+
+  // Paste goes row by row into the rows as shown.
+  tv.Select(2, 1, false);  // 2,b then 3,c
+  tv.Paste(f.ed, "p\nq\n");
+  f.Draw();
+  assert(f.Text() == "k,v\n3,q\n1,z\n2,p\n");
+
+  // Inserting or moving rows has no place in the file: nothing happens.
+  tv.InsertRows(f.ed, true);
+  tv.SelectRows(1, false);
+  tv.MoveSelectedRows(f.ed, 3);
+  f.Draw();
+  assert(f.Text() == "k,v\n3,q\n1,z\n2,p\n");
+
+  // Rows shown together but apart in the file are deleted together, the
+  // file's last one included.
+  tv.SortBy(f.ed, 0, true);  // 3,q  2,p  1,z
+  f.Draw();
+  tv.SelectRows(1, false);
+  tv.SelectRows(2, true);
+  tv.DeleteRows(f.ed);
+  f.Draw();
+  assert(f.Text() == "k,v\n1,z\n");
+  assert(tv.ShownRowCount() == 2 && tv.FileRow(1) == 1);
+
+  // Clear, likewise.
+  f.ed.buffer.Insert({2, 0}, "3,c\n2,b\n");
+  f.Draw();
+  assert(tv.FileRow(1) == 2 && tv.FileRow(2) == 3 && tv.FileRow(3) == 1);
+  tv.SelectRows(2, false);   // 2,b (file row 3)
+  tv.SelectRows(3, true);    // 1,z (file row 1)
+  tv.ClearSelection(f.ed);
+  f.Draw();
+  assert(f.Text() == "k,v\n,\n3,c\n,\n");
+}
+REGISTER_TEST(test_table_edits_through_a_sorted_view);
+
+void test_table_sort_follows_column_edits()
+{
+  TableFixture f("a,b,c\n1,2,3\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  tv.SortBy(f.ed, 2, false);
+  tv.SetFilter(f.ed, 2, "3");
+  tv.SelectColumns(0, false);
+  tv.DeleteColumns(f.ed);
+  f.Draw();
+  assert(tv.sort_col == 1 && tv.filters.size() == 2 && tv.filters[1] == "3");
+  tv.SelectColumns(1, false);
+  tv.DeleteColumns(f.ed);
+  f.Draw();
+  assert(tv.sort_col == -1 && !tv.Reordered());
+}
+REGISTER_TEST(test_table_sort_follows_column_edits);
+
+void test_table_opens_tsv()
+{
+  LspService lsp(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  auto ed = Box<Editor>::Make(lsp, hl, res, registry, "/proj/data.tsv", std::string_view("a\tb, c\n1\t2\n"));
+  assert(ed->CanShowTable());
+  ed->ToggleTableView(res);
+  assert(ed->table_view->index.delimiter == '\t');
+  assert(ed->table_view->index.Cell(ed->buffer, 0, 1) == "b, c");
+  assert(ed->buffer.GetRange(ed->buffer.GetWholeRange()) == "a\tb, c\n1\t2\n");  // tabs stay tabs
+}
+REGISTER_TEST(test_table_opens_tsv);
