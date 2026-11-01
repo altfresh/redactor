@@ -77,6 +77,7 @@ void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, 
           }
           MarkdownView::OpenLink(window, link, {path, Paths::ResourceRoot()});
         };
+        options.image_base = ext->path; // a README's images are in its extension's folder
         // Room for the scrollbar; long lines are hard to read, so not wider than MAX_W.
         F32 text_w = Math::Max(100.0f, Math::Min(MAX_W, width - 2 * PAD - 12));
         this->markdown.Put(window, ui, key, *readme, text_w, options);

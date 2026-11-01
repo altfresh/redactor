@@ -11,6 +11,9 @@
 #include "UI/Builder.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "UI/Layout.hpp"
+#include "Redactor/MarkdownView.hpp"
+#include "Redactor/RedactorWindow.hpp"
+#include "TextEngine/Editor.hpp"
 #include <cassert>
 #include <cmath>
 #include <fstream>
@@ -223,6 +226,87 @@ void test_markdown_preview_panel_draws_image()
   assert(w.res.pack.GetImage(drawn->resource_path));
 }
 REGISTER_TEST(test_markdown_preview_panel_draws_image);
+
+// MarkdownView (Agent replies, extension READMEs, hover docs) draws an image
+// block from its file under options.image_base: one image element the
+// image's size (shrunk to the width), in a row with an ID so it's clickable,
+// and ContentHeight/ContentWidth count it. Without the base it's alt text.
+// Its link opens the image in the editor's image view.
+void test_markdown_view_draws_images()
+{
+  TestApp t({{"notes.txt", "x\n"}}, "notes.txt");
+  std::filesystem::create_directories(t.workspace / "img");
+  _WriteImage(t.workspace / "img" / "chart.bmp", 300, 150);
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  RedactorWindow &w = t.Window();
+  const std::string text = "Here:\n\n![chart](img/chart.bmp)\n\nDone.";
+
+  // One frame's worth: Put inside a screen, laid out; the image elements.
+  struct Drawn { std::string res; Rect rect; U64 row_hash; };
+  auto draw = [&](MarkdownView &md, F32 width, const std::string &base) {
+    w.res.pack.SetFontPhase(FontPhase::LAYOUT);
+    UiBuilder ui = UiBuilder::BeginRoot(&w.focus, &w.res.pack, 1000, 1000, &w.ui_arena);
+      ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      MarkdownView::Options options;
+      options.image_base = base;
+      options.on_link = [](const std::string &) {};
+      md.Put(w, ui, 7, text, width, options);
+      ui.End();
+    ui.End();
+    w.res.pack.SetFontPhase(FontPhase::RENDER);
+    UiBuilderResult result = ui.Leak();
+    LayoutResult layout;
+    Layout(&result, &w.focus, 1.0f, &layout);
+    std::vector<Drawn> images;
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::IMAGE) continue;
+      std::string res(obj->element->resource);
+      if (res.rfind("md.img.", 0) != 0) continue;
+      images.push_back({res, obj->rect, obj->element->parent ? obj->element->parent->hash : 0});
+    }
+    result.Free();
+    return images;
+  };
+
+  MarkdownView md;
+  std::vector<Drawn> images = draw(md, 200, t.workspace.string());
+  assert(images.size() == 1);
+  assert(std::abs(images[0].rect.w - 200) < 0.5f && std::abs(images[0].rect.h - 100) < 0.5f);
+  assert(images[0].row_hash != 0); // clickable
+  assert(w.res.pack.GetImage(images[0].res));
+
+  // The measuring calls see it too: ContentWidth fits it, ContentHeight has it.
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&w.focus, &w.res.pack, 800, 600);
+    MarkdownView fresh;
+    F32 width = fresh.ContentWidth(w, ui, 1, text, 600, false, t.workspace.string());
+    assert(width >= 300 && width <= 301);
+    assert(fresh.ContentHeight(ui, 1) >= 150);
+    ui.End();
+    ui.Leak().Free();
+  }
+
+  // Copied, it's its alt text, or as HTML the image by its source.
+  MdSelection all;
+  all.anchor = {0, 0};
+  all.cursor = {(int)md.cache[7].lines.size() - 1, md.cache[7].line_text.back().size()};
+  std::string copied = md.SelectedText(7, all);
+  assert(copied.find("chart") != std::string::npos && copied.find("Done.") != std::string::npos);
+  std::string html = md.SelectedHtml(7, all);
+  assert(html.find("<p><img src=\"img/chart.bmp\" alt=\"chart\"></p>") != std::string::npos);
+  assert(html.find("<p>Done.</p>") != std::string::npos);
+
+  // No base: the relative path isn't found, and the alt text is drawn.
+  MarkdownView plain;
+  assert(draw(plain, 200, "").empty());
+
+  // The image's link opens it in the editor's image view.
+  MarkdownView::OpenLink(w, "img/chart.bmp", {t.workspace.string()});
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsImage(); }));
+}
+REGISTER_TEST(test_markdown_view_draws_images);
 
 // ui.markdown's second argument carries the folder relative images are in,
 // and the panel's widget hands it to the builder.
