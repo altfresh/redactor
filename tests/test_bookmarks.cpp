@@ -105,13 +105,15 @@ std::vector<GfxCmd> _Rects(TestApp &t, Editor *ed)
   return rects;
 }
 
-// The rects in `with` that `without` has none like.
+// The rects in `with` that `without` has none like. Colors are compared without
+// their alpha: the focused cursor pulses (its alpha follows the clock), so it
+// can differ between two draws on a slow machine without anything being added.
 std::vector<GfxCmd> _Added(const std::vector<GfxCmd> &without, const std::vector<GfxCmd> &with)
 {
   std::vector<GfxCmd> pool = without, added;
   for (const GfxCmd &cmd : with) {
     auto same = [&](const GfxCmd &o) {
-      return o.color == cmd.color && o.rect.x == cmd.rect.x && o.rect.y == cmd.rect.y && o.rect.w == cmd.rect.w && o.rect.h == cmd.rect.h;
+      return (o.color | 0xFF) == (cmd.color | 0xFF) && o.rect.x == cmd.rect.x && o.rect.y == cmd.rect.y && o.rect.w == cmd.rect.w && o.rect.h == cmd.rect.h;
     };
     auto it = std::find_if(pool.begin(), pool.end(), same);
     if (it != pool.end()) pool.erase(it);
