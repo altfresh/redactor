@@ -15,7 +15,7 @@
 static
 auto _EdHasScopeBars(const Editor &editor) -> bool
 {
-  return !editor.table_view && !editor.image_view && !editor.merge_view && !editor.read_only &&
+  return !editor.table_view && !editor.image_view && !editor.hex_view && !editor.merge_view && !editor.read_only &&
          !editor.is_diff && !editor.review && !editor.IsSpecialTab();
 }
 

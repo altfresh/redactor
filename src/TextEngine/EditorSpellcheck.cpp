@@ -12,7 +12,7 @@ using _EdSpans = std::vector<std::pair<I32, I32>>;  // column spans [start, end)
 static bool _EdSpellchecks(const Editor &ed)
 {
   return ed.spellcheck && Editor::spell_checker && !ed.IsSpecialTab() && !ed.is_diff && !ed.read_only &&
-         !ed.review && !ed.image_view && !ed.table_view && !ed.CanShowTable();
+         !ed.review && !ed.image_view && !ed.hex_view && !ed.table_view && !ed.CanShowTable();
 }
 
 const std::vector<SpellMark> &Editor::SpellMarks() const
