@@ -8,9 +8,10 @@ local M = {}
 ---@return boolean
 function M.permitted() end
 
---- Opens a database (or ":memory:"). Returns a handle, or nil and an error.
+--- Opens a database (or ":memory:"). Returns a handle > 0, or -1 and an error.
 ---@param path string
----@return integer
+---@return integer handle
+---@return string? error
 function M.open(path) end
 
 --- Closes a connection.

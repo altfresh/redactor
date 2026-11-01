@@ -958,6 +958,8 @@ The `redactor.sqlite` module provides in-process access to SQLite databases (fil
 
 > [!NOTE]
 > Requires the `"sqlite"` or `"database"` permission declared in `plugin.toml` `permissions`.
+> Without it, `open` returns `-1` and an error, and every other function fails as for a closed
+> handle. A handle works only in the plugin that opened it; another plugin's handle reads as closed.
 
 ```lua
 local sqlite = require("redactor.sqlite") -- or require("sqlite")
@@ -968,7 +970,7 @@ local sqlite = require("redactor.sqlite") -- or require("sqlite")
 | Function | Synonyms | Description |
 | :--- | :--- | :--- |
 | `sqlite.permitted()` | - | Returns `true` if `"sqlite"` or `"database"` permission was granted. |
-| `sqlite.open(path)` | - | Opens database at `path` (or `":memory:"`). Returns integer handle > 0 on success, or `nil, error` on failure. |
+| `sqlite.open(path)` | - | Opens database at `path` (or `":memory:"`). Returns integer handle > 0 on success, or `-1, error` on failure. |
 | `sqlite.close(handle)` | - | Closes the connection handle. Returns `true` on success. |
 | `sqlite.isOpen(handle)` | `sqlite.is_open` | Returns `true` if handle refers to an active open connection. |
 | `sqlite.lastError(handle)` | `sqlite.last_error` | Returns last SQLite error message, or `""` if none. |
@@ -995,9 +997,9 @@ function M.exploreDb()
     return
   end
 
-  local db = sqlite.open(":memory:")
-  if not db then
-    commands.notifyError("SQLite", "Failed to open in-memory database")
+  local db, err = sqlite.open(":memory:")
+  if db < 0 then
+    commands.notifyError("SQLite", "Failed to open in-memory database: " .. err)
     return
   end
 
