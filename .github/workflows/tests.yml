@@ -66,7 +66,14 @@ jobs:
         run: |
           sudo apt-get install -y gcovr
           mkdir -p coverage
-          gcovr --root . --filter 'src/' build --print-summary --html --html-details -o coverage/index.html
+          gcovr --root . --filter 'src/' build --print-summary --html --html-details -o coverage/index.html \
+            --json-summary coverage/summary.json
+
+      - name: Rank blindspots (fix churn x uncovered lines)
+        run: |
+          python3 scripts/blindspots.py --coverage coverage/summary.json --html coverage/blindspots.html \
+            | tee coverage/blindspots.txt
+          { echo '```'; cat coverage/blindspots.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
