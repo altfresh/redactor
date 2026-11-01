@@ -244,9 +244,6 @@ struct PluginRuntime
   // didn't come up. A version that was running before is then left running.
   EntryCaller (*start)(ExtHost &host, const PluginManifest &manifest, const std::string &script_path,
       bool reload, std::string &error);
-  // Whether a reload binds the commands to the new version again.
-  // False for WASM only: see the open bug in docs/dev/refactoring-roadmap.md.
-  bool binds_on_reload;
 };
 
 EntryCaller StartWasm(ExtHost &host, const PluginManifest &manifest, const std::string &script_path,
@@ -256,7 +253,7 @@ EntryCaller StartWasm(ExtHost &host, const PluginManifest &manifest, const std::
   bool ok = reload ? host.wasm_runner.ReloadPlugin(script_path, manifest.name)
                    : host.wasm_runner.LoadPlugin(script_path, manifest.name);
   if (!ok) return {};
-  if (!reload) RegisterWasmPanelStates(host, manifest);
+  RegisterWasmPanelStates(host, manifest);
   // Found by plugin name at each call, so a reloaded module is the one called.
   ExtHost *h = &host;
   std::string pname = manifest.name;
@@ -355,10 +352,10 @@ EntryCaller StartJs(ExtHost &host, const PluginManifest &manifest, const std::st
 }
 
 const PluginRuntime kPluginRuntimes[] = {
-  {"WASM", ".wasm", StartWasm, false},
-  {"Umka", ".um", StartUmka, true},
-  {"Lua", ".lua", StartLua, true},
-  {"JavaScript", ".js", StartJs, true},
+  {"WASM", ".wasm", StartWasm},
+  {"Umka", ".um", StartUmka},
+  {"Lua", ".lua", StartLua},
+  {"JavaScript", ".js", StartJs},
 };
 
 const PluginRuntime *FindPluginRuntime(std::string_view main_script)
@@ -407,11 +404,9 @@ ExtHost::Activation ExtHost::ActivatePlugin(Ext &ext, bool reload)
     UmkaHostApi::SetManifestConfigDefault(manifest.name, item.name, item.default_value);
     UmkaHostApi::SetManifestConfigType(manifest.name, item.name, item.type);
   }
-  if (!reload || runtime->binds_on_reload) {
-    for (const auto &cmd : manifest.commands) {
-      std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
-      script_bindings[cmd.id] = [call, entry_fn]() { return call(entry_fn); };
-    }
+  for (const auto &cmd : manifest.commands) {
+    std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+    script_bindings[cmd.id] = [call, entry_fn]() { return call(entry_fn); };
   }
 
   if (reload) ReloadSucceeded(ext);

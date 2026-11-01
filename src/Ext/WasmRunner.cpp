@@ -374,15 +374,20 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
   return true;
 }
 
+// The new module is loaded next to the old one, which is dropped only once the new one is
+// up: a reload that fails leaves the running version, as it does for script plugins.
 bool WasmRunner::ReloadPlugin(const std::string &wasm_path, const std::string &name)
 {
-  for (auto it = plugins.begin(); it != plugins.end(); ++it) {
-    if ((*it)->name == name) {
-      plugins.erase(it);
+  WasmPlugin *old = nullptr;
+  for (auto &p : plugins) {
+    if (p->name == name) {
+      old = p.get();
       break;
     }
   }
-  return LoadPlugin(wasm_path, name);
+  if (!LoadPlugin(wasm_path, name)) return false;
+  if (old) std::erase_if(plugins, [old](const Box<WasmPlugin> &p) { return p.get() == old; });
+  return true;
 }
 
 bool WasmRunner::CallFunction(const std::string &plugin_name, const std::string &func_name)

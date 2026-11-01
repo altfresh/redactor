@@ -27,6 +27,9 @@ Fixed:
 - `TaskHost::Reload` was never called and Lua reloads skipped GitHub, so a reloaded script could get
   its old version's answers. Reloads also dropped manifest config defaults. (#500)
 - A plugin whose script failed to load showed as enabled, with dead commands in the palette. (#501)
+- A WASM plugin that failed at load got no command bindings or panels after a good reload, and a
+  failed WASM reload unloaded the running module (script plugins keep theirs). Both fell out of
+  one activation path.
 - DAP refusals were only logged; `variables` responses passed the request seq as the
   `variablesReference`. (#495)
 - `keymap_preset` was never saved: after a restart Settings showed "standard" over vim bindings. (#496)
@@ -42,7 +45,6 @@ Fixed:
 Open:
 - WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
 - F7 `merge.nextConflict` has no `when` gate, like F9 had. Other shortcut commands are unaudited.
-- A WASM plugin that failed at load doesn't get its wasm command bindings after a good reload.
 - `DapService` puts every variables response into one flat list, so nested variables can't be shown.
 - Tests that fail now and then under full-suite load and pass alone:
   `test_whitespace_and_guides_together`, `test_app_connect_frames_read_local_project`,
@@ -80,9 +82,10 @@ About 130 of the 287 binding functions were parallel copies, and the shared core
 
 ### 2. Extension lifecycle
 - Done: one reload path for the hosts (#500), failed-load handling (#501), `AsyncHostQueue` (#502).
-- Next: one `ActivatePlugin(manifest)` for load and reload; the four language branches in
-  `Extension.cpp` become a table. M.
-- Then: a `Capability` enum parsed once in `ParseManifest`, and one gate instead of four permission
+  One `ExtHost::ActivatePlugin(ext, reload)` for load and reload; the WASM, Umka, Lua and
+  JavaScript branches in `Extension.cpp` are rows of a `PluginRuntime` table (extension, label,
+  start function returning an entry caller).
+- Next: a `Capability` enum parsed once in `ParseManifest`, and one gate instead of four permission
   styles (decision 3). M.
 - Then: settle SQLite (decision 4). S.
 

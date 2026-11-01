@@ -58,6 +58,11 @@ void WriteManifest(const fs::path &root, const RuntimeCase &c)
     "[plugin]\nname = \"" << c.plugin << "\"\nversion = \"1.0.0\"\nmain = \"" << c.main << "\"\n\n"
     "[[commands]]\nid = \"" << c.plugin << ".run\"\ntitle = \"Run\"\nentry = \"" << c.entry << "\"\n\n"
     "[[configuration]]\nname = \"greeting\"\ntype = \"string\"\ndefault = \"hi\"\n";
+  // The WASM probe has a panel to show: build_panel.
+  if (c.label == "WASM") {
+    std::ofstream(root / c.plugin / "plugin.toml", std::ios::app) <<
+      "\n[[panels]]\nid = \"preview\"\ntitle = \"Probe\"\nrender = \"build_panel\"\n";
+  }
 }
 
 // The script, dated `seconds` from now so a reload sees it as changed.
@@ -156,10 +161,8 @@ void test_each_runtime_activates_through_one_path()
   host.PollForChanges();
   for (const RuntimeCase &c : cases) AssertActive(host, registry, c);
 
-  // A bad reload of the scripting languages keeps the running version.
-  for (const RuntimeCase &c : cases) {
-    if (c.label != "WASM") WriteScript(root, c, c.bad, 4);
-  }
+  // A bad reload keeps the running version.
+  for (const RuntimeCase &c : cases) WriteScript(root, c, c.bad, 4);
   host.PollForChanges();
   for (const RuntimeCase &c : cases) AssertActive(host, registry, c);
 
@@ -195,3 +198,33 @@ void test_each_runtime_failed_load_is_disabled()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_each_runtime_failed_load_is_disabled);
+
+// In every language, a plugin whose script failed at load and is then fixed comes up on
+// the reload as if it had loaded well: enabled, its command registered and bound to the
+// new script, its panels there. WASM plugins used to get no command bindings (and no
+// panels) here, so their commands were listed and did nothing.
+void test_each_runtime_failed_then_fixed_plugin_works_after_reload()
+{
+  fs::path root = TestTempDir("redactor_plugin_activation_fixed");
+  std::vector<RuntimeCase> cases = RuntimeCases();
+  for (const RuntimeCase &c : cases) {
+    WriteManifest(root, c);
+    WriteScript(root, c, c.bad, 0);
+  }
+
+  ExtHost host;
+  CommandRegistry registry;
+  host.LoadDirectoryWithRegistry(root.string(), &registry);
+  for (const RuntimeCase &c : cases) assert(FindExt(host, c.plugin)->load_failed);
+  assert(host.panels.count("act-wasm/preview") == 0);
+
+  for (const RuntimeCase &c : cases) WriteScript(root, c, c.good, 2);
+  host.PollForChanges();
+  for (const RuntimeCase &c : cases) AssertActive(host, registry, c);
+  auto panel = host.panels.find("act-wasm/preview");
+  assert(panel != host.panels.end() && panel->second.wasm);
+
+  host.Destroy();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_each_runtime_failed_then_fixed_plugin_works_after_reload);
