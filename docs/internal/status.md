@@ -67,6 +67,7 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Feature | Key files |
 |---------|-----------|
 | Tabs, open/save/save as, dirty-check on close | `src/Redactor/TabView.cpp`, `src/Redactor/EditorController.cpp` |
+| Print (Ctrl+Alt+P: an HTML page in a temp file, opened in the browser to print) and Export as HTML; light-theme colors, Markdown rendered by md4c-html | `src/Redactor/Print.cpp` (`RenderPrintHtml`), `RedactorApp::open_url` / `pick_save_path` |
 | Native and built-in file/folder pickers | `src/Redactor/RegisterBuiltinCommands.cpp` |
 | Fuzzy file switcher (Ctrl+P) | `src/Redactor/RegisterBuiltinCommands.cpp` |
 | Command palette with filtering (Ctrl+Shift+P) | `src/Services/CommandRegistry.cpp` |

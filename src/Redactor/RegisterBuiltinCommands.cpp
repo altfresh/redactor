@@ -9,6 +9,7 @@
 #include "RegisterSqliteCommands.cpp"
 #include "RegisterRoadmapCommands.cpp"
 #include "RegisterWindowCommands.cpp"
+#include "Print.hpp"
 
 void RegisterBuiltinCommands(RedactorApp &app)
 {
@@ -21,4 +22,5 @@ void RegisterBuiltinCommands(RedactorApp &app)
   RegisterDapCommands(app);
   RegisterSqliteCommands(app);
   RegisterRoadmapCommands(app);
+  RegisterPrintCommands(app);
 }

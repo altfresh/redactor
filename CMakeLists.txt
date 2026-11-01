@@ -367,7 +367,9 @@ add_library(toml STATIC
   vendored/toml-c/toml.c)
 
 add_library(md4c STATIC
-  vendored/md4c/src/md4c.c)
+  vendored/md4c/src/md4c.c
+  vendored/md4c/src/md4c-html.c
+  vendored/md4c/src/entity.c)
 target_include_directories(md4c PUBLIC
   vendored/md4c/src)
 
@@ -592,6 +594,7 @@ add_executable(unit_tests
   tests/test_app_lessons.cpp
   tests/test_replace_in_files.cpp
   tests/test_whitespace_guides.cpp
+  tests/test_print.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp
