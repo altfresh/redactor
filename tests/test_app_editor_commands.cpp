@@ -104,6 +104,122 @@ void test_app_editor_commands_merge_keys_with_find_focused()
 }
 REGISTER_TEST(test_app_editor_commands_merge_keys_with_find_focused);
 
+// Every shortcut gated on no text field having the keys, pressed with the find
+// box and then the debugger's REPL line focused: the editor behind keeps its
+// text, cursor, selection, breakpoints and history, and the field keeps the
+// keyboard. The REPL comes after the shortcuts in the event order, so a key
+// the find box doesn't use itself (Ctrl+/, Alt+Left there) is the test.
+void test_app_editor_commands_gated_keys_with_field_focused()
+{
+  const std::string text = "hello world\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  Editor *ed = _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+  assert(ed->Hunks().size() == 1);
+  // The bundled plugins' shortcuts are in the table too: they must be loaded.
+  for (const char *id : {"commentToggle.toggle", "caseTransform.upper", "caseTransform.lower", "sqlite.runQuery"}) {
+    assert(t.app->commands.Get(id) != nullptr);
+  }
+
+  struct Row
+  {
+    const char *command;
+    SDL_Keycode key;
+    SDL_Keymod mod;
+    // A key the field doesn't use goes on to the editor's own key handling
+    // (see the roadmap: fields don't keep unused keys). Ctrl+Alt+L is its
+    // Ctrl+L, select line: the selection changes, the text doesn't.
+    bool keeps_selection = true;
+  };
+  const Row rows[] = {
+    {"debug.toggleBreakpoint", SDLK_F9, SDL_KMOD_NONE},
+    {"merge.nextConflict", SDLK_F7, SDL_KMOD_NONE},
+    {"merge.previousConflict", SDLK_F7, SDL_KMOD_SHIFT},
+    {"merge.acceptCurrent", SDLK_1, SDL_KMOD_CTRL | SDL_KMOD_ALT},
+    {"merge.acceptIncoming", SDLK_2, SDL_KMOD_CTRL | SDL_KMOD_ALT},
+    {"merge.acceptBoth", SDLK_3, SDL_KMOD_CTRL | SDL_KMOD_ALT},
+    {"navigateBack", SDLK_LEFT, SDL_KMOD_ALT},
+    {"navigateForward", SDLK_RIGHT, SDL_KMOD_ALT},
+    {"sqlite.executeQuery / sqlite.runQuery", SDLK_RETURN, SDL_KMOD_CTRL},
+    {"commentToggle.toggle", SDLK_SLASH, SDL_KMOD_CTRL},
+    {"caseTransform.upper", SDLK_U, SDL_KMOD_CTRL | SDL_KMOD_SHIFT},
+    {"caseTransform.lower", SDLK_L, SDL_KMOD_CTRL | SDL_KMOD_ALT, false},
+  };
+  const RedactorWindow::NavLocation there = {ed->file_target.filename, {3, 0}};
+  const BufferCurs sel_a = {0, 5}, sel_b = {0, 0}; // "hello" selected
+
+  for (bool repl : {false, true}) {
+    for (const Row &row : rows) {
+      ed->cursor_a = sel_a;
+      ed->cursor_b = sel_b;
+      w.nav_back_stack = {there};
+      w.nav_forward_stack = {there};
+      if (repl) {
+        if (w.search.show) assert(t.Command("editor.action.find")); // closes it
+        w.dap_repl_input.focused = true;
+        w.dap_repl_input.buf = "1+1";
+        w.dap_repl_input.cursor = 3;
+      } else if (!w.search.show) {
+        assert(t.Command("editor.action.find"));
+      }
+      assert(w.TextFieldHasKeys());
+      size_t console = t.app->dap.console_output.size();
+
+      t.Key(row.key, row.mod);
+      t.Frames(2);
+      printf("  %s with the %s focused\n", row.command, repl ? "REPL" : "find box");
+      assert(TestApp::Text(*ed) == text);
+      assert(ed->Hunks().size() == 1);
+      if (row.keeps_selection) assert(ed->cursor_a == sel_a && ed->cursor_b == sel_b);
+      assert(w.nav_back_stack.size() == 1 && w.nav_forward_stack.size() == 1);
+      assert(!t.app->dap.HasBreakpoint(ed->file_target.filename, 1));
+      if (repl) {
+        assert(w.dap_repl_input.focused);
+        // Ctrl+Enter is the REPL's Enter: it sends the line to the console.
+        if (row.key == SDLK_RETURN) assert(t.app->dap.console_output.size() == console + 2);
+        // Alt+Left moves the REPL line's cursor instead of going back.
+        if (row.key == SDLK_LEFT) assert(w.dap_repl_input.cursor == 2);
+      } else {
+        assert(w.search.show && w.search.buf.focused);
+      }
+    }
+  }
+
+  w.dap_repl_input.focused = false;
+  w.dap_repl_input.buf.clear();
+
+  // The terminal: only Ctrl+Shift and Cmd shortcuts start there, so of these
+  // only a plugin's Ctrl+Shift+U could reach the editor.
+  if (std::filesystem::exists("/bin/sh")) {
+    t.app->config.terminal_cmd = {"/bin/sh"};
+    assert(t.Command("workbench.action.newTerminal"));
+    w.layout.show_term = true;
+    w.FocusTerminal(w.GetActiveTerminal());
+    t.Frames(3);
+    assert(w.TerminalHasKeys());
+    ed->cursor_a = sel_a;
+    ed->cursor_b = sel_b;
+    t.Key(SDLK_U, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+    t.Frames(2);
+    assert(TestApp::Text(*ed) == text);
+    w.layout.show_term = false;
+  }
+
+  // With the editor focused the same keys do reach it.
+  ed->is_focused = true;
+  assert(!w.TextFieldHasKeys());
+  ed->cursor_a = ed->cursor_b = {0, 0};
+  w.nav_back_stack = {there};
+  t.Key(SDLK_LEFT, SDL_KMOD_ALT);
+  t.Frames(2);
+  assert(ed->cursor_a.line == 3);
+  ed->cursor_a = ed->cursor_b = {0, 0};
+  t.Key(SDLK_SLASH, SDL_KMOD_CTRL);
+  t.Frames(2);
+  assert(TestApp::Text(*ed).starts_with("// hello world\n"));
+}
+REGISTER_TEST(test_app_editor_commands_gated_keys_with_field_focused);
+
 // The find bar's whole-word and regex toggles narrow the matches, an invalid
 // pattern says so, and Replace All uses the groups of a regex match (#460).
 void test_app_editor_commands_find_regex_and_whole_word()

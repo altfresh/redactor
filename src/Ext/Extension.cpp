@@ -479,7 +479,12 @@ void ExtHost::RegisterCommands(const PluginManifest &manifest, CommandRegistry *
       },
       .is_enabled = [this, pname](const CommandContext &) {
         return this->IsPluginEnabled(pname);
-      }
+      },
+      // Ctrl+/ in the find box, or Ctrl+Shift+U in the terminal, must not
+      // change the editor's text behind it. The palette still runs these.
+      .when = [this](const CommandContext &ctx) {
+        return !(this->field_has_keys && ctx.window && this->field_has_keys(ctx.window));
+      },
     });
   }
 }
