@@ -901,6 +901,19 @@ void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
 }
 
 
+// Shows the editor's file as hex, in place of any text: nothing to edit or
+// save, and nothing for a language server or the gutter to look at.
+static
+void _EdShowHex(Editor &editor)
+{
+  editor.can_show_table = false;
+  editor.is_markdown = false;
+  editor.is_dirty = false;
+  editor.enable_completions = false;
+  editor.hex_view = Box<HexView>::Make();
+  editor.hex_view->Open(editor.file_target.filename);
+}
+
 Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry)
   : lsp_service(lsp), hl(highlights), res(resources)
 {
@@ -970,6 +983,12 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     // is what later changes are measured against.
     DiskRecordPath(this->disk, this->file_target.filename);
   } else {
+    // Binary by its head: shown as hex, without reading it whole.
+    std::optional<std::vector<U8>> head = FS::ReadFileRange(filename, 0, DOC_SNIFF_BYTES);
+    if (head && DocIsBinary({(const char *)head->data(), head->size()})) {
+      _EdShowHex(*this);
+      return;
+    }
     // Stamped before reading: a write in between shows as a change later.
     std::optional<FS::FileStamp> stamp = DiskStampOf(filename);
     Doctor::Profile("Editor::LoadFile", [&]{
@@ -984,8 +1003,9 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 
   this->doc_info = DocDetect(*file);
-  if (this->doc_info.type == DocType::BINARY) {
-    throw BinaryFileError();
+  if (this->doc_info.type == DocType::BINARY) {  // past the head
+    _EdShowHex(*this);
+    return;
   }
 
   _EdNormalizeDocInfo(this->doc_info);
@@ -1024,7 +1044,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
 
 bool Editor::Save()
 {
-  if (this->file_target.is_file) {
+  if (this->file_target.is_file && !this->hex_view) {
     auto text = RefCnt<const std::string>::Make(buffer.GetRange(buffer.GetWholeRange()));
     std::string buf_conv = DocConvToStr(*text, DocConvDir::WRITE, this->doc_info);
     bool existed = FS::GetFileModTime(this->file_target.filename).has_value();
@@ -1071,7 +1091,7 @@ Editor::~Editor()
     this->review->on_finish(ReviewOutcome::CLOSED, "");
   }
 
-  if (this->file_target.is_file) {
+  if (this->file_target.is_file && !this->hex_view) {
     LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
     if (lsp_client) {
       lsp_client->SendCloseFile({
@@ -1144,6 +1164,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
   if (this->image_view) {
     return this->image_view->Event(*this, event, resources);
+  }
+  if (this->hex_view) {
+    return this->hex_view->Event(*this, event, resources);
   }
 
   // The table handles its own input; keys mustn't edit the hidden text.
@@ -1877,7 +1900,7 @@ bool Editor::IsFile(std::string_view path) const
 
 LspClient *Editor::GetLSP()
 {
-  if (this->file_target.is_file) {
+  if (this->file_target.is_file && !this->hex_view) {
     return this->lsp_service.GetClient(this->file_target.filename);
   }
 
@@ -1930,6 +1953,7 @@ static void _EdAfterNonTypingEdit(Editor &editor)
 
 void Editor::Undo()
 {
+  if (this->hex_view) return;  // read-only
   Doctor::LogInfo("Undo");
   _EdUndo(*this);
   _EdAfterNonTypingEdit(*this);
@@ -1937,6 +1961,7 @@ void Editor::Undo()
 
 void Editor::Redo()
 {
+  if (this->hex_view) return;
   Doctor::LogInfo("Redo");
   _EdRedo(*this);
   _EdAfterNonTypingEdit(*this);
@@ -2167,7 +2192,7 @@ void Editor::RefreshGitBaseline()
   this->git_repo_root.clear();
   this->gutter_diff_dirty = true;
 
-  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff) {
+  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff || this->hex_view) {
     return;
   }
 
@@ -2200,7 +2225,7 @@ void Editor::RefreshGitBaseline()
 
 void Editor::UpdateGutterDiff()
 {
-  if (this->is_diff || this->IsSpecialTab()) {
+  if (this->is_diff || this->IsSpecialTab() || this->hex_view) {
     this->gutter_diffs.clear();
     return;
   }
@@ -2401,11 +2426,13 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  bool replaces_text = this->table_view || this->image_view;
+  bool replaces_text = this->table_view || this->image_view || this->hex_view;
   if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
   if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
   if (this->image_view) {
     this->image_view->Draw(*this, this->rect, gfx, resources);
+  } else if (this->hex_view) {
+    this->hex_view->Draw(*this, this->rect, gfx, resources);
   } else if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {
@@ -2446,6 +2473,62 @@ void Editor::ToggleTableView(ResourcePack &resources)
     this->table_view = Box<TableView>::Make();
     this->table_view->Open(*this, resources);
   }
+}
+
+bool Editor::ReopenAsHex()
+{
+  if (this->hex_view || this->is_dirty || !this->file_target.is_file || this->file_target.filename.empty() ||
+      this->is_diff || this->review || this->merge_view || this->IsSpecialTab()) {
+    return false;
+  }
+  if (this->image_view) {
+    this->image_view->Close(this->res);
+    this->image_view = Box<ImageView>();
+  } else if (LspClient *lsp_client = this->GetLSP()) {
+    lsp_client->SendCloseFile({.path = this->file_target.filename});
+  }
+  this->table_view = Box<TableView>();
+  this->buffer = Buffer();
+  this->action_log.Clear();
+  this->cursor_a = this->cursor_b = {};
+  this->extra_cursors.clear();
+  this->fold_ranges.clear();
+  this->folded_lines.clear();
+  _EdShowHex(*this);
+  return true;
+}
+
+bool Editor::ReopenAsText()
+{
+  if (!this->hex_view || !this->hex_view->head_is_text) return false;
+  const std::string &filename = this->file_target.filename;
+  std::optional<FS::FileStamp> stamp = DiskStampOf(filename);
+  std::optional<std::string> file = FS::ReadRawFileString(filename);
+  if (!file) return false;
+  DocInfo info = DocDetect(*file);
+  if (info.type == DocType::BINARY) return false;  // past the head
+
+  this->hex_view = Box<HexView>();
+  DiskRecordBytes(this->disk, stamp, *file);
+  _EdNormalizeDocInfo(info);
+  this->doc_info = info;
+  if (doc_info_override) doc_info_override(filename, this->doc_info);
+  std::string ext = std::filesystem::path(filename).extension().string();
+  this->can_show_table = ext == ".csv";
+  this->is_markdown = ext == ".md" || ext == ".markdown";
+  std::string text = DocConvToStr(*file, DocConvDir::READ, info);
+  this->buffer.Insert({}, text);
+  this->action_log.Clear();
+  this->cursor_a = this->cursor_b = {};
+  if (LspClient *lsp_client = this->GetLSP()) {
+    lsp_client->SendOpenFile({.path = filename, .file = text});
+  }
+  _EdInvalidateSrc(*this);
+  this->is_dirty = false;
+  this->enable_completions = false;
+  this->RefreshGitBaseline();
+  this->UpdateGutterDiff();
+  return true;
 }
 
 auto Editor::GetCursorRect(ResourcePack &/*res*/) -> Rect

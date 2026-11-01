@@ -24,6 +24,8 @@ struct RemoteVfs : public FS::IVFS
   auto ListDir(std::string_view path) -> std::vector<FS::Entry> override;
   auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> override;
   auto ReadRawFileString(std::string_view path) -> std::optional<std::string> override;
+  auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>> override;
+  auto GetFileSize(std::string_view path) -> std::optional<U64> override;
   bool WriteRawFile(std::string_view path, std::span<const U8> data) override;
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> override;
   bool SamePath(std::string_view a, std::string_view b) override;

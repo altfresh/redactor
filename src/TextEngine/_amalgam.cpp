@@ -10,6 +10,7 @@
 #include "DocDetect.cpp"
 #include "TableView.cpp"
 #include "ImageView.cpp"
+#include "HexView.cpp"
 #include "MdCodeHighlight.cpp"
 #include "Csv.cpp"
 #include "CsvIndex.cpp"

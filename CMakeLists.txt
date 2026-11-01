@@ -593,6 +593,7 @@ add_executable(unit_tests
   tests/test_replace_in_files.cpp
   tests/test_whitespace_guides.cpp
   tests/test_spellcheck.cpp
+  tests/test_hex_view.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp

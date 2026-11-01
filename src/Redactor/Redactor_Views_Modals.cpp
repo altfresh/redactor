@@ -961,9 +961,47 @@ static GotoTarget ParseGotoTarget(std::string_view text)
   return target;
 }
 
+// The switcher's ":" box in a hex tab: an offset, decimal or 0x hex.
+static void PutGotoOffset(RedactorWindow &window, UiBuilder &ui, HexView &hex)
+{
+  std::optional<U64> offset = HexView::ParseOffset(std::string_view(window.file_switcher.search.buf).substr(1));
+  bool valid = offset && hex.file_size > 0;
+
+  ActionMenu menu(ui, 550.0f, 76.0f);
+  bool exec_trigger = window.file_switcher.execute;
+  window.file_switcher.execute = false;
+  window.file_switcher.search.Render(ui, "Go to offset, decimal or 0x hex  (Ctrl+G)", true);
+
+  bool hovered = false;
+  if (valid) {
+    U64 at = std::min(*offset, hex.file_size - 1);
+    std::string label = TempStringBuf::Fmt("Go to offset 0x%llx (%llu) of %llu bytes", (unsigned long long)at,
+                                           (unsigned long long)at, (unsigned long long)hex.file_size).data;
+    hovered = menu.PutAction(label, [&window, at]() {
+      if (HexView *h = window.GetEditor() ? window.GetEditor()->Hex() : nullptr) h->GotoOffset(at);
+    }, true, exec_trigger);
+  } else {
+    ui.BeginRow();
+    ui.SetID("file_switcher_goto_hint");
+    ui.SetPadding(10, 10);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", hex.file_size ? "Type an offset (64 or 0x40)" : "The file is empty", 0x888888FF);
+    ui.End();
+  }
+
+  window.file_switcher.selected = 0;
+  window.file_switcher.open = menu.open;
+  window.file_switcher.hovered = hovered;
+  window.file_switcher.item_count = valid ? 1 : 0;
+}
+
 static void PutGotoLine(RedactorWindow &window, UiBuilder &ui)
 {
   Editor *editor = window.GetEditor();
+  if (HexView *hex = editor ? editor->Hex() : nullptr) {
+    PutGotoOffset(window, ui, *hex);
+    return;
+  }
   int line_count = editor ? (int)editor->buffer.lines.size() : 0;
   GotoTarget target = ParseGotoTarget(window.file_switcher.search.buf);
   bool valid = editor && target.line > 0;

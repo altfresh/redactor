@@ -1631,8 +1631,9 @@ void test_mouse_text_selection_modes()
 }
 REGISTER_TEST(test_mouse_text_selection_modes);
 
-// Opening a file that holds NUL bytes is refused rather than shown as text.
-void test_binary_file_is_refused()
+// A file that holds NUL bytes isn't shown as text: it opens as hex, with an
+// empty buffer, and saving it writes nothing (#468).
+void test_binary_file_opens_as_hex()
 {
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor binary file";
@@ -1645,16 +1646,18 @@ void test_binary_file_is_refused()
   HighlightScopes hl;
   ResourcePack res;
   ExtensionRegistry registry;
-  bool threw = false;
-  try {
+  {
     Editor ed(lsp, hl, res, registry, file.string());
-  } catch (const BinaryFileError &) {
-    threw = true;
+    assert(ed.IsHex() && !ed.is_dirty);
+    assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()).empty());
+    assert(!ed.Save());
   }
-  assert(threw);
+  std::ifstream in(file, std::ios::binary);
+  assert(std::string(std::istreambuf_iterator<char>(in), {}) == std::string("\x00\x01\x02\x03", 4));
+  in.close();
   fs::remove_all(dir);
 }
-REGISTER_TEST(test_binary_file_is_refused);
+REGISTER_TEST(test_binary_file_opens_as_hex);
 
 // Save writes the buffer to its file and clears dirty; a path that can't be
 // written fails and stays dirty. Save is refused for a tab with no file.

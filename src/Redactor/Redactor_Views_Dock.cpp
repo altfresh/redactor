@@ -701,6 +701,9 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               } else if (!iv.error_msg.empty()) {
                 status_bar.Add("Image: " + iv.error_msg);
               }
+            } else if (HexView *hex = editor->Hex()) {
+              status_bar.Add(hex->loaded ? hex->StatusText() : hex->error_msg);
+              status_bar.Add("Hex");
             } else {
               // Dirty status
               if (editor->is_dirty) {
@@ -1014,7 +1017,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
-        if (editor && !editor->IsSpecialTab() && !editor->CanShowTable() && !editor->IsImage() && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->CanShowTable() && !editor->IsImage() && !editor->IsHex() && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);
