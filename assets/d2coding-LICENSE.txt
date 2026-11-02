@@ -1,3 +1,11 @@
+d2coding.ttf is D2Coding 1.3.2 (build 20180524), unmodified.
+d2coding-Bold.ttf is a Modified Version of D2Coding Bold 1.3.2: subset to Latin,
+punctuation and the symbols terminal programs draw (box drawing, blocks, arrows),
+and renamed "Redactor Term Bold", as the Reserved Font Name clause below requires.
+Both are under the licence that follows.
+
+-----------------------------------------------------------
+
 Copyright (c) 2015, NAVER Corporation (https://www.navercorp.com),
 with Reserved Font Name D2Coding.
 
