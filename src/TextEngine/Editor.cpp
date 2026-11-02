@@ -364,6 +364,22 @@ auto _EdStage(Editor &editor) -> void
   editor.action_log.NewBatch();
 }
 
+// Multi-cursor edits run last cursor first, so the cursors after the one just
+// edited are already placed: moves cursors[first..] (all at or past `old_to`)
+// by the edit that made the text up to `old_to` end at `new_to` instead.
+static
+auto _EdShiftCursorsPast(std::vector<CursorPair> &cursors, size_t first, BufferCurs old_to, BufferCurs new_to) -> void
+{
+  auto shift = [&](BufferCurs pos) -> BufferCurs {
+    if (pos.line == old_to.line) return {new_to.line, new_to.column + pos.column - old_to.column};
+    return {pos.line + new_to.line - old_to.line, pos.column};
+  };
+  for (size_t j = first; j < cursors.size(); j++) {
+    cursors[j].active = shift(cursors[j].active);
+    cursors[j].anchor = shift(cursors[j].anchor);
+  }
+}
+
 static
 auto _EdFocusCursor(Editor &editor)
 {
@@ -629,6 +645,7 @@ auto _EdPaste(Editor &editor) -> void
       std::vector<CursorPair> updated(all.size());
       for (int i = (int)all.size() - 1; i >= 0; i--) {
         auto &cp = all[i];
+        BufferCurs old_to = std::max(cp.active, cp.anchor);
         if (!editor.buffer.CursorsEqual(cp.active, cp.anchor)) {
           BufferRange sel = {cp.active, cp.anchor};
           if (sel.from > sel.to) std::swap(sel.from, sel.to);
@@ -639,6 +656,7 @@ auto _EdPaste(Editor &editor) -> void
         }
         _EdDo(editor, TxtAction{.type = TxtAction::Type::INSERT, .range = {editor.cursor_a, editor.cursor_a}, .txt = lines[i]});
         updated[i] = {editor.cursor_a, editor.cursor_a};
+        _EdShiftCursorsPast(updated, i + 1, old_to, editor.cursor_a);
       }
       editor.cursor_a = updated[0].active; editor.cursor_b = updated[0].anchor;
       editor.extra_cursors.assign(updated.begin() + 1, updated.end());
@@ -2125,6 +2143,7 @@ void Editor::Insert(std::string_view text)
 
     for (int i = (int)all.size() - 1; i >= 0; i--) {
       auto &cp = all[i];
+      BufferCurs old_to = std::max(cp.active, cp.anchor);
       if (!buffer.CursorsEqual(cp.active, cp.anchor)) {
         BufferRange sel = {cp.active, cp.anchor};
         if (sel.from > sel.to) std::swap(sel.from, sel.to);
@@ -2135,6 +2154,7 @@ void Editor::Insert(std::string_view text)
       }
       _EdDo(*this, TxtAction{.type = TxtAction::Type::INSERT, .range = {cursor_a, cursor_a}, .txt = std::string(text)});
       updated[i] = {cursor_a, cursor_a};
+      _EdShiftCursorsPast(updated, i + 1, old_to, cursor_a);
     }
 
     cursor_a = updated[0].active; cursor_b = updated[0].anchor;
@@ -2192,6 +2212,7 @@ void Editor::Remove()
       cursor_a = range.to; cursor_b = range.from;
       _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buffer.GetRange(range)});
       updated[i] = {cursor_a, cursor_a};
+      _EdShiftCursorsPast(updated, i + 1, range.to, cursor_a);
     }
 
     cursor_a = updated[0].active; cursor_b = updated[0].anchor;

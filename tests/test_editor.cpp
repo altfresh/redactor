@@ -1547,6 +1547,96 @@ void test_cut_is_undoable()
 }
 REGISTER_TEST(test_cut_is_undoable);
 
+// Multi-cursor edits run last cursor first; the cursors before it on the
+// same line still end up right after their own edit.
+void test_multi_cursor_positions_after_multichar_insert()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "foo bar foo baz foo");
+
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  assert(ed.extra_cursors.size() == 2);
+
+  ed.Insert("XY");
+  assert(EditorText(ed) == "XY bar XY baz XY");
+  auto all = ed.GetAllCursors();
+  assert(all.size() == 3);
+  assert((all[0].active == BufferCurs{0, 2} && all[0].anchor == BufferCurs{0, 2}));
+  assert((all[1].active == BufferCurs{0, 9} && all[1].anchor == BufferCurs{0, 9}));
+  assert((all[2].active == BufferCurs{0, 16} && all[2].anchor == BufferCurs{0, 16}));
+
+  // Typing again lands after each XY.
+  ed.Insert("z");
+  assert(EditorText(ed) == "XYz bar XYz baz XYz");
+
+  // A line break at several cursors on one line.
+  ResetText(ed, "a b c");
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  ed.extra_cursors = {{{0, 3}, {0, 3}}, {{0, 5}, {0, 5}}};
+  ed.Insert("\n");
+  assert(EditorText(ed) == "a\n b\n c\n");
+  all = ed.GetAllCursors();
+  assert((all[0].active == BufferCurs{1, 0}));
+  assert((all[1].active == BufferCurs{2, 0}));
+  assert((all[2].active == BufferCurs{3, 0}));
+  ed.Insert("-");
+  assert(EditorText(ed) == "a\n- b\n- c\n-");
+}
+REGISTER_TEST(test_multi_cursor_positions_after_multichar_insert);
+
+// Backspace with several cursors on one line: each cursor stays where its
+// removed character was.
+void test_multi_cursor_positions_after_remove()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "ab cd ef");
+  ed.cursor_a = ed.cursor_b = {0, 2};
+  ed.extra_cursors = {{{0, 5}, {0, 5}}, {{0, 8}, {0, 8}}};
+
+  ed.Remove();
+  assert(EditorText(ed) == "a c e");
+  auto all = ed.GetAllCursors();
+  assert((all[0].active == BufferCurs{0, 1}));
+  assert((all[1].active == BufferCurs{0, 3}));
+  assert((all[2].active == BufferCurs{0, 5}));
+  ed.Insert("!");
+  assert(EditorText(ed) == "a! c! e!");
+
+  // Selections, two on one line and one on the next.
+  ResetText(ed, "xx1yy\nzz2");
+  ed.cursor_b = {0, 0}; ed.cursor_a = {0, 2};
+  ed.extra_cursors = {{{0, 5}, {0, 3}}, {{1, 2}, {1, 0}}};
+  ed.Remove();
+  assert(EditorText(ed) == "1\n2");
+  all = ed.GetAllCursors();
+  assert((all[0].active == BufferCurs{0, 0}));
+  assert((all[1].active == BufferCurs{0, 1}));
+  assert((all[2].active == BufferCurs{1, 0}));
+
+  // Backspace at line starts joins lines: the later cursors move up.
+  ResetText(ed, "a\nb\nc");
+  ed.cursor_a = ed.cursor_b = {1, 0};
+  ed.extra_cursors = {{{2, 0}, {2, 0}}};
+  ed.Remove();
+  assert(EditorText(ed) == "abc");
+  all = ed.GetAllCursors();
+  assert((all[0].active == BufferCurs{0, 1}));
+  assert((all[1].active == BufferCurs{0, 2}));
+}
+REGISTER_TEST(test_multi_cursor_positions_after_remove);
+
 // Plugin diagnostics and decorations are kept until cleared; with no LSP
 // client, the editor's own diagnostics are the plugin's.
 void test_plugin_diagnostics_and_decorations()

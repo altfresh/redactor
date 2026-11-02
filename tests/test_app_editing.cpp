@@ -734,3 +734,34 @@ void test_app_editing_type_conflict_markers()
   assert(ed->Hunks().size() == 1);
 }
 REGISTER_TEST(test_app_editing_type_conflict_markers);
+
+// Multi-cursor paste with several cursors on one line, one clipboard line
+// per cursor or the whole text at each: every cursor ends after its own paste.
+void test_app_editing_multi_cursor_paste_positions()
+{
+  TestApp t({{"notes.txt", "a b c"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  ed->cursor_a = ed->cursor_b = {0, 1};
+  ed->extra_cursors = {{{0, 3}, {0, 3}}, {{0, 5}, {0, 5}}};
+  assert(SDL_SetClipboardText("11\n22\n33") == true);
+  ed->Paste();
+  assert(_TextIs(ed, "a11 b22 c33"));
+  auto all = ed->GetAllCursors();
+  assert((all[0].active == BufferCurs{0, 3}));
+  assert((all[1].active == BufferCurs{0, 7}));
+  assert((all[2].active == BufferCurs{0, 11}));
+
+  // Two lines for three cursors: the whole text at each.
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "a b c"));
+  ed->cursor_a = ed->cursor_b = {0, 1};
+  ed->extra_cursors = {{{0, 3}, {0, 3}}, {{0, 5}, {0, 5}}};
+  assert(SDL_SetClipboardText("p\nq") == true);
+  ed->Paste();
+  assert(_TextIs(ed, "ap\nq bp\nq cp\nq"));
+  all = ed->GetAllCursors();
+  assert((all[0].active == BufferCurs{1, 1}));
+  assert((all[1].active == BufferCurs{2, 1}));
+  assert((all[2].active == BufferCurs{3, 1}));
+}
+REGISTER_TEST(test_app_editing_multi_cursor_paste_positions);
