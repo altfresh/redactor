@@ -6,6 +6,7 @@
 #include <deque>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct VtState
@@ -159,6 +160,26 @@ struct VtWindow
   bool origin_mode=false;       // CSI ? 6 h / l (DECOM)
   bool wrap_next=false;         // Pending wrap state for deferred wrapping
   Rune last_printed_rune=' ';   // For CSI b (REP)
+
+  // Grapheme clusters: a cell whose text is more than one code point (a
+  // letter and its combining marks, an emoji ZWJ sequence, a flag) has rune
+  // CLUSTER_BASE + i, `clusters[i]` its code points. The same cluster is
+  // kept once, so the table grows only with the different ones seen.
+  static constexpr Rune CLUSTER_BASE = 0x110000;
+  static constexpr size_t MAX_CLUSTERS = 1 << 20;
+  std::vector<std::u32string> clusters;
+  std::unordered_map<std::u32string, Rune> cluster_ids;
+  // Where the last character was printed, and the cursor after it: a mark
+  // that comes next joins it there, if nothing moved in between.
+  Vector2i cluster_cell = {-1, -1};
+  Vector2i cluster_cursor = {-1, -1};
+  bool cluster_wrap = false;
+  U64 cluster_scrolled = 0;
+  // A cell's code points (its rune, or its cluster's), its first one, and
+  // its text as UTF-8 appended to `out`.
+  auto CellText(Rune rune) const -> std::u32string;
+  auto BaseRune(Rune rune) const -> Rune;
+  auto AppendUtf8(Rune rune, std::string &out) const -> void;
 
   Screen screen;
   Screen alt_screen;

@@ -198,8 +198,19 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       - 16 the key's text with it (`CSI 97 ; 1 ; 97 u`).
       An Option that isn't Alt (macOS) still types its characters.
 - [ ] modifyOtherKeys (`CSI > 4 ; 2 m`, vim's): parsed and ignored.
-- [ ] Unicode: combining marks (dropped today), grapheme clusters and ZWJ
-      emoji, a generated width table, IME pre-edit (`SDL_EVENT_TEXT_EDITING`).
+- [x] Grapheme clusters: combining marks join the character before them
+      (they were dropped), an emoji after a ZWJ joins the one before
+      (👩‍💻), two regional indicators make a flag, and variation selectors
+      and skin tones join too. Such a cell's rune is an id
+      (`CLUSTER_BASE` + i) into a table of clusters kept once each, so Cell
+      stays 32 bytes. A cluster is as many columns wide as its parts
+      (foot's wcswidth way, what shells and editors count), drawn as one
+      glyph; copying gives all of it; search and word selection see its
+      first character.
+- [ ] Unicode: a generated width table (regional indicators are 2 columns
+      each today, wcwidth says 1), IME pre-edit (`SDL_EVENT_TEXT_EDITING`).
+- [ ] Colour emoji: no emoji font is in the terminal's fallbacks, so emoji
+      (one or a sequence) draw blank; CJK and text symbols draw.
 - [x] Reflow on resize: the main screen's lines (scrollback included) are
       wrapped again at the new width, a wide character isn't split, and the
       cursor keeps its place in its line. The screen shows the last rows up

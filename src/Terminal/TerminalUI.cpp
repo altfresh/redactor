@@ -25,7 +25,6 @@
 
 #include "TerminalKey.hpp"
 
-static int _EncodeUtf8(Rune r, char *buf);
 
 // The modifier bits of a mouse report: Shift 4, Alt (Meta) 8, Ctrl 16.
 static int _MouseMods(SDL_Keymod mod)
@@ -205,11 +204,7 @@ auto TerminalUI::GetSelectedText() -> std::string
     for (I64 c = std::max<I64>(c_min, 0); c <= c_max && c < row_len; c++) {
       const VtWindow::Cell *cell = CellAt(c, r);
       // A wide character's right half (rune 0) is part of it, not a space
-      if (cell && cell->rune) {
-        char u[5] = {};
-        _EncodeUtf8(cell->rune, u);
-        line += u;
-      }
+      if (cell && cell->rune) m_vt.AppendUtf8(cell->rune, line);
     }
     // A row the text ran on from continues on the next: no line break, and
     // its blanks are text. Where a row really ends, its blanks aren't.
@@ -304,7 +299,7 @@ void TerminalUI::UpdateSearchMatches()
     const auto &row_cells = m_vt.scrollback[i];
     line_text.reserve(row_cells.size());
     for (const auto &cell : row_cells) {
-      char c = cell.rune ? (char)cell.rune : ' ';
+      char c = cell.rune ? (char)m_vt.BaseRune(cell.rune) : ' ';
       line_text += (char)tolower(c);
     }
     size_t pos = 0;
@@ -326,7 +321,7 @@ void TerminalUI::UpdateSearchMatches()
       I64 idx = x + y * tty_size.x;
       char c = ' ';
       if (idx >= 0 && idx < (I64)m_vt.screen.size()) {
-        c = m_vt.screen[idx].rune ? (char)m_vt.screen[idx].rune : ' ';
+        c = m_vt.screen[idx].rune ? (char)m_vt.BaseRune(m_vt.screen[idx].rune) : ' ';
       }
       line_text += (char)tolower(c);
     }
@@ -902,30 +897,6 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
   return false;
 }
 
-static
-int _EncodeUtf8(Rune r, char *buf)
-{
-  if (r < 0x80) {
-    buf[0] = (char)r;
-    return 1;
-  } else if (r < 0x800) {
-    buf[0] = (char)(0xC0 | (r >> 6));
-    buf[1] = (char)(0x80 | (r & 0x3F));
-    return 2;
-  } else if (r < 0x10000) {
-    buf[0] = (char)(0xE0 | (r >> 12));
-    buf[1] = (char)(0x80 | ((r >> 6) & 0x3F));
-    buf[2] = (char)(0x80 | (r & 0x3F));
-    return 3;
-  } else {
-    buf[0] = (char)(0xF0 | (r >> 18));
-    buf[1] = (char)(0x80 | ((r >> 12) & 0x3F));
-    buf[2] = (char)(0x80 | ((r >> 6) & 0x3F));
-    buf[3] = (char)(0x80 | (r & 0x3F));
-    return 4;
-  }
-}
-
 // a and b mixed, half and half (a dim colour: the text's halfway to its background).
 static Rgba _Mix(Rgba a, Rgba b)
 {
@@ -1139,7 +1110,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         I64 idx = x + logical_y * tty_size.x;
         if (idx >= 0 && idx < (I64)screen.size()) cell = screen[idx];
       }
-      line_text += cell.rune ? (char)cell.rune : ' ';
+      // One char a cell, so columns line up; a cluster as its first
+      line_text += cell.rune ? (char)m_vt.BaseRune(cell.rune) : ' ';
     }
     
     struct UrlMatch { int start, end; std::string url; };
@@ -1349,23 +1321,20 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         FlushRun();
       } else if (is_wide) {
         FlushRun();
-        char buf[5] = {};
-        _EncodeUtf8(cell.rune, buf);
+        std::string wide_text;
+        m_vt.AppendUtf8(cell.rune, wide_text);
         Rect r_wide = {r.x + glyph_dx, r.y + glyph_dy, chr_dims.x * 2.0f, glyph_h};
-        gfx.AddText(cell_font, buf, text_color, r_wide);
+        gfx.AddText(cell_font, wide_text.c_str(), text_color, r_wide);
       } else {
         bool plain = !bold && !italic;
         if (shape_runs && plain && run_start_x >= 0 && run_color == text_color && run_plain &&
             run_start_x + run_cols == x) {
-          char buf[5] = {};
-          int n = _EncodeUtf8(cell.rune, buf);
-          run_text.append(buf, n);
+          // A cluster goes in whole: shaping puts its marks on its letter
+          m_vt.AppendUtf8(cell.rune, run_text);
           run_cols++;
         } else {
           FlushRun();
-          char buf[5] = {};
-          int n = _EncodeUtf8(cell.rune, buf);
-          run_text.append(buf, n);
+          m_vt.AppendUtf8(cell.rune, run_text);
           run_start_x = x;
           run_cols = 1;
           run_color = text_color;

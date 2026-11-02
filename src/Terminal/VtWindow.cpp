@@ -79,9 +79,46 @@ Rune _DecodeUtf8(const U8 *buf, int len)
   return         ((buf[0] & 0x07) << 18) | ((buf[1] & 0x3F) << 12) | ((buf[2] & 0x3F) << 6) | (buf[3] & 0x3F);
 }
 
+// Marks that join the character before them into one cluster: combining
+// marks (Mn, Me), the joiners, variation selectors, emoji skin tones, tags.
+static bool _IsExtend(Rune r)
+{
+  if (r < 0x0300) return false;
+  return (r <= 0x036F) ||
+         (r >= 0x0483 && r <= 0x0489) ||
+         (r >= 0x0591 && r <= 0x05BD) || r == 0x05BF || r == 0x05C1 || r == 0x05C2 || r == 0x05C4 || r == 0x05C5 || r == 0x05C7 ||
+         (r >= 0x0610 && r <= 0x061A) || (r >= 0x064B && r <= 0x065F) || r == 0x0670 ||
+         (r >= 0x06D6 && r <= 0x06DC) || (r >= 0x06DF && r <= 0x06E4) || r == 0x06E7 || r == 0x06E8 || (r >= 0x06EA && r <= 0x06ED) ||
+         (r >= 0x0900 && r <= 0x0902) || r == 0x093A || r == 0x093C || (r >= 0x0941 && r <= 0x0948) || r == 0x094D ||
+         (r >= 0x0951 && r <= 0x0957) || r == 0x0962 || r == 0x0963 ||
+         r == 0x0E31 || (r >= 0x0E34 && r <= 0x0E3A) || (r >= 0x0E47 && r <= 0x0E4E) ||
+         (r >= 0x1AB0 && r <= 0x1AFF) || (r >= 0x1DC0 && r <= 0x1DFF) ||
+         r == 0x200C || r == 0x200D ||
+         (r >= 0x20D0 && r <= 0x20FF) ||
+         r == 0x3099 || r == 0x309A ||
+         (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xFE20 && r <= 0xFE2F) ||
+         (r >= 0x1F3FB && r <= 0x1F3FF) ||
+         (r >= 0xE0020 && r <= 0xE007F) || (r >= 0xE0100 && r <= 0xE01EF);
+}
+
+// Emoji that a ZWJ (U+200D) joins to the one before it (👩‍💻).
+static bool _IsPictographic(Rune r)
+{
+  return r == 0x00A9 || r == 0x00AE || r == 0x203C || r == 0x2049 || r == 0x2122 || r == 0x2139 ||
+         (r >= 0x2194 && r <= 0x21AA) || (r >= 0x231A && r <= 0x23FF) || r == 0x24C2 ||
+         (r >= 0x25AA && r <= 0x25FE) || (r >= 0x2600 && r <= 0x27BF) || r == 0x2934 || r == 0x2935 ||
+         (r >= 0x2B05 && r <= 0x2B55) || r == 0x3030 || r == 0x303D || r == 0x3297 || r == 0x3299 ||
+         (r >= 0x1F000 && r <= 0x1FAFF);
+}
+
+// Regional indicators: two make a flag.
+static bool _IsRegional(Rune r) { return r >= 0x1F1E6 && r <= 0x1F1FF; }
+
 static int _RuneWidth(Rune r)
 {
   if (r == 0 || r < 0x20 || (r >= 0x7F && r < 0xA0)) return 0;
+  // Joining marks take no column (emoji skin tones do: they're emoji too)
+  if (_IsExtend(r) && !(r >= 0x1F3FB && r <= 0x1F3FF)) return 0;
   // Zero-width / combining characters
   if (r >= 0x0300 && r <= 0x036F) return 0;
   if (r >= 0x1DC0 && r <= 0x1DFF) return 0;
@@ -161,10 +198,59 @@ static void _VtInsertBlanks(VtWindow &self, I64 count)
   }
 }
 
+// The cluster id for `text` (a new one if it hasn't been seen); 0 when the
+// table is full.
+static Rune _VtCluster(VtWindow &self, const std::u32string &text)
+{
+  if (auto it = self.cluster_ids.find(text); it != self.cluster_ids.end()) return it->second;
+  if (self.clusters.size() >= VtWindow::MAX_CLUSTERS) return 0;
+  Rune id = VtWindow::CLUSTER_BASE + (Rune)self.clusters.size();
+  self.clusters.push_back(text);
+  self.cluster_ids.emplace(text, id);
+  return id;
+}
+
+// Joins `rune` to the character printed just before it (the cursor hasn't
+// moved since, nor the screen scrolled) when it continues that grapheme
+// cluster: a combining mark, an emoji after a ZWJ, a flag's second half.
+// The cluster takes as many columns as its parts would (wcwidth's count,
+// what shells and editors expect): an emoji joined on adds its two.
+static bool _VtJoinCluster(VtWindow &self, Rune rune, int w)
+{
+  Vector2i at = self.cluster_cell;
+  if (at.x < 0 || !(self.cursor == self.cluster_cursor) || self.wrap_next != self.cluster_wrap ||
+      self.rows_scrolled != self.cluster_scrolled || at.y >= self.screen_size.y || at.x >= self.screen_size.x) {
+    return false;
+  }
+  VtWindow::Cell &cell = self.screen[(UZ)(at.x + at.y * self.screen_size.x)];
+  if (cell.rune == 0 || cell.rune == ' ') return false;
+  std::u32string text = self.CellText(cell.rune);
+  bool join = _IsExtend(rune) || (text.back() == 0x200D && _IsPictographic(rune)) ||
+              (_IsRegional(rune) && text.size() == 1 && _IsRegional((Rune)text[0]));
+  if (!join) return false;
+  text += (char32_t)rune;
+  Rune id = _VtCluster(self, text);
+  if (!id) return w == 0; // table full: a mark is dropped, anything else printed
+  cell.rune = id;
+  for (int i = 0; i < w && !self.wrap_next; i++) {
+    _VtSetCell(self, self.cursor, 0, self.attrs);
+    if (self.cursor.x + 1 >= self.screen_size.x) {
+      self.cursor.x = self.screen_size.x - 1;
+      if (self.auto_wrap) self.wrap_next = true;
+    } else {
+      self.cursor.x += 1;
+    }
+  }
+  self.cluster_cursor = self.cursor;
+  self.cluster_wrap = self.wrap_next;
+  return true;
+}
+
 static
 void _VtPrintRune(VtWindow &self, Rune rune)
 {
   int w = _RuneWidth(rune);
+  if (_VtJoinCluster(self, rune, w)) return;
   if (w == 0) return;
 
   // Handle deferred autowrap
@@ -196,6 +282,7 @@ void _VtPrintRune(VtWindow &self, Rune rune)
   if (self.insert_mode) _VtInsertBlanks(self, w);
   _VtSetCell(self, self.cursor, rune, self.attrs);
   self.last_printed_rune = rune;
+  self.cluster_cell = self.cursor;
 
   if (w == 2) {
     if (self.cursor.x + 1 < self.screen_size.x) {
@@ -218,6 +305,47 @@ void _VtPrintRune(VtWindow &self, Rune rune)
     } else {
       self.cursor.x += 1;
     }
+  }
+  self.cluster_cursor = self.cursor;
+  self.cluster_wrap = self.wrap_next;
+  self.cluster_scrolled = self.rows_scrolled;
+}
+
+auto VtWindow::CellText(Rune rune) const -> std::u32string
+{
+  if (rune >= CLUSTER_BASE && (UZ)(rune - CLUSTER_BASE) < clusters.size()) return clusters[(UZ)(rune - CLUSTER_BASE)];
+  return std::u32string(1, (char32_t)rune);
+}
+
+auto VtWindow::BaseRune(Rune rune) const -> Rune
+{
+  if (rune >= CLUSTER_BASE && (UZ)(rune - CLUSTER_BASE) < clusters.size()) return (Rune)clusters[(UZ)(rune - CLUSTER_BASE)][0];
+  return rune;
+}
+
+auto VtWindow::AppendUtf8(Rune rune, std::string &out) const -> void
+{
+  auto put = [&](U32 r) {
+    if (r < 0x80) {
+      out += (char)r;
+    } else if (r < 0x800) {
+      out += (char)(0xC0 | (r >> 6));
+      out += (char)(0x80 | (r & 0x3F));
+    } else if (r < 0x10000) {
+      out += (char)(0xE0 | (r >> 12));
+      out += (char)(0x80 | ((r >> 6) & 0x3F));
+      out += (char)(0x80 | (r & 0x3F));
+    } else {
+      out += (char)(0xF0 | (r >> 18));
+      out += (char)(0x80 | ((r >> 12) & 0x3F));
+      out += (char)(0x80 | ((r >> 6) & 0x3F));
+      out += (char)(0x80 | (r & 0x3F));
+    }
+  };
+  if (rune >= CLUSTER_BASE && (UZ)(rune - CLUSTER_BASE) < clusters.size()) {
+    for (char32_t c : clusters[(UZ)(rune - CLUSTER_BASE)]) put((U32)c);
+  } else {
+    put((U32)rune);
   }
 }
 
