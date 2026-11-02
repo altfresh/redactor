@@ -3,6 +3,7 @@
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
+#include "TextEngine/ContentView.hpp"
 #include <SDL3/SDL.h>
 #include <string>
 #include <filesystem>
@@ -10,8 +11,14 @@
 struct Editor;
 struct ResourcePack;
 
-struct ImageView
+struct ImageView : ContentView
 {
+  static constexpr ContentKind KIND = ContentKind::IMAGE;
+  ImageView() : ContentView(KIND) {}
+  // Frees the texture, from the pack Open put it in.
+  ~ImageView() override;
+
+  ResourcePack *pack = nullptr;
   std::string image_res_id;
   std::string file_path;
   F32 image_w = 0;
@@ -34,8 +41,8 @@ struct ImageView
   auto Open(Editor &editor, ResourcePack &resources, std::string_view path) -> bool;
   auto Close(ResourcePack &resources) -> void;
   auto Reload(ResourcePack &resources) -> bool;
-  auto Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void;
-  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool;
+  auto Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void override;
+  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool override;
 
   auto ZoomIn(Vector2f center = {}, Rect view_rect = {}) -> void;
   auto ZoomOut(Vector2f center = {}, Rect view_rect = {}) -> void;

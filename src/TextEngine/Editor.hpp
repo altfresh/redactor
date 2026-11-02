@@ -139,29 +139,31 @@ struct Editor
   bool is_hovered;
   bool is_focused;
   EditorFileTarget file_target;
+  // Shown in place of the text while set: a table, an image or a hexdump
+  // (see ContentView). Null for a plain text editor.
+  Box<ContentView> content_view;
+  // The text is this tab's content: no view, or one of the buffer (a table).
+  // False for an image or hex tab, which have no text to save, print or sync.
+  bool HasTextContent() const { return !this->content_view || this->content_view->ShowsBuffer(); }
   // Set for tabular files (CSV, or a result table an extension opened). The
-  // table is shown while table_view is set; the text is shown otherwise.
+  // table is shown while content_view is a TableView; the text otherwise.
   bool can_show_table = false;
-  Box<TableView> table_view;
   bool CanShowTable() const { return this->can_show_table; }
   void SetCanShowTable(bool can) { this->can_show_table = can; }
-  bool IsTableShown() const { return (bool)this->table_view; }
-  TableView *Table() const { return this->table_view.get(); }
+  bool IsTableShown() const { return this->Table() != nullptr; }
+  TableView *Table() const { return ContentViewAs<TableView>(this->content_view.get()); }
   // Makes this editor a table and shows it.
   void ShowAsTable(ResourcePack &resources);
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
-  // The rendered markdown, read-only, shown in place of the text.
-  // Set for image files, whether or not the image loaded: a failed load
-  // keeps the view, which shows its error.
-  Box<ImageView> image_view;
-  bool IsImage() const { return (bool)this->image_view; }
-  ImageView *Image() const { return this->image_view.get(); }
-  // Set for a file shown as hex (one that isn't text, or any file reopened
-  // as hex): read-only, with an empty buffer, no LSP and no git gutter.
-  Box<HexView> hex_view;
-  bool IsHex() const { return (bool)this->hex_view; }
-  HexView *Hex() const { return this->hex_view.get(); }
+  // An image view is set for image files, whether or not the image loaded:
+  // a failed load keeps the view, which shows its error.
+  bool IsImage() const { return this->Image() != nullptr; }
+  ImageView *Image() const { return ContentViewAs<ImageView>(this->content_view.get()); }
+  // A hex view is set for a file shown as hex (one that isn't text, or any
+  // file reopened as hex): read-only, with an empty buffer, no LSP and no git gutter.
+  bool IsHex() const { return this->Hex() != nullptr; }
+  HexView *Hex() const { return ContentViewAs<HexView>(this->content_view.get()); }
   // The same tab as hex, or back as text. False when it can't: hex needs a
   // file without unsaved changes, text a hex tab whose file is text.
   bool ReopenAsHex();

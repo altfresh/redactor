@@ -2,6 +2,7 @@
 
 #include "Basics/Math.hpp"
 #include "Gfx/Graphics.hpp"
+#include "TextEngine/ContentView.hpp"
 #include "TextEngine/CsvIndex.hpp"
 #include "UI/Scrollbar.hpp"
 #include "UI/TextInput.hpp"
@@ -31,8 +32,11 @@ struct TableHit
 // per column. Only the view changes: rows are addressed as shown (selection,
 // hits, the active cell), FileRow maps them to the file's rows, and the row
 // numbers keep showing each row's place in the file.
-struct TableView
+struct TableView : ContentView
 {
+  static constexpr ContentKind KIND = ContentKind::TABLE;
+  TableView() : ContentView(KIND) {}
+
   static constexpr F32 PAD = 6;            // text inset, left and right
   static constexpr F32 PAD_Y = 4;          // text inset, top and bottom
   static constexpr F32 MIN_COL_W = 40;
@@ -54,9 +58,10 @@ struct TableView
 
   // Reads the editor's buffer: delimiter, index, first column widths.
   auto Open(Editor &editor, ResourcePack &res) -> void;
-  auto Draw(Editor &editor, Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void;
+  auto Draw(Editor &editor, Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void override;
   // Input while the editor shows the table; true if it was used.
-  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool;
+  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool override;
+  auto ShowsBuffer() const -> bool override { return true; }
   auto HitTest(Vector2f point) const -> TableHit;
   // Where a cell is on screen (as of the last Draw).
   auto CellRect(I32 row, I32 col) const -> Rect;
