@@ -261,19 +261,52 @@ void RemoteClient::HandleIncomingMessage(const std::string &raw_json)
 
 void RemoteClient::RecoverSessions()
 {
-  // Re-attach any active LSP sessions
-  for (const auto &pair : active_lsp_sessions) {
-    Doctor::LogInfo("RemoteClient: Re-attaching LSP session %s for %s",
-                    pair.second.session_id.c_str(), pair.second.path.c_str());
-    LspAttach(pair.second.session_id);
+  // Runs on the socket's thread (the Open callback), which is also the one
+  // that reads responses: a blocking Call here would wait on an answer only
+  // this thread can deliver. So the attaches go out without waiting.
+  std::vector<std::string> lsp_ids, term_ids;
+  {
+    std::lock_guard<std::mutex> lock(sessions_mtx);
+    for (const auto &pair : active_lsp_sessions) {
+      Doctor::LogInfo("RemoteClient: Re-attaching LSP session %s for %s",
+                      pair.second.session_id.c_str(), pair.second.path.c_str());
+      lsp_ids.push_back(pair.second.session_id);
+    }
+    for (const auto &pair : active_term_sessions) {
+      Doctor::LogInfo("RemoteClient: Re-attaching terminal session %s",
+                      pair.second.session_id.c_str());
+      term_ids.push_back(pair.second.session_id);
+    }
+  }
+  for (const auto &id : lsp_ids) SendSessionRequest("lsp.attach", id);
+  for (const auto &id : term_ids) SendSessionRequest("term.attach", id);
+}
+
+bool RemoteClient::Send(const std::string &method, cJSON *params)
+{
+  UZ id = next_request_id.fetch_add(1);
+  std::string req = BuildRequestJson(id, method, params);
+
+  if (direct_dispatch) {
+    direct_dispatch(req, connection_id);
+    return true;
   }
 
-  // Re-attach any active terminal sessions
-  for (const auto &pair : active_term_sessions) {
-    Doctor::LogInfo("RemoteClient: Re-attaching terminal session %s",
-                    pair.second.session_id.c_str());
-    TermAttach(pair.second.session_id);
+#if !defined(REDACTOR_WEB)
+  if (ws && state.load() == RemoteConnectionState::Connected) {
+    // The answer finds no pending slot and is dropped by HandleIncomingMessage.
+    ws->sendText(req);
+    return true;
   }
+#endif
+  return false;
+}
+
+bool RemoteClient::SendSessionRequest(const std::string &method, const std::string &session_id)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
+  return Send(method, params);
 }
 
 // --- fs.* helpers ---
@@ -581,7 +614,10 @@ auto RemoteClient::LspOpen(const std::string &path, const std::string &content, 
   if (!sid || !sid->valuestring) return std::nullopt;
 
   std::string session_id = sid->valuestring;
-  active_lsp_sessions[path] = TrackedLspSession{.session_id = session_id, .path = path};
+  {
+    std::lock_guard<std::mutex> lock(sessions_mtx);
+    active_lsp_sessions[path] = TrackedLspSession{.session_id = session_id, .path = path};
+  }
   return session_id;
 }
 
@@ -599,6 +635,7 @@ bool RemoteClient::LspClose(const std::string &session_id)
   cJSON *params = cJSON_CreateObject();
   cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
   auto doc = Call("lsp.close", params);
+  std::lock_guard<std::mutex> lock(sessions_mtx);
   for (auto it = active_lsp_sessions.begin(); it != active_lsp_sessions.end(); ++it) {
     if (it->second.session_id == session_id) {
       active_lsp_sessions.erase(it);
@@ -641,6 +678,7 @@ auto RemoteClient::LspOpenRelay(const std::string &path) -> std::optional<LspRel
   };
   LspRelaySession session{text("sessionId"), text("uri"), text("rootUri")};
   if (session.session_id.empty()) return std::nullopt;
+  std::lock_guard<std::mutex> lock(sessions_mtx);
   active_lsp_sessions[path] = TrackedLspSession{.session_id = session.session_id, .path = path};
   return session;
 }
@@ -897,6 +935,7 @@ auto RemoteClient::TermStart(int cols, int rows) -> std::optional<std::string>
   if (!sid || !sid->valuestring) return std::nullopt;
 
   std::string session_id = sid->valuestring;
+  std::lock_guard<std::mutex> lock(sessions_mtx);
   active_term_sessions[session_id] = TrackedTermSession{.session_id = session_id, .cols = cols, .rows = rows};
   return session_id;
 }
@@ -920,6 +959,7 @@ bool RemoteClient::TermResize(const std::string &session_id, int cols, int rows)
   cJSON_AddNumberToObject(params, "rows", rows);
   auto doc = Call("term.resize", params);
   if (doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr) {
+    std::lock_guard<std::mutex> lock(sessions_mtx);
     auto it = active_term_sessions.find(session_id);
     if (it != active_term_sessions.end()) {
       it->second.cols = cols;
@@ -935,7 +975,10 @@ bool RemoteClient::TermStop(const std::string &session_id)
   cJSON *params = cJSON_CreateObject();
   cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
   auto doc = Call("term.stop", params);
-  active_term_sessions.erase(session_id);
+  {
+    std::lock_guard<std::mutex> lock(sessions_mtx);
+    active_term_sessions.erase(session_id);
+  }
   return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
 }
 

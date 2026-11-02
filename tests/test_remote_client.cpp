@@ -217,4 +217,42 @@ void test_remote_client_websocket_e2e()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_remote_client_websocket_e2e);
+
+// Reconnecting re-attaches the tracked sessions from the socket's Open
+// callback. That thread also reads the answers, so the attaches must not wait
+// for them: a blocking one stalled every other call (5 s per session) until
+// it timed out.
+void test_remote_client_recovery_does_not_block_socket()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_client_recovery";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "live.txt") << "still answering\n";
+
+  RedactorServer server;
+  assert(server.Start(fs::weakly_canonical(root).string(), 0));
+
+  RemoteClient client;
+  // Sessions from before the (re)connect; the server knows neither.
+  client.active_lsp_sessions["main.cpp"] = RemoteClient::TrackedLspSession{.session_id = "lsp-gone", .path = "main.cpp"};
+  client.active_term_sessions["term-gone"] = RemoteClient::TrackedTermSession{.session_id = "term-gone"};
+
+  assert(client.Connect("127.0.0.1", server.port, server.token));
+  for (int i = 0; i < 100 && !client.IsConnected(); i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(client.IsConnected());
+
+  auto start = std::chrono::steady_clock::now();
+  auto content = client.FsReadFileString("live.txt");
+  auto elapsed = std::chrono::steady_clock::now() - start;
+  assert(content.has_value() && *content == "still answering\n");
+  assert(elapsed < std::chrono::milliseconds(2000));
+
+  client.Disconnect();
+  server.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_remote_client_recovery_does_not_block_socket);
 #endif
