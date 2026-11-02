@@ -92,6 +92,14 @@ struct Config
   F32 terminal_font_size = DEFAULT_TERMINAL_FONT_SIZE;
   static constexpr F32 TERMINAL_FONT_SIZE_MIN = 8.0f;
   static constexpr F32 TERMINAL_FONT_SIZE_MAX = 64.0f;
+  // The terminal's row height as a multiple of its font's (1: the font's own).
+  F32 terminal_line_height = 1.0f;
+  static constexpr F32 TERMINAL_LINE_HEIGHT_MIN = 0.8f;
+  static constexpr F32 TERMINAL_LINE_HEIGHT_MAX = 2.0f;
+  // Blank space between the terminal's edges and its text, in the units of
+  // ui_scale 1 (like foot's `pad`).
+  F32 terminal_padding = 0.0f;
+  static constexpr F32 TERMINAL_PADDING_MAX = 40.0f;
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   // Whether the Agent panel exists at all: its icon, commands and sessions.

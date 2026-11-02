@@ -76,7 +76,10 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       font) and `terminal_font_size` (20, the code font's), in a Terminal
       section of Settings. The terminal's zoom (`terminal_font_scale`) goes on
       top, per window, kept in the session.
-- [ ] Line height, cell padding, bold as bold face or as bright colours.
+- [x] Line height (`terminal_line_height`, a multiple of the font's, 0.8 to
+      2, glyphs centred in the row) and padding around the text
+      (`terminal_padding`, like foot's `pad`), in Settings > Terminal.
+- [ ] Bold as bold face or as bright colours; letter spacing.
 - [ ] Scrollback length (hard-coded 5000), cursor style and blink.
 - [ ] Theme presets on top of the existing `terminal.*` colour keys; selection
       colours.

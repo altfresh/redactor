@@ -769,6 +769,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         }
         term->is_focused = window.focus.IsFocused(obj->element->hash);
         term->copy_on_select = TerminalUI::ParseCopyOnSelect(window.app->config.terminal_copy_on_select);
+        term->line_height = window.app->config.terminal_line_height;
+        term->padding = window.app->config.terminal_padding;
         term->SetViewport(obj->rect, window.res.pack);
         term->Draw(window.res.pack, gfx);
       }
@@ -785,6 +787,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         }
         term->is_focused = window.focus.IsFocused(obj->element->hash);
         term->copy_on_select = TerminalUI::ParseCopyOnSelect(window.app->config.terminal_copy_on_select);
+        term->line_height = window.app->config.terminal_line_height;
+        term->padding = window.app->config.terminal_padding;
         term->SetViewport(obj->rect, window.res.pack);
         term->Draw(window.res.pack, gfx);
       }

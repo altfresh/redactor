@@ -17,7 +17,15 @@ struct TermSearchMatch {
 struct TerminalUI
 {
   Rect m_viewport;
+  // A cell's size: the font's width, and its height times line_height.
   Vector2f m_chr_dims = {8, 16};
+  // The first cell's top-left corner: the viewport's, past the padding.
+  Vector2f m_text_origin = {0, 0};
+  // Set by the window each frame, from terminal_line_height and
+  // terminal_padding: the row height as a multiple of the font's, and the
+  // blank space between the viewport's edges and the text, in layout units.
+  F32 line_height = 1.0f;
+  F32 padding = 0.0f;
   Teletype m_tty;
   VtWindow m_vt;
   TermColorscheme colorscheme;

@@ -1573,8 +1573,8 @@ SDL_Event _Wheel(float x, float y, float wheel_y)
 // Window point at the middle of cell (col, row) of the viewport.
 Vector2f _CellPoint(TerminalUI &term, int col, int row)
 {
-  return {term.m_viewport.x + (col + 0.5f) * term.m_chr_dims.x,
-          term.m_viewport.y + (row + 0.5f) * term.m_chr_dims.y};
+  return {term.m_text_origin.x + (col + 0.5f) * term.m_chr_dims.x,
+          term.m_text_origin.y + (row + 0.5f) * term.m_chr_dims.y};
 }
 
 // Event() takes its event by reference, and the helpers above return by value.
@@ -1952,6 +1952,52 @@ void test_terminal_ui_draw_selection_and_cursor()
   assert(selected[0].x == term->m_viewport.x && selected[2].x == term->m_viewport.x + 2 * cw);
 }
 REGISTER_TEST(test_terminal_ui_draw_selection_and_cursor);
+
+// terminal_line_height and terminal_padding: rows taller than the font with
+// the glyphs in their middle, the cells starting past the padding, fewer of
+// them fitting, and the pointer finding them there.
+void test_terminal_ui_line_height_and_padding()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  Vector2f glyph = term->m_chr_dims;
+  I64 plain_rows = term->m_vt.screen_size.y;
+  term->line_height = 1.5f;
+  term->padding = 10.0f;
+  term->SetViewport({0, 0, 800, 500}, res);
+  F32 cw = term->m_chr_dims.x, ch = term->m_chr_dims.y;
+  assert(cw == glyph.x && ch == glyph.y * 1.5f);
+  assert(term->m_text_origin.x == 10.0f && term->m_text_origin.y == 10.0f);
+  assert(term->m_vt.screen_size.x == (I64)std::floor(780 / cw));
+  assert(term->m_vt.screen_size.y == (I64)std::floor(480 / ch) && term->m_vt.screen_size.y < plain_rows);
+
+  // The cursor fills its row; the text sits in the middle of it.
+  term->OnRemoteOutput("hello");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto cursor = _RectsIn(buf, _UiScheme().default_text);
+  assert(cursor.size() == 1);
+  assert(cursor[0].x == 10 + 5 * cw && cursor[0].y == 10 && cursor[0].h == ch);
+  bool found = false;
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type != GfxCmd::Type::TEXT || cmd.text != "hello") continue;
+    found = true;
+    assert(cmd.rect.x == 10 && cmd.rect.h == glyph.y);
+    assert(std::fabs(cmd.rect.y - (10 + (ch - glyph.y) / 2)) < 0.01f);
+  }
+  assert(found);
+
+  // The pointer: cells counted from past the padding, in the taller rows.
+  assert((term->CellUnder(10 + 2.5f * cw, 10 + 1.5f * ch) == Vector2i{2, 1}));
+  assert((term->CellUnder(10 + 2.5f * cw, 10 + 0.9f * ch) == Vector2i{2, 0}));
+
+  // Padding takes no more than a quarter of the viewport on each side.
+  term->padding = 1000.0f;
+  term->SetViewport({0, 0, 800, 500}, res);
+  assert(term->m_text_origin.x == 200.0f && term->m_text_origin.y == 125.0f);
+  assert(term->m_vt.screen_size.x == (I64)std::floor(400 / cw));
+}
+REGISTER_TEST(test_terminal_ui_line_height_and_padding);
 
 // A reversed cell with default colors is drawn as a block of the text color.
 void test_terminal_ui_draw_reverse_video()

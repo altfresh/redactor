@@ -38,7 +38,7 @@ constexpr size_t _FieldCount()
   else return N;
 }
 
-static_assert(_FieldCount<Config>() == 28, "a Config field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<Config>() == 30, "a Config field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: update Load, Save and test_config.cpp");
@@ -60,6 +60,8 @@ auto _EveryFieldChanged() -> Config
   c.terminal_copy_on_select = "clipboard"; // the default is off or primary
   c.terminal_font = "/fonts/term.ttf";
   c.terminal_font_size = 16.5f;
+  c.terminal_line_height = 1.3f;
+  c.terminal_padding = 6.0f;
   c.agent_enabled = !d.agent_enabled;
   c.agent_cmd = {"my-agent", "--acp"};
   c.claude_acp_package = "@example/agent@1.2.3";
@@ -169,7 +171,7 @@ auto _SavedKeys(const std::string &path) -> std::set<std::string>
 // Every key Save writes. A key Save starts writing must be added here (and so
 // to _EveryFieldChanged, or the test can't see it written).
 const std::set<std::string> _ALL_KEYS = {
-  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "terminal_copy_on_select", "terminal_font", "terminal_font_size", "agent_enabled", "agent_cmd", "claude_acp_package",
+  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "terminal_copy_on_select", "terminal_font", "terminal_font_size", "terminal_line_height", "terminal_padding", "agent_enabled", "agent_cmd", "claude_acp_package",
   "agent_templates", "font_ui", "font_code", "font_ui_bold", "font_ui_italic", "font_fallback", "vim_mode",
   "sidebar_side", "sidebar_hidden", "sidebar_order",
   "debug.enabled_contexts",
@@ -312,6 +314,15 @@ void test_config_load_hand_written_values()
   assert(std::holds_alternative<Config::Error>(loaded));
   assert(std::get<Config::Error>(loaded) == "invalid value for terminal_font_size");
 
+  // Line height and padding: the font's own and none, unless set.
+  assert(c.terminal_line_height == 1.0f && c.terminal_padding == 0.0f);
+  std::ofstream(path) << "terminal_line_height = 1.2\nterminal_padding = 4\n";
+  loaded = Config::Load(path);
+  assert(std::get<Config>(loaded).terminal_line_height == 1.2f && std::get<Config>(loaded).terminal_padding == 4.0f);
+  std::ofstream(path) << "terminal_padding = true\n";
+  loaded = Config::Load(path);
+  assert(std::get<Config::Error>(loaded) == "invalid value for terminal_padding");
+
   std::ofstream(path) << "[editor]\nfile_exclude = [\"out\", 3]\n";
   loaded = Config::Load(path);
   assert(std::holds_alternative<Config::Error>(loaded));
@@ -377,6 +388,14 @@ void test_config_clamp_to_valid()
   assert(c.ClampToValid().size() == 1 && c.terminal_font_size == Config::TERMINAL_FONT_SIZE_MAX);
   c.terminal_font_size = 1.0f;
   assert(c.ClampToValid().size() == 1 && c.terminal_font_size == Config::TERMINAL_FONT_SIZE_MIN);
+  c.terminal_line_height = 0.1f;
+  c.terminal_padding = -5.0f;
+  assert(c.ClampToValid().size() == 2);
+  assert(c.terminal_line_height == Config::TERMINAL_LINE_HEIGHT_MIN && c.terminal_padding == 0.0f);
+  c.terminal_line_height = 9.0f;
+  c.terminal_padding = 500.0f;
+  assert(c.ClampToValid().size() == 2);
+  assert(c.terminal_line_height == Config::TERMINAL_LINE_HEIGHT_MAX && c.terminal_padding == Config::TERMINAL_PADDING_MAX);
 
   // NaN by hand in the file: Validate used to let it through.
   std::string path = (TestTempDir("config_nan") / "redactor.toml").string();
