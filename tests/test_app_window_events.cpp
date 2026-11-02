@@ -2,6 +2,8 @@
 // (test_app.hpp): dragging its edges and dividers, the wheel, the inputs
 // that take the keyboard, and window events.
 #include "test_app.hpp"
+#include "Basics/Fnv64.hpp"
+#include <cmath>
 
 namespace {
 
@@ -402,3 +404,29 @@ void test_events_terminal_only_window()
   assert(t.Frames(3) == SDL_APP_CONTINUE);
 }
 REGISTER_TEST(test_events_terminal_only_window);
+
+// The terminal's tab bar, as --terminal's title bar: its buttons are one
+// size and share a center line inside it. The zoom buttons were taller
+// than the bar and sat lower than the window's buttons.
+void test_terminal_bar_buttons_line_up()
+{
+  TestApp t({}, "", {"--terminal"});
+  t.Frames(3);
+  RedactorWindow &w = t.Window();
+  FocusElement *bar = w.focus.Get(w.titlebar_hash);
+  assert(bar);
+
+  const char *ids[] = {"new_term_tab", "term_split_btn", "term_zoom_in", "term_zoom_out",
+                       "term_minimize", "term_maximize", "term_close_window"};
+  Rect first = {};
+  for (const char *id : ids) {
+    FocusElement *button = w.focus.Get(Fnv64::HashStr(w.titlebar_hash, id));
+    assert(button);
+    Rect r = button->rect;
+    if (first.w == 0) first = r;
+    assert(std::fabs(r.w - first.w) < 0.5f && std::fabs(r.h - first.h) < 0.5f);
+    assert(std::fabs((r.y + r.h / 2) - (first.y + first.h / 2)) < 0.5f);
+    assert(r.y >= bar->rect.y - 0.5f && r.y + r.h <= bar->rect.y + bar->rect.h + 0.5f);
+  }
+}
+REGISTER_TEST(test_terminal_bar_buttons_line_up);

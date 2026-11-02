@@ -673,5 +673,7 @@ void TargetEditorAt(RedactorWindow &window, uint64_t leaf_id, F32 x, F32 y);
 void OpenFolderDialog(RedactorWindow &window);
 bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
                    bool selected = false, ConstCStr tooltip = nullptr, bool compact = false);
+// Shows `text` while the element being built (ui.current) is hovered.
+void PutTooltip(UiBuilder &ui, ConstCStr text);
 void MaximizeOrRestore(SDL_Window *window);
 
