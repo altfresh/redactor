@@ -27,11 +27,12 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
   - an ESC inside a DCS prints the rest of the sequence;
   - no `CSI 18 t` reply.
 
-  Where libvterm was right and our own tests encode our behaviour, worth
-  taking over:
+  Where libvterm was right and our own tests encoded our behaviour, now
+  taken over:
   - reflow on resize;
   - `ESC # 8` (DECALN) fills the screen with `E`;
-  - U+FFFD for a bad UTF-8 byte;
+  - U+FFFD for a bad UTF-8 byte (a sequence cut short, a byte no character
+    starts with), where a lone byte printed as Latin-1;
   - `?1049h` keeps the cursor where it was, as in xterm.
 
   libghostty-vt is the next library to look at if one is wanted.
