@@ -12,7 +12,7 @@ static int GetXtermModifier(SDL_Keymod mod)
   return result;
 }
 
-auto Translate(const SDL_KeyboardEvent &key) -> std::string
+auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta) -> std::string
 {
   SDL_Keycode code = key.key;
   SDL_Keymod mod = key.mod;
@@ -103,7 +103,7 @@ auto Translate(const SDL_KeyboardEvent &key) -> std::string
   }
 
   // 4. Alt + key combinations (send Escape prefix)
-  if (alt && !ctrl) {
+  if (alt && !ctrl && alt_is_meta) {
     if (code >= SDLK_A && code <= SDLK_Z) {
       char c = shift ? (char)(code - 32) : (char)code;
       return std::string("\x1b") + c;

@@ -25,9 +25,48 @@
 
 static int _EncodeUtf8(Rune r, char *buf);
 
-auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
+auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key, bool alt_is_meta) -> std::string
 {
-  return TerminalKey::Translate(key);
+  return TerminalKey::Translate(key, alt_is_meta);
+}
+
+auto TerminalUI::ParseOptionAsAlt(std::string_view value) -> OptionAsAlt
+{
+  if (value == "left") return OptionAsAlt::LEFT;
+  if (value == "right") return OptionAsAlt::RIGHT;
+  if (value == "both") return OptionAsAlt::BOTH;
+  return OptionAsAlt::NONE;
+}
+
+auto TerminalUI::AltIsMeta(SDL_Keymod mod) const -> bool
+{
+#if defined(__APPLE__)
+  switch (option_as_alt) {
+  case OptionAsAlt::NONE:  return false;
+  case OptionAsAlt::LEFT:  return (mod & SDL_KMOD_LALT) != 0;
+  case OptionAsAlt::RIGHT: return (mod & SDL_KMOD_RALT) != 0;
+  case OptionAsAlt::BOTH:  return (mod & SDL_KMOD_ALT) != 0;
+  }
+  return false;
+#else
+  return (mod & SDL_KMOD_ALT) != 0;
+#endif
+}
+
+void TerminalUI::SetWordDelimiters(std::string_view utf8)
+{
+  std::u32string runes;
+  for (size_t i = 0; i < utf8.size();) {
+    unsigned char c = (unsigned char)utf8[i];
+    int len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+    if (i + len > utf8.size()) break;
+    char32_t r = len == 1 ? c : c & (0x7F >> len);
+    for (int k = 1; k < len; k++) r = (r << 6) | ((unsigned char)utf8[i + k] & 0x3F);
+    runes.push_back(r);
+    i += len;
+  }
+  word_delimiters = std::move(runes);
+  word_delimiters_utf8 = std::string(utf8);
 }
 
 TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &dir) : m_tty(cmd, dir, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y), colorscheme(c), cwd(dir)
@@ -77,18 +116,18 @@ static const char *_TermFont(ResourcePack &res)
   return res.GetFont("font.terminal") ? "font.terminal" : "font.code";
 }
 
-// A cell's size: the font's "m", its height times `line_height` (the glyphs
-// sit in the middle of it).
-static auto _CellDims(ResourcePack &res, const char *font_id, F32 line_height) -> Vector2f
+// A cell's size: the font's "m", its height times `line_height` and its
+// width plus `letter_spacing` (the glyphs sit in the middle of it).
+static auto _CellDims(ResourcePack &res, const char *font_id, F32 line_height, F32 letter_spacing) -> Vector2f
 {
   Vector2f glyph = GetTextSize(res, font_id, "m");
-  return {glyph.x, glyph.y * line_height};
+  return {std::max(1.0f, glyph.x + letter_spacing), glyph.y * line_height};
 }
 
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
   const char *font_id = _TermFont(res);
-  Vector2f chr_dims = this->m_chr_dims = _CellDims(res, font_id, line_height);
+  Vector2f chr_dims = this->m_chr_dims = _CellDims(res, font_id, line_height, letter_spacing);
   // Padding takes no more than a quarter of the viewport on each side.
   F32 pad_x = std::min(padding, rect.w / 4), pad_y = std::min(padding, rect.h / 4);
   this->m_text_origin = {rect.x + pad_x, rect.y + pad_y};
@@ -344,18 +383,16 @@ auto TerminalUI::CellUnder(F32 x, F32 y) const -> Vector2i
   return {col, row};
 }
 
-// Part of a word for a double-click: not a blank, not one of foot's default
-// word delimiters, so paths, flags and URLs come out whole.
-static bool _IsWordCell(const VtWindow::Cell *cell)
+// Part of a word for a double-click: not a blank, not one of the word
+// delimiters (by default foot's, and │, a box's side), so paths, flags and
+// URLs come out whole.
+static bool _IsWordCell(const VtWindow::Cell *cell, const std::u32string &delimiters)
 {
   if (!cell) return false;
   Rune r = cell->rune;
   if (r == 0) return true; // the right half of a wide character
   if (r == ' ' || r == '\t') return false;
-  static constexpr std::string_view DELIMITERS = ",`|:\"'()[]{}<>";
-  if (r < 0x80 && DELIMITERS.find((char)r) != std::string_view::npos) return false;
-  if (r == 0x2502) return false; // │, a box's side
-  return true;
+  return delimiters.find((char32_t)r) == std::u32string::npos;
 }
 
 void TerminalUI::UnitRange(Vector2i at, SelUnit unit, Vector2i &start, Vector2i &end) const
@@ -364,9 +401,9 @@ void TerminalUI::UnitRange(Vector2i at, SelUnit unit, Vector2i &start, Vector2i 
   if (unit == SelUnit::LINE) {
     start.x = 0;
     end.x = std::max<I64>(m_vt.screen_size.x - 1, 0);
-  } else if (unit == SelUnit::WORD && _IsWordCell(CellAt(at.x, at.y))) {
-    while (_IsWordCell(CellAt(start.x - 1, at.y))) start.x--;
-    while (_IsWordCell(CellAt(end.x + 1, at.y))) end.x++;
+  } else if (unit == SelUnit::WORD && _IsWordCell(CellAt(at.x, at.y), word_delimiters)) {
+    while (_IsWordCell(CellAt(start.x - 1, at.y), word_delimiters)) start.x--;
+    while (_IsWordCell(CellAt(end.x + 1, at.y), word_delimiters)) end.x++;
   }
   // A blank or a delimiter is a word of its own, one cell
 }
@@ -529,6 +566,10 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
 
   switch (event.type) {
   case SDL_EVENT_TEXT_INPUT:
+    if (drop_text_input) {
+      drop_text_input = false;
+      return true;
+    }
     {
       std::span<U8> bytes((U8*)event.text.text, strlen(event.text.text));
       Write(bytes);
@@ -536,6 +577,8 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     return true;
   case SDL_EVENT_KEY_DOWN:
     {
+      drop_text_input = false;
+      blink_epoch = SDL_GetTicks();
       if (event.key.mod & SDL_KMOD_GUI) {
         if (event.key.key == SDLK_C) {
           CopyToClipboard();
@@ -558,9 +601,14 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
         PasteFromClipboard();
         return true;
       }
-      std::string seq = TranslateKey(event.key);
+      bool meta = AltIsMeta(event.key.mod);
+      std::string seq = TranslateKey(event.key, meta);
       if (!seq.empty()) {
         this->Write({(U8*)seq.data(), seq.size()});
+        // Alt+B sent as Esc b: the "∫" Option+B makes on macOS comes next as
+        // text, and isn't sent too. Other keys' text (if any) is left alone:
+        // text without a key-down of its own (an input method's) follows them.
+        drop_text_input = meta && seq.size() >= 2 && seq[0] == '\x1b' && seq[1] != '[' && seq[1] != 'O';
         return true;
       }
     }
@@ -722,10 +770,24 @@ int _EncodeUtf8(Rune r, char *buf)
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   const char *font_id = _TermFont(res);
-  Vector2f chr_dims = _CellDims(res, font_id, line_height);
-  // The glyphs' own height, centred in the row.
-  F32 glyph_h = GetTextSize(res, font_id, "m").y;
+  // Bold text in the bold face, where the window has one.
+  const char *bold_font_id = res.GetFont("font.terminal.bold") ? "font.terminal.bold" : font_id;
+  Vector2f chr_dims = _CellDims(res, font_id, line_height, letter_spacing);
+  // The glyphs' own size, centred in the cell.
+  Vector2f glyph = GetTextSize(res, font_id, "m");
+  F32 glyph_h = glyph.y;
   F32 glyph_dy = (chr_dims.y - glyph_h) / 2;
+  F32 glyph_dx = (chr_dims.x - glyph.x) / 2;
+  // Runs of glyphs are shaped together (ligatures), which only lines them up
+  // with the cells while there's no spacing between them, and in the regular
+  // face: a bold one's glyphs are wider (made bold, wider still), so each
+  // goes in its own cell.
+  bool shape_runs = letter_spacing == 0.0f;
+  // The cursor's style, and whether it's in the off half of a blink.
+  VtWindow::CursorStyle cursor_style = m_vt.cursor_style_set ? m_vt.cursor_style : default_cursor_style;
+  bool cursor_blinks = m_vt.cursor_style_set ? m_vt.cursor_blink : default_cursor_blink;
+  static constexpr Uint64 BLINK_MS = 530;
+  bool cursor_blinked_off = cursor_blinks && is_focused && ((SDL_GetTicks() - blink_epoch) / BLINK_MS) % 2 == 1;
   Vector2f origin = m_text_origin;
   Vector2i tty_size = remote_client ? m_vt.screen_size : m_tty.Size();
 
@@ -815,12 +877,13 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     I64 run_start_x = -1;
     I64 run_cols = 0;
     Rgba run_color = 0;
+    bool run_bold = false;
 
     auto FlushRun = [&]() {
       if (run_start_x >= 0 && !run_text.empty()) {
-        Rect r_run = {run_start_x * chr_dims.x + origin.x, y * chr_dims.y + origin.y + glyph_dy,
+        Rect r_run = {run_start_x * chr_dims.x + origin.x + glyph_dx, y * chr_dims.y + origin.y + glyph_dy,
                       (F32)run_cols * chr_dims.x, glyph_h};
-        gfx.AddText(font_id, run_text, run_color, r_run);
+        gfx.AddText(run_bold ? bold_font_id : font_id, run_text, run_color, r_run);
         run_text.clear();
         run_start_x = -1;
         run_cols = 0;
@@ -867,7 +930,12 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       // The cell's colors; reverse video (SGR 7) swaps them, defaults included,
       // so a reversed cell always has a background.
       bool has_bg = cell.bg.kind != TermColor::Kind::TEXT;
-      Rgba fg_color = colorscheme.Get(cell.fg);
+      bool bold = (cell.attrs & VtWindow::ATTR_BOLD) != 0;
+      TermColor fg = cell.fg;
+      if (bold && bold_is_bright && fg.kind != TermColor::Kind::TEXT && fg.kind != TermColor::Kind::RGB) {
+        fg.is_bright = true;
+      }
+      Rgba fg_color = colorscheme.Get(fg);
       Rgba bg_color = has_bg ? colorscheme.Get(cell.bg) : colorscheme.background;
       if (cell.attrs & VtWindow::ATTR_REVERSE) {
         std::swap(fg_color, bg_color);
@@ -876,9 +944,9 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       Rgba text_color = fg_color;
 
       bool is_cursor_cell = (x == m_vt.cursor.x && logical_y == m_vt.cursor.y);
-      if (is_cursor_cell && (m_vt.show_cursor || is_focused)) {
+      if (is_cursor_cell && (m_vt.show_cursor || is_focused) && !(m_vt.show_cursor && cursor_blinked_off)) {
         if (m_vt.show_cursor) {
-          switch (m_vt.cursor_style) {
+          switch (cursor_style) {
           case VtWindow::CursorStyle::Block:
             gfx.AddRect(colorscheme.default_text, r);
             text_color = colorscheme.background;
@@ -949,8 +1017,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           gfx.AddRect(0xAA7700AA, r);
           text_color = 0xFFFFFFFF;
         } else if (selected) {
-          gfx.AddRect(colorscheme.default_text, r);
-          text_color = colorscheme.background;
+          gfx.AddRect(colorscheme.selection_bg, r);
+          text_color = colorscheme.selection_fg;
         } else {
           if (is_url_hovered) {
              gfx.AddRect(Th(0x444444FF), r);
@@ -972,10 +1040,10 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         FlushRun();
         char buf[5] = {};
         _EncodeUtf8(cell.rune, buf);
-        Rect r_wide = {r.x, r.y + glyph_dy, chr_dims.x * 2.0f, glyph_h};
-        gfx.AddText(font_id, buf, text_color, r_wide);
+        Rect r_wide = {r.x + glyph_dx, r.y + glyph_dy, chr_dims.x * 2.0f, glyph_h};
+        gfx.AddText(bold ? bold_font_id : font_id, buf, text_color, r_wide);
       } else {
-        if (run_start_x >= 0 && run_color == text_color && run_start_x + run_cols == x) {
+        if (shape_runs && !bold && run_start_x >= 0 && run_color == text_color && !run_bold && run_start_x + run_cols == x) {
           char buf[5] = {};
           int n = _EncodeUtf8(cell.rune, buf);
           run_text.append(buf, n);
@@ -988,6 +1056,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           run_start_x = x;
           run_cols = 1;
           run_color = text_color;
+          run_bold = bold;
         }
       }
     }

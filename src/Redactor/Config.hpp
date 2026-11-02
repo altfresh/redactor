@@ -65,6 +65,16 @@ struct EditorConfig
   bool operator==(const EditorConfig &other) const = default;
 };
 
+// A colour preset for the terminal (Config::terminal_theme): its terminal.*
+// colours.
+struct TerminalTheme
+{
+  const char *id;    // as terminal_theme says it
+  const char *name;  // as Settings shows it
+  std::vector<std::pair<const char *, Rgba>> colors;
+};
+auto TerminalThemes() -> const std::vector<TerminalTheme> &;
+
 struct Config
 {
   using Error = std::string;
@@ -100,6 +110,33 @@ struct Config
   // ui_scale 1 (like foot's `pad`).
   F32 terminal_padding = 0.0f;
   static constexpr F32 TERMINAL_PADDING_MAX = 40.0f;
+  // Extra space between the terminal's cells, in the units of ui_scale 1
+  // (like foot's `letter-spacing`); ligatures are off while it isn't 0.
+  F32 terminal_letter_spacing = 0.0f;
+  static constexpr F32 TERMINAL_LETTER_SPACING_MIN = -5.0f;
+  static constexpr F32 TERMINAL_LETTER_SPACING_MAX = 20.0f;
+  // Bold text (SGR 1) in the 8 basic colours drawn in their bright versions
+  // too, as old terminals did; it's drawn in a bold face either way.
+  bool terminal_bold_is_bright = false;
+  // Rows kept above the screen.
+  I32 terminal_scrollback = 5000;
+  static constexpr I32 TERMINAL_SCROLLBACK_MAX = 100000;
+  // The cursor until a program sets its own (DECSCUSR): "block", "bar" or
+  // "underline", blinking or not.
+  std::string terminal_cursor_style = "block";
+  bool terminal_cursor_blink = false;
+  // A colour preset for the terminal (TerminalThemes), over the theme's
+  // terminal.* colours and under [colors]; empty: the theme's.
+  std::string terminal_theme;
+  // On macOS, which Option keys are Alt in the terminal (Esc+key, for
+  // Alt+B and the like): "none", "left", "right" or "both". The others type
+  // the character Option makes (on many layouts, @, [ or a letter with an
+  // accent). Alt is Alt elsewhere.
+  std::string terminal_option_as_alt = "none";
+  // What a double-click word stops at, besides blanks (foot's defaults and
+  // the side of a box, │).
+  static constexpr const char *DEFAULT_TERMINAL_WORD_DELIMITERS = ",`|:\"'()[]{}<>\u2502";
+  std::string terminal_word_delimiters = DEFAULT_TERMINAL_WORD_DELIMITERS;
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   // Whether the Agent panel exists at all: its icon, commands and sessions.

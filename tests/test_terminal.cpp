@@ -1203,12 +1203,19 @@ void test_vt_origin_mode_and_cursor_style()
   assert(vt.cursor_style == VtWindow::CursorStyle::Bar);
   _FeedVt(vt, "\x1b[4 q");
   assert(vt.cursor_style == VtWindow::CursorStyle::Underline);
+  assert(vt.cursor_style_set && !vt.cursor_blink);
+  _FeedVt(vt, "\x1b[1 q");
+  assert(vt.cursor_style == VtWindow::CursorStyle::Block && vt.cursor_blink);
+  // 0: back to the terminal's own setting (terminal_cursor_style)
   _FeedVt(vt, "\x1b[0 q");
-  assert(vt.cursor_style == VtWindow::CursorStyle::Block);
+  assert(!vt.cursor_style_set);
   // Without the space it is not DECSCUSR
   _FeedVt(vt, "\x1b[5 q");
   _FeedVt(vt, "\x1b[5q");
-  assert(vt.cursor_style == VtWindow::CursorStyle::Bar);
+  assert(vt.cursor_style == VtWindow::CursorStyle::Bar && vt.cursor_style_set);
+  // A full reset (RIS) forgets it too
+  _FeedVt(vt, "\x1b" "c");
+  assert(!vt.cursor_style_set);
 }
 REGISTER_TEST(test_vt_origin_mode_and_cursor_style);
 
@@ -1443,6 +1450,9 @@ TermColorscheme _UiScheme()
   TermColorscheme scheme{};
   scheme.background = 0x101010FF;
   scheme.default_text = 0xEEEEEEFF;
+  // As Config::GetTermColorscheme makes them without selection colours
+  scheme.selection_bg = scheme.default_text;
+  scheme.selection_fg = scheme.background;
   return scheme;
 }
 
@@ -2280,3 +2290,242 @@ void test_terminal_ui_paste_bytes()
 }
 REGISTER_TEST(test_terminal_ui_paste_bytes);
 #endif
+
+// SGR 1 and 22: bold on and off; 0 resets it with the rest.
+void test_vt_bold_attribute()
+{
+  VtWindow vt(20, 3);
+  _FeedVt(vt, "a\x1b[1mb\x1b[22mc\x1b[1;31md\x1b[0me");
+  auto attrs = [&](int x) { return vt.screen[x].attrs & VtWindow::ATTR_BOLD; };
+  assert(!attrs(0) && attrs(1) && !attrs(2) && attrs(3) && !attrs(4));
+  assert(vt.screen[3].fg.kind == TermColor::Kind::RED);
+}
+REGISTER_TEST(test_vt_bold_attribute);
+
+// terminal_scrollback: rows past the limit go, oldest first.
+void test_vt_scrollback_limit()
+{
+  VtWindow vt(10, 2);
+  vt.scrollback_limit = 3;
+  for (int i = 0; i < 10; i++) _FeedVt(vt, "row" + std::to_string(i) + "\r\n");
+  assert(vt.scrollback.size() == 3);
+  assert(vt.scrollback.front()[3].rune == '6' && vt.scrollback.back()[3].rune == '8');
+  vt.scrollback_limit = 0;
+  _FeedVt(vt, "more\r\n");
+  assert(vt.scrollback.empty());
+}
+REGISTER_TEST(test_vt_scrollback_limit);
+
+namespace {
+// _UiScheme with the 16 colours and a selection colour of their own.
+TermColorscheme _PaletteScheme()
+{
+  TermColorscheme scheme = _UiScheme();
+  for (int i = 0; i < 8; i++) {
+    scheme.dark[i] = 0x10000000u * (Rgba)(i + 1) | 0xFF;
+    scheme.light[i] = 0x10000000u * (Rgba)(i + 1) | 0x80FF;
+  }
+  scheme.selection_bg = 0x224466FF;
+  scheme.selection_fg = 0xFFEEDDFF;
+  return scheme;
+}
+
+// The colour each text command was drawn in, by its text.
+Rgba _TextColor(const GfxBuffer &buf, const std::string &text)
+{
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type == GfxCmd::Type::TEXT && cmd.text == text) return cmd.color;
+  }
+  return 0;
+}
+} // namespace
+
+// terminal_bold_is_bright: bold in a basic colour drawn in its bright one;
+// off, in the colour itself. Bright, 256 and RGB colours stay.
+void test_terminal_ui_bold_is_bright()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->colorscheme = _PaletteScheme();
+  term->OnRemoteOutput("\x1b[1;31mR\x1b[0m \x1b[1;38;2;1;2;3mT\x1b[0m");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  assert(_TextColor(buf, "R") == term->colorscheme.dark[1]);
+  assert(_TextColor(buf, "T") == 0x010203FF);
+  term->bold_is_bright = true;
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_TextColor(buf, "R") == term->colorscheme.light[1]);
+  assert(_TextColor(buf, "T") == 0x010203FF);
+}
+REGISTER_TEST(test_terminal_ui_bold_is_bright);
+
+// Bold text goes glyph by glyph, each in its cell (a bold face's glyphs are
+// wider than the cells); the plain text around it is shaped in runs.
+void test_terminal_ui_bold_runs_apart()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("ab\x1b[1mcd\x1b[22mef");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto texts = _DrawnText(buf);
+  assert(_Has(texts, "ab") && _Has(texts, "c") && _Has(texts, "d") && _Has(texts, "ef") && !_Has(texts, "cd"));
+  F32 cw = term->m_chr_dims.x;
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type == GfxCmd::Type::TEXT && cmd.text == "d") assert(std::fabs(cmd.rect.x - 3 * cw) < 0.01f);
+  }
+}
+REGISTER_TEST(test_terminal_ui_bold_runs_apart);
+
+// terminal_letter_spacing: wider cells, each glyph drawn on its own in the
+// middle of its cell (a shaped run would drift off the cells).
+void test_terminal_ui_letter_spacing()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  F32 glyph_w = term->m_chr_dims.x;
+  I64 cols = term->m_vt.screen_size.x;
+  term->letter_spacing = 4.0f;
+  term->SetViewport({0, 0, 800, 500}, res);
+  F32 cw = term->m_chr_dims.x;
+  assert(cw == glyph_w + 4.0f && term->m_vt.screen_size.x < cols);
+  term->OnRemoteOutput("abc");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto texts = _DrawnText(buf);
+  assert(_Has(texts, "a") && _Has(texts, "b") && _Has(texts, "c") && !_Has(texts, "abc"));
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type == GfxCmd::Type::TEXT && cmd.text == "b") assert(std::fabs(cmd.rect.x - (cw + 2.0f)) < 0.01f);
+  }
+}
+REGISTER_TEST(test_terminal_ui_letter_spacing);
+
+// terminal_cursor_style and _blink: the terminal's cursor until a program
+// sets one; a blinking one is off every other half-second, and typing
+// brings it back.
+void test_terminal_ui_cursor_setting_and_blink()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  Rgba fg = _UiScheme().default_text;
+  F32 ch = term->m_chr_dims.y;
+  auto cursor = [&]() {
+    GfxBuffer buf;
+    _Draw(*term, res, buf);
+    return _RectsIn(buf, fg);
+  };
+  term->default_cursor_style = VtWindow::CursorStyle::Bar;
+  auto rects = cursor();
+  assert(rects.size() == 1 && rects[0].w == 3.0f && rects[0].h == ch);
+  // A program's own cursor wins, until it says 0
+  term->OnRemoteOutput("\x1b[2 q");
+  rects = cursor();
+  assert(rects.size() == 1 && rects[0].w == term->m_chr_dims.x);
+  term->OnRemoteOutput("\x1b[0 q");
+  rects = cursor();
+  assert(rects.size() == 1 && rects[0].w == 3.0f);
+
+  term->default_cursor_blink = true;
+  term->blink_epoch = SDL_GetTicks();
+  assert(cursor().size() == 1);
+  term->blink_epoch = SDL_GetTicks() - 600;  // in its off half
+  assert(cursor().empty());
+  // Unfocused, it stays on
+  term->is_focused = false;
+  assert(cursor().size() == 1);
+  term->is_focused = true;
+  // A key brings it back on
+  _Send(*term, _Key(SDLK_LEFT));
+  assert(cursor().size() == 1);
+  // A program's blinking cursor blinks too, its steady one doesn't
+  term->default_cursor_blink = false;
+  term->OnRemoteOutput("\x1b[5 q");
+  term->blink_epoch = SDL_GetTicks() - 600;
+  assert(cursor().empty());
+  term->OnRemoteOutput("\x1b[6 q");
+  assert(cursor().size() == 1);
+}
+REGISTER_TEST(test_terminal_ui_cursor_setting_and_blink);
+
+// Selected text in terminal.selection_background and _foreground.
+void test_terminal_ui_selection_colors()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->colorscheme = _PaletteScheme();
+  term->OnRemoteOutput("hello world");
+  term->sel_start = {0, 0};
+  term->sel_end = {4, 0};
+  term->sel_active = true;
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  assert(_RectsIn(buf, 0x224466FFu).size() == 5);
+  assert(_TextColor(buf, "hello") == 0xFFEEDDFFu);
+}
+REGISTER_TEST(test_terminal_ui_selection_colors);
+
+// terminal_word_delimiters: what a double-click word stops at.
+void test_terminal_ui_word_delimiters()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("src/main.cpp:12 x\xe2\x94\x82y");
+  _ClickCell(*term, 1, 0, 2);
+  assert(term->GetSelectedText() == "src/main.cpp");
+  term->SetWordDelimiters("/.");
+  _ClickCell(*term, 1, 0, 2);
+  assert(term->GetSelectedText() == "src");
+  _ClickCell(*term, 5, 0, 2);
+  assert(term->GetSelectedText() == "main");
+  // ":" isn't one now, and "│" (UTF-8 in the setting) is again after this
+  _ClickCell(*term, 10, 0, 2);
+  assert(term->GetSelectedText() == "cpp:12");
+  term->SetWordDelimiters("\xe2\x94\x82");
+  _ClickCell(*term, 16, 0, 2);
+  assert(term->GetSelectedText() == "x");
+}
+REGISTER_TEST(test_terminal_ui_word_delimiters);
+
+// terminal_option_as_alt: on macOS, an Option that isn't Alt sends nothing
+// for its key, so the character it makes is typed; one that is sends Esc+key
+// and not the character after it. Alt is always Alt elsewhere.
+void test_terminal_ui_option_as_alt()
+{
+  SDL_KeyboardEvent alt_b = _Key(SDLK_B, SDL_KMOD_LALT).key;
+  assert(TerminalUI::TranslateKey(alt_b) == "\x1b" "b");
+  assert(TerminalUI::TranslateKey(alt_b, false).empty());
+  // Arrows keep their Alt either way (word moves in shells)
+  assert(TerminalUI::TranslateKey(_Key(SDLK_LEFT, SDL_KMOD_LALT).key, false) == "\x1b[1;3D");
+
+  ResourcePack res;
+  auto term = _Ui(res);
+  using O = TerminalUI::OptionAsAlt;
+  assert(TerminalUI::ParseOptionAsAlt("left") == O::LEFT && TerminalUI::ParseOptionAsAlt("nope") == O::NONE);
+#if defined(__APPLE__)
+  term->option_as_alt = O::NONE;
+  assert(!term->AltIsMeta(SDL_KMOD_LALT) && !term->AltIsMeta(SDL_KMOD_RALT));
+  term->option_as_alt = O::LEFT;
+  assert(term->AltIsMeta(SDL_KMOD_LALT) && !term->AltIsMeta(SDL_KMOD_RALT));
+  term->option_as_alt = O::RIGHT;
+  assert(!term->AltIsMeta(SDL_KMOD_LALT) && term->AltIsMeta(SDL_KMOD_RALT));
+  term->option_as_alt = O::BOTH;
+  assert(term->AltIsMeta(SDL_KMOD_LALT) && term->AltIsMeta(SDL_KMOD_RALT));
+  // None: the key sends nothing, its character goes on as text
+  term->option_as_alt = O::NONE;
+  _Send(*term, _Key(SDLK_B, SDL_KMOD_LALT));
+  assert(!term->drop_text_input);
+  term->option_as_alt = O::LEFT;
+#else
+  term->option_as_alt = O::NONE;
+  assert(term->AltIsMeta(SDL_KMOD_LALT) && term->AltIsMeta(SDL_KMOD_RALT));
+#endif
+  // Esc+key sent: the text the key makes too isn't, once
+  _Send(*term, _Key(SDLK_B, SDL_KMOD_LALT));
+  assert(term->drop_text_input);
+  SDL_Event text{};
+  text.type = SDL_EVENT_TEXT_INPUT;
+  text.text.text = "\xe2\x88\xab";
+  assert(_Send(*term, text) && !term->drop_text_input);
+}
+REGISTER_TEST(test_terminal_ui_option_as_alt);

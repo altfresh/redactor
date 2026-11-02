@@ -30,26 +30,8 @@ max_tokens = 64
 temperature = 0.2
 
 [colors]
-"terminal.background" = "#222222"
-"terminal.default"    = "#CCCCCC"
-
-"terminal.black"      = "#000000"
-"terminal.red"        = "#EE3333"
-"terminal.green"      = "#33EE33"
-"terminal.yellow"     = "#EEEE33"
-"terminal.blue"       = "#3333EE"
-"terminal.cyan"       = "#33EEEE"
-"terminal.magenta"    = "#EEEE33"
-"terminal.white"      = "#EEEEEE"
-
-"terminal.light_black"      = "#777777"
-"terminal.light_red"        = "#FF7777"
-"terminal.light_green"      = "#77FF77"
-"terminal.light_yellow"     = "#FFFF77"
-"terminal.light_blue"       = "#7777FF"
-"terminal.light_cyan"       = "#77FFFF"
-"terminal.light_magenta"    = "#FFFF77"
-"terminal.light_white"      = "#FFFFFF"
+# The terminal's colours come from the theme (terminal.* keys), or from a
+# preset: terminal_theme = "dracula" (Settings > Terminal > Terminal Colors).
 
 "editor.scope.keyword"       = "#FF77FF"
 "editor.scope.function"      = "#7777FF"

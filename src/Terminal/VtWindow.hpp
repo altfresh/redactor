@@ -70,6 +70,7 @@ struct VtWindow
   // autowrap), so copying joins the two. Kept in the cell so it moves with
   // the row, into the scrollback too.
   static constexpr U8 ATTR_WRAPPED = 1 << 1;
+  static constexpr U8 ATTR_BOLD = 1 << 2;     // SGR 1, off with 22
 
   enum class CursorStyle : U8 {
     Block = 0,     // DECSCUSR 0/1/2
@@ -78,7 +79,11 @@ struct VtWindow
   };
 
   bool show_cursor=true;
+  // The cursor a program asked for (DECSCUSR 1-6); without one (at the
+  // start, after DECSCUSR 0 or a reset), the terminal's own setting.
+  bool cursor_style_set=false;
   CursorStyle cursor_style=CursorStyle::Block;
+  bool cursor_blink=false;
   bool alt_keypad_mode=false;
   bool bracketed_paste=false;
   bool alt_screen_active=false;
@@ -92,6 +97,8 @@ struct VtWindow
   std::vector<Cell> screen;
   std::vector<Cell> alt_screen;
   std::deque<std::vector<Cell>> scrollback;
+  // Rows the scrollback keeps (terminal_scrollback); the oldest go first.
+  UZ scrollback_limit = 5000;
   // Rows ever pushed into the scrollback. Its rows are counted from the
   // bottom, so whatever points at a row (a selection) moves up by the change.
   U64 rows_scrolled = 0;

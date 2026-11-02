@@ -48,7 +48,7 @@ static const std::pair<const char *, Rgba> _DARK_PALETTE[] = {
   {"terminal.yellow",     0xEEEE33FF},
   {"terminal.blue",       0x3333EEFF},
   {"terminal.cyan",       0x33EEEEFF},
-  {"terminal.magenta",    0xEEEE33FF},
+  {"terminal.magenta",    0xEE33EEFF},
   {"terminal.white",      0xEEEEEEFF},
   {"terminal.light_black",   0x777777FF},
   {"terminal.light_red",     0xFF7777FF},
@@ -56,7 +56,7 @@ static const std::pair<const char *, Rgba> _DARK_PALETTE[] = {
   {"terminal.light_yellow",  0xFFFF77FF},
   {"terminal.light_blue",    0x7777FFFF},
   {"terminal.light_cyan",    0x77FFFFFF},
-  {"terminal.light_magenta", 0xFFFF77FF},
+  {"terminal.light_magenta", 0xFF77FFFF},
   {"terminal.light_white",   0xFFFFFFFF},
 
   {"editor.scope.keyword",   0xFF77FFFF},
@@ -332,9 +332,39 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
   for (auto [key, out] : {std::pair{"terminal_font_size", &into.terminal_font_size},
                           std::pair{"terminal_line_height", &into.terminal_line_height},
-                          std::pair{"terminal_padding", &into.terminal_padding}}) {
+                          std::pair{"terminal_padding", &into.terminal_padding},
+                          std::pair{"terminal_letter_spacing", &into.terminal_letter_spacing}}) {
     if (std::optional<double> number = _TomlNumber(toml, key)) {
       *out = (F32)*number;
+    } else if (_HasKey(toml, key)) {
+      return "invalid value for " + std::string(key);
+    }
+  }
+
+  if (std::optional<double> lines = _TomlNumber(toml, "terminal_scrollback")) {
+    into.terminal_scrollback = (I32)std::clamp(*lines, -1.0, 1e9);
+  } else if (_HasKey(toml, "terminal_scrollback")) {
+    return "invalid value for terminal_scrollback";
+  }
+
+  for (auto [key, out] : {std::pair{"terminal_bold_is_bright", &into.terminal_bold_is_bright},
+                          std::pair{"terminal_cursor_blink", &into.terminal_cursor_blink}}) {
+    toml_value_t value = toml_table_bool(toml, key);
+    if (value.ok) {
+      *out = value.u.b;
+    } else if (_HasKey(toml, key)) {
+      return "invalid value for " + std::string(key) + " (true or false)";
+    }
+  }
+
+  // Strings checked by ClampToValid (a choice made unknown by a later
+  // version goes back to the default there, not an error here).
+  for (auto [key, out] : {std::pair{"terminal_cursor_style", &into.terminal_cursor_style},
+                          std::pair{"terminal_theme", &into.terminal_theme},
+                          std::pair{"terminal_option_as_alt", &into.terminal_option_as_alt},
+                          std::pair{"terminal_word_delimiters", &into.terminal_word_delimiters}}) {
+    if (std::optional<std::string> value = TomlString(toml, key)) {
+      *out = *value;
     } else if (_HasKey(toml, key)) {
       return "invalid value for " + std::string(key);
     }
@@ -517,13 +547,74 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
   return std::nullopt;
 }
 
+auto TerminalThemes() -> const std::vector<TerminalTheme> &
+{
+  // background, default, the 8 colours, their 8 bright versions, selection
+  // background and foreground: each palette as its authors publish it.
+  auto palette = [](const char *id, const char *name, std::initializer_list<Rgba> c) {
+    static constexpr const char *KEYS[] = {
+      "terminal.background", "terminal.default",
+      "terminal.black", "terminal.red", "terminal.green", "terminal.yellow",
+      "terminal.blue", "terminal.magenta", "terminal.cyan", "terminal.white",
+      "terminal.light_black", "terminal.light_red", "terminal.light_green", "terminal.light_yellow",
+      "terminal.light_blue", "terminal.light_magenta", "terminal.light_cyan", "terminal.light_white",
+      "terminal.selection_background", "terminal.selection_foreground",
+    };
+    TerminalTheme theme{id, name, {}};
+    size_t i = 0;
+    for (Rgba color : c) theme.colors.push_back({KEYS[i++], color});
+    return theme;
+  };
+  static const std::vector<TerminalTheme> themes = {
+    palette("solarized-dark", "Solarized Dark", {
+      0x002B36FF, 0x839496FF,
+      0x073642FF, 0xDC322FFF, 0x859900FF, 0xB58900FF, 0x268BD2FF, 0xD33682FF, 0x2AA198FF, 0xEEE8D5FF,
+      0x002B36FF, 0xCB4B16FF, 0x586E75FF, 0x657B83FF, 0x839496FF, 0x6C71C4FF, 0x93A1A1FF, 0xFDF6E3FF,
+      0x073642FF, 0x93A1A1FF}),
+    palette("solarized-light", "Solarized Light", {
+      0xFDF6E3FF, 0x657B83FF,
+      0x073642FF, 0xDC322FFF, 0x859900FF, 0xB58900FF, 0x268BD2FF, 0xD33682FF, 0x2AA198FF, 0xEEE8D5FF,
+      0x002B36FF, 0xCB4B16FF, 0x586E75FF, 0x657B83FF, 0x839496FF, 0x6C71C4FF, 0x93A1A1FF, 0xFDF6E3FF,
+      0xEEE8D5FF, 0x586E75FF}),
+    palette("gruvbox-dark", "Gruvbox Dark", {
+      0x282828FF, 0xEBDBB2FF,
+      0x282828FF, 0xCC241DFF, 0x98971AFF, 0xD79921FF, 0x458588FF, 0xB16286FF, 0x689D6AFF, 0xA89984FF,
+      0x928374FF, 0xFB4934FF, 0xB8BB26FF, 0xFABD2FFF, 0x83A598FF, 0xD3869BFF, 0x8EC07CFF, 0xEBDBB2FF,
+      0x504945FF, 0xEBDBB2FF}),
+    palette("dracula", "Dracula", {
+      0x282A36FF, 0xF8F8F2FF,
+      0x21222CFF, 0xFF5555FF, 0x50FA7BFF, 0xF1FA8CFF, 0xBD93F9FF, 0xFF79C6FF, 0x8BE9FDFF, 0xF8F8F2FF,
+      0x6272A4FF, 0xFF6E6EFF, 0x69FF94FF, 0xFFFFA5FF, 0xD6ACFFFF, 0xFF92DFFF, 0xA4FFFFFF, 0xFFFFFFFF,
+      0x44475AFF, 0xF8F8F2FF}),
+    palette("nord", "Nord", {
+      0x2E3440FF, 0xD8DEE9FF,
+      0x3B4252FF, 0xBF616AFF, 0xA3BE8CFF, 0xEBCB8BFF, 0x81A1C1FF, 0xB48EADFF, 0x88C0D0FF, 0xE5E9F0FF,
+      0x4C566AFF, 0xBF616AFF, 0xA3BE8CFF, 0xEBCB8BFF, 0x81A1C1FF, 0xB48EADFF, 0x8FBCBBFF, 0xECEFF4FF,
+      0x434C5EFF, 0xD8DEE9FF}),
+  };
+  return themes;
+}
+
 auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
 {
+  // The theme's colours, then the preset's, then [colors] over both.
+  const TerminalTheme *preset = nullptr;
+  for (const TerminalTheme &theme : TerminalThemes()) {
+    if (theme.id == this->terminal_theme) preset = &theme;
+  }
+  auto lookup = [&](const std::string &k) -> std::optional<Rgba> {
+    if (auto it = this->color_overrides.find(k); it != this->color_overrides.end()) return it->second;
+    if (preset) {
+      for (const auto &[key, color] : preset->colors) {
+        if (key == k) return color;
+      }
+    }
+    if (auto it = this->colorscheme.find(k); it != this->colorscheme.end()) return it->second;
+    return std::nullopt;
+  };
   std::vector<std::string> missing;
   auto add = [&](std::string k)->Rgba{
-    if (this->colorscheme.contains(k)) {
-      return this->colorscheme.at(k);
-    }
+    if (std::optional<Rgba> color = lookup(k)) return *color;
     missing.push_back(k);
     return 0;
   };
@@ -536,8 +627,9 @@ auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
   result.dark[2] = add("terminal.green");
   result.dark[3] = add("terminal.yellow");
   result.dark[4] = add("terminal.blue");
-  result.dark[5] = add("terminal.cyan");
-  result.dark[6] = add("terminal.magenta");
+  // In TermColor::Kind's order (SGR 30-37): magenta before cyan.
+  result.dark[5] = add("terminal.magenta");
+  result.dark[6] = add("terminal.cyan");
   result.dark[7] = add("terminal.white");
 
   result.light[0] = add("terminal.light_black");
@@ -545,9 +637,12 @@ auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
   result.light[2] = add("terminal.light_green");
   result.light[3] = add("terminal.light_yellow");
   result.light[4] = add("terminal.light_blue");
-  result.light[5] = add("terminal.light_cyan");
-  result.light[6] = add("terminal.light_magenta");
+  result.light[5] = add("terminal.light_magenta");
+  result.light[6] = add("terminal.light_cyan");
   result.light[7] = add("terminal.light_white");
+
+  result.selection_bg = lookup("terminal.selection_background").value_or(result.default_text);
+  result.selection_fg = lookup("terminal.selection_foreground").value_or(result.background);
 
   if (missing.size() > 0) {
     std::string error = "missing keys: ";
@@ -652,6 +747,14 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "terminal_font_size", terminal_font_size, defaults.terminal_font_size, _TomlFloat(terminal_font_size));
   line(top, "terminal_line_height", terminal_line_height, defaults.terminal_line_height, _TomlFloat(terminal_line_height));
   line(top, "terminal_padding", terminal_padding, defaults.terminal_padding, _TomlFloat(terminal_padding));
+  line(top, "terminal_letter_spacing", terminal_letter_spacing, defaults.terminal_letter_spacing, _TomlFloat(terminal_letter_spacing));
+  line(top, "terminal_bold_is_bright", terminal_bold_is_bright, defaults.terminal_bold_is_bright, flag(terminal_bold_is_bright));
+  line(top, "terminal_scrollback", terminal_scrollback, defaults.terminal_scrollback, std::to_string(terminal_scrollback));
+  line(top, "terminal_cursor_style", terminal_cursor_style, defaults.terminal_cursor_style, _TomlString(terminal_cursor_style));
+  line(top, "terminal_cursor_blink", terminal_cursor_blink, defaults.terminal_cursor_blink, flag(terminal_cursor_blink));
+  line(top, "terminal_theme", terminal_theme, defaults.terminal_theme, _TomlString(terminal_theme));
+  line(top, "terminal_option_as_alt", terminal_option_as_alt, defaults.terminal_option_as_alt, _TomlString(terminal_option_as_alt));
+  line(top, "terminal_word_delimiters", terminal_word_delimiters, defaults.terminal_word_delimiters, _TomlString(terminal_word_delimiters));
   line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
   line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
@@ -862,6 +965,19 @@ auto Config::ClampToValid() -> std::vector<Error>
   range("terminal_font_size", terminal_font_size, TERMINAL_FONT_SIZE_MIN, TERMINAL_FONT_SIZE_MAX, defaults.terminal_font_size);
   range("terminal_line_height", terminal_line_height, TERMINAL_LINE_HEIGHT_MIN, TERMINAL_LINE_HEIGHT_MAX, defaults.terminal_line_height);
   range("terminal_padding", terminal_padding, 0.0, TERMINAL_PADDING_MAX, defaults.terminal_padding);
+  range("terminal_letter_spacing", terminal_letter_spacing, TERMINAL_LETTER_SPACING_MIN, TERMINAL_LETTER_SPACING_MAX,
+        defaults.terminal_letter_spacing);
+  range("terminal_scrollback", terminal_scrollback, 0, TERMINAL_SCROLLBACK_MAX, defaults.terminal_scrollback);
+  choice("terminal_cursor_style", terminal_cursor_style, {"block", "bar", "underline"}, defaults.terminal_cursor_style);
+  choice("terminal_option_as_alt", terminal_option_as_alt, {"none", "left", "right", "both"}, defaults.terminal_option_as_alt);
+  {
+    bool known = terminal_theme.empty();
+    for (const TerminalTheme &preset : TerminalThemes()) known = known || terminal_theme == preset.id;
+    if (!known) {
+      problems.push_back("terminal_theme must be empty or the name of a preset (was \"" + terminal_theme + "\", using the theme's colours)");
+      terminal_theme = defaults.terminal_theme;
+    }
+  }
   choice("editor.autosave", editor.autosave, {"off", "after_delay", "on_focus_change"}, defaults.editor.autosave);
   range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
   range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);

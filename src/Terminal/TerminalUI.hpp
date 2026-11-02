@@ -63,6 +63,32 @@ struct TerminalUI
   CopyOnSelect copy_on_select = CopyOnSelect::OFF;
   static auto ParseCopyOnSelect(std::string_view value) -> CopyOnSelect;
 
+  // The rest of the terminal_* settings, also set by the window each frame.
+  // Extra space between cells (glyphs are drawn one by one while it isn't
+  // 0, without ligatures).
+  F32 letter_spacing = 0.0f;
+  // Bold text in the 8 basic colours drawn in their bright versions.
+  bool bold_is_bright = false;
+  // The cursor until a program sets its own.
+  VtWindow::CursorStyle default_cursor_style = VtWindow::CursorStyle::Block;
+  bool default_cursor_blink = false;
+  // When the cursor last came back on: typing keeps a blinking one shown.
+  Uint64 blink_epoch = 0;
+  // Which Option keys are Alt on macOS (Esc+key); the others type what
+  // Option makes. Alt is always Alt elsewhere.
+  enum class OptionAsAlt : U8 { NONE, LEFT, RIGHT, BOTH };
+  OptionAsAlt option_as_alt = OptionAsAlt::NONE;
+  static auto ParseOptionAsAlt(std::string_view value) -> OptionAsAlt;
+  // Whether the Alt held in `mod` is one to send as Esc+key.
+  auto AltIsMeta(SDL_Keymod mod) const -> bool;
+  // What a double-click word stops at, besides blanks (UTF-8).
+  void SetWordDelimiters(std::string_view utf8);
+  std::u32string word_delimiters = U",`|:\"'()[]{}<>\u2502";
+  std::string word_delimiters_utf8 = ",`|:\"'()[]{}<>\u2502";
+  // An Alt+key went as Esc+key: the text the key makes too ("∫" for
+  // Option+B on macOS) isn't sent after it.
+  bool drop_text_input = false;
+
   // Process Exit & Restart State
   bool is_process_exited = false;
   int exit_code = 0;
@@ -141,5 +167,5 @@ struct TerminalUI
   // Writes program output to the screen, keeping the selection on its text.
   void WriteOutput(std::span<U8> bytes);
 
-  static auto TranslateKey(const SDL_KeyboardEvent &key) -> std::string;
+  static auto TranslateKey(const SDL_KeyboardEvent &key, bool alt_is_meta = true) -> std::string;
 };

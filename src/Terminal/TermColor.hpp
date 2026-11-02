@@ -36,6 +36,10 @@ struct TermColorscheme
 
   Rgba dark[8];
   Rgba light[8];
+  // Selected text (terminal.selection_background and _foreground); without
+  // them, the text's colours swapped.
+  Rgba selection_bg;
+  Rgba selection_fg;
 
   auto Get(const TermColor &tc) const -> Rgba
   {
