@@ -109,6 +109,14 @@ static Rune _VtCharsetRune(VtWindow &self, U8 byte)
   return byte;
 }
 
+// Marks the cursor's row as running on into the next one.
+static void _VtMarkWrapped(VtWindow &self)
+{
+  I64 w = self.screen_size.x;
+  if (w <= 0 || self.cursor.y < 0 || self.cursor.y >= self.screen_size.y) return;
+  self.screen[(self.cursor.y + 1) * w - 1].attrs |= VtWindow::ATTR_WRAPPED;
+}
+
 static
 void _VtPrintRune(VtWindow &self, Rune rune)
 {
@@ -117,6 +125,7 @@ void _VtPrintRune(VtWindow &self, Rune rune)
 
   // Handle deferred autowrap
   if (self.wrap_next) {
+    _VtMarkWrapped(self);
     self.cursor.x = 0;
     if (self.cursor.y == self.scroll_bottom) {
       _VtScrollRegionUp(self);
@@ -130,6 +139,7 @@ void _VtPrintRune(VtWindow &self, Rune rune)
   if (w == 2 && self.cursor.x >= self.screen_size.x - 1) {
     if (self.auto_wrap) {
       _VtSetCell(self, self.cursor, ' ', self.attrs);
+      _VtMarkWrapped(self);
       self.cursor.x = 0;
       if (self.cursor.y == self.scroll_bottom) {
         _VtScrollRegionUp(self);
@@ -951,6 +961,8 @@ void VtWindow::Resize(I16 width, I16 height)
   for (I16 x=0; x<Math::Min<I64>(width, this->screen_size.x); x++)
     for (I16 y=0; y<Math::Min<I64>(height, this->screen_size.y); y++) {
       new_screen[x+y*width] = this->screen[x+y*this->screen_size.x];
+      // A wrap mark is for the old row end; this isn't reflow
+      new_screen[x+y*width].attrs &= ~VtWindow::ATTR_WRAPPED;
     }
 
   // If the scroll region covered the full old screen, expand it to the new full screen

@@ -1105,6 +1105,47 @@ void test_vt_skips_dcs_apc_pm_sos()
 }
 REGISTER_TEST(test_vt_skips_dcs_apc_pm_sos);
 
+namespace {
+bool _Wrapped(const VtWindow &vt, int row)
+{
+  return vt.screen[(row + 1) * vt.screen_size.x - 1].attrs & VtWindow::ATTR_WRAPPED;
+}
+} // namespace
+
+// A row whose text ran on into the next (an autowrap) is marked on its last
+// cell, so copying can join them.
+void test_vt_marks_wrapped_rows()
+{
+  VtWindow vt(10, 4);
+  _FeedVt(vt, "0123456789ABC\r\n");
+  assert(_Wrapped(vt, 0) && !_Wrapped(vt, 1));
+
+  // Exactly a row's worth, then a line break: not a wrap
+  _FeedVt(vt, "abcdefghij\r\n");
+  assert(!_Wrapped(vt, 2));
+
+  // A wide character that doesn't fit the last column wraps too. On the
+  // bottom row that scrolls, so the marked row is now row 2.
+  _FeedVt(vt, "\x1b[4;1H123456789\xe4\xb8\xad");
+  assert(_Wrapped(vt, 2) && !_Wrapped(vt, 1));
+  assert(vt.screen[3 * 10].rune == 0x4E2D);
+
+  // The mark goes into the scrollback with its row
+  VtWindow sb(10, 2);
+  _FeedVt(sb, "0123456789ABC\r\nx\r\ny\r\n");
+  assert(!sb.scrollback.empty() && (sb.scrollback.front().back().attrs & VtWindow::ATTR_WRAPPED));
+
+  // Writing the last column again, or a resize, drops it
+  _FeedVt(vt, "\x1b[1;1H0123456789ABC");
+  assert(_Wrapped(vt, 0));
+  _FeedVt(vt, "\x1b[1;10Hz");
+  assert(!_Wrapped(vt, 0));
+  _FeedVt(vt, "\x1b[1;1H0123456789ABC");
+  vt.Resize(12, 4);
+  for (int i = 0; i < 12 * 4; i++) assert(!(vt.screen[i].attrs & VtWindow::ATTR_WRAPPED));
+}
+REGISTER_TEST(test_vt_marks_wrapped_rows);
+
 void test_vt_resize_keeps_content_and_clamps()
 {
   VtWindow vt(4, 3);
@@ -1559,13 +1600,12 @@ void test_terminal_ui_selection_text()
   term->sel_end = {4, 0};
   assert(term->GetSelectedText() == "two");
 
-  // Across rows: the rest of the first row, a newline, then the start of the next
+  // Across rows: the rest of the first row (its trailing blanks dropped), a
+  // newline, then the start of the next
   term->sel_start = {2, 1};
   term->sel_end = {4, 0};
-  std::string text = term->GetSelectedText();
-  assert(text.substr(0, 3) == "two");
-  assert(text.find('\n') == (size_t)(cols - 4));
-  assert(text.substr(text.find('\n') + 1) == "thr");
+  assert(term->GetSelectedText() == "two\nthr");
+  (void)cols;
 
   // Nothing selected is an empty string
   term->sel_end = term->sel_start;
@@ -1687,8 +1727,8 @@ void test_terminal_ui_double_and_triple_click_select()
   // A triple-click selects the row; dragging down adds the next
   _ClickCell(*term, 5, 0, 3);
   std::string line = term->GetSelectedText();
-  assert((I64)line.size() == cols + 2); // the two wide characters: 4 columns, 6 bytes
-  assert(line.rfind("ls /usr/local/bin", 0) == 0);
+  assert(line == "ls /usr/local/bin foo(bar) a \xe4\xb8\xad\xe6\x96\x87x"); // without the blanks after
+  (void)cols;
   Vector2f row1 = _CellPoint(*term, 0, 1);
   _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, press.x, press.y, SDL_BUTTON_LEFT, 3));
   _Send(*term, _Motion(row1.x, row1.y, SDL_BUTTON_LMASK));
@@ -1819,10 +1859,49 @@ void test_terminal_ui_alt_drag_block_selection()
   // A drag without Alt is a plain selection again
   drag(4, 0, 1, 1);
   assert(!term->sel_block);
-  std::string text = term->GetSelectedText(); // the rest of row 0, then the start of row 1
-  assert(text.rfind("23", 0) == 0 && text.size() > 5 && text.substr(text.size() - 3) == "\nde");
+  assert(term->GetSelectedText() == "23\nde"); // the rest of row 0, then the start of row 1
 }
 REGISTER_TEST(test_terminal_ui_alt_drag_block_selection);
+
+// A long line the terminal wrapped copies as one line; where rows really
+// end, their trailing blanks aren't copied.
+void test_terminal_ui_copy_joins_wrapped_lines()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  I64 cols = term->m_vt.screen_size.x;
+  std::string line;
+  while ((I64)line.size() < cols * 2 + 7) line += "word ";
+  line.pop_back(); // no blank at the end
+  term->OnRemoteOutput(line + "\r\nnext   \r\nlast");
+  // line takes rows 0-2, then "next" and "last"
+
+  term->sel_start = {0, 0};
+  term->sel_end = {cols - 1, 3};
+  assert(term->GetSelectedText() == line + "\nnext");
+  // Starting mid-line: the rest of it, still one line
+  term->sel_start = {3, 1};
+  term->sel_end = {2, 4};
+  std::string from_middle = term->GetSelectedText();
+  assert(from_middle == line.substr(cols + 3) + "\nnext\nlas");
+
+  // Still joined once the line has scrolled into the scrollback
+  term->sel_start = {0, 0};
+  term->sel_end = {cols - 1, 3};
+  std::string more;
+  for (int i = 0; i < 60; i++) more += "\r\nfiller";
+  term->OnRemoteOutput(more);
+  assert(term->sel_start.y < 0);
+  assert(term->GetSelectedText() == line + "\nnext");
+
+  // A block keeps its rows apart, wrapped or not, and trims each
+  term->sel_block = true;
+  term->sel_start = {0, -1};
+  term->sel_end = {9, -2};
+  assert(term->GetSelectedText() == "filler\nfiller");
+  term->sel_block = false;
+}
+REGISTER_TEST(test_terminal_ui_copy_joins_wrapped_lines);
 
 void test_terminal_ui_draw_selection_and_cursor()
 {

@@ -42,8 +42,10 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 - [x] A plain click on a URL opened it, though the hover underline showed only
       with Ctrl held: now Cmd+click on macOS, Ctrl+click elsewhere, for both.
 - [ ] Copy-on-select becomes a setting (see open questions).
-- [ ] Wrapped lines: mark soft wraps so copying doesn't insert newlines, and
-      drop trailing blanks.
+- [x] Wrapped lines: autowrapped rows are marked (`ATTR_WRAPPED` on the row's
+      last cell, so it follows the row into the scrollback); copying joins
+      them and drops the trailing blanks of rows that really end. Not reflow:
+      a resize drops the marks.
 - [x] SGR: style codes (bold, italic, underline...) no longer reset the
       foreground colour (`\e[31;1m` was uncoloured); underline colour (58)
       and `CSI > 4;2 m` (vim's modifyOtherKeys) no longer read as colour
