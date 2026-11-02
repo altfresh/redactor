@@ -627,8 +627,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
           }
           ReorderTab(*this, this->tab_drag.source_leaf_id, this->tab_drag.source_position, target_leaf_id, drop_pos);
         }
+      } else if (GlobalMouseIsReliable() && this->tab_drag.source_position >= 0) {
+        // Let go outside the window: onto another Redactor window moves the
+        // tab there, onto the desktop opens a window for it. Where the
+        // desktop-wide position isn't known (Wayland), the drag just cancels.
+        float gx = 0, gy = 0;
+        SDL_GetGlobalMouseState(&gx, &gy);
+        DropTabOutsideWindow(*this, this->tab_drag.source_leaf_id, (size_t)this->tab_drag.source_position, gx, gy);
       }
-      // Otherwise: mouse outside window — cancel (tab stays in place)
+      // Otherwise the drag cancels: the tab stays in place.
 
       this->tab_drag = {};
     }
