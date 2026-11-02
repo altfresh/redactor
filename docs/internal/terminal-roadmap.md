@@ -59,8 +59,8 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       primary selection, which middle-click pastes there).
 - [x] Wrapped lines: autowrapped rows are marked (`ATTR_WRAPPED` on the row's
       last cell, so it follows the row into the scrollback); copying joins
-      them and drops the trailing blanks of rows that really end. Not reflow:
-      a resize drops the marks.
+      them and drops the trailing blanks of rows that really end. A resize
+      wraps the lines again (reflow, Phase 2).
 - [x] SGR: style codes (bold, italic, underline...) no longer reset the
       foreground colour (`\e[31;1m` was uncoloured); underline colour (58)
       and `CSI > 4;2 m` (vim's modifyOtherKeys) no longer read as colour
@@ -137,8 +137,15 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 - [ ] Keyboard: kitty keyboard protocol (`CSI > u`), modifyOtherKeys.
 - [ ] Unicode: combining marks (dropped today), grapheme clusters and ZWJ
       emoji, a generated width table, IME pre-edit (`SDL_EVENT_TEXT_EDITING`).
-- [ ] Reflow on resize; shrinking pushes rows into the scrollback instead of
-      cutting them.
+- [x] Reflow on resize: the main screen's lines (scrollback included) are
+      wrapped again at the new width, a wide character isn't split, and the
+      cursor keeps its place in its line. The screen shows the last rows up
+      to the cursor's; shrinking pushes the rest into the scrollback and
+      growing brings them back. The alternate screen is cut, not wrapped (its
+      program draws it again); the main screen behind it is reflowed. A
+      resize drops the selection and runs the search again. Cost (Release,
+      5000 rows of scrollback at 200 columns): about 7 ms a step when the
+      width changes, 0.03 ms when only the height does.
 - [ ] Visual or urgent bell (today it writes BEL to stderr).
 
 ## Phase 3: polish and performance

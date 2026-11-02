@@ -1135,14 +1135,12 @@ void test_vt_marks_wrapped_rows()
   _FeedVt(sb, "0123456789ABC\r\nx\r\ny\r\n");
   assert(!sb.scrollback.empty() && (sb.scrollback.front().back().attrs & VtWindow::ATTR_WRAPPED));
 
-  // Writing the last column again, or a resize, drops it
+  // Writing the last column again drops it (a resize wraps the lines again:
+  // test_vt_reflow_on_resize)
   _FeedVt(vt, "\x1b[1;1H0123456789ABC");
   assert(_Wrapped(vt, 0));
   _FeedVt(vt, "\x1b[1;10Hz");
   assert(!_Wrapped(vt, 0));
-  _FeedVt(vt, "\x1b[1;1H0123456789ABC");
-  vt.Resize(12, 4);
-  for (int i = 0; i < 12 * 4; i++) assert(!(vt.screen[i].attrs & VtWindow::ATTR_WRAPPED));
 }
 REGISTER_TEST(test_vt_marks_wrapped_rows);
 
@@ -1152,20 +1150,23 @@ void test_vt_resize_keeps_content_and_clamps()
   _FeedVt(vt, "ABCD\r\nEFGH\r\nIJKL");
   assert(vt.cursor.x == 3 && vt.cursor.y == 2 && vt.wrap_next);
 
-  // Growing keeps the top-left, the cursor, and a full-screen scroll region
+  // Growing keeps the lines and a full-screen scroll region; the cursor that
+  // waited to wrap after "IJKL" is now after it
   vt.Resize(6, 4);
   assert(_VtRow(vt, 0) == "ABCD");
   assert(_VtRow(vt, 1) == "EFGH");
   assert(_VtRow(vt, 2) == "IJKL");
   assert(vt.scroll_top == 0 && vt.scroll_bottom == 3);
-  assert(vt.cursor.x == 3 && vt.cursor.y == 2);
+  assert(vt.cursor.x == 4 && vt.cursor.y == 2);
   assert(!vt.wrap_next);
 
-  // Shrinking truncates and pulls the cursor back inside
+  // Shrinking wraps the lines again, keeps the cursor's rows on screen and
+  // pushes the rest into the scrollback; the cursor waits after "KL" again
   vt.Resize(2, 2);
-  assert(_VtRow(vt, 0) == "AB");
-  assert(_VtRow(vt, 1) == "EF");
-  assert(vt.cursor.x == 1 && vt.cursor.y == 1);
+  assert(_VtRow(vt, 0) == "IJ");
+  assert(_VtRow(vt, 1) == "KL");
+  assert(vt.scrollback.size() == 4);
+  assert(vt.cursor.x == 1 && vt.cursor.y == 1 && vt.wrap_next);
   assert(vt.scroll_bottom == 1);
 
   // A margin that isn't the full screen keeps its place
@@ -1175,6 +1176,84 @@ void test_vt_resize_keeps_content_and_clamps()
   assert(part.scroll_top == 1 && part.scroll_bottom == 3);
 }
 REGISTER_TEST(test_vt_resize_keeps_content_and_clamps);
+
+// A resize wraps the lines again at the new width (reflow): wrapped rows
+// join up when it grows and split when it shrinks, and the rows that no
+// longer fit go to the scrollback and come back.
+void test_vt_reflow_on_resize()
+{
+  VtWindow vt(10, 4);
+  _FeedVt(vt, "\x1b[31m0123456789ABC\x1b[0m\r\n$ ");
+  assert(_Wrapped(vt, 0));
+
+  vt.Resize(20, 4);
+  assert(_VtRow(vt, 0) == "0123456789ABC" && _VtRow(vt, 1) == "$");
+  assert(!_Wrapped(vt, 0));
+  assert(vt.screen[12].fg.kind == TermColor::Kind::RED);
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+
+  vt.Resize(5, 4);
+  assert(_VtRow(vt, 0) == "01234" && _VtRow(vt, 1) == "56789" && _VtRow(vt, 2) == "ABC" && _VtRow(vt, 3) == "$");
+  assert(_Wrapped(vt, 0) && _Wrapped(vt, 1) && !_Wrapped(vt, 2));
+  assert(vt.cursor.x == 2 && vt.cursor.y == 3);
+
+  // Shorter: the rows above go to the scrollback, wrap marks and all
+  vt.Resize(5, 2);
+  assert(_VtRow(vt, 0) == "ABC" && _VtRow(vt, 1) == "$");
+  assert(vt.scrollback.size() == 2 && (vt.scrollback.front().back().attrs & VtWindow::ATTR_WRAPPED));
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+
+  // Bigger again: they come back, joined
+  vt.Resize(20, 4);
+  assert(vt.scrollback.empty());
+  assert(_VtRow(vt, 0) == "0123456789ABC" && _VtRow(vt, 1) == "$");
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+  _FeedVt(vt, "ls");
+  assert(_VtRow(vt, 1) == "$ ls");
+
+  // A wide character isn't split: it goes to the next row whole, and the
+  // blank it leaves isn't part of the text when the row grows again
+  VtWindow wide(6, 3);
+  _FeedVt(wide, "ab\xe4\xb8\xad\xe6\x96\x87"); // ab中文
+  wide.Resize(5, 3);
+  assert(wide.screen[2].rune == 0x4E2D && wide.screen[3].rune == 0);
+  assert(wide.screen[4].rune == ' ' && (wide.screen[4].attrs & VtWindow::ATTR_WRAPPED));
+  assert(wide.screen[5].rune == 0x6587);
+  wide.Resize(6, 3);
+  assert(wide.screen[4].rune == 0x6587 && !_Wrapped(wide, 0));
+
+  // Blank rows under the cursor aren't kept
+  VtWindow tall(10, 6);
+  _FeedVt(tall, "a\r\nb");
+  tall.Resize(10, 3);
+  assert(_VtRow(tall, 0) == "a" && _VtRow(tall, 1) == "b" && tall.scrollback.empty());
+  assert(tall.cursor.x == 1 && tall.cursor.y == 1);
+
+  // The cursor past its line's text, with a line under it: the blanks up to
+  // the cursor don't take that line's text
+  VtWindow past(10, 4);
+  _FeedVt(past, "abc\r\ndef\x1b[1;9H");
+  past.Resize(6, 4);
+  assert(_VtRow(past, 0) == "abc" && _VtRow(past, 1) == "" && _VtRow(past, 2) == "def");
+  assert(past.cursor.x == 2 && past.cursor.y == 1);
+
+  // Only the height: rows go to the scrollback and come back as they are
+  VtWindow h(4, 4);
+  _FeedVt(h, "1\r\n2\r\n345678\r\n9");
+  h.Resize(4, 2);
+  assert(h.scrollback.size() == 3 && _VtRow(h, 0) == "78" && _VtRow(h, 1) == "9");
+  assert((h.scrollback.back().back().attrs & VtWindow::ATTR_WRAPPED) && h.cursor.x == 1 && h.cursor.y == 1);
+  h.Resize(4, 6);
+  assert(h.scrollback.empty() && _VtRow(h, 0) == "1" && _VtRow(h, 2) == "3456" && _VtRow(h, 4) == "9");
+  assert(_Wrapped(h, 2) && h.cursor.x == 1 && h.cursor.y == 4);
+
+  // The alternate screen is cut, not wrapped: its program draws it again
+  VtWindow alt(10, 3);
+  _FeedVt(alt, "\x1b[?1049h0123456789");
+  alt.Resize(5, 3);
+  assert(_VtRow(alt, 0) == "01234" && _VtRow(alt, 1) == "");
+}
+REGISTER_TEST(test_vt_reflow_on_resize);
 
 void test_vt_origin_mode_and_cursor_style()
 {
@@ -2023,6 +2102,28 @@ void test_terminal_ui_draw_reverse_video()
 }
 REGISTER_TEST(test_terminal_ui_draw_reverse_video);
 
+// A resize wraps the lines again, so a selection would cover other text:
+// it's dropped, and the search finds its matches where they went.
+void test_terminal_ui_resize_drops_selection_and_moves_matches()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  I64 cols = term->m_vt.screen_size.x;
+  term->OnRemoteOutput(std::string((UZ)cols - 3, 'x') + "needle");
+  term->sel_start = {0, 0};
+  term->sel_end = {5, 0};
+  term->search_open = true;
+  term->search_query = "needle";
+  term->UpdateSearchMatches();
+  assert(term->search_matches.empty()); // split over two rows
+
+  term->SetViewport({0, 0, 1600, 500}, res);
+  assert(term->m_vt.screen_size.x > cols);
+  assert(term->sel_start == term->sel_end && !term->sel_active);
+  assert(term->search_matches.size() == 1 && term->search_matches[0].col_start == cols - 3);
+}
+REGISTER_TEST(test_terminal_ui_resize_drops_selection_and_moves_matches);
+
 // Several matches on a row, side by side: each cell finds its own, and only
 // the selected one is orange.
 void test_terminal_ui_search_matches_on_one_row()
@@ -2396,11 +2497,12 @@ void test_vt_resize_on_alt_screen_resizes_main()
   _FeedVt(vt, "\x1b[8;20Hz");
   assert(vt.screen[7 * 20 + 19].rune == 'z');
 
+  // Smaller: the cursor's row stays on screen, "main" goes up into the scrollback
   _FeedVt(vt, "\x1b[?1049h");
   vt.Resize(5, 2);
   _FeedVt(vt, "\x1b[?1049l");
   assert(vt.screen.size() == 5 * 2 && vt.cursor.x == 4 && vt.cursor.y == 1);
-  assert(_VtRow(vt, 0) == "main");
+  assert(!vt.scrollback.empty() && vt.scrollback.front()[0].rune == 'm');
 }
 REGISTER_TEST(test_vt_resize_on_alt_screen_resizes_main);
 
