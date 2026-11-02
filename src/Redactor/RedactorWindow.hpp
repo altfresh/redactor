@@ -109,7 +109,7 @@ struct RedactorWindow
   U64 editor_tools_hash = 0;   // the editor's buttons over its text (Preview, Table View, zoom); see PutEditorArea
   Keymap keymap;
   std::unordered_map<std::string, std::string> keymap_overrides; // what `keymap` was built with
-  size_t keymap_commands = (size_t)-1;
+  U64 keymap_generation = (U64)-1;  // the commands' generation it was built for
   bool drop_text_input = false; // the key-down was a shortcut: not its character too
   ErrorView error_view;
 

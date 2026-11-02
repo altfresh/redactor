@@ -1281,9 +1281,11 @@ auto RedactorWindow::Keys() -> Keymap &
 {
   const auto &commands = this->app->commands.GetAll();
   const auto &overrides = this->app->config.keybindings;
-  if (commands.size() != this->keymap_commands || overrides != this->keymap_overrides) {
+  // By generation, not count: re-registering a command (a plugin reloaded)
+  // replaces it in place, maybe with another shortcut.
+  if (this->app->commands.generation != this->keymap_generation || overrides != this->keymap_overrides) {
     this->keymap.Build(commands, overrides);
-    this->keymap_commands = commands.size();
+    this->keymap_generation = this->app->commands.generation;
     this->keymap_overrides = overrides;
   }
   return this->keymap;
