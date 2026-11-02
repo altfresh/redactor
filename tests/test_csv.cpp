@@ -437,7 +437,7 @@ void test_csv_edits_large_file_actions_speed()
   ed.buffer.Insert({0, 0}, text);
   ed.SetCanShowTable(true);
   ed.ToggleTableView(res);
-  CsvIndex &index = ed.table_view->index;
+  CsvIndex &index = ed.Table()->index;
   auto time = [](auto f) {
     auto t0 = std::chrono::steady_clock::now();
     f();

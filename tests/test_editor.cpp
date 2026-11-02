@@ -432,11 +432,11 @@ void test_editor_frees_table_view()
     ed.buffer.Insert({0, 0}, "a,b\n1,2\n");
     ed.SetCanShowTable(true);
     ed.ToggleTableView(res);
-    assert(ed.table_view);
+    assert(ed.IsTableShown());
     ed.ToggleTableView(res);
-    assert(!ed.table_view);
+    assert(!ed.IsTableShown());
     ed.ToggleTableView(res);
-    assert(ed.table_view);
+    assert(ed.IsTableShown());
   }
 }
 REGISTER_TEST(test_editor_frees_table_view);
