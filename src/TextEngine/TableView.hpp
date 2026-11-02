@@ -81,6 +81,7 @@ struct TableView : ContentView
   auto Select(I32 row, I32 col, bool extend) -> void;
   auto SelectRows(I32 row, bool extend) -> void;
   auto SelectColumns(I32 col, bool extend) -> void;
+  auto DragSelectTo(Vector2f at) -> void;  // extends the selection drag to the point
   auto SelectAll() -> void;
   // Before the right-click menu opens: keeps the selection if the point is in
   // it, otherwise selects the cell, row or column there.

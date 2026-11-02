@@ -151,6 +151,18 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     if (this->drag_at.y > view.y + view.h - this->row_h) this->scroll.y += this->row_h / 3;
   }
 
+  // Selecting past the top or bottom edge scrolls on its own, even with the
+  // mouse held still, and extends the selection to the row under that edge.
+  if (this->drag == Drag::SELECT) {
+    if (this->drag_at.y < o.y + this->row_h) {
+      this->scroll.y -= this->row_h / 3;
+      this->DragSelectTo({this->drag_at.x, o.y + this->row_h / 2});
+    } else if (this->drag_at.y > view.y + view.h - this->row_h) {
+      this->scroll.y += this->row_h / 3;
+      this->DragSelectTo({this->drag_at.x, view.y + view.h - this->row_h / 2});
+    }
+  }
+
   // Keep the table on screen: no scrolling past its edges.
   F32 content_w = this->col_x.empty() ? 0 : this->col_x.back();
   this->scroll.x = std::clamp(this->scroll.x, 0.0f, std::max(0.0f, content_w - cells_w));
@@ -358,6 +370,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
       return false;  // the window opens the menu
     }
     if (event.button.button != SDL_BUTTON_LEFT) return false;
+    this->drag_at = at;
     switch (hit.kind) {
     case TableHit::Kind::CELL: this->Select(hit.row, hit.col, shift); this->drag = Drag::SELECT; break;
     case TableHit::Kind::ROW: {
@@ -427,10 +440,8 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
       return true;
     }
     if (this->drag == Drag::SELECT) {
-      TableHit hit = this->HitTest({event.motion.x, event.motion.y});
-      if (this->sel_mode == SelMode::CELLS && hit.kind == TableHit::Kind::CELL) this->Select(hit.row, hit.col, true);
-      if (this->sel_mode == SelMode::ROWS && (hit.kind == TableHit::Kind::ROW || hit.kind == TableHit::Kind::CELL)) this->SelectRows(hit.row, true);
-      if (this->sel_mode == SelMode::COLUMNS && (hit.kind == TableHit::Kind::COLUMN || hit.kind == TableHit::Kind::CELL)) this->SelectColumns(hit.col, true);
+      this->drag_at = {event.motion.x, event.motion.y};
+      this->DragSelectTo(this->drag_at);
       return true;
     }
     return false;
@@ -596,6 +607,14 @@ auto TableView::SelectColumns(I32 col, bool extend) -> void
   this->active_col = std::clamp(col, 0, this->LastCol());
   if (!extend || this->sel_mode != SelMode::COLUMNS) this->anchor_col = this->active_col;
   this->sel_mode = SelMode::COLUMNS;
+}
+
+auto TableView::DragSelectTo(Vector2f at) -> void
+{
+  TableHit hit = this->HitTest(at);
+  if (this->sel_mode == SelMode::CELLS && hit.kind == TableHit::Kind::CELL) this->Select(hit.row, hit.col, true);
+  if (this->sel_mode == SelMode::ROWS && (hit.kind == TableHit::Kind::ROW || hit.kind == TableHit::Kind::CELL)) this->SelectRows(hit.row, true);
+  if (this->sel_mode == SelMode::COLUMNS && (hit.kind == TableHit::Kind::COLUMN || hit.kind == TableHit::Kind::CELL)) this->SelectColumns(hit.col, true);
 }
 
 auto TableView::SelectAll() -> void

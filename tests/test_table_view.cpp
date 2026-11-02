@@ -565,6 +565,33 @@ void test_table_drag_rows()
 }
 REGISTER_TEST(test_table_drag_rows);
 
+void test_table_select_drag_scrolls_at_the_edge()
+{
+  std::string text = "h\n";
+  for (int i = 0; i < 200; i++) text += std::to_string(i) + "\n";
+  TableFixture f(text);
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  f.Draw();
+
+  // Press a cell, then move below the table and hold still: only redraws
+  // happen after that, and they keep scrolling and extending the selection.
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, f.CellCenter(1, 0));
+  Vector2f below = {f.CellCenter(1, 0).x, f.ed.rect.y + f.ed.rect.h - 2};
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, below);
+  F32 start_scroll = tv.scroll.y;
+  for (int i = 0; i < 10; i++) f.Draw();
+  assert(tv.scroll.y > start_scroll);
+  assert(tv.Selection().row1 > 20);
+
+  // Once the button is up, a held-still pointer scrolls nothing more.
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, below);
+  F32 end_scroll = tv.scroll.y;
+  for (int i = 0; i < 10; i++) f.Draw();
+  assert(tv.scroll.y == end_scroll);
+}
+REGISTER_TEST(test_table_select_drag_scrolls_at_the_edge);
+
 // Final review fixes ----------------------------------------------------------
 
 // The text changed under an open cell editor (undo of a row inserted above):
