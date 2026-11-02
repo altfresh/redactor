@@ -426,3 +426,17 @@ void test_app_terminal_shell_integration()
   assert(w.GetActiveTerminal()->cwd != dir.string());
 }
 REGISTER_TEST(test_app_terminal_shell_integration);
+
+// Backspace (DEL) erases the character before it in a real shell.
+void test_app_terminal_backspace_erases()
+{
+  TestApp t;
+  TerminalUI &term = _OpenShell(t);
+  t.Type("echo bs-$((2+3))X");
+  t.Key(SDLK_BACKSPACE);
+  t.Type("Y");
+  t.Key(SDLK_RETURN);
+  assert(_Shows(t, term, "bs-5Y"));
+  assert(_Screen(term).find("bs-5XY") == std::string::npos);
+}
+REGISTER_TEST(test_app_terminal_backspace_erases);

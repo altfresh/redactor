@@ -48,8 +48,11 @@ auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta, bool app_cursor) 
     case SDLK_MINUS:
       return "\x1f";
     case SDLK_8:
-    case SDLK_BACKSPACE:
       return "\x7f";
+    case SDLK_BACKSPACE:
+      // Backspace is DEL, so Ctrl+Backspace is the other erase, ^H (as in
+      // xterm): bash and zsh rub out a word with it.
+      return "\b";
     }
   }
 
@@ -71,7 +74,9 @@ auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta, bool app_cursor) 
     switch (code) {
     case SDLK_RETURN:    return "\r";
     case SDLK_TAB:       return "\t";
-    case SDLK_BACKSPACE: return "\b";
+    // DEL, as xterm, foot, kitty and iTerm2 send it: the tty's erase
+    // character (stty erase ^?), what vim and ssh servers expect.
+    case SDLK_BACKSPACE: return "\x7f";
     case SDLK_ESCAPE:    return "\x1b";
     case SDLK_UP:        return app_cursor ? "\x1bOA" : "\x1b[A";
     case SDLK_DOWN:      return app_cursor ? "\x1bOB" : "\x1b[B";
@@ -112,7 +117,7 @@ auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta, bool app_cursor) 
       return std::string("\x1b") + (char)code;
     }
     if (code == SDLK_BACKSPACE) {
-      return "\x1b\b";
+      return "\x1b\x7f";
     }
   }
 

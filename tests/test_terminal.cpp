@@ -73,7 +73,7 @@ void test_terminal_keys()
 
   ev.key = SDLK_BACKSPACE;
   ev.mod = SDL_KMOD_ALT;
-  assert(TerminalKey::Translate(ev) == "\x1b\b");
+  assert(TerminalKey::Translate(ev) == "\x1b\x7f");
 }
 REGISTER_TEST(test_terminal_keys);
 
@@ -3189,6 +3189,22 @@ void test_terminal_key_app_cursor()
   assert(TerminalKey::Translate(ev, true, true) == "\x1b[1;2A");
 }
 REGISTER_TEST(test_terminal_key_app_cursor);
+
+// Backspace sends DEL (0x7F), as other terminals do; Ctrl+Backspace ^H,
+// Alt+Backspace Esc DEL. Under the kitty protocol, alone, the same.
+void test_terminal_key_backspace_is_del()
+{
+  SDL_KeyboardEvent ev{};
+  ev.key = SDLK_BACKSPACE;
+  ev.down = true;
+  assert(TerminalKey::Translate(ev) == "\x7f");
+  assert(TerminalKey::Kitty(ev, 1).seq == "\x7f");
+  ev.mod = SDL_KMOD_LCTRL;
+  assert(TerminalKey::Translate(ev) == "\b");
+  ev.mod = SDL_KMOD_LALT;
+  assert(TerminalKey::Translate(ev, true) == "\x1b\x7f");
+}
+REGISTER_TEST(test_terminal_key_backspace_is_del);
 
 namespace {
 SDL_KeyboardEvent _KittyEv(SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE, bool down = true, bool repeat = false)
