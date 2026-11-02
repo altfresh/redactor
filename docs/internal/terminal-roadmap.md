@@ -38,10 +38,16 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 - [ ] Copy-on-select becomes a setting (see open questions).
 - [ ] Wrapped lines: mark soft wraps so copying doesn't insert newlines, and
       drop trailing blanks.
-- [ ] SGR: bold/italic/underline codes reset the foreground colour
-      (`FromColorCode` returns the default), so `\e[31;1m` is uncoloured.
-- [ ] Character sets: `ESC ( B` (in `tput sgr0` for xterm-256color) prints a
-      stray `B`; add `ESC (`/`)` with DEC special graphics (line drawing).
+- [x] SGR: style codes (bold, italic, underline...) no longer reset the
+      foreground colour (`\e[31;1m` was uncoloured); underline colour (58)
+      and `CSI > 4;2 m` (vim's modifyOtherKeys) no longer read as colour
+      codes; colon sub-parameters (`38:2::r:g:b`, `4:3`) parse; reverse video
+      is a cell attribute (SGR 7/27, defaults included).
+- [x] Character sets: `ESC ( B` (in `tput sgr0` for xterm-256color) printed a
+      stray `B`. `ESC (`/`)` now designate G0/G1 with DEC special graphics
+      (line drawing), SI/SO switch them, other `ESC <intermediate> <final>`
+      sequences are swallowed. (DECSC/DECRC don't save the charsets or SGR
+      state yet.)
 - [ ] Parse and skip DCS / APC / SOS / PM instead of printing their contents.
 - [ ] Set `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM` for the
       shell (launched from Finder it gets no `TERM` at all).
@@ -65,9 +71,8 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 ## Phase 2: core terminal features (foot parity)
 
 - [ ] Cell attributes: bold, dim, italic, underline styles (curly, coloured:
-      SGR `4:3`, `58`), strikethrough, real reverse video (SGR 7/27; today 7
-      swaps fg and bg once), invisible, blink.
-- [ ] Colon sub-parameters in CSI (`38:2::r:g:b`).
+      SGR `4:3`, `58`; parsed but not drawn), strikethrough, invisible, blink.
+      Reverse video is done (`Cell::attrs`).
 - [ ] Modes: DECCKM `?1`, `?1003` any-motion, motion reports during `?1002`
       drags, modifier bits in mouse reports, `?1004` focus, `?2026`
       synchronized output, `?1007` alternate scroll, IRM, DECSTR, DECRQM.

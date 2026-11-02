@@ -1002,10 +1002,11 @@ void test_vt_sgr_colors_and_reset()
   assert(vt.screen[5].fg.kind == TermColor::Kind::TEXT && vt.screen[5].bg.kind == TermColor::Kind::GREEN);
   assert(vt.screen[6].fg.kind == TermColor::Kind::TEXT && vt.screen[6].bg.kind == TermColor::Kind::TEXT);
 
-  // Reverse video swaps the two colors
+  // Reverse video keeps the colors and marks the cell; drawing swaps them
   _FeedVt(vt, "\x1b[0m\x1b[38;2;1;2;3m\x1b[48;2;9;8;7m\x1b[7mV");
-  assert(vt.screen[7].fg.kind == TermColor::Kind::RGB && vt.screen[7].fg.rgb == 0x090807FF);
-  assert(vt.screen[7].bg.kind == TermColor::Kind::RGB && vt.screen[7].bg.rgb == 0x010203FF);
+  assert(vt.screen[7].fg.kind == TermColor::Kind::RGB && vt.screen[7].fg.rgb == 0x010203FF);
+  assert(vt.screen[7].bg.kind == TermColor::Kind::RGB && vt.screen[7].bg.rgb == 0x090807FF);
+  assert(vt.screen[7].attrs & VtWindow::ATTR_REVERSE);
 
   // A bright 256-color index, and a truecolor background
   _FeedVt(vt, "\x1b[0m\x1b[38;5;9mW\x1b[48;2;255;0;16mU");
@@ -1013,6 +1014,69 @@ void test_vt_sgr_colors_and_reset()
   assert(vt.screen[9].bg.kind == TermColor::Kind::RGB && vt.screen[9].bg.rgb == 0xFF0010FF);
 }
 REGISTER_TEST(test_vt_sgr_colors_and_reset);
+
+// Style codes (bold, italic, underline...) left the color at the default:
+// "ESC[31;1m" printed uncolored text.
+void test_vt_sgr_styles_keep_colors()
+{
+  VtWindow vt(20, 2);
+  _FeedVt(vt, "\x1b[31;1mA\x1b[0;32;3;4mB\x1b[34m\x1b[22;23;24;9;5mC");
+  assert(vt.screen[0].fg.kind == TermColor::Kind::RED);
+  assert(vt.screen[1].fg.kind == TermColor::Kind::GREEN);
+  assert(vt.screen[2].fg.kind == TermColor::Kind::BLUE);
+
+  // Underline color (58) and a curly underline (4:3): their numbers aren't
+  // SGR codes of their own (the 0 in 58;2;255;0;0 was a reset)
+  _FeedVt(vt, "\x1b[0;35m\x1b[58;2;255;0;0mD\x1b[58:5:1;4:3mE\x1b[58:2::1:0:0mF");
+  assert(vt.screen[3].fg.kind == TermColor::Kind::MAGENTA);
+  assert(vt.screen[4].fg.kind == TermColor::Kind::MAGENTA);
+  assert(vt.screen[5].fg.kind == TermColor::Kind::MAGENTA);
+
+  // Truecolor and 256 colors with ':', with and without the color space id;
+  // nothing of the sequence shows up as text
+  _FeedVt(vt, "\x1b[38:2::1:2:3mG\x1b[38:2:4:5:6mH\x1b[48:5:196mI");
+  assert(vt.screen[6].rune == 'G' && vt.screen[6].fg.kind == TermColor::Kind::RGB && vt.screen[6].fg.rgb == 0x010203FF);
+  assert(vt.screen[7].rune == 'H' && vt.screen[7].fg.rgb == 0x040506FF);
+  assert(vt.screen[8].rune == 'I' && vt.screen[8].bg.kind == TermColor::Kind::RGB);
+  assert(vt.cursor.x == 9);
+
+  // "CSI > 4;2 m" (vim's modifyOtherKeys) and "CSI ? ... m" aren't SGR
+  _FeedVt(vt, "\x1b[0;36m\x1b[>4;2m\x1b[?4mJ");
+  assert(vt.screen[9].fg.kind == TermColor::Kind::CYAN);
+
+  // Reverse video: twice is still on, 27 turns it off, 0 too
+  _FeedVt(vt, "\x1b[7m\x1b[7mK\x1b[27mL\x1b[7mM\x1b[0mN");
+  assert(vt.screen[10].attrs & VtWindow::ATTR_REVERSE);
+  assert(!(vt.screen[11].attrs & VtWindow::ATTR_REVERSE));
+  assert(vt.screen[12].attrs & VtWindow::ATTR_REVERSE);
+  assert(!(vt.screen[13].attrs & VtWindow::ATTR_REVERSE));
+  // Erasing doesn't leave reversed blanks behind
+  _FeedVt(vt, "\x1b[7m\x1b[2;1H\x1b[K");
+  assert(!(vt.screen[20].attrs & VtWindow::ATTR_REVERSE));
+}
+REGISTER_TEST(test_vt_sgr_styles_keep_colors);
+
+// "ESC ( B" (in tput sgr0 for xterm-256color) printed a stray "B".
+void test_vt_charsets_and_line_drawing()
+{
+  VtWindow vt(20, 2);
+  _FeedVt(vt, "a\x1b(Bb\x1b)0c\x1b#8d\x1b%Ge");
+  assert(_VtRow(vt, 0).substr(0, 5) == "abcde");
+
+  // DEC line drawing in G0, then back to ASCII
+  _FeedVt(vt, "\r\n\x1b(0lqk\x1b(Bx");
+  assert(vt.screen[20].rune == 0x250C && vt.screen[21].rune == 0x2500 && vt.screen[22].rune == 0x2510);
+  assert(vt.screen[23].rune == 'x');
+
+  // SO picks G1 (line drawing, designated above), SI back to G0
+  _FeedVt(vt, "\x0Ex\x0Fx");
+  assert(vt.screen[24].rune == 0x2502 && vt.screen[25].rune == 'x');
+
+  // A full reset forgets the line drawing set
+  _FeedVt(vt, "\x1b(0\x1b" "c" "q");
+  assert(vt.screen[0].rune == 'q');
+}
+REGISTER_TEST(test_vt_charsets_and_line_drawing);
 
 void test_vt_resize_keeps_content_and_clamps()
 {
@@ -1601,6 +1665,20 @@ void test_terminal_ui_draw_selection_and_cursor()
   assert(selected[0].x == term->m_viewport.x && selected[2].x == term->m_viewport.x + 2 * cw);
 }
 REGISTER_TEST(test_terminal_ui_draw_selection_and_cursor);
+
+// A reversed cell with default colors is drawn as a block of the text color.
+void test_terminal_ui_draw_reverse_video()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->is_focused = false;
+  term->OnRemoteOutput("\x1b[?25l\x1b[7mR\x1b[0m");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto rects = _RectsIn(buf, _UiScheme().default_text);
+  assert(rects.size() == 1 && rects[0].x == term->m_viewport.x && rects[0].w == term->m_chr_dims.x);
+}
+REGISTER_TEST(test_terminal_ui_draw_reverse_video);
 
 void test_terminal_ui_search_bar_and_matches()
 {

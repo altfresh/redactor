@@ -740,7 +740,16 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       }
 
-      Rgba text_color = colorscheme.Get(cell.fg);
+      // The cell's colors; reverse video (SGR 7) swaps them, defaults included,
+      // so a reversed cell always has a background.
+      bool has_bg = cell.bg.kind != TermColor::Kind::TEXT;
+      Rgba fg_color = colorscheme.Get(cell.fg);
+      Rgba bg_color = has_bg ? colorscheme.Get(cell.bg) : colorscheme.background;
+      if (cell.attrs & VtWindow::ATTR_REVERSE) {
+        std::swap(fg_color, bg_color);
+        has_bg = true;
+      }
+      Rgba text_color = fg_color;
 
       bool is_cursor_cell = (x == m_vt.cursor.x && logical_y == m_vt.cursor.y);
       if (is_cursor_cell && (m_vt.show_cursor || is_focused)) {
@@ -751,16 +760,16 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
             text_color = colorscheme.background;
             break;
           case VtWindow::CursorStyle::Bar: {
-            if (cell.bg.kind != TermColor::Kind::TEXT) {
-              gfx.AddRect(colorscheme.Get(cell.bg), r);
+            if (has_bg) {
+              gfx.AddRect(bg_color, r);
             }
             Rect bar = {r.x, r.y, 3.0f, r.h};
             gfx.AddRect(colorscheme.default_text, bar);
             break;
           }
           case VtWindow::CursorStyle::Underline: {
-            if (cell.bg.kind != TermColor::Kind::TEXT) {
-              gfx.AddRect(colorscheme.Get(cell.bg), r);
+            if (has_bg) {
+              gfx.AddRect(bg_color, r);
             }
             Rect underline = {r.x, r.y + r.h - 2.0f, r.w, 2.0f};
             gfx.AddRect(colorscheme.default_text, underline);
@@ -770,8 +779,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         } else {
           // Software cursor is hidden by TUI app (e.g. Claude Code \x1b[?25l), but terminal is focused.
           // Draw cell content with a hollow outline cursor box around it so the cursor position is always visible.
-          if (cell.bg.kind != TermColor::Kind::TEXT) {
-            gfx.AddRect(colorscheme.Get(cell.bg), r);
+          if (has_bg) {
+            gfx.AddRect(bg_color, r);
           }
           F32 bw = 1.0f;
           gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
@@ -821,13 +830,13 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         } else {
           if (is_url_hovered) {
              gfx.AddRect(Th(0x444444FF), r);
-          } else if (cell.bg.kind != TermColor::Kind::TEXT) {
-            gfx.AddRect(colorscheme.Get(cell.bg), r);
+          } else if (has_bg) {
+            gfx.AddRect(bg_color, r);
           }
           
           if (is_url_hovered) {
              Rect underline = {r.x, r.y + r.h - 1.0f, r.w, 1.0f};
-             gfx.AddRect(colorscheme.Get(cell.fg), underline);
+             gfx.AddRect(fg_color, underline);
           }
         }
       }
