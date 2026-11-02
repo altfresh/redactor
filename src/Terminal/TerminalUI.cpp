@@ -97,6 +97,12 @@ void TerminalUI::WriteOutput(std::span<U8> bytes)
   m_vt.colors = colorscheme;
   if (m_chr_dims.x >= 1 && m_chr_dims.y >= 1) m_vt.cell_pixels = {(I64)std::lround(m_chr_dims.x), (I64)std::lround(m_chr_dims.y)};
   m_vt.Write(bytes);
+  // OSC 52: what a program (vim, tmux, one over ssh) copied
+  for (auto &write : m_vt.clipboard_writes) {
+    if (write.target == 'p') Clipboard::SetPrimaryText(write.text);
+    else Clipboard::SetText(write.text);
+  }
+  m_vt.clipboard_writes.clear();
   // Rows count up from the bottom of the scrollback: a row that scrolled up
   // is now that much further back, and the selection goes with its text.
   I64 moved = (I64)(m_vt.rows_scrolled - sel_rows_scrolled);
@@ -401,6 +407,78 @@ auto TerminalUI::CellAt(I64 col, I64 row) const -> const VtWindow::Cell *
   if (col >= w) return nullptr;
   I64 idx = col + row * w;
   return row < m_vt.screen_size.y && idx < (I64)m_vt.screen.size() ? &m_vt.screen[idx] : nullptr;
+}
+
+// Whether row `row`'s first cell carries an OSC 133 mark.
+static bool _RowMarked(const TerminalUI &term, I64 row, U16 mark)
+{
+  const VtWindow::Cell *cell = term.CellAt(0, row);
+  return cell && (cell->attrs & mark);
+}
+
+auto TerminalUI::JumpToPrompt(int dir) -> bool
+{
+  if (m_vt.alt_screen_active || dir == 0) return false;
+  I64 lo = -(I64)m_vt.scrollback.size(), hi = m_vt.screen_size.y - 1;
+  I64 top = -scroll_offset;
+  I64 found = 0;
+  bool any = false;
+  for (I64 r = top + (dir < 0 ? -1 : 1); r >= lo && r <= hi; r += dir < 0 ? -1 : 1) {
+    if (_RowMarked(*this, r, VtWindow::ATTR_PROMPT)) {
+      found = r;
+      any = true;
+      break;
+    }
+  }
+  if (!any) return false;
+  I64 offset = std::clamp<I64>(-found, 0, (I64)m_vt.scrollback.size());
+  if (offset == scroll_offset) return false;
+  scroll_offset = offset;
+  return true;
+}
+
+auto TerminalUI::SelectCommandOutput() -> bool
+{
+  if (m_vt.alt_screen_active) return false;
+  I64 lo = -(I64)m_vt.scrollback.size(), hi = m_vt.screen_size.y - 1;
+  // At the bottom, the last command's; scrolled up (to a prompt, say), the
+  // first that starts in view, else the last above it.
+  I64 top = -scroll_offset;
+  I64 first = lo - 1;
+  if (scroll_offset > 0) {
+    for (I64 r = top; r <= std::min(hi, top + m_vt.screen_size.y - 1); r++) {
+      if (_RowMarked(*this, r, VtWindow::ATTR_OUTPUT)) {
+        first = r;
+        break;
+      }
+    }
+  }
+  if (first < lo) {
+    first = scroll_offset > 0 ? top - 1 : hi;
+    while (first >= lo && !_RowMarked(*this, first, VtWindow::ATTR_OUTPUT)) first--;
+  }
+  if (first < lo) return false;
+  // Up to the next prompt; without one (still running), the screen's end.
+  I64 last = first + 1;
+  while (last <= hi && !_RowMarked(*this, last, VtWindow::ATTR_PROMPT)) last++;
+  last--;
+  auto blank = [&](I64 row) {
+    for (I64 c = 0; c < RowLength(row); c++) {
+      const VtWindow::Cell *cell = CellAt(c, row);
+      if (cell && cell->rune != ' ' && cell->rune != 0) return false;
+    }
+    return true;
+  };
+  while (last >= first && blank(last)) last--;
+  if (last < first) return false;
+  selecting = false;
+  sel_block = false;
+  sel_unit = SelUnit::LINE;
+  sel_active = true;
+  sel_start = sel_anchor_start = {0, first};
+  sel_end = sel_anchor_end = {std::max<I64>(RowLength(last) - 1, 0), last};
+  if (first < -scroll_offset) scroll_offset = std::clamp<I64>(-first, 0, (I64)m_vt.scrollback.size());
+  return true;
 }
 
 auto TerminalUI::CellUnder(F32 x, F32 y) const -> Vector2i
@@ -875,6 +953,43 @@ static void _DrawCellLines(GfxBuilder &gfx, const _CellLines &l, Rect r, U16 att
   }
 }
 
+// Reads what the shell wrote and answers the program's queries. Draw does
+// it, and the window does it every frame for the terminals it doesn't draw
+// (tabs in the background), so their output, title and notifications keep up.
+auto TerminalUI::Pump() -> void
+{
+  if (remote_client) {
+    auto response = m_vt.Flush();
+    if (!response.empty()) {
+      Write(response);
+    }
+  } else {
+    for (;;) {
+      auto buf = std::array<U8, 1024>();
+      auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
+
+      if (ok && bytes_read>0) {
+        std::span span = buf;
+        WriteOutput(span.subspan(0, bytes_read));
+        auto response = m_vt.Flush();
+        if (!response.empty()) {
+          auto [write_ok, _] = m_tty.Write(response.size(), response.data());
+          if (!write_ok) {
+            Doctor::LogWarning("TerminalUI: failed to write response to tty");
+          }
+        }
+      } else {
+        break;
+      }
+    }
+    // Here, not only in Event: otherwise the "Process completed" banner waited
+    // for the next key press after the shell exited.
+    if (!is_process_exited && m_tty.HasExited(&exit_code)) {
+      is_process_exited = true;
+    }
+  }
+}
+
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   const char *font_id = _TermFont(res);
@@ -915,36 +1030,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
   gfx.AddRect(colorscheme.background, m_viewport);
 
-  if (remote_client) {
-    auto response = m_vt.Flush();
-    if (!response.empty()) {
-      Write(response);
-    }
-  } else {
-    for (;;) {
-      auto buf = std::array<U8, 1024>();
-      auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
-
-      if (ok && bytes_read>0) {
-        std::span span = buf;
-        WriteOutput(span.subspan(0, bytes_read));
-        auto response = m_vt.Flush();
-        if (!response.empty()) {
-          auto [write_ok, _] = m_tty.Write(response.size(), response.data());
-          if (!write_ok) {
-            Doctor::LogWarning("TerminalUI: failed to write response to tty");
-          }
-        }
-      } else {
-        break;
-      }
-    }
-    // Here, not only in Event: otherwise the "Process completed" banner waited
-    // for the next key press after the shell exited.
-    if (!is_process_exited && m_tty.HasExited(&exit_code)) {
-      is_process_exited = true;
-    }
-  }
+  Pump();
 
   // Focus reports (?1004): the program is told when this terminal gains or
   // loses the keyboard, the window's included. Off, it's kept in step, so

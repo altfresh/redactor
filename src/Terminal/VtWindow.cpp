@@ -4,6 +4,7 @@
 #include "Terminal/TermColor.hpp"
 #include <algorithm>
 #include <cassert>
+#include "Basics/Base64.hpp"
 
 #ifndef REDACTOR_VERSION
 #define REDACTOR_VERSION "dev"
@@ -114,7 +115,9 @@ void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune, U16 attrs = 0)
   if (cursor.y < 0 || cursor.y >= self.screen_size.y) return;
   if (cursor.x < 0 || cursor.x >= self.screen_size.x) return;
 
-  self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg, attrs, (attrs & VtWindow::ATTR_UNDERLINE_MASK) ? self.ul : TermColor{}};
+  VtWindow::Cell &cell = self.screen[cursor.x+cursor.y*self.screen_size.x];
+  U16 marks = cell.attrs & VtWindow::ATTR_MARKS;
+  cell = {rune, self.bg, self.fg, (U16)(attrs | marks), (attrs & VtWindow::ATTR_UNDERLINE_MASK) ? self.ul : TermColor{}};
 }
 
 // DEC Special Graphics ("ESC ( 0"), 0x5F-0x7E: the line drawing set that
@@ -249,9 +252,12 @@ void _VtReset(VtWindow &self)
   self.state = {};
   self.feed.clear();
   self.osc_buf.clear();
+  if (self.osc_buf.capacity() > 65536) self.osc_buf.shrink_to_fit(); // after a big OSC 52
 }
 
 static void _VtRespondF(VtWindow &self, const char *response, ...);
+static auto _HexDecode(std::string_view hex, std::string &out) -> bool;
+static auto _HexDecodeByte(std::string_view hex, std::string &out) -> bool { return hex.size() == 2 && _HexDecode(hex, out); }
 
 // The colour of palette entry `index` (0-15 the scheme's, 16-255 xterm's).
 static auto _VtPaletteRgb(const VtWindow &self, int index) -> Rgba
@@ -283,8 +289,63 @@ void _VtHandleOsc(VtWindow &self)
                                ? std::string_view(self.osc_buf).substr(semicolon + 1)
                                : "";
 
+  if (self.state.osc_overflow && num_str != "0" && num_str != "2") return; // cut short: not what was meant
   if (num_str == "0" || num_str == "2") {
     self.title = std::string(arg_str);
+  } else if (num_str == "7") {
+    // file://host/path, the path percent-encoded
+    std::string_view url = arg_str;
+    if (url.substr(0, 7) != "file://") return;
+    url = url.substr(7);
+    size_t slash = url.find('/');
+    if (slash == std::string_view::npos) return;
+    std::string path;
+    for (size_t i = slash; i < url.size(); i++) {
+      std::string decoded;
+      if (url[i] == '%' && i + 2 < url.size() && _HexDecodeByte(url.substr(i + 1, 2), decoded)) {
+        path += decoded;
+        i += 2;
+      } else {
+        path += url[i];
+      }
+    }
+    self.cwd_host = std::string(url.substr(0, slash));
+    self.cwd = path;
+  } else if (num_str == "52") {
+    // OSC 52 ; targets ; base64: onto the clipboard. "?" asks to read it,
+    // which isn't allowed (a program could read whatever was copied).
+    size_t semi = arg_str.find(';');
+    if (semi == std::string_view::npos) return;
+    std::string_view targets = arg_str.substr(0, semi), data = arg_str.substr(semi + 1);
+    if (data == "?") return;
+    auto bytes = Base64::Decode(data);
+    if (!bytes) return;
+    std::string text(bytes->begin(), bytes->end());
+    bool primary = targets.find('p') != std::string_view::npos;
+    bool clipboard = targets.empty() || targets.find_first_of("cs01234567") != std::string_view::npos;
+    if (clipboard) self.clipboard_writes.push_back({'c', text});
+    if (primary) self.clipboard_writes.push_back({'p', text});
+  } else if (num_str == "133") {
+    // Shell integration: A a prompt starts, C a command's output does (B the
+    // command line, D its end, aren't needed).
+    if (arg_str.empty() || self.cursor.y < 0 || self.cursor.y >= self.screen_size.y || self.screen_size.x <= 0) return;
+    U16 mark = arg_str[0] == 'A' ? VtWindow::ATTR_PROMPT : arg_str[0] == 'C' ? VtWindow::ATTR_OUTPUT : 0;
+    if (mark) self.screen[(UZ)(self.cursor.y * self.screen_size.x)].attrs |= mark;
+  } else if (num_str == "9") {
+    // iTerm2's notification. "9;4;..." (progress) and the other "9;n;"
+    // ones are ConEmu's, not notifications.
+    size_t digits = 0;
+    while (digits < arg_str.size() && arg_str[digits] >= '0' && arg_str[digits] <= '9') digits++;
+    if (digits > 0 && digits < arg_str.size() && arg_str[digits] == ';') return;
+    if (!arg_str.empty() && self.notifications.size() < 16) self.notifications.push_back({"", std::string(arg_str)});
+  } else if (num_str == "777") {
+    // 777 ; notify ; title ; body (rxvt, foot, Ghostty)
+    if (arg_str.substr(0, 7) != "notify;") return;
+    std::string_view rest = arg_str.substr(7);
+    size_t semi = rest.find(';');
+    std::string title(rest.substr(0, semi));
+    std::string body = semi == std::string_view::npos ? "" : std::string(rest.substr(semi + 1));
+    if (self.notifications.size() < 16) self.notifications.push_back({title, body});
   } else if (num_str == "4") {
     // OSC 4 ; index ; spec [; index ; spec ...]: a "?" spec asks for the
     // colour. Setting the palette isn't supported; those pairs are skipped.
@@ -851,6 +912,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.mouse_tracking = 0;
       self.mouse_reporting = false;
       _VtDefaultTabStops(self, 0, self.screen_size.x);
+      self.title_stack.clear();
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -916,8 +978,12 @@ void _VtFeed(VtWindow &self, U8 byte)
     } else if (byte == '\x1b') {
       self.state.kind = VtState::Kind::OSC_ESCAPE;
     } else {
-      if (self.osc_buf.size() < 4096) {
+      // A clipboard write (OSC 52) can be long; anything else is cut at 4 KB.
+      size_t limit = self.osc_buf.starts_with("52;") ? (1u << 22) : 4096;
+      if (self.osc_buf.size() < limit) {
         self.osc_buf += (char)byte;
+      } else {
+        self.state.osc_overflow = true;
       }
     }
     break;
@@ -1280,6 +1346,16 @@ void _VtFeed(VtWindow &self, U8 byte)
         break;
       case 21:
         _VtRespondF(self, "\x1b]l%s\x1b\\", self.title.c_str()); // Report title
+        break;
+      case 22: // push the title
+        if (self.title_stack.size() >= 10) self.title_stack.erase(self.title_stack.begin());
+        self.title_stack.push_back(self.title);
+        break;
+      case 23: // pop it
+        if (!self.title_stack.empty()) {
+          self.title = self.title_stack.back();
+          self.title_stack.pop_back();
+        }
         break;
       }
       _VtReset(self);

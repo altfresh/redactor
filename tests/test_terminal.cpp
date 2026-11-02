@@ -1542,6 +1542,71 @@ void test_vt_color_queries()
 }
 REGISTER_TEST(test_vt_color_queries);
 
+// OSC 7: the shell's directory, decoded; OSC 52: clipboard writes (never
+// reads); OSC 9 and 777 notifications (not ConEmu's OSC 9;n;); the title
+// stack (CSI 22 / 23 t).
+void test_vt_osc_cwd_clipboard_notifications_titles()
+{
+  VtWindow vt(20, 5);
+  _FeedVt(vt, "\x1b]7;file://box.local/Users/me/My%20Dir%zz\x07");
+  assert(vt.cwd == "/Users/me/My Dir%zz" && vt.cwd_host == "box.local");
+  _FeedVt(vt, "\x1b]7;https://example.com/x\x07\x1b]7;file:///tmp\x1b\\");
+  assert(vt.cwd == "/tmp" && vt.cwd_host.empty());
+
+  _FeedVt(vt, "\x1b]52;c;aGVsbG8=\x07\x1b]52;p;d29ybGQ=\x1b\\\x1b]52;;eA==\x07");
+  _FeedVt(vt, "\x1b]52;c;?\x07\x1b]52;c;!!!\x07\x1b]52;c\x07");
+  assert(vt.clipboard_writes.size() == 3);
+  assert(vt.clipboard_writes[0].target == 'c' && vt.clipboard_writes[0].text == "hello");
+  assert(vt.clipboard_writes[1].target == 'p' && vt.clipboard_writes[1].text == "world");
+  assert(vt.clipboard_writes[2].target == 'c' && vt.clipboard_writes[2].text == "x");
+  assert(_Reply(vt).empty());
+  // A long one isn't cut at the 4 KB other OSCs are
+  vt.clipboard_writes.clear();
+  std::string big(300000, 'A');
+  _FeedVt(vt, "\x1b]52;c;" + big + "\x07");
+  assert(vt.clipboard_writes.size() == 1 && vt.clipboard_writes[0].text.size() == 225000);
+  assert(_VtRow(vt, 0).empty());
+
+  _FeedVt(vt, "\x1b]9;Build finished\x07\x1b]9;4;1;50\x07\x1b]777;notify;Agent;run done\x1b\\");
+  assert(vt.notifications.size() == 2);
+  assert(vt.notifications[0].title.empty() && vt.notifications[0].body == "Build finished");
+  assert(vt.notifications[1].title == "Agent" && vt.notifications[1].body == "run done");
+
+  _FeedVt(vt, "\x1b]2;one\x07\x1b[22t\x1b]2;two\x07\x1b[22;0t\x1b]2;three\x07");
+  _FeedVt(vt, "\x1b[23t");
+  assert(vt.title == "two");
+  _FeedVt(vt, "\x1b[23t");
+  assert(vt.title == "one");
+  _FeedVt(vt, "\x1b[23t");
+  assert(vt.title == "one");
+  _FeedVt(vt, "\x1b[22t\x1b" "c");
+  assert(vt.title_stack.empty());
+}
+REGISTER_TEST(test_vt_osc_cwd_clipboard_notifications_titles);
+
+// OSC 133: A and C mark the row they start on; printing or erasing over
+// the first cell keeps the mark, and it follows the row into the
+// scrollback and through a reflow.
+void test_vt_prompt_marks()
+{
+  VtWindow vt(10, 3);
+  _FeedVt(vt, "\x1b]133;A\x07$ ls\r\n\x1b]133;C\x07out\r\n");
+  assert(vt.screen[0].attrs & VtWindow::ATTR_PROMPT);
+  assert(vt.screen[10].attrs & VtWindow::ATTR_OUTPUT);
+  assert(!(vt.screen[20].attrs & VtWindow::ATTR_MARKS));
+  _FeedVt(vt, "\x1b[H\x1b[K$ ls -l");
+  assert(vt.screen[0].rune == '$' && (vt.screen[0].attrs & VtWindow::ATTR_PROMPT));
+  _FeedVt(vt, "\x1b[3H\r\n\r\n");
+  assert(!vt.scrollback.empty() && (vt.scrollback.front()[0].attrs & VtWindow::ATTR_PROMPT));
+  vt.Resize(4, 3);
+  bool found = false;
+  for (auto &row : vt.scrollback) {
+    if (row[0].rune == '$') found = (row[0].attrs & VtWindow::ATTR_PROMPT) != 0;
+  }
+  assert(found);
+}
+REGISTER_TEST(test_vt_prompt_marks);
+
 void test_vt_insert_delete_chars_at_edge()
 {
   VtWindow vt(6, 1);
@@ -2615,6 +2680,60 @@ void test_terminal_ui_replies_use_drawn_colors_and_cells()
   assert(std::string(reply.begin(), reply.end()) == want);
 }
 REGISTER_TEST(test_terminal_ui_replies_use_drawn_colors_and_cells);
+
+// A row's text, from TerminalUI's rows (negative: the scrollback).
+static std::string _UiRow(TerminalUI &term, I64 row)
+{
+  std::string out;
+  for (I64 c = 0; c < term.RowLength(row); c++) {
+    const VtWindow::Cell *cell = term.CellAt(c, row);
+    if (cell && cell->rune) out += cell->rune < 128 ? (char)cell->rune : '?';
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+// Prompt marks: going to the previous and next prompt scrolls it to the
+// top; selecting a command's output takes the last command's at the
+// bottom, the one in view when scrolled up.
+void test_terminal_ui_prompt_jumps_and_output()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  std::string out;
+  for (int i = 0; i < 4; i++) {
+    out += "\x1b]133;A\x07$ cmd" + std::to_string(i) + "\r\n\x1b]133;C\x07";
+    for (int k = 0; k < 40; k++) out += "out" + std::to_string(i) + "-" + std::to_string(k) + "\r\n";
+  }
+  out += "\x1b]133;A\x07$ ";
+  term->OnRemoteOutput(out);
+  assert(term->scroll_offset == 0);
+
+  assert(term->SelectCommandOutput());
+  std::string text = term->GetSelectedText();
+  assert(text.starts_with("out3-0\n") && text.ends_with("out3-39"));
+
+  assert(term->JumpToPrompt(-1));
+  assert(_UiRow(*term, -term->scroll_offset) == "$ cmd3");
+  assert(term->JumpToPrompt(-1));
+  assert(_UiRow(*term, -term->scroll_offset) == "$ cmd2");
+  assert(term->SelectCommandOutput());
+  text = term->GetSelectedText();
+  assert(text.starts_with("out2-0\n") && text.ends_with("out2-39"));
+  assert(term->JumpToPrompt(-1) && term->JumpToPrompt(-1));
+  assert(_UiRow(*term, -term->scroll_offset) == "$ cmd0");
+  assert(!term->JumpToPrompt(-1));
+  assert(term->JumpToPrompt(1));
+  assert(_UiRow(*term, -term->scroll_offset) == "$ cmd1");
+  while (term->JumpToPrompt(1)) {}
+  assert(term->scroll_offset == 0);
+
+  // No marks (a shell without integration): nothing happens
+  auto plain = _Ui(res);
+  plain->OnRemoteOutput("a\r\nb\r\n");
+  assert(!plain->JumpToPrompt(-1) && !plain->SelectCommandOutput());
+}
+REGISTER_TEST(test_terminal_ui_prompt_jumps_and_output);
 
 void test_terminal_ui_mouse_reporting_legacy_encoding()
 {

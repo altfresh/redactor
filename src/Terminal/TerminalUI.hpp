@@ -144,6 +144,14 @@ struct TerminalUI
   // The 1-based cell under a point, as mouse reports count them.
   auto MouseCell(F32 x, F32 y) const -> Vector2i;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
+  auto Pump() -> void;
+  // Shell integration (OSC 133 marks): scrolls the previous (dir < 0) or
+  // next prompt to the top of the view; false if there's none.
+  auto JumpToPrompt(int dir) -> bool;
+  // Selects a command's output, up to the next prompt: at the bottom, the
+  // last command's; scrolled up, the first one starting in view (else the
+  // last above it). False if there's none.
+  auto SelectCommandOutput() -> bool;
   void OnRemoteOutput(std::string_view bytes);
   void OnRemoteExit(int code);
   auto GetSelectedText() -> std::string;

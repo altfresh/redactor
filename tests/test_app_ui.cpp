@@ -386,7 +386,7 @@ void test_app_ui_command_palette_keys()
   t.Key(SDLK_P, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
   t.Type("");  // the text event a shortcut's key leaves is dropped; SDL sends none
   assert(w.action_menu.open);
-  t.Type("minimap");
+  t.Type("editor minimap");
   t.Frames(2);
   assert(w.action_menu.item_count >= 1);
   t.Key(SDLK_RETURN);
@@ -414,13 +414,13 @@ void test_app_ui_command_palette_clicks()
   bool minimap = w.minimap.show;
 
   assert(t.Command("workbench.action.commandPalette"));
-  t.Type("minimap");
+  t.Type("editor minimap");
   t.Frames(2);
   _ClickTopmost(t);
   assert(!w.action_menu.open && w.minimap.show != minimap);
 
   assert(t.Command("workbench.action.commandPalette"));
-  t.Type("minimap");
+  t.Type("editor minimap");
   t.Frames(2);
   bool before = w.minimap.show;
   _ClickBackdrop(t);

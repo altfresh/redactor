@@ -548,6 +548,8 @@ struct RedactorWindow
   TerminalUI* GetRightTerminal();
   // A new terminal tab, in `cwd` (empty: the project folder).
   TerminalUI* CreateTerminal(const std::string &cwd = "");
+  void PumpTerminals();
+  static std::string TerminalCwd(const TerminalUI &term);
   void OpenTerminalsInFolder(const std::string &dir);
   // Shows the terminal panel and gives `term` the keyboard: the editor and
   // every text field let go, as on a click in the terminal.

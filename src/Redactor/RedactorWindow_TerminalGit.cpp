@@ -5,7 +5,66 @@
 #include "Terminal/TerminalUI.hpp"
 #include "Doctor/Doctor.hpp"
 #include "SDL3/SDL_timer.h"
+#include "SDL3/SDL_video.h"
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+// Whether an OSC 7 host is this machine: none, localhost, or its name (a
+// shell over ssh names the other one).
+static bool _IsLocalHost(const std::string &host)
+{
+  auto same = [](std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+      return std::tolower((unsigned char)x) == std::tolower((unsigned char)y);
+    });
+  };
+  if (host.empty() || same(host, "localhost")) return true;
+#ifdef _WIN32
+  const char *name = std::getenv("COMPUTERNAME");
+  return name && same(host, name);
+#else
+  char name[256] = {};
+  if (gethostname(name, sizeof(name) - 1) != 0) return false;
+  return same(host, name);
+#endif
+}
+
+// The directory a local shell said it's in (OSC 7), if it still exists.
+std::string RedactorWindow::TerminalCwd(const TerminalUI &term)
+{
+  if (term.remote_client || term.m_vt.cwd.empty() || !_IsLocalHost(term.m_vt.cwd_host)) return "";
+  std::error_code ec;
+  return std::filesystem::is_directory(term.m_vt.cwd, ec) ? term.m_vt.cwd : "";
+}
+
+// Every frame: terminals read their shell's output whether drawn or not,
+// and what they asked to show (OSC 9 / 777 notifications) becomes a toast;
+// one in a window without focus flashes it too.
+void RedactorWindow::PumpTerminals()
+{
+  for (auto &term : this->terminals) {
+    term->Pump();
+    if (term->m_vt.notifications.empty()) continue;
+    TerminalUI *ptr = term.get();
+    for (auto &note : term->m_vt.notifications) {
+      std::string text = note.title.empty() ? note.body : note.body.empty() ? note.title : note.title + ": " + note.body;
+      this->ShowToast(text, Toast::Level::INFO, [this, ptr] {
+        for (auto &t : this->terminals) {
+          if (t.get() == ptr) this->FocusTerminal(ptr);
+        }
+      });
+    }
+    term->m_vt.notifications.clear();
+    if (!(SDL_GetWindowFlags(this->sdl_window) & SDL_WINDOW_INPUT_FOCUS)) {
+      SDL_FlashWindow(this->sdl_window, SDL_FLASH_UNTIL_FOCUSED);
+    }
+  }
+}
 
 // Same repository, branch and changed files (what onGitChanged reports).
 static bool SameGitState(const GitRepoInfo &a, const GitRepoInfo &b)
@@ -198,8 +257,10 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
   }
 
   if (!term) {
-    // The open folder wins once there is one; before that, the launch folder.
     std::string cwd = dir;
+    // Where the shell in the active tab is (OSC 7), then the open folder,
+    // then the launch folder.
+    if (cwd.empty() && this->terminal_ui) cwd = TerminalCwd(*this->terminal_ui);
     if (cwd.empty() && this->file_tree.has_value() && this->file_tree->GetRoot()) cwd = GetProjectRoot(*this);
     if (cwd.empty()) cwd = this->app->terminal_dir.empty() ? "." : this->app->terminal_dir;
     term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, term_colorscheme, cwd);
