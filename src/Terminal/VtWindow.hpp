@@ -18,6 +18,11 @@ struct VtState
     CSI, 
     OSC,
     OSC_ESCAPE,
+    // DCS (ESC P), SOS (ESC X), PM (ESC ^), APC (ESC _): a string up to ST
+    // (ESC \). Nothing reads them yet (sixel, kitty graphics, XTGETTCAP),
+    // so they're skipped rather than printed.
+    STRING,
+    STRING_ESCAPE,
   };
 
   I64 nums_i = 0;

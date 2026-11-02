@@ -430,6 +430,10 @@ void _VtFeed(VtWindow &self, U8 byte)
   case VtState::Kind::ESCAPE:
     if (byte == '[') {
       self.state.kind = VtState::Kind::CSI;
+    } else if (byte == 'P' || byte == 'X' || byte == '^' || byte == '_') {
+      /* DCS, SOS, PM, APC: skipped up to ST */
+      self.state.kind = VtState::Kind::STRING;
+      self.feed.clear();
     } else if (byte >= 0x20 && byte <= 0x2F) {
       /* ESC ( B, ESC ) 0, ESC # 8, ESC % G, ...: the final byte is still to come */
       self.state.intermediate = byte;
@@ -509,6 +513,26 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else {
       _VtReset(self);
+    }
+    break;
+  case VtState::Kind::STRING:
+    // A sixel image or kitty graphics payload can be megabytes: nothing of
+    // it is kept.
+    self.feed.clear();
+    if (byte == '\x1b') {
+      self.state.kind = VtState::Kind::STRING_ESCAPE;
+    } else if (byte == 0x18 || byte == 0x1A) { /* CAN, SUB: abort */
+      _VtReset(self);
+    }
+    break;
+  case VtState::Kind::STRING_ESCAPE:
+    if (byte == '\\') {
+      _VtReset(self);
+    } else {
+      // An ESC not followed by '\\' ends the string and starts a sequence
+      _VtReset(self);
+      _VtFeed(self, '\x1b');
+      _VtFeed(self, byte);
     }
     break;
   case VtState::Kind::OSC:

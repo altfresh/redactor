@@ -1078,6 +1078,33 @@ void test_vt_charsets_and_line_drawing()
 }
 REGISTER_TEST(test_vt_charsets_and_line_drawing);
 
+// DCS, APC, PM and SOS strings (XTGETTCAP, DECRQSS, sixel, kitty graphics)
+// printed their contents as text.
+void test_vt_skips_dcs_apc_pm_sos()
+{
+  VtWindow vt(40, 2);
+  _FeedVt(vt, "a\x1bP1$r0m\x1b\\b\x1b_Gf=100;AAAA\x1b\\c\x1b^pm\x1b\\d\x1bXsos\x1b\\e");
+  assert(_VtRow(vt, 0) == "abcde");
+
+  // Non-ASCII bytes in a string are skipped too
+  _FeedVt(vt, "\x1bP\xc3\xa9\xe2\x94\x80\x1b\\f");
+  assert(vt.screen[5].rune == 'f');
+
+  // CAN aborts a string; an ESC that isn't ST ends it and starts a sequence
+  _FeedVt(vt, "\x1bPxyz\x18g\x1bPxyz\x1b[31mh");
+  assert(vt.screen[6].rune == 'g' && vt.screen[7].rune == 'h');
+  assert(vt.screen[7].fg.kind == TermColor::Kind::RED);
+
+  // A long payload (a sixel image) isn't kept while it streams in
+  std::string payload = "\x1bPq";
+  payload += std::string(1 << 20, '~');
+  _FeedVt(vt, payload);
+  assert(vt.feed.size() < 16);
+  _FeedVt(vt, "\x1b\\i");
+  assert(vt.screen[8].rune == 'i' && vt.cursor.x == 9);
+}
+REGISTER_TEST(test_vt_skips_dcs_apc_pm_sos);
+
 void test_vt_resize_keeps_content_and_clamps()
 {
   VtWindow vt(4, 3);
@@ -1840,6 +1867,35 @@ void test_terminal_ui_exit_banner_and_restart()
   assert(term->exit_code == 3);
 }
 REGISTER_TEST(test_terminal_ui_exit_banner_and_restart);
+
+// The shell is told what terminal it's in, whatever ours was: started from
+// Finder there's no TERM at all, from another terminal it's that one's.
+void test_terminal_ui_shell_environment()
+{
+  // The test runner's own values, put back after
+  struct Saved { const char *name; bool set; std::string value; };
+  std::vector<Saved> saved;
+  for (const char *name : {"TERM", "TERM_PROGRAM"}) {
+    const char *v = getenv(name);
+    saved.push_back({name, v != nullptr, v ? v : ""});
+  }
+  setenv("TERM", "dumb", 1);
+  setenv("TERM_PROGRAM", "Other.app", 1);
+  setenv("REDACTOR_TEST_KEPT", "yes", 1);
+
+  ResourcePack res;
+  auto term = _Ui(res, "echo \"T=$TERM C=$COLORTERM P=$TERM_PROGRAM K=$REDACTOR_TEST_KEPT\"");
+  bool shown = _DrawUntil(*term, res, [&] {
+    return _ScreenText(term->m_vt).find("T=xterm-256color C=truecolor P=Redactor K=yes") != std::string::npos;
+  });
+
+  for (const Saved &v : saved) {
+    if (v.set) setenv(v.name, v.value.c_str(), 1); else unsetenv(v.name);
+  }
+  unsetenv("REDACTOR_TEST_KEPT");
+  assert(shown);
+}
+REGISTER_TEST(test_terminal_ui_shell_environment);
 
 void test_terminal_ui_keys_and_mouse_to_process()
 {

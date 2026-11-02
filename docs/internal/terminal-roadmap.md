@@ -48,9 +48,13 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       (line drawing), SI/SO switch them, other `ESC <intermediate> <final>`
       sequences are swallowed. (DECSC/DECRC don't save the charsets or SGR
       state yet.)
-- [ ] Parse and skip DCS / APC / SOS / PM instead of printing their contents.
-- [ ] Set `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM` for the
-      shell (launched from Finder it gets no `TERM` at all).
+- [x] Parse and skip DCS / APC / SOS / PM instead of printing their contents
+      (up to ST; CAN/SUB abort; payloads aren't buffered). Answering
+      XTGETTCAP / DECRQSS and drawing sixel / kitty images is Phase 2-3.
+- [x] Set `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=Redactor`
+      for the shell on Unix, local and remote (launched from Finder it got no
+      `TERM`; launched from another terminal it got that one's). Windows
+      (ConPTY) unchanged. A `terminal.term` setting can come with Phase 1.
 - [ ] Toolbar: zoom buttons use non-compact `PutIconButton` (18px icon, 10px
       vertical padding in a 26px bar); tab and window buttons use 12px icons;
       "+" and "||" are text. One icon size, compact padding, vertical centring.
