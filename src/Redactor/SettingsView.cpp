@@ -8,6 +8,7 @@
 #include "Gfx/SystemFonts.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 
 static bool PutToggle(UiBuilder &ui, const char *id, bool value)
@@ -64,10 +65,16 @@ void SettingsView::CloseFontPicker()
 void SettingsView::PutFontRow(RedactorWindow &window, UiBuilder &ui, FontPicker which, const char *label)
 {
   const Config &config = window.app->config;
-  const std::string &path = which == FontPicker::UI ? config.font_ui : config.font_code;
+  std::string name = which == FontPicker::UI   ? FontName(config.font_ui)
+                   : which == FontPicker::CODE ? FontName(config.font_code)
+                   : config.terminal_font.empty() ? "Same as Code Font"
+                   : FontName(config.terminal_font);
+
+  // An ID of its own: two rows can show the same font.
+  const char *id = which == FontPicker::UI ? "font_row_ui" : which == FontPicker::CODE ? "font_row_code" : "font_row_terminal";
 
   PutSettingsRow(ui, label, 0xCCCCCCFF);
-    if (Button(ui, FontName(path), font_picker == which)) {
+    if (Button(ui, id, name, font_picker == which)) {
       if (font_picker == which) {
         CloseFontPicker();
       } else {
@@ -81,20 +88,25 @@ void SettingsView::PutFontRow(RedactorWindow &window, UiBuilder &ui, FontPicker 
   if (font_picker == which) PutFontList(window, ui, which);
 }
 
-// The installed fonts (monospaced ones for code) matching the filter, the
-// bundled one first; choosing one applies it.
+// The installed fonts (monospaced ones for code and the terminal) matching
+// the filter, the bundled one first (for the terminal, after "Same as Code
+// Font"); choosing one applies it.
 void SettingsView::PutFontList(RedactorWindow &window, UiBuilder &ui, FontPicker which)
 {
   RedactorApp &app = *window.app;
   Config &config = app.config;
-  bool code = which == FontPicker::CODE;
+  bool code = which != FontPicker::UI;
+  bool terminal = which == FontPicker::TERMINAL;
   const char *bundled = code ? Config::BUNDLED_FONT_CODE : Config::BUNDLED_FONT_UI;
-  const std::string &current = code ? config.font_code : config.font_ui;
+  const std::string &current = terminal ? config.terminal_font : code ? config.font_code : config.font_ui;
 
   // Regular, bold and italic; empty bold and italic: found next to the
-  // regular one, or made from it.
+  // regular one, or made from it. For the terminal, an empty regular one:
+  // the code font.
   auto apply = [&](const std::string &regular, const std::string &bold, const std::string &italic) {
-    if (code) {
+    if (terminal) {
+      config.terminal_font = regular;
+    } else if (code) {
       config.font_code = regular;
     } else {
       config.font_ui = regular;
@@ -122,7 +134,7 @@ void SettingsView::PutFontList(RedactorWindow &window, UiBuilder &ui, FontPicker
   };
 
   ui.BeginColumn();
-    ui.SetID(code ? "font_list_code" : "font_list_ui");
+    ui.SetID(terminal ? "font_list_terminal" : code ? "font_list_code" : "font_list_ui");
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetColor(0x2A2A2AFF);
     ui.SetBorder(0x444444FF);
@@ -137,6 +149,12 @@ void SettingsView::PutFontList(RedactorWindow &window, UiBuilder &ui, FontPicker
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
 
       std::string filter = _Lower(font_filter.buf);
+      if (terminal) {
+        std::string same_name = "Same as Code Font (" + FontName(config.font_code) + ")";
+        if (filter.empty() || _Lower(same_name).find(filter) != std::string::npos) {
+          if (put_item("font_same_as_code", same_name, current.empty())) apply("", "", "");
+        }
+      }
       std::string bundled_name = "Default (" + FontName(bundled) + ")";
       if (filter.empty() || _Lower(bundled_name).find(filter) != std::string::npos) {
         if (put_item("font_default", bundled_name, current == bundled)) apply(bundled, "", "");
@@ -236,7 +254,27 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 25);
 
-    // 2. Editor Preferences
+    // 2. Terminal
+    ui.MediaText("font.ui", "TERMINAL", heading_color);
+    ui.InsertGap(0, 10);
+
+    PutFontRow(window, ui, FontPicker::TERMINAL, "Terminal Font");
+
+    PutSettingsRow(ui, "Terminal Font Size", text_color);
+      ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_font_size).c_str(), bright_color);
+      ui.InsertGap(10, 0);
+      auto set_terminal_size = [&](F32 size) {
+        config.terminal_font_size = Math::Clamp(size, Config::TERMINAL_FONT_SIZE_MIN, Config::TERMINAL_FONT_SIZE_MAX);
+        window.app->SaveConfig();
+      };
+      if (Button(ui, "terminal_font_size_down", "-")) set_terminal_size(std::round(config.terminal_font_size) - 1.0f);
+      ui.InsertGap(5, 0);
+      if (Button(ui, "terminal_font_size_up", "+")) set_terminal_size(std::round(config.terminal_font_size) + 1.0f);
+    ui.End();
+
+    ui.InsertGap(0, 25);
+
+    // 3. Editor Preferences
     ui.MediaText("font.ui", "EDITOR PREFERENCES", heading_color);
     ui.InsertGap(0, 10);
 
@@ -365,7 +403,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 25);
 
-    // 3. AI Assistant
+    // 4. AI Assistant
     ui.MediaText("font.ui", "AI ASSISTANT", heading_color);
     ui.InsertGap(0, 10);
 
@@ -381,7 +419,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 25);
 
-    // 4. Vim Mode
+    // 5. Vim Mode
     ui.MediaText("font.ui", "VIM MODE", heading_color);
     ui.InsertGap(0, 10);
 
@@ -446,7 +484,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 25);
 
-    // 5. Keymap Presets
+    // 6. Keymap Presets
     ui.MediaText("font.ui", "KEYMAP PRESETS", heading_color);
     ui.InsertGap(0, 10);
 

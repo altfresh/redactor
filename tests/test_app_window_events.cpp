@@ -3,6 +3,7 @@
 // that take the keyboard, and window events.
 #include "test_app.hpp"
 #include "Basics/Fnv64.hpp"
+#include "Basics/Paths.hpp"
 #include <cmath>
 
 namespace {
@@ -442,3 +443,57 @@ void test_terminal_bar_buttons_line_up()
 #endif
 }
 REGISTER_TEST(test_terminal_bar_buttons_line_up);
+
+namespace {
+// The element with ID `id` drawn last frame, under whichever parent: an
+// element whose hash, chained with `id`, is another's.
+FocusElement *_ElementWithId(RedactorWindow &w, const char *id)
+{
+  for (auto &[hash, el] : w.focus.elements) {
+    auto it = w.focus.elements.find(Fnv64::HashStr(hash, id));
+    if (it != w.focus.elements.end() && it->second.life_count >= 2) return &it->second;
+  }
+  return nullptr;
+}
+
+void _ClickId(TestApp &t, const char *id)
+{
+  FocusElement *el = _ElementWithId(t.Window(), id);
+  if (!el) printf("no element %s\n", id);
+  assert(el);
+  t.Click(el->rect.x + el->rect.w / 2, el->rect.y + el->rect.h / 2);
+}
+} // namespace
+
+// Settings > Terminal: the size buttons step it by one, the font list sets the
+// terminal's own font or goes back to the code font's; each is saved.
+void test_settings_terminal_font()
+{
+  TestApp t;
+  assert(t.Command("workbench.action.openSettings", 3));
+  Config &config = t.app->config;
+  assert(config.terminal_font.empty() && config.terminal_font_size == Config::DEFAULT_TERMINAL_FONT_SIZE);
+
+  _ClickId(t, "terminal_font_size_up");
+  assert(config.terminal_font_size == Config::DEFAULT_TERMINAL_FONT_SIZE + 1);
+  _ClickId(t, "terminal_font_size_down");
+  _ClickId(t, "terminal_font_size_down");
+  assert(config.terminal_font_size == Config::DEFAULT_TERMINAL_FONT_SIZE - 1);
+  assert(TestApp::ReadFile(Paths::UserConfigFile()).find("terminal_font_size = 19") != std::string::npos);
+
+  _ClickId(t, "font_row_terminal");
+  assert(t.Window().settings_view.font_picker == SettingsView::FontPicker::TERMINAL);
+  t.Frames(1);
+  _ClickId(t, "font_default");
+  assert(config.terminal_font == Config::BUNDLED_FONT_CODE);
+  assert(t.Window().settings_view.font_picker == SettingsView::FontPicker::NONE);
+  assert(TestApp::ReadFile(Paths::UserConfigFile()).find("terminal_font = ") != std::string::npos);
+
+  // Back to the code font's, whatever that becomes.
+  t.Frames(1);
+  _ClickId(t, "font_row_terminal");
+  t.Frames(1);
+  _ClickId(t, "font_same_as_code");
+  assert(config.terminal_font.empty());
+}
+REGISTER_TEST(test_settings_terminal_font);
