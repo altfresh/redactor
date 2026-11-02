@@ -49,6 +49,11 @@ struct TerminalUI
   // An Alt+drag: the rectangle between sel_start and sel_end, not the text
   // running from one to the other.
   bool sel_block = false;
+  // What letting go of a drag does with the selection (the
+  // terminal_copy_on_select setting; the window sets it each frame).
+  enum class CopyOnSelect : U8 { OFF, CLIPBOARD, PRIMARY };
+  CopyOnSelect copy_on_select = CopyOnSelect::OFF;
+  static auto ParseCopyOnSelect(std::string_view value) -> CopyOnSelect;
 
   // Process Exit & Restart State
   bool is_process_exited = false;
@@ -88,6 +93,9 @@ struct TerminalUI
   auto GetSelectedText() -> std::string;
   auto CopyToClipboard() -> void;
   auto PasteFromClipboard() -> void;
+  // Middle-click: the primary selection with copy_on_select = PRIMARY (as on
+  // Linux), else the clipboard.
+  auto PasteFromSelection() -> void;
   // Types `text` as a paste: with bracketed paste on (the shell asked for it),
   // line breaks in it don't run anything.
   auto Paste(std::string_view text) -> void;

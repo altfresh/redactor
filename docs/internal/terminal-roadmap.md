@@ -20,9 +20,6 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
   Wayland), so it's a checklist, not a base. Decide before starting Phase 2.
 - **What exactly is wrong with the `--terminal` toolbar?** Known from the code
   (see Phase 0), but needs a screenshot of the reported bug.
-- **Copy-on-select default.** Today every drag overwrites the system
-  clipboard. Proposal: off by default on macOS and Windows, on Linux use
-  the primary selection instead.
 - **Option-as-Alt on macOS.** Left, right, both or neither by default.
 
 ## Phase 0: daily-driver blockers
@@ -41,7 +38,9 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 - [x] Alt (Option) + drag selects a block.
 - [x] A plain click on a URL opened it, though the hover underline showed only
       with Ctrl held: now Cmd+click on macOS, Ctrl+click elsewhere, for both.
-- [ ] Copy-on-select becomes a setting (see open questions).
+- [x] Copy-on-select is a setting, `terminal_copy_on_select`: `off` (default on
+      macOS and Windows), `clipboard`, or `primary` (default on Linux; the
+      primary selection, which middle-click pastes there).
 - [x] Wrapped lines: autowrapped rows are marked (`ATTR_WRAPPED` on the row's
       last cell, so it follows the row into the scrollback); copying joins
       them and drops the trailing blanks of rows that really end. Not reflow:

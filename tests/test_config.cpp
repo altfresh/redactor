@@ -38,7 +38,7 @@ constexpr size_t _FieldCount()
   else return N;
 }
 
-static_assert(_FieldCount<Config>() == 25, "a Config field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<Config>() == 26, "a Config field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: update Load, Save and test_config.cpp");
@@ -57,6 +57,7 @@ auto _EveryFieldChanged() -> Config
   c.theme = "light";
   c.keymap_preset = "emacs";
   c.terminal_cmd = {"/bin/zsh", "-l"};
+  c.terminal_copy_on_select = "clipboard"; // the default is off or primary
   c.agent_enabled = !d.agent_enabled;
   c.agent_cmd = {"my-agent", "--acp"};
   c.claude_acp_package = "@example/agent@1.2.3";
@@ -166,7 +167,7 @@ auto _SavedKeys(const std::string &path) -> std::set<std::string>
 // Every key Save writes. A key Save starts writing must be added here (and so
 // to _EveryFieldChanged, or the test can't see it written).
 const std::set<std::string> _ALL_KEYS = {
-  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "agent_enabled", "agent_cmd", "claude_acp_package",
+  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "terminal_copy_on_select", "agent_enabled", "agent_cmd", "claude_acp_package",
   "agent_templates", "font_ui", "font_code", "font_ui_bold", "font_ui_italic", "font_fallback", "vim_mode",
   "sidebar_side", "sidebar_hidden", "sidebar_order",
   "debug.enabled_contexts",
@@ -282,6 +283,20 @@ void test_config_load_hand_written_values()
   assert(c.ui_scale == 2.0f);
   assert(c.llm.temperature == 1.0f);
   assert((c.editor.file_exclude == std::vector<std::string>{"out", ".git"}));
+
+  // The terminal's copy-on-select: one of three, on Linux the primary
+  // selection by default and off elsewhere
+  assert(c.terminal_copy_on_select == Config::DEFAULT_TERMINAL_COPY_ON_SELECT);
+#if defined(__APPLE__) || defined(_WIN32)
+  assert(c.terminal_copy_on_select == "off");
+#endif
+  std::ofstream(path) << "terminal_copy_on_select = \"clipboard\"\n";
+  loaded = Config::Load(path);
+  assert(std::get<Config>(loaded).terminal_copy_on_select == "clipboard");
+  std::ofstream(path) << "terminal_copy_on_select = \"always\"\n";
+  loaded = Config::Load(path);
+  assert(std::holds_alternative<Config::Error>(loaded));
+  assert(std::get<Config::Error>(loaded).find("terminal_copy_on_select") != std::string::npos);
 
   std::ofstream(path) << "[editor]\nfile_exclude = [\"out\", 3]\n";
   loaded = Config::Load(path);
