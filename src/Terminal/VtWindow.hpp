@@ -29,7 +29,8 @@ struct VtState
   Kind kind = Kind::IDLE;
   bool is_private = false;  // For sequences like CSI ? 25 h or CSI ? 1049 h
   bool is_gt = false;      // For sequences like CSI > c (Secondary DA)
-  bool is_eq = false;      // CSI = c (Tertiary DA)
+  bool is_eq = false;      // CSI = c (Tertiary DA), CSI = n u
+  bool is_lt = false;      // CSI < n u (kitty keyboard: pop)
   U8   string_kind = 0;    // STRING: the byte after ESC ('P' a DCS)
   bool osc_bel = false;    // the OSC ended with BEL, so its reply does too
   bool osc_overflow = false; // the OSC was longer than osc_buf keeps
@@ -145,6 +146,14 @@ struct VtWindow
   // CSI ? 1007 h: on the alternate screen, without mouse reports, the wheel
   // sends arrow keys (less, man). On by default, as in foot and VTE.
   bool alt_scroll=true;
+  // The kitty keyboard protocol: the flags a program asked for (1
+  // disambiguate, 2 event types, 4 alternate keys, 8 all keys as escape
+  // codes, 16 their text), and the ones it pushed before. The main and the
+  // alternate screen keep their own; entering the alternate screen starts
+  // it at 0.
+  struct KittyKeys { U8 flags = 0; std::vector<U8> stack; };
+  KittyKeys kitty_keys[2];
+  auto KittyFlags() const -> int { return kitty_keys[alt_screen_active ? 1 : 0].flags; }
   bool insert_mode=false;      // CSI 4 h (IRM): printing pushes the rest of the row right
   bool auto_wrap=true;         // CSI ? 7 h / l (DECAWM)
   bool origin_mode=false;       // CSI ? 6 h / l (DECOM)

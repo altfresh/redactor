@@ -2735,6 +2735,37 @@ void test_terminal_ui_prompt_jumps_and_output()
 }
 REGISTER_TEST(test_terminal_ui_prompt_jumps_and_output);
 
+// The kitty protocol through the pty: a key that types text goes as CSI u
+// and its text doesn't follow (8); its release is sent (2); with 16 the text
+// comes with the key; Enter alone stays CR under 1.
+void test_terminal_ui_kitty_keys()
+{
+  ResourcePack res;
+  auto term = _Ui(res, _DumpInput(25));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  auto text = [](const char *t) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = t;
+    return e;
+  };
+  term->OnRemoteOutput("\x1b[>10u");
+  assert(_Send(*term, _Key(SDLK_A)));
+  assert(_Send(*term, text("a")));
+  SDL_Event up = _Key(SDLK_A);
+  up.type = SDL_EVENT_KEY_UP;
+  up.key.down = false;
+  assert(_Send(*term, up));
+  term->OnRemoteOutput("\x1b[=24u");
+  assert(_Send(*term, _Key(SDLK_B)));
+  assert(_Send(*term, text("b")));
+  term->OnRemoteOutput("\x1b[=1u");
+  assert(_Send(*term, _Key(SDLK_RETURN)));
+  std::string want = "\x1b[97u" "\x1b[97;1:3u" "\x1b[98;1;98u" "\r";
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+}
+REGISTER_TEST(test_terminal_ui_kitty_keys);
+
 void test_terminal_ui_mouse_reporting_legacy_encoding()
 {
   ResourcePack res;
@@ -3158,6 +3189,127 @@ void test_terminal_key_app_cursor()
   assert(TerminalKey::Translate(ev, true, true) == "\x1b[1;2A");
 }
 REGISTER_TEST(test_terminal_key_app_cursor);
+
+namespace {
+SDL_KeyboardEvent _KittyEv(SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE, bool down = true, bool repeat = false)
+{
+  SDL_KeyboardEvent ev{};
+  ev.key = key;
+  ev.mod = mod;
+  ev.scancode = SDL_GetScancodeFromKey(key, nullptr);
+  ev.down = down;
+  ev.repeat = repeat;
+  return ev;
+}
+std::string _Kitty(int flags, SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE, bool down = true, bool repeat = false, bool meta = true)
+{
+  return TerminalKey::Kitty(_KittyEv(key, mod, down, repeat), flags, meta).seq;
+}
+} // namespace
+
+// The kitty keyboard protocol, disambiguating (flag 1): keys that type text
+// alone or with Shift still do; with Ctrl, Alt or Super they're CSI code ;
+// mods u. Esc is CSI 27 u; Enter, Tab and Backspace alone are as before,
+// with a modifier CSI u; the other keys keep their CSI forms. No releases.
+void test_terminal_key_kitty_disambiguate()
+{
+  using namespace TerminalKey;
+  auto a = Kitty(_KittyEv(SDLK_A), 1);
+  assert(a.seq.empty() && a.text_key);
+  assert(_Kitty(1, SDLK_A, SDL_KMOD_LSHIFT).empty());
+  assert(_Kitty(1, SDLK_A, SDL_KMOD_LCTRL) == "\x1b[97;5u");
+  assert(_Kitty(1, SDLK_A, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == "\x1b[97;6u");
+  assert(_Kitty(1, SDLK_I, SDL_KMOD_LCTRL) == "\x1b[105;5u"); // not Tab
+  assert(_Kitty(1, SDLK_A, SDL_KMOD_LALT) == "\x1b[97;3u");
+  assert(_Kitty(1, SDLK_A, SDL_KMOD_LALT, true, false, false).empty()); // Option types
+  assert(_Kitty(1, SDLK_SPACE, SDL_KMOD_LCTRL) == "\x1b[32;5u");
+  assert(_Kitty(1, SDLK_ESCAPE) == "\x1b[27u");
+  assert(_Kitty(1, SDLK_RETURN) == "\r");
+  assert(_Kitty(1, SDLK_RETURN, SDL_KMOD_LSHIFT) == "\x1b[13;2u");
+  assert(_Kitty(1, SDLK_RETURN, SDL_KMOD_LCTRL) == "\x1b[13;5u");
+  assert(_Kitty(1, SDLK_TAB) == "\t");
+  assert(_Kitty(1, SDLK_TAB, SDL_KMOD_LSHIFT) == "\x1b[9;2u");
+  assert(_Kitty(1, SDLK_BACKSPACE, SDL_KMOD_LCTRL) == "\x1b[127;5u");
+  assert(_Kitty(1, SDLK_UP) == "\x1b[A");
+  assert(TerminalKey::Kitty(_KittyEv(SDLK_UP), 1, true, true).seq == "\x1bOA");
+  assert(_Kitty(1, SDLK_UP, SDL_KMOD_LCTRL) == "\x1b[1;5A");
+  assert(_Kitty(1, SDLK_DELETE) == "\x1b[3~");
+  assert(_Kitty(1, SDLK_F5) == "\x1b[15~");
+  assert(_Kitty(1, SDLK_F3, SDL_KMOD_LSHIFT) == "\x1b[13;2~");
+  assert(_Kitty(1, SDLK_A, SDL_KMOD_LCTRL, false).empty());
+  assert(_Kitty(1, SDLK_LSHIFT, SDL_KMOD_LSHIFT).empty());
+}
+REGISTER_TEST(test_terminal_key_kitty_disambiguate);
+
+// Event types (2): repeats and releases (":2", ":3"), text keys' too, not
+// Enter, Tab or Backspace's. All keys (8): text keys, Enter and the
+// modifiers themselves as CSI u, the locks among the modifiers. Alternate
+// keys (4): the shifted key. Text (16): the key wants its text.
+void test_terminal_key_kitty_events_all_keys_text()
+{
+  using namespace TerminalKey;
+  assert(_Kitty(3, SDLK_A).empty());
+  assert(_Kitty(3, SDLK_A, SDL_KMOD_NONE, false) == "\x1b[97;1:3u");
+  assert(_Kitty(3, SDLK_A, SDL_KMOD_LCTRL, true, true) == "\x1b[97;5:2u");
+  assert(_Kitty(3, SDLK_UP, SDL_KMOD_NONE, false) == "\x1b[1;1:3A");
+  assert(_Kitty(3, SDLK_UP, SDL_KMOD_NONE, true, true) == "\x1b[1;1:2A");
+  assert(_Kitty(3, SDLK_RETURN, SDL_KMOD_NONE, false).empty());
+  assert(_Kitty(2, SDLK_A, SDL_KMOD_NONE, false).empty()); // 2 alone: legacy keys
+  assert(_Kitty(2, SDLK_UP) == "\x1b[A");
+
+  auto a = Kitty(_KittyEv(SDLK_A), 8);
+  assert(a.seq == "\x1b[97u" && a.text_key && !a.wants_text);
+  assert(_Kitty(8, SDLK_RETURN) == "\x1b[13u");
+  assert(_Kitty(8, SDLK_BACKSPACE) == "\x1b[127u");
+  assert(_Kitty(8, SDLK_UP) == "\x1b[A");
+  assert(_Kitty(8, SDLK_A, SDL_KMOD_CAPS) == "\x1b[97;65u");
+  assert(_Kitty(10, SDLK_LSHIFT, SDL_KMOD_LSHIFT) == "\x1b[57441;2u");
+  assert(_Kitty(10, SDLK_LSHIFT, SDL_KMOD_NONE, false) == "\x1b[57441;1:3u");
+  assert(_Kitty(10, SDLK_RETURN, SDL_KMOD_NONE, false) == "\x1b[13;1:3u");
+  assert(_Kitty(8, SDLK_KP_1) == "\x1b[57400u");
+  assert(_Kitty(1, SDLK_KP_ENTER, SDL_KMOD_LCTRL) == "\x1b[13;5u");
+  assert(_Kitty(12, SDLK_A, SDL_KMOD_LSHIFT) == "\x1b[97:65;2u");
+
+  auto t = Kitty(_KittyEv(SDLK_A), 24);
+  assert(t.wants_text && t.seq == "\x1b[97;1u");
+  t = Kitty(_KittyEv(SDLK_A, SDL_KMOD_LCTRL), 24);
+  assert(!t.wants_text && t.seq == "\x1b[97;5u");
+}
+REGISTER_TEST(test_terminal_key_kitty_events_all_keys_text);
+
+// CSI > f u pushes, CSI < n u pops, CSI = f ; m u sets / adds / removes,
+// CSI ? u asks. The alternate screen has its own (and starts at 0); RIS
+// clears both; CSI u alone still restores the cursor.
+void test_vt_kitty_keyboard_flags()
+{
+  VtWindow vt(10, 3);
+  _FeedVt(vt, "\x1b[?u");
+  assert(_Reply(vt) == "\x1b[?0u");
+  _FeedVt(vt, "\x1b[>1u\x1b[>11u");
+  assert(vt.KittyFlags() == 11);
+  _FeedVt(vt, "\x1b[=4;2u");
+  assert(vt.KittyFlags() == 15);
+  _FeedVt(vt, "\x1b[=2;3u");
+  assert(vt.KittyFlags() == 13);
+  _FeedVt(vt, "\x1b[=1u");
+  assert(vt.KittyFlags() == 1);
+  _FeedVt(vt, "\x1b[<u");
+  assert(vt.KittyFlags() == 1);
+  _FeedVt(vt, "\x1b[>3u\x1b[?1049h");
+  assert(vt.KittyFlags() == 0);
+  _FeedVt(vt, "\x1b[>8u\x1b[?u");
+  assert(_Reply(vt) == "\x1b[?8u");
+  _FeedVt(vt, "\x1b[?1049l");
+  assert(vt.KittyFlags() == 3);
+  _FeedVt(vt, "\x1b[<5u");
+  assert(vt.KittyFlags() == 0 && vt.kitty_keys[0].stack.empty());
+  _FeedVt(vt, "\x1b[>1u\x1b" "c");
+  assert(vt.KittyFlags() == 0);
+
+  _FeedVt(vt, "\x1b[2;3H\x1b[s\x1b[H\x1b[u");
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+}
+REGISTER_TEST(test_vt_kitty_keyboard_flags);
 
 // While a synchronized block is open the terminal shows the screen from
 // before it; once it ends (or after the timeout) the new one.

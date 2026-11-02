@@ -145,6 +145,11 @@ struct TerminalUI
   auto MouseCell(F32 x, F32 y) const -> Vector2i;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
   auto Pump() -> void;
+  // Kitty keyboard protocol with key text (flag 16): a key's sequence held
+  // until text input brings its text; another key or the next frame sends
+  // it without.
+  std::string kitty_pending;
+  auto FlushKittyPending() -> void;
   // Shell integration (OSC 133 marks): scrolls the previous (dir < 0) or
   // next prompt to the top of the view; false if there's none.
   auto JumpToPrompt(int dir) -> bool;

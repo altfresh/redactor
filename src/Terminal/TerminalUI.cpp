@@ -1,4 +1,6 @@
 #include "TerminalUI.hpp"
+#include "Terminal/TerminalKey.hpp"
+#include "SDL3/SDL_stdinc.h"
 #include "Services/RemoteClient.hpp"
 #include <algorithm>
 #include <cmath>
@@ -620,6 +622,10 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     is_process_exited = true;
   }
 
+  // A kitty key waiting for its text that another key came before: sent
+  // without it.
+  if (!kitty_pending.empty() && event.type != SDL_EVENT_TEXT_INPUT) FlushKittyPending();
+
   if (is_process_exited) {
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_R) {
@@ -672,6 +678,21 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
 
   switch (event.type) {
   case SDL_EVENT_TEXT_INPUT:
+    if (!kitty_pending.empty()) {
+      // The key's text, as code points before its final byte
+      std::string cps;
+      const char *p = event.text.text;
+      size_t len = strlen(p);
+      while (len > 0) {
+        Uint32 cp = SDL_StepUTF8(&p, &len);
+        if (!cps.empty()) cps += ':';
+        cps += std::to_string(cp);
+      }
+      std::string seq = kitty_pending.substr(0, kitty_pending.size() - 1) + ";" + cps + kitty_pending.back();
+      kitty_pending.clear();
+      Write({(U8*)seq.data(), seq.size()});
+      return true;
+    }
     if (drop_text_input) {
       drop_text_input = false;
       return true;
@@ -708,6 +729,21 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
         return true;
       }
       bool meta = AltIsMeta(event.key.mod);
+      if (int kitty = m_vt.KittyFlags()) {
+        // A program asked for the kitty keyboard protocol (CSI > flags u)
+        TerminalKey::KittyKey key = TerminalKey::Kitty(event.key, kitty, meta, m_vt.app_cursor_keys);
+        if (key.wants_text) {
+          kitty_pending = key.seq;
+          return true;
+        }
+        if (!key.seq.empty()) {
+          this->Write({(U8*)key.seq.data(), key.seq.size()});
+          // A key that types text went as a key: its text isn't sent too
+          drop_text_input = key.text_key;
+          return true;
+        }
+        break;
+      }
       std::string seq = TranslateKey(event.key, meta, m_vt.app_cursor_keys);
       if (!seq.empty()) {
         this->Write({(U8*)seq.data(), seq.size()});
@@ -715,6 +751,16 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
         // text, and isn't sent too. Other keys' text (if any) is left alone:
         // text without a key-down of its own (an input method's) follows them.
         drop_text_input = meta && seq.size() >= 2 && seq[0] == '\x1b' && seq[1] != '[' && seq[1] != 'O';
+        return true;
+      }
+    }
+    break;
+  case SDL_EVENT_KEY_UP:
+    // Releases, for a program that asked for them (kitty flag 2)
+    if (!search_open && (m_vt.KittyFlags() & TerminalKey::KITTY_EVENT_TYPES)) {
+      TerminalKey::KittyKey key = TerminalKey::Kitty(event.key, m_vt.KittyFlags(), AltIsMeta(event.key.mod), m_vt.app_cursor_keys);
+      if (!key.seq.empty()) {
+        this->Write({(U8*)key.seq.data(), key.seq.size()});
         return true;
       }
     }
@@ -956,8 +1002,18 @@ static void _DrawCellLines(GfxBuilder &gfx, const _CellLines &l, Rect r, U16 att
 // Reads what the shell wrote and answers the program's queries. Draw does
 // it, and the window does it every frame for the terminals it doesn't draw
 // (tabs in the background), so their output, title and notifications keep up.
+auto TerminalUI::FlushKittyPending() -> void
+{
+  if (kitty_pending.empty()) return;
+  std::string seq = std::move(kitty_pending);
+  kitty_pending.clear();
+  Write({(U8*)seq.data(), seq.size()});
+}
+
 auto TerminalUI::Pump() -> void
 {
+  // Its text didn't come within the frame (a dead key): the key goes alone.
+  FlushKittyPending();
   if (remote_client) {
     auto response = m_vt.Flush();
     if (!response.empty()) {

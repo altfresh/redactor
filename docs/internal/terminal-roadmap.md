@@ -185,7 +185,19 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       drawn), so their titles and notifications keep up.
 - [ ] OSC 8 hyperlinks: a link per cell (Cell is 32 bytes; needs a link
       table and an id in the cell).
-- [ ] Keyboard: kitty keyboard protocol (`CSI > u`), modifyOtherKeys.
+- [x] Kitty keyboard protocol: `CSI > f u` push, `CSI < n u` pop,
+      `CSI = f ; m u` set, `CSI ? u` query; the main and alternate screens
+      keep their own flags (the alternate's start at 0 each time). All five
+      flags:
+      - 1 disambiguate: Ctrl, Alt or Super with a text key, and Esc, as
+        `CSI code ; mods u` (Ctrl+I isn't Tab); Enter, Tab and Backspace
+        alone as before, with a modifier as CSI u;
+      - 2 event types: repeats (`:2`) and releases (`:3`);
+      - 4 alternate keys: the shifted key (`97:65`);
+      - 8 all keys as escape codes, the modifier keys and locks too;
+      - 16 the key's text with it (`CSI 97 ; 1 ; 97 u`).
+      An Option that isn't Alt (macOS) still types its characters.
+- [ ] modifyOtherKeys (`CSI > 4 ; 2 m`, vim's): parsed and ignored.
 - [ ] Unicode: combining marks (dropped today), grapheme clusters and ZWJ
       emoji, a generated width table, IME pre-edit (`SDL_EVENT_TEXT_EDITING`).
 - [x] Reflow on resize: the main screen's lines (scrollback included) are
