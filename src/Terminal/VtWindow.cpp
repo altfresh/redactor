@@ -999,6 +999,12 @@ void VtWindow::Resize(I16 width, I16 height)
   this->screen = new_screen;
 }
 
+// Only VtWindow_Libvterm.cpp has one.
+struct VtLibvterm {};
+VtWindow::~VtWindow() = default;
+VtWindow::VtWindow(VtWindow &&) noexcept = default;
+VtWindow &VtWindow::operator=(VtWindow &&) noexcept = default;
+
 std::vector<U8> VtWindow::Flush()
 {
   auto out = this->response;

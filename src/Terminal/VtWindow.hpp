@@ -1,5 +1,6 @@
 /* VT handler */
 #pragma once
+#include "Basics/Box.hpp"
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
 #include "Terminal/TermColor.hpp"
@@ -127,7 +128,17 @@ struct VtWindow
   int utf8_len=0;
   int utf8_pos=0;
 
+  // With -DREDACTOR_LIBVTERM=ON, libvterm keeps the terminal's state and
+  // VtWindow_Libvterm.cpp copies it into the fields above after each Write.
+  Box<struct VtLibvterm> lib;
+
   VtWindow(I16 width, I16 height);
+  ~VtWindow();
+  // Movable (a restart makes a new one), not copyable.
+  VtWindow(VtWindow &&other) noexcept;
+  VtWindow &operator=(VtWindow &&other) noexcept;
+  VtWindow(const VtWindow &) = delete;
+  VtWindow &operator=(const VtWindow &) = delete;
   void Resize(I16 width, I16 height);
   void Write(std::span<U8> bytes);
   std::vector<U8> Flush();

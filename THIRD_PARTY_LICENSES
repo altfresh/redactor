@@ -17,6 +17,7 @@ under vendored/. Release archives must include these files or the text below.
 |----------------------|----------------|------------------------------------------------|-------------------------------------------|
 | cJSON                | MIT            | Copyright (c) 2009-2017 Dave Gamble and cJSON contributors | vendored/cJSON/LICENSE          |
 | doctest              | MIT            | Copyright (c) 2016-2023 Viktor Kirilov         | vendored/doctest/LICENSE.txt              |
+| libvterm (opt-in)    | MIT            | Copyright (c) 2008 Paul Evans                  | vendored/libvterm/LICENSE                 |
 | Lua                  | MIT            | Copyright (C) 1994-2024 Lua.org, PUC-Rio       | vendored/lua/lua.h (Copyright Notice)     |
 | md4c                 | MIT            | Copyright (c) 2016-2024 Martin Mitáš           | vendored/md4c/LICENSE.md                  |
 | toml-c               | MIT            | Copyright (c) CK Tan                           | vendored/toml-c/LICENSE                   |

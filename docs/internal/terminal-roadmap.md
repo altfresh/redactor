@@ -18,6 +18,35 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
   complete, but needs a Zig toolchain and its API is still settling; check
   before committing). foot is MIT but not a library (its parser is tied to
   Wayland), so it's a checklist, not a base. Decide before starting Phase 2.
+
+  libvterm spike (0.3.3, `-DREDACTOR_LIBVTERM=ON`, `VtWindow_Libvterm.cpp`
+  behind the same `VtWindow`): all TerminalUI and app tests pass; 13 of the
+  parser tests in `test_terminal.cpp` fail:
+  - Fields libvterm doesn't expose (`scroll_top`, `wrap_next`), or that our
+    scanner beside it doesn't track yet (`origin_mode`, `auto_wrap`).
+  - libvterm is right and our tests encode our own behaviour: `ESC # 8`
+    (DECALN) fills the screen with `E`, a bad UTF-8 byte prints U+FFFD,
+    `?1049h` keeps the cursor where it was (as xterm does), and reflow keeps
+    the wrap marks on a resize.
+  - libvterm gaps:
+    - `CSI s` is always DECSLRM: it homes the cursor and doesn't save it,
+      so `CSI s` / `CSI u` save and restore don't work;
+    - SGR 58 (underline colour) isn't known, so `58;2;255;0;0` resets the
+      colours;
+    - an ESC inside a DCS that isn't ST prints the rest of the sequence;
+    - no `CSI 18 t` reply.
+
+  The wrapper also has limits of its own: mouse SGR, bracketed paste and the
+  cursor style come from a small scanner beside it, combining marks are
+  dropped (`Cell` holds one rune), and the wrap marks of a multi-row scroll
+  are lost.
+
+  Throughput (Release, 41 MB of mixed plain, SGR and UTF-8 lines into
+  160×50, 4 KB writes): own 11.1 MB/s, libvterm 7.3 MB/s. Both spend most of
+  their time in `memmove`, moving the whole screen up for each scrolled line
+  (ours in `_VtScrollRegionUp`, libvterm's in its own `moverect_internal`).
+  A ring buffer of rows would fix ours; libvterm's would need a patch. vttest
+  not run yet (by hand).
 - **What exactly is wrong with the `--terminal` toolbar?** Known from the code
   (see Phase 0), but needs a screenshot of the reported bug.
 

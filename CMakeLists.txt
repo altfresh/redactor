@@ -294,6 +294,28 @@ else()
   set(REDACTOR_QUICKJS_LIBRARIES)
 endif()
 
+# libvterm (vendored/libvterm, see its README.redactor.md): the terminal's
+# parser and screen in place of our own (VtWindow_Libvterm.cpp). A spike, off
+# by default.
+option(REDACTOR_LIBVTERM "Use libvterm for the terminal's parser and screen (spike)" OFF)
+if(REDACTOR_LIBVTERM)
+  add_library(vterm STATIC
+    vendored/libvterm/src/encoding.c
+    vendored/libvterm/src/keyboard.c
+    vendored/libvterm/src/mouse.c
+    vendored/libvterm/src/parser.c
+    vendored/libvterm/src/pen.c
+    vendored/libvterm/src/screen.c
+    vendored/libvterm/src/state.c
+    vendored/libvterm/src/unicode.c
+    vendored/libvterm/src/vterm.c)
+  set_target_properties(vterm PROPERTIES C_STANDARD 99)
+  target_include_directories(vterm PUBLIC vendored/libvterm/include)
+  set(REDACTOR_LIBVTERM_LIBRARIES vterm)
+else()
+  set(REDACTOR_LIBVTERM_LIBRARIES)
+endif()
+
 # Compiles a grammar's generated parser (plus its scanner, if it has one) into a
 # static library. Extra arguments are additional include directories.
 #
@@ -446,8 +468,9 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   vendored/umka/src
   vendored/lua
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE lua ${REDACTOR_QUICKJS_LIBRARIES})
-target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>)
+target_link_libraries(${PROJECT_NAME} PRIVATE lua ${REDACTOR_QUICKJS_LIBRARIES} ${REDACTOR_LIBVTERM_LIBRARIES})
+target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>
+                           REDACTOR_LIBVTERM=$<BOOL:${REDACTOR_LIBVTERM}>)
 target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -652,8 +675,9 @@ target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/umka/src
   vendored/lua
 )
-target_link_libraries(unit_tests PRIVATE lua ${REDACTOR_QUICKJS_LIBRARIES})
-target_compile_definitions(unit_tests PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>)
+target_link_libraries(unit_tests PRIVATE lua ${REDACTOR_QUICKJS_LIBRARIES} ${REDACTOR_LIBVTERM_LIBRARIES})
+target_compile_definitions(unit_tests PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>
+                           REDACTOR_LIBVTERM=$<BOOL:${REDACTOR_LIBVTERM}>)
 if(REDACTOR_QUICKJS)
   target_sources(unit_tests PRIVATE tests/test_quickjs_runner.cpp)
 endif()
