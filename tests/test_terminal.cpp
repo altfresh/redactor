@@ -2316,6 +2316,67 @@ void test_vt_scrollback_limit()
 }
 REGISTER_TEST(test_vt_scrollback_limit);
 
+// The screen's rows go through a row table: scrolling a region, IL and DL
+// move row numbers, and screen[x + y * width] still reads cell (x, y) with
+// each row's cells side by side.
+void test_vt_screen_row_table_scrolling()
+{
+  VtWindow vt(8, 6);
+  _FeedVt(vt, "top\x1b[6;1Hbot");
+  _FeedVt(vt, "\x1b[2;5r\x1b[2;1H"); // region rows 1..4
+  for (int i = 0; i < 20; i++) _FeedVt(vt, "L" + std::to_string(i) + "\r\n");
+  assert(_VtRow(vt, 0) == "top" && _VtRow(vt, 5) == "bot");
+  assert(_VtRow(vt, 1) == "L17" && _VtRow(vt, 2) == "L18" && _VtRow(vt, 3) == "L19" && _VtRow(vt, 4) == "");
+  assert(vt.scrollback.empty()); // a region's rows don't go to the scrollback
+
+  _FeedVt(vt, "\x1b[3;1H\x1b[L"); // IL at row 2
+  assert(_VtRow(vt, 1) == "L17" && _VtRow(vt, 2) == "" && _VtRow(vt, 3) == "L18" && _VtRow(vt, 4) == "L19");
+  _FeedVt(vt, "\x1b[2;1H\x1b[2M"); // DL 2 at row 1
+  assert(_VtRow(vt, 1) == "L18" && _VtRow(vt, 2) == "L19" && _VtRow(vt, 3) == "" && _VtRow(vt, 4) == "");
+  _FeedVt(vt, "\x1b[2T"); // SD 2
+  assert(_VtRow(vt, 1) == "" && _VtRow(vt, 3) == "L18" && _VtRow(vt, 4) == "L19");
+  assert(_VtRow(vt, 0) == "top" && _VtRow(vt, 5) == "bot");
+
+  // A row's cells are contiguous
+  const VtWindow::Cell *row = &vt.screen[3 * 8];
+  assert(row[0].rune == 'L' && row[1].rune == '1' && row[2].rune == '8');
+
+  // Whole screen: rows go to the scrollback in order, and the screen holds the rest
+  _FeedVt(vt, "\x1b[r\x1b[2J\x1b[1;1H");
+  for (int i = 0; i < 30; i++) _FeedVt(vt, (i ? "\r\n" : "") + std::string("R") + std::to_string(i));
+  assert(vt.scrollback.size() == 24);
+  assert(vt.scrollback.front()[1].rune == '0' && vt.scrollback.back()[1].rune == '2' && vt.scrollback.back()[2].rune == '3');
+  for (int y = 0; y < 6; y++) assert(_VtRow(vt, y) == "R" + std::to_string(24 + y));
+
+  // A resize keeps what's on screen in place
+  vt.Resize(10, 6);
+  for (int y = 0; y < 6; y++) assert(_VtRow(vt, y) == "R" + std::to_string(24 + y));
+}
+REGISTER_TEST(test_vt_screen_row_table_scrolling);
+
+// A resize while a program has the alternate screen resizes the main screen
+// kept behind it too (leaving it brought back the old size).
+void test_vt_resize_on_alt_screen_resizes_main()
+{
+  VtWindow vt(10, 4);
+  _FeedVt(vt, "main\x1b[4;10H");
+  _FeedVt(vt, "\x1b[?1049h");
+  vt.Resize(20, 8);
+  _FeedVt(vt, "\x1b[?1049l");
+  assert(vt.screen.size() == 20 * 8 && vt.screen.width == 20);
+  assert(_VtRow(vt, 0) == "main");
+  assert(vt.cursor.x == 9 && vt.cursor.y == 3);
+  _FeedVt(vt, "\x1b[8;20Hz");
+  assert(vt.screen[7 * 20 + 19].rune == 'z');
+
+  _FeedVt(vt, "\x1b[?1049h");
+  vt.Resize(5, 2);
+  _FeedVt(vt, "\x1b[?1049l");
+  assert(vt.screen.size() == 5 * 2 && vt.cursor.x == 4 && vt.cursor.y == 1);
+  assert(_VtRow(vt, 0) == "main");
+}
+REGISTER_TEST(test_vt_resize_on_alt_screen_resizes_main);
+
 namespace {
 // _UiScheme with the 16 colours and a selection colour of their own.
 TermColorscheme _PaletteScheme()

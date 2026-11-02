@@ -72,6 +72,31 @@ struct VtWindow
   static constexpr U8 ATTR_WRAPPED = 1 << 1;
   static constexpr U8 ATTR_BOLD = 1 << 2;     // SGR 1, off with 22
 
+  // The visible cells. Rows are reached through a row table, so scrolling
+  // (a region, IL, DL) moves row numbers instead of every cell below.
+  // screen[x + y * width] is still cell (x, y), and a row's cells sit next
+  // to each other (&screen[y * width] points at the whole row).
+  struct Screen
+  {
+    std::vector<Cell> cells;
+    std::vector<I32> rows; // logical row -> physical row
+    I64 width = 0;
+
+    // width * height blank cells, in order.
+    void Reset(I64 w, I64 h);
+    auto Row(I64 y) -> Cell * { return cells.data() + (I64)rows[(UZ)y] * width; }
+    auto operator[](UZ i) -> Cell & { return cells[(UZ)rows[i / (UZ)width] * (UZ)width + i % (UZ)width]; }
+    auto operator[](UZ i) const -> const Cell & { return cells[(UZ)rows[i / (UZ)width] * (UZ)width + i % (UZ)width]; }
+    auto size() const -> UZ { return cells.size(); }
+    // All cells, in no particular row order (for clearing the screen).
+    auto begin() { return cells.begin(); }
+    auto end() { return cells.end(); }
+    // Rows top..bottom move up by count; the rows that leave at the top come
+    // back blank at the bottom. Down: the other way.
+    void ScrollUp(I64 top, I64 bottom, I64 count);
+    void ScrollDown(I64 top, I64 bottom, I64 count);
+  };
+
   enum class CursorStyle : U8 {
     Block = 0,     // DECSCUSR 0/1/2
     Underline = 1, // DECSCUSR 3/4
@@ -94,8 +119,8 @@ struct VtWindow
   bool wrap_next=false;         // Pending wrap state for deferred wrapping
   Rune last_printed_rune=' ';   // For CSI b (REP)
 
-  std::vector<Cell> screen;
-  std::vector<Cell> alt_screen;
+  Screen screen;
+  Screen alt_screen;
   std::deque<std::vector<Cell>> scrollback;
   // Rows the scrollback keeps (terminal_scrollback); the oldest go first.
   UZ scrollback_limit = 5000;

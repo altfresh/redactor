@@ -126,6 +126,11 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 
 ## Phase 3: polish and performance
 
+- [x] Scrolling moves rows, not cells: the screen reaches its rows through a
+      row table, so a scroll, IL or DL rotates row numbers (it was a
+      `memmove` of the whole screen per line), and a full scrollback reuses
+      its oldest row. Streaming output (Release, 41 MB of mixed lines into
+      160×50): 11 to 70 MB/s.
 - [ ] Damage tracking: redraw changed cells only. Each frame now builds every
       row's text twice, rescans it for URLs, and checks every search match per
       cell.
