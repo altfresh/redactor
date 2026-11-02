@@ -913,6 +913,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.mouse_reporting = false;
       _VtDefaultTabStops(self, 0, self.screen_size.x);
       self.title_stack.clear();
+      self.kitty_keys[0] = {};
+      self.kitty_keys[1] = {};
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -1015,6 +1017,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.is_gt = true;
     } else if (byte == '=') {
       self.state.is_eq = true;
+    } else if (byte == '<') {
+      self.state.is_lt = true;
     } else if (byte >= 0x20 && byte <= 0x2F) {
       self.state.intermediate = byte; // e.g. SP before q in DECSCUSR
     } else if (byte >= 'A' && byte <= 'D') {
@@ -1210,6 +1214,33 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.saved_cursor = self.cursor;
       self.wrap_next = false;
       _VtReset(self);
+    } else if (byte == 'u' && (self.state.is_gt || self.state.is_lt || self.state.is_eq || self.state.is_private)) {
+      /* The kitty keyboard protocol: CSI > f u pushes flags, CSI < n u pops
+         n, CSI = f ; m u sets (1), adds (2) or removes (3) them, CSI ? u asks. */
+      VtWindow::KittyKeys &keys = self.kitty_keys[self.alt_screen_active ? 1 : 0];
+      U8 f = (U8)(self.state.n & 31);
+      if (self.state.is_gt) {
+        if (keys.stack.size() >= 32) keys.stack.erase(keys.stack.begin());
+        keys.stack.push_back(keys.flags);
+        keys.flags = f;
+      } else if (self.state.is_lt) {
+        for (I64 i = 0; i < Math::Max<I64>(self.state.n, 1); i++) {
+          if (keys.stack.empty()) {
+            keys.flags = 0;
+            break;
+          }
+          keys.flags = keys.stack.back();
+          keys.stack.pop_back();
+        }
+      } else if (self.state.is_eq) {
+        I64 mode = self.state.m == 0 ? 1 : self.state.m;
+        if (mode == 1) keys.flags = f;
+        else if (mode == 2) keys.flags |= f;
+        else if (mode == 3) keys.flags &= (U8)~f;
+      } else {
+        _VtRespondF(self, "\x1b[?%du", (int)keys.flags);
+      }
+      _VtReset(self);
     } else if (byte == 'u') { /* Restore Cursor Position */
       self.cursor = self.saved_cursor;
       if (self.cursor.x >= self.screen_size.x) self.cursor.x = self.screen_size.x - 1;
@@ -1230,6 +1261,7 @@ void _VtFeed(VtWindow &self, U8 byte)
               _VtClearScreen(self);
               self.cursor = self.alt_saved_cursor;
               self.alt_screen_active = true;
+              self.kitty_keys[1] = {};
             }
           } else if (arg == 2004) { /* Bracketed paste mode on */
             self.bracketed_paste = true;
