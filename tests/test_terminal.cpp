@@ -1736,6 +1736,94 @@ void test_terminal_ui_shift_drag_selects_over_mouse_reporting()
 }
 REGISTER_TEST(test_terminal_ui_shift_drag_selects_over_mouse_reporting);
 
+namespace {
+std::vector<std::string> s_opened_urls;
+bool _RecordUrl(const char *url)
+{
+  s_opened_urls.push_back(url);
+  return true;
+}
+} // namespace
+
+// A plain click on a URL opened it, though its underline only shows with the
+// modifier held: now it takes Cmd (macOS) or Ctrl + click.
+void test_terminal_ui_url_opens_on_modifier_click()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->open_url = _RecordUrl;
+  s_opened_urls.clear();
+  term->OnRemoteOutput("see https://example.com/a?b=1 now\r\n\"http://x.io\" \xe4\xb8\xad");
+
+  assert(term->UrlAt({8, 0}) == "https://example.com/a?b=1");
+  assert(term->UrlAt({1, 0}).empty());
+  assert(term->UrlAt({5, 1}) == "http://x.io"); // quotes end it
+
+  // A plain click selects nothing and opens nothing
+  _ClickCell(*term, 8, 0, 1);
+  assert(s_opened_urls.empty());
+
+  // With the modifier it opens; off a URL it doesn't
+  SDL_SetModState(TerminalUI::UrlModifier());
+  _ClickCell(*term, 8, 0, 1);
+  _ClickCell(*term, 1, 0, 1);
+  // A drag with the modifier is a selection, not a click
+  Vector2f a = _CellPoint(*term, 4, 0), b = _CellPoint(*term, 11, 0);
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, a.x, a.y));
+  _Send(*term, _Motion(b.x, b.y, SDL_BUTTON_LMASK));
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, b.x, b.y));
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(s_opened_urls.size() == 1 && s_opened_urls[0] == "https://example.com/a?b=1");
+  assert(term->GetSelectedText() == "https://");
+}
+REGISTER_TEST(test_terminal_ui_url_opens_on_modifier_click);
+
+// Alt (Option) + drag selects a rectangle: a column of output.
+void test_terminal_ui_alt_drag_block_selection()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("abc123\r\ndef456\r\nghi789\x1b[?25l");
+  term->is_focused = false;
+  auto drag = [&](int c0, int r0, int c1, int r1) {
+    Vector2f p0 = _CellPoint(*term, c0, r0), p1 = _CellPoint(*term, c1, r1);
+    _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, p0.x, p0.y));
+    _Send(*term, _Motion(p1.x, p1.y, SDL_BUTTON_LMASK));
+    _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, p1.x, p1.y));
+  };
+  term->is_focused = true; // Event() needs focus; drawn unfocused below
+
+  SDL_SetModState(SDL_KMOD_ALT);
+  drag(1, 0, 3, 2);
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(term->sel_block);
+  assert(term->GetSelectedText() == "bc1\nef4\nhi7");
+
+  // Drawn as the rectangle: 3 x 3 cells, none outside it
+  term->is_focused = false;
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto cells = _RectsIn(buf, _UiScheme().default_text);
+  assert(cells.size() == 9);
+  for (const Rect &r : cells) {
+    assert(r.x >= term->m_viewport.x + 1 * term->m_chr_dims.x && r.x <= term->m_viewport.x + 3 * term->m_chr_dims.x);
+  }
+  term->is_focused = true;
+
+  // Dragged the other way round, the same rectangle
+  SDL_SetModState(SDL_KMOD_ALT);
+  drag(3, 2, 1, 0);
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(term->GetSelectedText() == "bc1\nef4\nhi7");
+
+  // A drag without Alt is a plain selection again
+  drag(4, 0, 1, 1);
+  assert(!term->sel_block);
+  std::string text = term->GetSelectedText(); // the rest of row 0, then the start of row 1
+  assert(text.rfind("23", 0) == 0 && text.size() > 5 && text.substr(text.size() - 3) == "\nde");
+}
+REGISTER_TEST(test_terminal_ui_alt_drag_block_selection);
+
 void test_terminal_ui_draw_selection_and_cursor()
 {
   ResourcePack res;
