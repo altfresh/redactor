@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <set>
 
 void test_terminal_keys()
 {
@@ -2593,6 +2594,135 @@ void test_terminal_ui_bold_runs_apart()
   }
 }
 REGISTER_TEST(test_terminal_ui_bold_runs_apart);
+
+// SGR styles a cell keeps: dim, italic, underline (and its style and
+// colour), blink, invisible, strikethrough, overline; each with its "off".
+void test_vt_sgr_cell_styles()
+{
+  using V = VtWindow;
+  VtWindow vt(40, 2);
+  _FeedVt(vt, "\x1b[2ma\x1b[3mb\x1b[22;23mc\x1b[4md\x1b[4:3me\x1b[21mf\x1b[4:0mg\x1b[4:5mh\x1b[24mi");
+  auto attrs = [&](int x) { return vt.screen[x].attrs; };
+  auto ul = [&](int x) { return V::UnderlineOf(attrs(x)); };
+  assert((attrs(0) & V::ATTR_DIM) && !(attrs(0) & V::ATTR_ITALIC));
+  assert((attrs(1) & V::ATTR_DIM) && (attrs(1) & V::ATTR_ITALIC));
+  assert(attrs(2) == 0);
+  assert(ul(3) == V::Underline::Single && ul(4) == V::Underline::Curly && ul(5) == V::Underline::Double);
+  assert(ul(6) == V::Underline::None && ul(7) == V::Underline::Dashed && ul(8) == V::Underline::None);
+
+  _FeedVt(vt, "\x1b[5mj\x1b[25;8mk\x1b[28;9ml\x1b[29;53mm\x1b[55mn");
+  assert(attrs(9) == V::ATTR_BLINK && attrs(10) == V::ATTR_INVISIBLE && attrs(11) == V::ATTR_STRIKE);
+  assert(attrs(12) == V::ATTR_OVERLINE && attrs(13) == 0);
+
+  // The underline colour (58, in either form), kept by underlined cells only;
+  // 59 and 0 drop it, and the 58's numbers aren't codes of their own
+  _FeedVt(vt, "\r\n\x1b[58;2;255;0;0;4mA\x1b[24mB\x1b[4:3;58:5:2mC\x1b[59mD\x1b[58;5;1;31;9m\x1b[0;4mE");
+  const VtWindow::Cell *row = &vt.screen[40];
+  assert(row[0].ul.kind == TermColor::Kind::RGB && row[0].ul.rgb == 0xFF0000FF);
+  assert(row[1].ul.kind == TermColor::Kind::TEXT);
+  assert(row[2].ul.kind == TermColor::Kind::GREEN && V::UnderlineOf(row[2].attrs) == V::Underline::Curly);
+  assert(row[3].ul.kind == TermColor::Kind::TEXT && V::UnderlineOf(row[3].attrs) == V::Underline::Curly);
+  assert(row[4].ul.kind == TermColor::Kind::TEXT && row[4].fg.kind == TermColor::Kind::TEXT);
+  assert(row[4].attrs == (1 << V::ATTR_UNDERLINE_SHIFT));
+}
+REGISTER_TEST(test_vt_sgr_cell_styles);
+
+// The styles drawn: dim text halfway to its background, lines in the text's
+// colour or the underline colour, invisible text not drawn at all.
+void test_terminal_ui_draws_cell_styles()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.terminal", "assets/d2coding.ttf", 20);
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+  auto term = _Ui(res);
+  F32 cw = term->m_chr_dims.x, ch = term->m_chr_dims.y;
+  term->OnRemoteOutput("\x1b[2mD\x1b[0m\x1b[4mU\x1b[0m\x1b[4;58;2;1;2;3mC\x1b[0m\x1b[9mS\x1b[0m\x1b[8mH\x1b[0m"
+                       "\x1b[4:3;58;2;9;9;9mW\x1b[0m\x1b[53mO\x1b[0m\x1b[21mB\x1b[0m");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  Rgba text = _UiScheme().default_text;
+
+  // Dim: each channel halfway to the background (0xEE and 0x10 make 0x7F)
+  assert(_TextColor(buf, "D") == 0x7F7F7FFF);
+  // Invisible: no glyph
+  auto texts = _DrawnText(buf);
+  assert(!_Has(texts, "H") && !_Has(texts, "UCSH"));
+
+  auto in_cell = [&](const Rect &r, int col) {
+    return r.x >= term->m_viewport.x + col * cw - 0.01f && r.x + r.w <= term->m_viewport.x + (col + 1) * cw + 0.01f &&
+           r.y >= term->m_viewport.y && r.y + r.h <= term->m_viewport.y + ch + 0.01f;
+  };
+  auto count_in = [&](Rgba color, int col) {
+    int n = 0;
+    for (const Rect &r : _RectsIn(buf, color)) n += in_cell(r, col) ? 1 : 0;
+    return n;
+  };
+  // Underline (col 1), strikethrough (3), overline (6), double underline (7):
+  // in the text's colour, one line or two across the cell
+  assert(count_in(text, 1) == 1 && count_in(text, 3) == 1 && count_in(text, 6) == 1 && count_in(text, 7) == 2);
+  for (int col : {1, 3, 6}) {
+    for (const Rect &r : _RectsIn(buf, text)) {
+      if (in_cell(r, col)) assert(std::fabs(r.w - cw) < 0.01f);
+    }
+  }
+  // The strikethrough above the underline, the overline at the top
+  F32 under_y = 0, strike_y = 0, over_y = 0;
+  for (const Rect &r : _RectsIn(buf, text)) {
+    if (in_cell(r, 1)) under_y = r.y;
+    if (in_cell(r, 3)) strike_y = r.y;
+    if (in_cell(r, 6)) over_y = r.y;
+  }
+  assert(over_y < strike_y && strike_y < under_y);
+  // SGR 58: the underline in its own colour
+  assert(count_in(0x010203FF, 2) == 1 && count_in(text, 2) == 0);
+  // Curly (col 5): several pieces, at more than one height
+  std::set<F32> heights;
+  int pieces = 0;
+  for (const Rect &r : _RectsIn(buf, 0x090909FF)) {
+    if (in_cell(r, 5)) {
+      pieces++;
+      heights.insert(r.y);
+    }
+  }
+  assert(pieces > 2 && heights.size() > 1);
+
+  // Selected, the lines take the selection's text colour
+  term->sel_start = {0, 0};
+  term->sel_end = {2, 0};
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(count_in(_UiScheme().selection_fg, 2) == 1 && count_in(0x010203FF, 2) == 0);
+}
+REGISTER_TEST(test_terminal_ui_draws_cell_styles);
+
+// Italic text in the italic face, bold italic in the bold italic one, each
+// glyph in its cell like bold.
+void test_terminal_ui_italic_faces()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.terminal", "font.terminal.bold", "font.terminal.italic", "font.terminal.bold_italic"}) {
+    loader.AddFont(id, "assets/d2coding.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("ab\x1b[3mcd\x1b[1mef\x1b[22;23mgh");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto font_of = [&](const std::string &text) -> std::string {
+    for (const auto &cmd : buf.commands) {
+      if (cmd.type == GfxCmd::Type::TEXT && cmd.text == text) return std::string(cmd.resource_path);
+    }
+    return "";
+  };
+  assert(font_of("ab") == "font.terminal" && font_of("gh") == "font.terminal");
+  assert(font_of("c") == "font.terminal.italic" && font_of("d") == "font.terminal.italic");
+  assert(font_of("e") == "font.terminal.bold_italic" && font_of("f") == "font.terminal.bold_italic");
+}
+REGISTER_TEST(test_terminal_ui_italic_faces);
 
 // terminal_letter_spacing: wider cells, each glyph drawn on its own in the
 // middle of its cell (a shaped run would drift off the cells).

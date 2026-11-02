@@ -121,9 +121,18 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 
 ## Phase 2: core terminal features (foot parity)
 
-- [ ] Cell attributes: bold, dim, italic, underline styles (curly, coloured:
-      SGR `4:3`, `58`; parsed but not drawn), strikethrough, invisible, blink.
-      Reverse video is done (`Cell::attrs`).
+- [x] Cell attributes, kept in `Cell::attrs` (16 bits now) and `Cell::ul`
+      (the underline colour), and drawn:
+      - dim (SGR 2): the text halfway to its background;
+      - italic (3), in the font's own Italic or Oblique face, else slanted;
+        bold italic likewise; each glyph in its cell, like bold;
+      - underline: single (4), double (21, `4:2`), curly (`4:3`), dotted
+        (`4:4`) and dashed (`4:5`), in the underline colour (58, 59 off)
+        or the text's;
+      - strikethrough (9), overline (53), invisible (8), and blink (5, 6),
+        hidden in the off half of a 600 ms blink.
+      Each with its "off" code (22-29, 24, 55). A cell is still 32 bytes:
+      a colour's kind is one byte now.
 - [ ] Modes: DECCKM `?1`, `?1003` any-motion, motion reports during `?1002`
       drags, modifier bits in mouse reports, `?1004` focus, `?2026`
       synchronized output, `?1007` alternate scroll, IRM, DECSTR, DECRQM.

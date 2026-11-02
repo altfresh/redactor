@@ -105,12 +105,12 @@ static int _RuneWidth(Rune r)
 }
 
 static
-void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune, U8 attrs = 0)
+void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune, U16 attrs = 0)
 {
   if (cursor.y < 0 || cursor.y >= self.screen_size.y) return;
   if (cursor.x < 0 || cursor.x >= self.screen_size.x) return;
 
-  self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg, attrs};
+  self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg, attrs, (attrs & VtWindow::ATTR_UNDERLINE_MASK) ? self.ul : TermColor{}};
 }
 
 // DEC Special Graphics ("ESC ( 0"), 0x5F-0x7E: the line drawing set that
@@ -354,6 +354,11 @@ static bool _VtExtendedColor(VtWindow &self, int i, bool is_bg, TermColor &out, 
   return false;
 }
 
+static void _VtSetUnderline(VtWindow &self, int style)
+{
+  self.attrs = (U16)((self.attrs & ~VtWindow::ATTR_UNDERLINE_MASK) | (style << VtWindow::ATTR_UNDERLINE_SHIFT));
+}
+
 static
 void _VtSetColorArg(VtWindow &self, int i, int &skip)
 {
@@ -365,13 +370,60 @@ void _VtSetColorArg(VtWindow &self, int i, int &skip)
   case 0:
     self.bg = {};
     self.fg = {};
+    self.ul = {};
     self.attrs = 0;
     break;
   case 1:
     self.attrs |= VtWindow::ATTR_BOLD;
     break;
+  case 2:
+    self.attrs |= VtWindow::ATTR_DIM;
+    break;
   case 22: /* Neither bold nor faint */
-    self.attrs &= ~VtWindow::ATTR_BOLD;
+    self.attrs &= ~(VtWindow::ATTR_BOLD | VtWindow::ATTR_DIM);
+    break;
+  case 3:
+    self.attrs |= VtWindow::ATTR_ITALIC;
+    break;
+  case 23:
+    self.attrs &= ~VtWindow::ATTR_ITALIC;
+    break;
+  case 4: { /* Underline; 4:n picks the style (4:0 is off) */
+    int style = 1;
+    if (_VtSubParams(self, i) >= 1) style = (int)Math::Clamp<I64>(self.state.nums[i + 1], 0, 5);
+    _VtSetUnderline(self, style);
+    break;
+  }
+  case 21: /* Double underline (ECMA-48; kitty, foot, VTE) */
+    _VtSetUnderline(self, 2);
+    break;
+  case 24:
+    _VtSetUnderline(self, 0);
+    break;
+  case 5:
+  case 6:
+    self.attrs |= VtWindow::ATTR_BLINK;
+    break;
+  case 25:
+    self.attrs &= ~VtWindow::ATTR_BLINK;
+    break;
+  case 8:
+    self.attrs |= VtWindow::ATTR_INVISIBLE;
+    break;
+  case 28:
+    self.attrs &= ~VtWindow::ATTR_INVISIBLE;
+    break;
+  case 9:
+    self.attrs |= VtWindow::ATTR_STRIKE;
+    break;
+  case 29:
+    self.attrs &= ~VtWindow::ATTR_STRIKE;
+    break;
+  case 53:
+    self.attrs |= VtWindow::ATTR_OVERLINE;
+    break;
+  case 55:
+    self.attrs &= ~VtWindow::ATTR_OVERLINE;
     break;
   case 7: /* Reverse video */
     self.attrs |= VtWindow::ATTR_REVERSE;
@@ -385,8 +437,11 @@ void _VtSetColorArg(VtWindow &self, int i, int &skip)
   case 48: /* Extended BG */
     if (_VtExtendedColor(self, i, true, color, skip)) self.bg = color;
     break;
-  case 58: /* Underline color: not drawn yet, but its params aren't SGR codes */
-    _VtExtendedColor(self, i, false, color, skip);
+  case 58: /* Underline colour */
+    if (_VtExtendedColor(self, i, false, color, skip)) self.ul = color;
+    break;
+  case 59:
+    self.ul = {};
     break;
   case 39:
     self.fg = {};
@@ -403,8 +458,7 @@ void _VtSetColorArg(VtWindow &self, int i, int &skip)
       else
         self.fg = color;
     }
-    // Other codes (bold, italic, underline, blink...) are styles cells
-    // don't have yet: they leave the colors alone.
+    // Other codes (fonts, frames...) leave everything alone.
     break;
   }
   // Sub-parameters of a code (4:3, a curly underline) are part of it.
@@ -534,6 +588,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.wrap_next = false;
       self.bg = {};
       self.fg = {};
+      self.ul = {};
       self.attrs = 0;
       self.charsets[0] = self.charsets[1] = 'B';
       self.charset_shift = 0;
@@ -997,7 +1052,9 @@ auto VtWindow::Write(std::span<U8> bytes) -> void
 // A cell nothing was written to, or only spaces without a background.
 static bool _VtBlank(const VtWindow::Cell &c)
 {
-  return c.rune == ' ' && c.bg.kind == TermColor::Kind::TEXT && !(c.attrs & VtWindow::ATTR_REVERSE);
+  // An underlined or struck-through space shows
+  constexpr U16 SHOWN = VtWindow::ATTR_REVERSE | VtWindow::ATTR_UNDERLINE_MASK | VtWindow::ATTR_STRIKE | VtWindow::ATTR_OVERLINE;
+  return c.rune == ' ' && c.bg.kind == TermColor::Kind::TEXT && !(c.attrs & SHOWN);
 }
 
 // The main screen at a new size: its lines (the scrollback's rows and the

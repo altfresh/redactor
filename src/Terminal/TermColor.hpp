@@ -4,7 +4,8 @@
 
 struct TermColor
 {
-  enum class Kind 
+  // One byte, so a cell's three colours stay small.
+  enum class Kind : U8
   {
     TEXT,
     BLACK,
