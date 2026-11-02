@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <cassert>
 
+#ifndef REDACTOR_VERSION
+#define REDACTOR_VERSION "dev"
+#endif
+
 void VtWindow::Screen::Reset(I64 w, I64 h)
 {
   w = Math::Max<I64>(w, 0);
@@ -247,6 +251,25 @@ void _VtReset(VtWindow &self)
   self.osc_buf.clear();
 }
 
+static void _VtRespondF(VtWindow &self, const char *response, ...);
+
+// The colour of palette entry `index` (0-15 the scheme's, 16-255 xterm's).
+static auto _VtPaletteRgb(const VtWindow &self, int index) -> Rgba
+{
+  if (index < 8) return self.colors.dark[index];
+  if (index < 16) return self.colors.light[index - 8];
+  return TermColor::From256(index).rgb;
+}
+
+// An OSC colour reply: "rgb:rrrr/gggg/bbbb", each channel's byte twice,
+// ended as the query was (BEL or ST).
+static void _VtRespondColor(VtWindow &self, const char *prefix, Rgba c)
+{
+  int r = (int)(c >> 24) & 0xFF, g = (int)(c >> 16) & 0xFF, b = (int)(c >> 8) & 0xFF;
+  _VtRespondF(self, "\x1b]%srgb:%02x%02x/%02x%02x/%02x%02x%s", prefix, r, r, g, g, b, b,
+              self.state.osc_bel ? "\x07" : "\x1b\\");
+}
+
 static
 void _VtHandleOsc(VtWindow &self)
 {
@@ -262,7 +285,217 @@ void _VtHandleOsc(VtWindow &self)
 
   if (num_str == "0" || num_str == "2") {
     self.title = std::string(arg_str);
+  } else if (num_str == "4") {
+    // OSC 4 ; index ; spec [; index ; spec ...]: a "?" spec asks for the
+    // colour. Setting the palette isn't supported; those pairs are skipped.
+    std::string_view rest = arg_str;
+    while (!rest.empty()) {
+      size_t a = rest.find(';');
+      if (a == std::string_view::npos) break;
+      std::string_view idx = rest.substr(0, a);
+      rest = rest.substr(a + 1);
+      size_t b = rest.find(';');
+      std::string_view spec = rest.substr(0, b);
+      rest = b == std::string_view::npos ? std::string_view() : rest.substr(b + 1);
+      int index = 0;
+      bool ok = !idx.empty() && idx.size() <= 3;
+      for (char ch : idx) {
+        if (ch < '0' || ch > '9') ok = false;
+        else index = index * 10 + (ch - '0');
+      }
+      if (ok && index <= 255 && spec == "?") {
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "4;%d;", index);
+        _VtRespondColor(self, prefix, _VtPaletteRgb(self, index));
+      }
+    }
+  } else if (num_str == "10" || num_str == "11" || num_str == "12") {
+    // OSC 10 / 11 / 12 ; ?: the text, background and cursor colours. Further
+    // arguments go to the next ones (OSC 10 ; ? ; ? asks for 10 and 11).
+    int which = num_str[1] - '0' + 10;
+    std::string_view rest = arg_str;
+    while (which <= 12) {
+      size_t a = rest.find(';');
+      std::string_view spec = rest.substr(0, a);
+      if (spec == "?") {
+        Rgba c = which == 11 ? self.colors.background : self.colors.default_text;
+        char prefix[8];
+        snprintf(prefix, sizeof(prefix), "%d;", which);
+        _VtRespondColor(self, prefix, c);
+      }
+      if (a == std::string_view::npos) break;
+      rest = rest.substr(a + 1);
+      which++;
+    }
   }
+}
+
+// The SGR parameters of a colour: base 30 the text's, 40 the background's,
+// 58 the underline's. Empty for the default.
+static auto _VtSgrColor(const TermColor &c, int base) -> std::string
+{
+  char buf[32];
+  if (c.kind == TermColor::Kind::TEXT) return "";
+  if (c.kind == TermColor::Kind::RGB) {
+    snprintf(buf, sizeof(buf), ";%d:2::%d:%d:%d", base == 58 ? 58 : base + 8,
+             (int)(c.rgb >> 24) & 0xFF, (int)(c.rgb >> 16) & 0xFF, (int)(c.rgb >> 8) & 0xFF);
+  } else if (base == 58) {
+    snprintf(buf, sizeof(buf), ";58:5:%d", (int)c.kind - 1 + (c.is_bright ? 8 : 0));
+  } else {
+    snprintf(buf, sizeof(buf), ";%d", base + (c.is_bright ? 60 : 0) + (int)c.kind - 1);
+  }
+  return buf;
+}
+
+// The printing pen as SGR parameters ("0;1;31"), for DECRQSS.
+static auto _VtSgrState(const VtWindow &self) -> std::string
+{
+  std::string out = "0";
+  U16 a = self.attrs;
+  if (a & VtWindow::ATTR_BOLD) out += ";1";
+  if (a & VtWindow::ATTR_DIM) out += ";2";
+  if (a & VtWindow::ATTR_ITALIC) out += ";3";
+  switch (VtWindow::UnderlineOf(a)) {
+  case VtWindow::Underline::None: break;
+  case VtWindow::Underline::Single: out += ";4"; break;
+  default: out += ";4:" + std::to_string((int)VtWindow::UnderlineOf(a)); break;
+  }
+  if (a & VtWindow::ATTR_BLINK) out += ";5";
+  if (a & VtWindow::ATTR_REVERSE) out += ";7";
+  if (a & VtWindow::ATTR_INVISIBLE) out += ";8";
+  if (a & VtWindow::ATTR_STRIKE) out += ";9";
+  if (a & VtWindow::ATTR_OVERLINE) out += ";53";
+  out += _VtSgrColor(self.fg, 30);
+  out += _VtSgrColor(self.bg, 40);
+  out += _VtSgrColor(self.ul, 58);
+  return out;
+}
+
+static auto _HexDecode(std::string_view hex, std::string &out) -> bool
+{
+  if (hex.size() % 2) return false;
+  out.clear();
+  for (size_t i = 0; i < hex.size(); i += 2) {
+    int v = 0;
+    for (size_t k = i; k < i + 2; k++) {
+      char ch = hex[k];
+      int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+      if (d < 0) return false;
+      v = v * 16 + d;
+    }
+    out += (char)v;
+  }
+  return true;
+}
+
+static auto _HexEncode(std::string_view s) -> std::string
+{
+  static const char *DIGITS = "0123456789ABCDEF";
+  std::string out;
+  for (unsigned char ch : s) {
+    out += DIGITS[ch >> 4];
+    out += DIGITS[ch & 15];
+  }
+  return out;
+}
+
+// What XTGETTCAP answers: terminfo capabilities in terminfo's own
+// notation, as foot and kitty send them. nullptr value: a boolean one.
+struct _VtTermcap { const char *name; const char *value; };
+static const _VtTermcap VT_TERMCAPS[] = {
+  {"TN", "xterm-256color"},
+  {"Co", "256"},
+  {"colors", "256"},
+  {"RGB", nullptr},
+  {"Tc", nullptr},
+  {"Su", nullptr},
+  {"Smulx", "\\E[4:%p1%dm"},
+  {"Setulc", "\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm"},
+  {"Ss", "\\E[%p1%d q"},
+  {"Se", "\\E[2 q"},
+  {"Sync", "\\E[?2026%?%p1%{1}%-%tl%eh%;"},
+  {"BE", "\\E[?2004h"},
+  {"BD", "\\E[?2004l"},
+  {"PS", "\\E[200~"},
+  {"PE", "\\E[201~"},
+  {"fsl", "^G"},
+  {"tsl", "\\E]2;"},
+};
+
+// A DCS that ended: XTGETTCAP (DCS + q hex-names ST) and DECRQSS
+// (DCS $ q setting ST) are answered.
+static void _VtHandleDcs(VtWindow &self)
+{
+  std::string_view s = self.osc_buf;
+  if (s.substr(0, 2) == "+q") {
+    // One reply a name: 1 and its value (hex) if we have it, 0 if not.
+    std::string_view rest = s.substr(2);
+    while (!rest.empty()) {
+      size_t semi = rest.find(';');
+      std::string_view hex = rest.substr(0, semi);
+      rest = semi == std::string_view::npos ? std::string_view() : rest.substr(semi + 1);
+      std::string name;
+      const _VtTermcap *found = nullptr;
+      if (_HexDecode(hex, name)) {
+        for (auto &cap : VT_TERMCAPS) {
+          if (name == cap.name) found = &cap;
+        }
+      }
+      std::string hex_s(hex);
+      if (!found) {
+        _VtRespondF(self, "\x1bP0+r%s\x1b\\", hex_s.c_str());
+      } else if (!found->value) {
+        _VtRespondF(self, "\x1bP1+r%s\x1b\\", hex_s.c_str());
+      } else {
+        _VtRespondF(self, "\x1bP1+r%s=%s\x1b\\", hex_s.c_str(), _HexEncode(found->value).c_str());
+      }
+    }
+  } else if (s.substr(0, 2) == "$q") {
+    std::string_view what = s.substr(2);
+    std::string value;
+    if (what == "m") {
+      value = _VtSgrState(self) + "m";
+    } else if (what == "r") {
+      value = std::to_string(self.scroll_top + 1) + ";" + std::to_string(self.scroll_bottom + 1) + "r";
+    } else if (what == " q") {
+      int n = 0;
+      if (self.cursor_style_set) n = (int)self.cursor_style * 2 + (self.cursor_blink ? 1 : 2);
+      value = std::to_string(n) + " q";
+    } else if (what == "\"p") {
+      value = "64;1\"p"; // DECSCL: VT400-level, 7-bit controls
+    }
+    if (value.empty()) {
+      _VtRespondF(self, "\x1bP0$r\x1b\\");
+    } else {
+      _VtRespondF(self, "\x1bP1$r%s\x1b\\", value.c_str());
+    }
+  }
+}
+
+// `width` columns of tab stops, every 8 columns from column `from` on.
+static void _VtDefaultTabStops(VtWindow &self, I64 from, I64 width)
+{
+  self.tab_stops.resize((UZ)Math::Max<I64>(width, 0));
+  for (I64 x = Math::Max<I64>(from, 0); x < (I64)self.tab_stops.size(); x++) {
+    self.tab_stops[(UZ)x] = x > 0 && x % 8 == 0;
+  }
+}
+
+// HT / CHT: to the `count`th next tab stop, or the last column. CBT
+// (count < 0): back to the previous ones, or the first.
+static void _VtTab(VtWindow &self, I64 count)
+{
+  I64 last = self.screen_size.x - 1;
+  if (last < 0) return;
+  I64 x = Math::Clamp<I64>(self.cursor.x, 0, last);
+  for (; count > 0 && x < last; count--) {
+    do x++; while (x < last && !self.tab_stops[(UZ)x]);
+  }
+  for (; count < 0 && x > 0; count++) {
+    do x--; while (x > 0 && !self.tab_stops[(UZ)x]);
+  }
+  self.cursor.x = x;
+  self.wrap_next = false;
 }
 
 static
@@ -286,11 +519,7 @@ void _VtFlush(VtWindow &self)
       self.wrap_next = false;
       self.cursor.x = 0;
     } else if (byte == '\t') {
-      self.wrap_next = false;
-      self.cursor.x = (self.cursor.x / 8 + 1) * 8;
-      if (self.cursor.x >= self.screen_size.x) {
-        self.cursor.x = self.screen_size.x - 1;
-      }
+      _VtTab(self, 1);
     } else if (byte >= ' ') {
       _VtPrintRune(self, _VtCharsetRune(self, byte));
     } else if (byte == 0x0E) { /* SO: G1 */
@@ -547,9 +776,14 @@ void _VtFeed(VtWindow &self, U8 byte)
     if (byte == '[') {
       self.state.kind = VtState::Kind::CSI;
     } else if (byte == 'P' || byte == 'X' || byte == '^' || byte == '_') {
-      /* DCS, SOS, PM, APC: skipped up to ST */
+      /* DCS, SOS, PM, APC: up to ST; a DCS's start is kept */
       self.state.kind = VtState::Kind::STRING;
+      self.state.string_kind = byte;
+      self.osc_buf.clear();
       self.feed.clear();
+    } else if (byte == 'H') { // HTS: a tab stop at the cursor
+      if (self.cursor.x >= 0 && self.cursor.x < (I64)self.tab_stops.size()) self.tab_stops[(UZ)self.cursor.x] = 1;
+      _VtReset(self);
     } else if (byte >= 0x20 && byte <= 0x2F) {
       /* ESC ( B, ESC ) 0, ESC # 8, ESC % G, ...: the final byte is still to come */
       self.state.intermediate = byte;
@@ -616,6 +850,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.alt_scroll = true;
       self.mouse_tracking = 0;
       self.mouse_reporting = false;
+      _VtDefaultTabStops(self, 0, self.screen_size.x);
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -656,10 +891,15 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.kind = VtState::Kind::STRING_ESCAPE;
     } else if (byte == 0x18 || byte == 0x1A) { /* CAN, SUB: abort */
       _VtReset(self);
+    } else if (self.state.string_kind == 'P') {
+      // Requests are short; a longer DCS (a sixel image) isn't one.
+      if (self.osc_buf.size() < 4096) self.osc_buf += (char)byte;
+      else self.state.string_kind = 0;
     }
     break;
   case VtState::Kind::STRING_ESCAPE:
     if (byte == '\\') {
+      if (self.state.string_kind == 'P') _VtHandleDcs(self);
       _VtReset(self);
     } else {
       // An ESC not followed by '\\' ends the string and starts a sequence
@@ -670,6 +910,7 @@ void _VtFeed(VtWindow &self, U8 byte)
     break;
   case VtState::Kind::OSC:
     if (byte == '\x07') {
+      self.state.osc_bel = true;
       _VtHandleOsc(self);
       _VtReset(self);
     } else if (byte == '\x1b') {
@@ -706,6 +947,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.is_private = true;
     } else if (byte == '>') {
       self.state.is_gt = true;
+    } else if (byte == '=') {
+      self.state.is_eq = true;
     } else if (byte >= 0x20 && byte <= 0x2F) {
       self.state.intermediate = byte; // e.g. SP before q in DECSCUSR
     } else if (byte >= 'A' && byte <= 'D') {
@@ -728,6 +971,19 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.x > self.screen_size.x-1) self.cursor.x = self.screen_size.x-1;
       if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
       self.wrap_next = false;
+      _VtReset(self);
+    } else if (byte == 'I') { /* CHT: forward n tab stops */
+      _VtTab(self, self.state.n == 0 ? 1 : self.state.n);
+      _VtReset(self);
+    } else if (byte == 'Z') { /* CBT: back n tab stops */
+      _VtTab(self, -(self.state.n == 0 ? 1 : self.state.n));
+      _VtReset(self);
+    } else if (byte == 'g') { /* TBC: 0 clears the stop at the cursor, 3 all */
+      if (self.state.n == 0 && self.cursor.x >= 0 && self.cursor.x < (I64)self.tab_stops.size()) {
+        self.tab_stops[(UZ)self.cursor.x] = 0;
+      } else if (self.state.n == 3) {
+        std::fill(self.tab_stops.begin(), self.tab_stops.end(), 0);
+      }
       _VtReset(self);
     } else if (byte == 'E') { /* Cursor Next Line */
       if (self.state.n == 0) self.state.n = 1;
@@ -988,7 +1244,9 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else if (byte == 'q') {
       /* DECSCUSR — cursor style (CSI Ps SP q) */
-      if (self.state.intermediate == 0x20) {
+      if (self.state.is_gt) { /* XTVERSION (CSI > q): name and version */
+        _VtRespondF(self, "\x1bP>|Redactor %s\x1b\\", REDACTOR_VERSION);
+      } else if (self.state.intermediate == 0x20) {
         switch (self.state.n) {
         case 0:                 self.cursor_style_set = false;                      break;
         case 1: case 2: self.cursor_style = VtWindow::CursorStyle::Block;     break;
@@ -1011,8 +1269,11 @@ void _VtFeed(VtWindow &self, U8 byte)
       case 13:
         _VtRespondF(self, "\x1b[3;0;0t"); // Report position
         break;
-      case 14:
-        _VtRespondF(self, "\x1b[4;%d;%dt", self.screen_size.y * 16, self.screen_size.x * 8); // Report pixel size (estimate)
+      case 14: // the text area's size in pixels
+        _VtRespondF(self, "\x1b[4;%d;%dt", (int)(self.screen_size.y * self.cell_pixels.y), (int)(self.screen_size.x * self.cell_pixels.x));
+        break;
+      case 16: // a cell's
+        _VtRespondF(self, "\x1b[6;%d;%dt", (int)self.cell_pixels.y, (int)self.cell_pixels.x);
         break;
       case 18:
         _VtRespondF(self, "\x1b[8;%d;%dt", (int)self.screen_size.y, (int)self.screen_size.x); // Report chars size
@@ -1048,7 +1309,10 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'c') { /* Device Attributes (DA) */
-      if (self.state.is_gt) {
+      if (self.state.is_eq) {
+        /* Tertiary DA (CSI = c): the unit ID, zeros as in xterm and foot */
+        _VtRespondF(self, "\x1bP!|00000000\x1b\\");
+      } else if (self.state.is_gt) {
         /* Secondary DA (CSI > c) — respond as xterm */
         _VtRespondF(self, "\x1b[>41;0;0c");
       } else {
@@ -1134,6 +1398,7 @@ VtWindow::VtWindow(I16 width, I16 height)
   this->screen.Reset(width, height);
   this->scroll_top = 0;
   this->scroll_bottom = height > 0 ? height - 1 : 0;
+  _VtDefaultTabStops(*this, 0, width);
 }
 
 auto VtWindow::Write(std::span<U8> bytes) -> void
@@ -1331,6 +1596,8 @@ void VtWindow::Resize(I16 width, I16 height)
 {
   // The kept screen is the old size; the program draws again after a resize anyway.
   this->synchronized = false;
+  // Stops set or cleared are kept; new columns get the default ones.
+  _VtDefaultTabStops(*this, (I64)this->tab_stops.size(), width);
 
   if (width <= 0 || height <= 0) {
     this->screen.Reset(0, 0);

@@ -151,11 +151,23 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       - DECSTR (`CSI ! p`): soft reset of the modes, margins, pen,
         charsets and saved cursor; the screen stays.
       DECRQM answers for all of them; RIS resets them.
-- [ ] Tab stops: HTS, TBC, CHT, CBT.
-- [ ] Replies: XTVERSION, DA3, XTGETTCAP, DECRQSS, real cell pixel sizes for
-      `CSI 14/16 t` (today a guessed 8×16).
-- [ ] OSC 4/10/11/12 colour queries (Neovim and fish detect light or dark from
-      them), OSC 7 cwd (new tabs open there), OSC 8 hyperlinks, OSC 52
+- [x] Tab stops: HTS (`ESC H`), TBC (`CSI g`, `CSI 3 g`), CHT and CBT
+      (`CSI n I` / `Z`); every 8 columns at first, in new columns after a
+      resize, and after RIS.
+- [x] Replies:
+      - XTVERSION (`CSI > q`): `Redactor <version>`; DA3 (`CSI = c`);
+      - XTGETTCAP (`DCS + q`): `TN`, `Co`/`colors`, `RGB`, `Tc`, `Su`,
+        `Smulx`, `Setulc`, `Ss`/`Se`, `Sync`, bracketed paste (`BE`, `BD`,
+        `PS`, `PE`), `tsl`/`fsl`; 0 for the rest;
+      - DECRQSS (`DCS $ q`): SGR (`m`), margins (`r`), cursor style
+        (`SP q`), `"p`;
+      - `CSI 14 t` and `CSI 16 t` with the real cell size (was a guessed
+        8×16).
+- [x] Colour queries: OSC 10/11/12 (text, background, cursor) and
+      OSC 4 (palette), answered with the colours drawn, ended as asked (BEL
+      or ST). Neovim and fish detect light or dark from them. Setting colours
+      by OSC isn't supported yet.
+- [ ] OSC 7 cwd (new tabs open there), OSC 8 hyperlinks, OSC 52
       clipboard, OSC 133 prompt marks (jump between prompts, select a
       command's output), OSC 9/777 notifications (an agent run finished),
       title stack `CSI 22/23 t`.
