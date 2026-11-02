@@ -176,17 +176,27 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
 }
 
 void ClaudeBridge::Stop() {
-  std::lock_guard<std::mutex> lock(mtx);
-  if (!running) return;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!running) return;
+    this->running = false;
+#if !defined(REDACTOR_WEB)
+    active_client.reset();
+#endif
+  }
 
 #if !defined(REDACTOR_WEB)
-  active_client.reset();
+  // Not under mtx: stop() joins the connection threads, and a closing
+  // connection's callback takes mtx (as RedactorServer::Stop).
   if (server) {
     server->stop();
     server = Box<ix::WebSocketServer>();
   }
 #endif
-  has_last_selection = false;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    has_last_selection = false;
+  }
   {
     std::lock_guard<std::mutex> inbox_lock(inbox_mtx);
     inbox.clear();
@@ -197,7 +207,6 @@ void ClaudeBridge::Stop() {
     lockfile_path.clear();
   }
 
-  this->running = false;
   Doctor::LogInfo("ClaudeBridge: Stopped Claude IDE server");
 }
 
