@@ -23,9 +23,9 @@
 //   HexView::top_row (U64), HexView::VisibleRows() const -> U64   first row shown, rows that fit the last drawn rect
 //   HexView::CellRect(U64 offset) const -> Rect         the byte's hex cell in window coordinates, as last drawn
 //   HexView::StatusText() -> std::string                "Offset 0x10 (16): 0x41 = 65 'A'"; no quoted char for a byte outside 0x20..0x7e; " (N bytes sel)" appended when N > 1; "Empty file" for 0 bytes
-//   HexView::Draw(Editor&, Rect, GfxBuilder&, ResourcePack&) / Event(Editor&, SDL_Event&, ResourcePack&) -> bool, like ImageView's
+//   HexView : ContentView (ContentKind::HEX); Draw(Editor&, Rect, GfxBuilder&, ResourcePack&) / Event(Editor&, SDL_Event&, ResourcePack&) -> bool overrides
 //   HexView keys: Left/Right +-1 byte, Up/Down +-16, Home/End to the row's first/last byte, PageDown/PageUp a screen of rows; Shift extends the selection
-//   Editor: Box<HexView> hex_view; bool IsHex() const; HexView *Hex() const;  (plugs in where image_view does: Draw, Event, scrollbars, minimap, autosave)
+//   Editor: content_view holds it; bool IsHex() const; HexView *Hex() const; HasTextContent() false (no scrollbars, minimap, autosave)
 //   Editor(lsp, hl, res, registry, path) on a binary file makes a hex editor (no BinaryFileError, no buffer of the file, never the system app); images keep ImageView
 //   Editor::ReopenAsHex() -> bool / Editor::ReopenAsText() -> bool  in place, same tab
 //   Command "view.reopenAsHex", title "Reopen Editor as Hex": any file tab not already hex and not dirty (else not enabled: Execute returns false)

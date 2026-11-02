@@ -103,9 +103,10 @@ About 130 of the 287 binding functions were parallel copies, and the shared core
 ### 3. Editor
 - Done: `DebouncedRequest` and `DiskSync.cpp` (#503), image view as a nullable `Box` (#504), table
   flags split into `CanShowTable` and `IsTableShown` (#505), `GhostText` (#506).
-- Next: a `ContentView` base with `Box<ContentView>` dispatch for table and image. The merge view
-  stays an overlay slot; the diff view is a text mode, not a content view. M.
-- Then: the ~15 `is_diff` gates become `IsEditable()` plus a diff-segment provider. M.
+- Done: a `ContentView` base; table, image and hex are one `Box<ContentView> content_view` with
+  virtual `Draw`/`Event`, and `HasTextContent()` replaces the `!IsImage() && !IsHex()` gates. The
+  merge view stays an overlay slot; the diff view is a text mode, not a content view.
+- Next: the ~15 `is_diff` gates become `IsEditable()` plus a diff-segment provider. M.
 - Then: review and hunk code into `ReviewEditor.cpp`; split `Editor::Event` by input domain. M each.
 - Later: a `VimHost` seam; VimEngine has about 300 direct `editor.` uses. L.
 

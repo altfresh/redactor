@@ -1619,7 +1619,7 @@ void test_table_view_measures_with_the_render_font()
   ed.SetCanShowTable(true);
   ed.ToggleTableView(pack);
   assert(pack.font_phase == FontPhase::LAYOUT);              // the caller's phase is put back
-  assert(ed.table_view->ColWidth(1) >= needed(widest) - 0.5f); // wide enough for the drawn text
+  assert(ed.Table()->ColWidth(1) >= needed(widest) - 0.5f); // wide enough for the drawn text
   loader.Destroy();
 }
 REGISTER_TEST(test_table_view_measures_with_the_render_font);
