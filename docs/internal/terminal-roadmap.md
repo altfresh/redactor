@@ -63,10 +63,13 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       for the shell on Unix, local and remote (launched from Finder it got no
       `TERM`; launched from another terminal it got that one's). Windows
       (ConPTY) unchanged. A `terminal.term` setting can come with Phase 1.
-- [ ] Toolbar: zoom buttons use non-compact `PutIconButton` (18px icon, 10px
-      vertical padding in a 26px bar); tab and window buttons use 12px icons;
-      "+" and "||" are text. One icon size, compact padding, vertical centring.
-      Window buttons on the left on macOS in `--terminal` mode.
+- [x] Toolbar: one button size and one 12px icon size, vertically centred
+      (the zoom buttons were 18px icons with 10px padding, taller than the bar,
+      and sat below the window buttons); "+" and "||" are icons now; a divider
+      between the terminal's buttons and the window's.
+- [ ] Window buttons on the left on macOS in `--terminal` mode.
+- [ ] Active terminal tab: its accent is a left border (`SetBorder` is top,
+      bottom, left, right); decide whether it was meant as an underline.
 
 ## Phase 1: settings (Terminal section in SettingsView)
 

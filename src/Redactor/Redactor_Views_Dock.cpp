@@ -308,6 +308,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
           ui.End();
 }
 
+// The terminal panel's tab bar: its height, and the one icon size in it.
+static constexpr F32 TERM_BAR_H = 26;
+static constexpr F32 TERM_BAR_ICON = 12;
+
 void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.layout.show_term) {
@@ -325,9 +329,46 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
           ui.SetID("terminal_titlebar");
           window.titlebar_hash = ui.current->hash;
         }
-        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(26));
+        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(TERM_BAR_H));
+        ui.SetAlign(0, 0.5f);
         ui.SetColor(0x1E1E1EFF);
         ui.SetBorder(0, 0, 0x333333FF, 0);
+
+        // Every button is one size, its icon centered in it: before, the
+        // zoom buttons were 18px icons with 10px padding (taller than the
+        // bar), the window buttons 12px, and "+" and "||" text.
+        auto BarButton = [&](ConstCStr id, ConstCStr icon, ConstCStr tooltip, bool active = false) -> bool {
+          bool clicked = false;
+          ui.BeginRow();
+            ui.SetID(id);
+            if (tooltip) PutTooltip(ui, tooltip);
+            ui.SetDims(ui.DimPx(TERM_BAR_H), ui.DimProp(1.0f));
+            ui.SetAlign(0.5f, 0.5f);
+            ui.SetPointerCursor();
+            bool hovered = ui.IsHovered();
+            if (active) ui.SetColor(0x007ACC66);
+            else if (hovered) ui.SetColor(0x333333FF);
+            Rgba color = (active || hovered) ? 0xFFFFFFFF : 0xAAAAAAFF;
+            if (icon) {
+              ui.MediaImage(icon, TERM_BAR_ICON, color);
+            } else {
+              // Split: a box divided in two, drawn as no icon has it
+              ui.BeginRow();
+                ui.SetInteractive(false);
+                ui.SetDims(ui.DimPx(TERM_BAR_ICON), ui.DimPx(TERM_BAR_ICON - 2));
+                ui.SetBorder(color);
+                ui.SetAlign(0.5f, 0.5f);
+                ui.BeginRow();
+                  ui.SetInteractive(false);
+                  ui.SetDims(ui.DimPx(1), ui.DimProp(1.0f));
+                  ui.SetColor(color);
+                ui.End();
+              ui.End();
+            }
+            clicked = ui.IsClicked();
+          ui.End();
+          return clicked;
+        };
 
         // Drag-to-reorder: while a tab is held, crossing a neighbouring tab's
         // midpoint swaps the two, so the tab follows the cursor (and a click
@@ -351,7 +392,8 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
               tab_centers[i] = fe->rect.x + fe->rect.w * 0.5f;
             }
             ui.SetPointerCursor();
-            ui.SetPadding(8, 4);
+            ui.SetPadding(8, 0);
+            ui.SetDims(ui.DimAuto(), ui.DimProp(1.0f));
             ui.SetAlign(0, 0.5f);
             if (is_active) {
               ui.SetColor(0x2D2D2DFF);
@@ -363,7 +405,7 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
               ui.SetColor(0x252526FF);
             }
 
-            ui.MediaImage("img.icons.term", 12, is_active ? 0xFFFFFFFF : 0x888888FF);
+            ui.MediaImage("img.icons.term", TERM_BAR_ICON, is_active ? 0xFFFFFFFF : 0x888888FF);
             ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
             ui.MediaText("font.ui", title, is_active ? 0xFFFFFFFF : 0xAAAAAAFF);
 
@@ -373,7 +415,8 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
                 ui.SetID((UZ)(0x8E80 + i));
                 ui.SetPointerCursor();
                 ui.SetPadding(2, 2);
-                ui.MediaImage("img.icons.close", 10, ui.IsHovered() ? 0xFFFFFFFF : 0x777777FF);
+                ui.SetAlign(0.5f, 0.5f);
+                ui.MediaImage("img.icons.close", TERM_BAR_ICON - 2, ui.IsHovered() ? 0xFFFFFFFF : 0x777777FF);
                 if (ui.IsClicked()) {
                   tab_to_close = (int)i;
                 }
@@ -403,62 +446,38 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
         }
 
         // '+' button to add new terminal tab
-        ui.BeginRow();
-          ui.SetID("new_term_tab");
-          ui.SetPointerCursor();
-          ui.SetPadding(6, 4);
-          ui.SetAlign(0.5f, 0.5f);
-          if (ui.IsHovered()) ui.SetColor(0x333333FF);
-          ui.MediaText("font.ui", "+", 0xAAAAAAFF);
-          if (ui.IsClicked()) {
-            window.CreateTerminal();
-          }
-        ui.End();
+        if (BarButton("new_term_tab", "img.icons.expand", "New Terminal")) {
+          window.CreateTerminal();
+        }
 
         // Spacer
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.End();
 
-        ui.BeginRow();
-          ui.SetID("term_split_btn");
-          ui.SetPointerCursor();
-          ui.SetPadding(6, 4);
-          ui.SetAlign(0.5f, 0.5f);
-          if (window.split_terminal) ui.SetColor(0x007ACC66);
-          else if (ui.IsHovered()) ui.SetColor(0x333333FF);
-          ui.MediaText("font.ui", "||", window.split_terminal ? 0xFFFFFFFF : 0xAAAAAAFF);
-          if (ui.IsClicked()) {
-            window.ToggleSplitTerminal();
-          }
-        ui.End();
-
-        if (PutIconButton(ui, "img.icons.expand", 18, "term_zoom_in", false, "Zoom In")) {
+        if (BarButton("term_split_btn", nullptr, "Split Terminal", window.split_terminal)) {
+          window.ToggleSplitTerminal();
+        }
+        if (BarButton("term_zoom_in", "img.icons.expand", "Zoom In")) {
           window.terminal_font_scale = Math::Clamp(window.terminal_font_scale + 0.1f, 0.25f, 4.0f);
         }
-        if (PutIconButton(ui, "img.icons.collapse", 18, "term_zoom_out", false, "Zoom Out")) {
+        if (BarButton("term_zoom_out", "img.icons.collapse", "Zoom Out")) {
           window.terminal_font_scale = Math::Clamp(window.terminal_font_scale - 0.1f, 0.25f, 4.0f);
         }
 
-        auto BarButton = [&](ConstCStr id, ConstCStr icon) -> bool {
-          bool clicked = false;
-          ui.BeginRow();
-            ui.SetID(id);
-            ui.SetPointerCursor();
-            ui.SetPadding(6, 4);
-            ui.SetAlign(0.5f, 0.5f);
-            if (ui.IsHovered()) ui.SetColor(0x333333FF);
-            ui.MediaImage(icon, 12, 0x888888FF);
-            clicked = ui.IsClicked();
-          ui.End();
-          return clicked;
-        };
-
         if (standalone) {
-          if (BarButton("term_minimize", "img.icons.minimize")) SDL_MinimizeWindow(window.sdl_window);
-          if (BarButton("term_maximize", "img.icons.maximize")) MaximizeOrRestore(window.sdl_window);
-          if (BarButton("term_close_window", "img.icons.close")) RequestCloseWindow(window);
-        } else if (BarButton("close_term_dock", "img.icons.close")) {
+          // A divider: the window's minimize reads like the zoom out next to it
+          ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+          ui.BeginRow();
+            ui.SetInteractive(false);
+            ui.SetDims(ui.DimPx(1), ui.DimPx(TERM_BAR_ICON + 4));
+            ui.SetColor(0x444444FF);
+          ui.End();
+          ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+          if (BarButton("term_minimize", "img.icons.minimize", "Minimize")) SDL_MinimizeWindow(window.sdl_window);
+          if (BarButton("term_maximize", "img.icons.maximize", "Maximize")) MaximizeOrRestore(window.sdl_window);
+          if (BarButton("term_close_window", "img.icons.close", "Close Window")) RequestCloseWindow(window);
+        } else if (BarButton("close_term_dock", "img.icons.close", "Close Panel")) {
           window.layout.show_term = false;
           if (window.GetEditor()) window.GetEditor()->is_focused = true;
         }

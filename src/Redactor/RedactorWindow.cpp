@@ -361,6 +361,11 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
 }
 
 
+void PutTooltip(UiBuilder &ui, ConstCStr text)
+{
+  s_tooltip_regs.push_back({ui.current->hash, text});
+}
+
 // compact: the text Button's vertical padding, so icons sit at the same height as labels in a bar.
 bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
                    bool selected, ConstCStr tooltip, bool compact)
@@ -369,7 +374,7 @@ bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
 
   ui.BeginRow();
     ui.SetID(id);
-    if (tooltip) s_tooltip_regs.push_back({ui.current->hash, tooltip});
+    if (tooltip) PutTooltip(ui, tooltip);
     if (ui.IsHovered() || selected) {
       ui.SetColor(0x444444FF);
     }
