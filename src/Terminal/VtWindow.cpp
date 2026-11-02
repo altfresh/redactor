@@ -976,8 +976,202 @@ auto VtWindow::Write(std::span<U8> bytes) -> void
   }
 }
 
+// A cell nothing was written to, or only spaces without a background.
+static bool _VtBlank(const VtWindow::Cell &c)
+{
+  return c.rune == ' ' && c.bg.kind == TermColor::Kind::TEXT && !(c.attrs & VtWindow::ATTR_REVERSE);
+}
+
+// The main screen at a new size: its lines (the scrollback's rows and the
+// screen's, joined where they wrapped) wrapped again at the new width. The
+// screen shows the last rows up to the cursor's; the rows above it go to
+// the scrollback, so growing the window brings rows back from there.
+static void _VtReflow(VtWindow &self, VtWindow::Screen &screen, Vector2i &cursor, bool &wrap_next,
+                      I64 width, I64 height)
+{
+  using Cell = VtWindow::Cell;
+  I64 old_w = screen.width, old_h = (I64)screen.rows.size();
+  cursor.x = Math::Clamp<I64>(cursor.x, 0, Math::Max<I64>(old_w - 1, 0));
+  cursor.y = Math::Clamp<I64>(cursor.y, 0, Math::Max<I64>(old_h - 1, 0));
+
+  // The screen's rows past the cursor and its last written row are blank.
+  I64 last_row = cursor.y;
+  for (I64 y = old_h - 1; y > last_row; y--) {
+    const Cell *row = screen.Row(y);
+    if (!std::all_of(row, row + old_w, _VtBlank)) {
+      last_row = y;
+      break;
+    }
+  }
+
+  // The rows taken out of the scrollback; their storage is used again.
+  std::vector<std::vector<Cell>> spare;
+  auto take_row = [&](const Cell *from, I64 n) {
+    std::vector<Cell> row;
+    if (!spare.empty()) {
+      row = std::move(spare.back());
+      spare.pop_back();
+    }
+    row.assign(from, from + n);
+    return row;
+  };
+
+  // The same width: no line wraps differently, rows only move between the
+  // screen and the scrollback.
+  if (width == old_w) {
+    I64 sb = (I64)self.scrollback.size();
+    I64 total = sb + last_row + 1;
+    I64 cursor_row = sb + cursor.y;
+    I64 top = Math::Min<I64>(Math::Max<I64>(total - height, 0), cursor_row);
+    std::vector<std::vector<Cell>> back; // scrollback rows coming back on screen
+    while ((I64)self.scrollback.size() > top) {
+      back.push_back(std::move(self.scrollback.back()));
+      self.scrollback.pop_back();
+    }
+    for (I64 y = 0; sb + y < top; y++) self.scrollback.push_back(take_row(screen.Row(y), old_w));
+    VtWindow::Screen out;
+    out.Reset(width, height);
+    I64 y = 0;
+    for (auto it = back.rbegin(); it != back.rend() && y < height; ++it, ++y) {
+      std::copy_n(it->begin(), Math::Min<I64>((I64)it->size(), width), out.Row(y));
+    }
+    for (I64 sy = Math::Max<I64>(top - sb, 0); sy <= last_row && y < height; sy++, y++) {
+      std::copy_n(screen.Row(sy), width, out.Row(y));
+    }
+    while (self.scrollback.size() > self.scrollback_limit) self.scrollback.pop_front();
+    screen = std::move(out);
+    cursor.y = cursor_row - top;
+    return;
+  }
+
+  // 1. The lines, one after another in `text`, and where in its line the
+  // next character would go.
+  std::vector<Cell> text;
+  std::vector<UZ> line_start;
+  UZ cells = (UZ)((last_row + 1) * old_w);
+  for (const auto &row : self.scrollback) cells += row.size();
+  text.reserve(cells);
+  line_start.push_back(0);
+  bool pad_before = false; // the row before ended in a blank and wrapped
+  UZ cursor_line = 0;
+  I64 cursor_off = 0;
+  auto end_line = [&]() {
+    while (text.size() > line_start.back() && _VtBlank(text.back())) text.pop_back();
+    line_start.push_back(text.size());
+  };
+  auto add_row = [&](const Cell *row, I64 n, bool is_cursor_row) {
+    // A wide character that didn't fit at the end of the row before left a
+    // blank there; it isn't part of the text.
+    if (pad_before && n >= 2 && row[0].rune != 0 && row[1].rune == 0 && text.size() > line_start.back()) {
+      text.pop_back();
+    }
+    if (is_cursor_row) {
+      cursor_line = line_start.size() - 1;
+      cursor_off = (I64)(text.size() - line_start.back()) + cursor.x + (wrap_next ? 1 : 0);
+    }
+    bool wrapped = n > 0 && (row[n - 1].attrs & VtWindow::ATTR_WRAPPED);
+    // A row that ends its line goes in without its trailing blanks.
+    I64 keep = n;
+    if (!wrapped) {
+      while (keep > 0 && _VtBlank(row[keep - 1])) keep--;
+    }
+    UZ at = text.size();
+    text.resize(at + (UZ)keep);
+    std::copy_n(row, keep, text.data() + at);
+    if (wrapped) {
+      text.back().attrs &= ~VtWindow::ATTR_WRAPPED;
+      pad_before = _VtBlank(text.back());
+      return;
+    }
+    pad_before = false;
+    end_line();
+  };
+  for (const auto &row : self.scrollback) add_row(row.data(), (I64)row.size(), false);
+  for (I64 y = 0; y <= last_row; y++) add_row(screen.Row(y), old_w, y == cursor.y);
+  if (text.size() > line_start.back() || line_start.size() == 1) end_line();
+  UZ lines = line_start.size() - 1;
+  cursor_line = Math::Min<UZ>(cursor_line, lines - 1);
+  for (auto &row : self.scrollback) spare.push_back(std::move(row));
+  self.scrollback.clear();
+
+  // 2. Each line's rows at the new width: where they start, how many cells.
+  // n: the cells it takes from the text; the rest of the row is blank.
+  struct NewRow { UZ start; I64 n; bool wrapped; };
+  std::vector<NewRow> rows;
+  I64 cursor_row = 0, cursor_x = 0;
+  bool cursor_wraps = false;
+  for (UZ li = 0; li < lines; li++) {
+    UZ start = line_start[li];
+    I64 len = (I64)(line_start[li + 1] - start);
+    I64 text_len = len;
+    bool has_cursor = li == cursor_line;
+    // Right after a full last row, the cursor waits there for a wrap, as it
+    // would have had the text been written at this width.
+    bool wait_at_end = has_cursor && cursor_off == len && len > 0 && len % width == 0;
+    // The cursor past the text: blanks up to it.
+    if (has_cursor && !wait_at_end && cursor_off >= len) len = cursor_off + 1;
+    I64 pos = 0;
+    do {
+      I64 take = Math::Min<I64>(width, len - pos);
+      // Don't split a wide character: it goes to the next row whole.
+      if (take == width && width >= 2 && pos + take < text_len && text[start + (UZ)(pos + take)].rune == 0) {
+        take--;
+      }
+      if (take == 0) break; // width 1 and a wide character: the rest is dropped
+      if (has_cursor && !wait_at_end && cursor_off >= pos && cursor_off < pos + take) {
+        cursor_row = (I64)rows.size();
+        cursor_x = cursor_off - pos;
+      }
+      rows.push_back({start + (UZ)pos, Math::Clamp<I64>(text_len - pos, 0, take), pos + take < len});
+      pos += take;
+    } while (pos < len);
+    if (pos == 0) rows.push_back({start, 0, false}); // an empty line
+    if (wait_at_end) {
+      cursor_row = (I64)rows.size() - 1;
+      cursor_x = width - 1;
+      cursor_wraps = true;
+    }
+  }
+
+  // 3. The screen: the last rows that fit, up to the cursor's.
+  I64 total = (I64)rows.size();
+  I64 top = Math::Min<I64>(Math::Max<I64>(total - height, 0), cursor_row);
+  auto put = [&](const NewRow &r, Cell *out) {
+    std::copy_n(text.begin() + (I64)r.start, r.n, out);
+    if (r.wrapped) out[width - 1].attrs |= VtWindow::ATTR_WRAPPED;
+  };
+  for (I64 i = Math::Max<I64>(top - (I64)self.scrollback_limit, 0); i < top; i++) {
+    std::vector<Cell> row;
+    if (!spare.empty()) {
+      row = std::move(spare.back());
+      spare.pop_back();
+    }
+    const NewRow &r = rows[(UZ)i];
+    row.assign(text.begin() + (I64)r.start, text.begin() + (I64)r.start + r.n);
+    row.resize((UZ)width, Cell{});
+    if (r.wrapped) row.back().attrs |= VtWindow::ATTR_WRAPPED;
+    self.scrollback.push_back(std::move(row));
+  }
+  screen.Reset(width, height);
+  for (I64 y = 0; y < height && top + y < total; y++) put(rows[(UZ)(top + y)], screen.Row(y));
+  cursor = {cursor_x, cursor_row - top};
+  wrap_next = cursor_wraps;
+}
+
 void VtWindow::Resize(I16 width, I16 height)
 {
+  if (width <= 0 || height <= 0) {
+    this->screen.Reset(0, 0);
+    if (this->alt_screen_active) this->alt_screen.Reset(0, 0);
+    this->screen_size = {width, height};
+    this->cursor = {0, 0};
+    this->scroll_top = 0;
+    this->scroll_bottom = 0;
+    this->wrap_next = false;
+    return;
+  }
+
+  // The alternate screen is cut or padded: its program draws it again.
   auto resized = [&](const Screen &old) {
     Screen out;
     out.Reset(width, height);
@@ -985,39 +1179,42 @@ void VtWindow::Resize(I16 width, I16 height)
     for (I16 x=0; x<Math::Min<I64>(width, old.width); x++)
       for (I16 y=0; y<Math::Min<I64>(height, (I64)old.rows.size()); y++) {
         out[x+y*width] = old[x+y*old.width];
-        // A wrap mark is for the old row end; this isn't reflow
         out[x+y*width].attrs &= ~VtWindow::ATTR_WRAPPED;
       }
     return out;
   };
-  Screen new_screen = resized(this->screen);
-  // The main screen, kept while a program has the alternate one, comes back
-  // at the new size too.
+  bool was_full = (this->scroll_bottom == this->screen_size.y - 1);
   if (this->alt_screen_active) {
-    this->alt_screen = resized(this->alt_screen);
-    this->alt_saved_cursor.x = Math::Clamp<I64>(this->alt_saved_cursor.x, 0, Math::Max<I64>(width - 1, 0));
-    this->alt_saved_cursor.y = Math::Clamp<I64>(this->alt_saved_cursor.y, 0, Math::Max<I64>(height - 1, 0));
+    this->screen = resized(this->screen);
+    this->cursor.x = Math::Clamp<I64>(this->cursor.x, 0, width - 1);
+    this->cursor.y = Math::Clamp<I64>(this->cursor.y, 0, height - 1);
+    this->wrap_next = false;
+    // The main screen behind it is reflowed, ready for when it comes back.
+    bool saved_wrap = false;
+    if (this->alt_screen.size() == 0) {
+      this->alt_screen.Reset(width, height);
+      this->alt_saved_cursor = {0, 0};
+    } else {
+      _VtReflow(*this, this->alt_screen, this->alt_saved_cursor, saved_wrap, width, height);
+    }
+  } else if (this->screen.size() == 0) {
+    this->screen.Reset(width, height);
+    this->cursor = {0, 0};
+    this->wrap_next = false;
+  } else {
+    _VtReflow(*this, this->screen, this->cursor, this->wrap_next, width, height);
   }
 
   // If the scroll region covered the full old screen, expand it to the new full screen
-  bool was_full = (this->scroll_bottom == this->screen_size.y - 1);
   this->screen_size = {width, height};
-  if (width > 0 && height > 0) {
-    this->cursor.x = Math::Clamp<I64>(this->cursor.x, 0, width - 1);
-    this->cursor.y = Math::Clamp<I64>(this->cursor.y, 0, height - 1);
-    if (was_full) {
-      this->scroll_bottom = height - 1;
-    } else {
-      this->scroll_bottom = Math::Clamp<I64>(this->scroll_bottom, 0, height - 1);
-    }
-    this->scroll_top = Math::Clamp<I64>(this->scroll_top, 0, this->scroll_bottom);
+  if (was_full) {
+    this->scroll_bottom = height - 1;
   } else {
-    this->cursor = {0, 0};
-    this->scroll_top = 0;
-    this->scroll_bottom = 0;
+    this->scroll_bottom = Math::Clamp<I64>(this->scroll_bottom, 0, height - 1);
   }
-  this->wrap_next = false;
-  this->screen = std::move(new_screen);
+  this->scroll_top = Math::Clamp<I64>(this->scroll_top, 0, this->scroll_bottom);
+  this->saved_cursor.x = Math::Clamp<I64>(this->saved_cursor.x, 0, width - 1);
+  this->saved_cursor.y = Math::Clamp<I64>(this->saved_cursor.y, 0, height - 1);
 }
 
 std::vector<U8> VtWindow::Flush()

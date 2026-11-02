@@ -144,6 +144,24 @@ auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
     this->m_tty.Resize(curr_chars.x, curr_chars.y);
   }
   this->m_vt.Resize(curr_chars.x, curr_chars.y);
+
+  // The lines were wrapped again, so rows moved: a selection would cover
+  // other text, and the search's matches are elsewhere.
+  if (!m_vt.alt_screen_active) {
+    selecting = false;
+    sel_active = false;
+    sel_block = false;
+    sel_start = sel_end = {0, 0};
+    sel_rows_scrolled = m_vt.rows_scrolled;
+    if (search_open) {
+      I64 offset = scroll_offset;
+      int selected = search_selected_match;
+      UpdateSearchMatches();
+      scroll_offset = offset;
+      if (selected >= 0 && selected < (int)search_matches.size()) search_selected_match = selected;
+    }
+  }
+  scroll_offset = std::clamp<I64>(scroll_offset, 0, (I64)m_vt.scrollback.size());
 }
 
 auto TerminalUI::GetSelectedText() -> std::string
