@@ -330,8 +330,10 @@ auto WebPageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack 
     if (display > 0) scale = display;
   }
 
+  // Not before there is an address: the helper then starts at it. Servo's own
+  // first, blank page would replace a `load` sent while that is still loading.
   if (!this->rpc) {
-    this->Start(res, width, height, scale);
+    if (!this->url.empty()) this->Start(res, width, height, scale);
   } else if (width != this->sent_w || height != this->sent_h || scale != this->sent_scale) {
     JsonWriter w;
     w.BeginObject();

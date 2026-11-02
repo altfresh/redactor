@@ -112,6 +112,40 @@ void test_web_view_follows_its_helper()
 }
 REGISTER_TEST(test_web_view_follows_its_helper);
 
+// An empty tab starts no helper; the first address starts one at it. (Servo's
+// own blank first page would replace a `load` sent while it is still loading.)
+// The helper here doesn't exist, so starting it shows up as an error.
+void test_web_view_starts_its_helper_at_the_first_address()
+{
+  LspService lsp(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.content_view = Box<WebPageView>::Make();
+  WebPageView &web = *ed.Web();
+  web.helper_command = {"/nonexistent/redactor-web"};
+  web.Open(ed, "");
+
+  GfxBuffer buf;
+  auto draw = [&](int frames) {
+    for (int i = 0; i < frames; i++) {
+      buf.Reset();
+      GfxBuilder gfx = GfxBuilder::Begin(&buf);
+      web.Draw(ed, {0, 0, 64, 48}, gfx, res);
+      gfx.End();
+      SDL_Delay(10);
+    }
+  };
+  draw(50);
+  assert(web.error_msg.empty());
+
+  web.Navigate("first.test");
+  for (int i = 0; i < 100 && web.error_msg.empty(); i++) draw(1);
+  assert(!web.error_msg.empty());
+}
+REGISTER_TEST(test_web_view_starts_its_helper_at_the_first_address);
+
 // The web keys are registered first, so they must pass on outside a web tab:
 // in a text tab Alt+Left/Right still go back and forward, and Ctrl+L still
 // selects the line.
