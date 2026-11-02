@@ -964,8 +964,10 @@ void _VtFeed(VtWindow &self, U8 byte)
   case VtState::Kind::ESCAPE:
     if (byte == '[') {
       self.state.kind = VtState::Kind::CSI;
-    } else if (byte == 'P' || byte == 'X' || byte == '^' || byte == '_') {
-      /* DCS, SOS, PM, APC: up to ST; a DCS's start is kept */
+    } else if (byte == 'P' || byte == 'X' || byte == '^' || byte == '_' || byte == 'k') {
+      /* DCS, SOS, PM, APC: up to ST; a DCS's start is kept. ESC k: screen's
+         window name (ranger sends it under any terminal), skipped too: as a
+         title it'd outlast the program, which renames only a multiplexer back. */
       self.state.kind = VtState::Kind::STRING;
       self.state.string_kind = byte;
       self.osc_buf.clear();

@@ -1121,6 +1121,21 @@ void test_vt_skips_dcs_apc_pm_sos()
 }
 REGISTER_TEST(test_vt_skips_dcs_apc_pm_sos);
 
+// ESC k title ESC \: screen's and tmux's window name, which ranger sends
+// whatever the terminal ("ranger" was printed at the cursor). Swallowed:
+// ranger renames it back only under a multiplexer, so as a title it'd stay.
+void test_vt_skips_screen_title()
+{
+  VtWindow vt(40, 2);
+  _FeedVt(vt, "a\x1bkranger\x1b\\b");
+  assert(_VtRow(vt, 0) == "ab");
+  assert(vt.title.empty());
+  // Ended by any other ESC, like the strings above
+  _FeedVt(vt, "\x1bkname\x1b[31mc");
+  assert(_VtRow(vt, 0) == "abc" && vt.screen[2].fg.kind == TermColor::Kind::RED);
+}
+REGISTER_TEST(test_vt_skips_screen_title);
+
 namespace {
 bool _Wrapped(const VtWindow &vt, int row)
 {
