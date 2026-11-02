@@ -1,5 +1,6 @@
 #include "Graphics.cpp"
 #include "ScreenCache.cpp"
 #include "ResourcePack.cpp"
+#include "FileImages.cpp"
 #include "FontFallback.cpp"
 #include "SystemFonts.cpp"

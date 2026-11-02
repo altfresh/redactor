@@ -127,7 +127,7 @@ static void _MdSplitRange(const MdSelection &sel, int line, size_t a, size_t b, 
 }
 
 auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
-                          bool dim) -> Cache &
+                          bool dim, std::string_view image_base) -> Cache &
 {
   if (this->measure_scale != window.scale) {
     // Widths (and so every layout) change with the UI scale.
@@ -136,12 +136,23 @@ auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const 
     this->cache.clear();
   }
   Cache &entry = this->cache[key];
-  if (entry.width != width || entry.text != text) {
+  ResourcePack &res = window.res.pack;
+  if (entry.width != width || entry.text != text || entry.image_base != image_base ||
+      entry.images_generation != res.file_images.generation) {
     MdMeasure measure = [&](U8 style, std::string_view t) { return this->Measure(ui, window.scale, style, t); };
+    // Images by their files' paths, loaded as they're asked for.
+    MdImageSize image_size = [&](std::string_view src) -> std::optional<MdImageExtent> {
+      std::string path = ResolveImagePath(image_base, src);
+      const FileImages::Entry *image = res.file_images.Get(res, path);
+      if (!image) return std::nullopt;
+      return MdImageExtent{image->w, image->h, path};
+    };
     entry.text = text;
     entry.width = width;
+    entry.image_base = image_base;
     entry.doc = MdParse(text);
-    entry.lines = MdLayoutDoc(entry.doc, width, measure, {});
+    entry.lines = MdLayoutDoc(entry.doc, width, measure, {}, image_size);
+    entry.images_generation = res.file_images.generation;
     entry.line_text.clear();
     std::string line_text;
     std::vector<size_t> starts;
@@ -163,15 +174,17 @@ auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const 
 }
 
 auto MarkdownView::ContentWidth(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
-                                bool dim) -> F32
+                                bool dim, std::string_view image_base) -> F32
 {
-  Cache &entry = this->Layout(window, ui, key, text, width, dim);
+  Cache &entry = this->Layout(window, ui, key, text, width, dim, image_base);
   MdLayoutStyle layout_style;
   F32 widest = 0;
   for (const MdLine &line : entry.lines) {
     F32 w = line.indent;
     if (line.kind == MdLineKind::CODE) w += 2 * layout_style.code_padding;
-    if (!line.segments.empty()) {
+    if (line.kind == MdLineKind::IMAGE) {
+      w += line.image_w;
+    } else if (!line.segments.empty()) {
       const MdSegment &last = line.segments.back();
       w += last.x + this->Measure(ui, window.scale, last.style, last.text);
     }
@@ -198,6 +211,7 @@ auto MarkdownView::ContentHeight(UiBuilder &ui, U64 key, size_t max_lines) -> F3
     total += line.gap_before;
     if (line.kind == MdLineKind::RULE) total += 9;
     else if (line.kind == MdLineKind::CODE) total += code_h;
+    else if (line.kind == MdLineKind::IMAGE) total += line.image_h;
     else total += line.heading >= 1 && line.heading <= 3 ? heading_h[line.heading] : text_h;
   }
   return total;
@@ -220,7 +234,7 @@ auto MarkdownView::HeadingTop(UiBuilder &ui, U64 key, std::string_view slug) -> 
 auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
                        const Options &options) -> size_t
 {
-  Cache &entry = this->Layout(window, ui, key, text, width, options.dim);
+  Cache &entry = this->Layout(window, ui, key, text, width, options.dim, options.image_base);
   MdLayoutStyle layout_style;
   Rgba color = options.color;
   bool dim = options.dim;
@@ -273,6 +287,24 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
         }
         F32 indent = line.indent - line.quote * layout_style.quote_step;
         if (indent > 0) ui.InsertGap(indent, 0);
+
+        if (line.kind == MdLineKind::IMAGE) {
+          // Looking it up also notices its file changed (FileImages), which
+          // lays the text out again at the new size. Clicking it opens it.
+          const FileImages::Entry *image = window.res.pack.file_images.Get(window.res.pack, line.image);
+          int link = line.segments.empty() ? -1 : line.segments[0].link;
+          ui.BeginRow();
+            if (link >= 0 && link < (int)entry.doc.links.size() && options.on_link) {
+              ui.SetID(TempStringBuf::Fmt("md_%llx_%zu_img", (unsigned long long)key, l).data);
+              ui.SetPointerCursor();
+              if (ui.IsClicked()) options.on_link(entry.doc.links[link]);
+            }
+            if (image) ui.MediaImage(image->res_id, line.image_w, ExactColor{0xFFFFFFFF});
+            else ui.InsertGap(line.image_w, line.image_h);
+          ui.End();
+          ui.End(); // the line
+          continue;
+        }
 
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -577,6 +609,12 @@ static std::string _MdBlockHtml(const MarkdownView::Cache &entry, MdPos from, Md
       code += _MdHtmlEscape(std::string_view(entry.line_text[l]).substr(a, b - a));
     }
     return "<pre><code>" + code + "</code></pre>";
+  }
+
+  if (head.kind == MdLineKind::IMAGE) {
+    // The image, by its source as written, with its alt text.
+    const MdBlock &block = entry.doc.blocks[head.block];
+    return "<p><img src=\"" + _MdHtmlEscape(block.src) + "\" alt=\"" + _MdHtmlEscape(entry.line_text[first]) + "\"></p>";
   }
 
   if (head.kind == MdLineKind::TABLE_ROW) {

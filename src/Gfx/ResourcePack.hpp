@@ -11,6 +11,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/Owned.hpp"
+#include "Gfx/FileImages.hpp"
 #include "Gfx/TextCache.hpp"
 
 using TtfFont = Owned<TTF_Font *, TTF_CloseFont>;
@@ -79,6 +80,8 @@ struct ResourcePack
   I32 tab_width = 4;
   // MeasureWidth's results.
   TextCache<int> text_widths;
+  // Images from files that markdown shows; their textures are in `files`.
+  FileImages file_images;
 
   ~ResourcePack();
   ResourcePack() = default;

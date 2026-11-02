@@ -528,8 +528,10 @@ static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuild
   options.max_lines = max_lines;
   options.selectable = selectable;
   if (selectable && view.selection_key == key) options.selection = view.text_selection;
-  // Relative paths in a reply are the agent's, from its working directory.
+  // Relative paths in a reply are the agent's, from its working directory,
+  // links' and images' alike.
   options.on_link = [&window, &agent](const std::string &link) { MarkdownView::OpenLink(window, link, {agent.cwd}); };
+  options.image_base = agent.cwd;
   return view.markdown.Put(window, ui, key, text, width, options);
 }
 

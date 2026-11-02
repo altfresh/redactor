@@ -8,6 +8,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,6 +44,9 @@ enum class MdBlockKind
   CODE,
   RULE,
   TABLE,
+  // A paragraph that is nothing but one image, ![alt](src): drawn as the
+  // image when its size is known (see MdImageSize), else as its alt text.
+  IMAGE,
 };
 
 struct MdBlock
@@ -60,6 +64,7 @@ struct MdBlock
   std::string code;        // CODE, without the final newline
   std::string lang;        // CODE
   std::vector<std::vector<std::vector<MdRun>>> rows; // TABLE: rows of cells, the first the header
+  std::string src;         // IMAGE: the image's path or URL, as written; `runs` hold its alt text
 };
 
 struct MdDoc
@@ -86,6 +91,7 @@ enum class MdLineKind
   CODE,       // a line of a code block: monospace, on a background
   RULE,
   TABLE_ROW,
+  IMAGE,      // one line the image's size: image_w x image_h
 };
 
 struct MdSegment
@@ -123,6 +129,11 @@ struct MdLine
   int code_block = -1;
   size_t code_line = 0;
   size_t code_col = 0;
+  // IMAGE: the size it's drawn at, fitted to the width, and what the drawing
+  // code finds it by (MdImageExtent::id). Its one segment is the alt text
+  // (what copying it gives), linked to the image.
+  F32 image_w = 0, image_h = 0;
+  std::string image;
 };
 
 // A code block's lines as laid out: '\r' dropped, tabs as four spaces. Byte
@@ -136,10 +147,21 @@ struct MdLayoutStyle
   F32 block_gap = 8;
   F32 code_padding = 8;  // a code block's text sits this far in from its background
   F32 cell_padding = 16; // between table columns
+  F32 image_max_height = 400;
 };
 
+// The size of the image at `src` (an IMAGE block's), in layout units, when
+// it's loaded; none while it isn't, or if it can't be. Null: images aren't
+// drawn, and each shows as its alt text.
+struct MdImageExtent
+{
+  F32 w = 0, h = 0;
+  std::string id; // what the drawing code looks the image up by (its file's path, say)
+};
+using MdImageSize = std::function<std::optional<MdImageExtent>(std::string_view src)>;
+
 auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure,
-                 const MdLayoutStyle &style = {}) -> std::vector<MdLine>;
+                 const MdLayoutStyle &style = {}, const MdImageSize &image_size = {}) -> std::vector<MdLine>;
 
 // The font id (see the UI's font resources) a run style is drawn in.
 auto MdFontId(U8 style) -> const char *;

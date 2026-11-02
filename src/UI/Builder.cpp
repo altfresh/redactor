@@ -515,9 +515,9 @@ void UiBuilder::WrapText(std::string_view resource, std::string_view text, Rgba 
 // Markdown as wrapped, styled text: laid out at the width layout gives the
 // element (see WrapText). The source is parsed here, or not at all when it is
 // unchanged since a recent frame (see MdParseCached).
-void UiBuilder::Markdown(std::string_view source, Rgba color)
+void UiBuilder::Markdown(std::string_view source, Rgba color, std::string_view image_base)
 {
-  markdown_docs.push_back(MdParseCached(source));
+  markdown_docs.push_back({MdParseCached(source), std::string(image_base)});
   BeginRow();
   UiBuilderElement *element = current;
   SetDims(DimProp(1), DimAuto());

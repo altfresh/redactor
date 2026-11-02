@@ -66,6 +66,10 @@ struct MarkdownView
     // table cells. Offsets in MdPos and Piece refer to these.
     std::vector<std::string> line_text;
     std::vector<Piece> pieces; // as last drawn by a selectable Put
+    // Its images: the folder they're found in, and the FileImages generation
+    // their sizes are from.
+    std::string image_base;
+    U64 images_generation = 0;
   };
   std::unordered_map<U64, Cache> cache;
   // Text widths by style and text: a streaming reply is laid out again on
@@ -84,6 +88,9 @@ struct MarkdownView
     // Text can be selected: its pieces are recorded, and `selection` is drawn.
     bool selectable = false;
     MdSelection selection;
+    // The folder its images' relative paths are in (an image alone in its
+    // paragraph is drawn from its file); empty: only absolute paths show.
+    std::string image_base;
   };
 
   // Draws `text` wrapped to `width` (layout units). Returns how many lines it
@@ -93,7 +100,7 @@ struct MarkdownView
   // Lays `text` out for `key` as Put would, and returns how wide its widest
   // line is (at most `width`): for a popup that fits its content.
   auto ContentWidth(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
-                    bool dim = false) -> F32;
+                    bool dim = false, std::string_view image_base = {}) -> F32;
   // About how tall Put draws it, for placing a popup before it's drawn.
   auto ContentHeight(UiBuilder &ui, U64 key, size_t max_lines = (size_t)-1) -> F32;
   // The place in `key`'s text under `point` (pixels), as last put: inside one
@@ -124,6 +131,6 @@ struct MarkdownView
   static void OpenLink(RedactorWindow &window, std::string href, const std::vector<std::string> &bases);
 
 private:
-  auto Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width, bool dim)
-      -> Cache &;
+  auto Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width, bool dim,
+              std::string_view image_base) -> Cache &;
 };

@@ -32,6 +32,11 @@ struct MdParser
   bool in_cell = false;
   int bold = 0, italic = 0, code = 0, strike = 0;
   int link = -1;
+  // What the open paragraph holds so far: nothing yet, one image and nothing
+  // else (lone_link, its links index), or other content. Only a paragraph
+  // md4c opens starts at NONE; it becomes an IMAGE block if it ends as IMAGE.
+  enum class Lone { NONE, IMAGE, OTHER } lone = Lone::OTHER;
+  int lone_link = -1;
   // The source md4c parses: its text pointers point into it, and line_starts
   // holds where each line begins.
   const MD_CHAR *source = nullptr;
@@ -105,6 +110,9 @@ struct MdParser
   auto AddText(std::string_view text) -> void
   {
     if (text.empty()) return;
+    if (this->lone == Lone::NONE || (this->lone == Lone::IMAGE && this->link != this->lone_link)) {
+      this->lone = Lone::OTHER;
+    }
     std::vector<MdRun> &runs = this->Runs();
     U8 style = this->Style();
     if (!runs.empty() && runs.back().style == style && runs.back().link == this->link) {
@@ -208,6 +216,7 @@ int _MdEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
   case MD_BLOCK_P:
     p.Close();
     p.Begin(MdBlockKind::PARAGRAPH);
+    p.lone = MdParser::Lone::NONE;
     break;
   case MD_BLOCK_TABLE:
     p.Close();
@@ -256,8 +265,20 @@ int _MdLeaveBlock(MD_BLOCKTYPE type, void */*detail*/, void *userdata)
     p.in_code_block = false;
     p.Close();
     break;
-  case MD_BLOCK_H:
   case MD_BLOCK_P:
+    // A paragraph of one image (not inside a link, as a badge is, nor in a
+    // list item's first line, beside its marker) is an image block. Its runs
+    // are the alt text, or the source when the alt is empty.
+    if (p.lone == MdParser::Lone::IMAGE && p.open >= 0 && p.doc.blocks[p.open].marker.empty()) {
+      MdBlock &block = p.doc.blocks[p.open];
+      block.kind = MdBlockKind::IMAGE;
+      block.src = p.doc.links[p.lone_link];
+      if (block.runs.empty()) block.runs.push_back({block.src, MD_LINK, p.lone_link});
+    }
+    p.lone = MdParser::Lone::OTHER;
+    p.Close();
+    break;
+  case MD_BLOCK_H:
     p.Close();
     break;
   case MD_BLOCK_TH:
@@ -277,6 +298,15 @@ int _MdLeaveBlock(MD_BLOCKTYPE type, void */*detail*/, void *userdata)
 int _MdEnterSpan(MD_SPANTYPE type, void *detail, void *userdata)
 {
   MdParser &p = *(MdParser *)userdata;
+  // Any span but the paragraph's first image (or one inside its alt text)
+  // makes it more than an image.
+  bool in_lone = p.lone == MdParser::Lone::IMAGE && p.link == p.lone_link;
+  if (type == MD_SPAN_IMG && p.lone == MdParser::Lone::NONE && p.link < 0) {
+    p.lone = MdParser::Lone::IMAGE;
+    p.lone_link = (int)p.doc.links.size(); // the index it's about to get
+  } else if (!in_lone) {
+    p.lone = MdParser::Lone::OTHER;
+  }
   switch (type) {
   case MD_SPAN_EM: p.italic++; break;
   case MD_SPAN_STRONG: p.bold++; break;
@@ -582,8 +612,8 @@ auto MdCodeLines(std::string_view code) -> std::vector<std::string>
   return lines;
 }
 
-auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const MdLayoutStyle &style)
-  -> std::vector<MdLine>
+auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const MdLayoutStyle &style,
+                 const MdImageSize &image_size) -> std::vector<MdLine>
 {
   std::vector<MdLine> out;
   for (size_t b = 0; b < doc.blocks.size(); b++) {
@@ -643,6 +673,34 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
     case MdBlockKind::RULE: {
       proto.kind = MdLineKind::RULE;
       out.push_back(proto);
+      break;
+    }
+    case MdBlockKind::IMAGE: {
+      std::optional<MdImageExtent> size;
+      if (image_size) size = image_size(block.src);
+      if (size && size->w > 0 && size->h > 0) {
+        // Shrunk to fit the width and the height limit, never enlarged.
+        F32 scale = Math::Min(1.0f, Math::Min(avail / size->w, style.image_max_height / size->h));
+        MdLine line = proto;
+        line.kind = MdLineKind::IMAGE;
+        line.image_w = size->w * scale;
+        line.image_h = size->h * scale;
+        line.image = std::move(size->id);
+        std::string alt;
+        int link = -1;
+        for (const MdRun &run : block.runs) {
+          alt += run.text;
+          if (run.link >= 0) link = run.link;
+        }
+        std::replace(alt.begin(), alt.end(), '\n', ' ');
+        line.segments.push_back({alt, MD_LINK, link, 0, MD_LINK});
+        out.push_back(std::move(line));
+      } else {
+        // Not loaded (or no images here): its alt text, a link to it.
+        MdFlow flow(out, measure, proto, avail);
+        flow.Runs(block.runs, MD_PLAIN);
+        flow.Finish();
+      }
       break;
     }
     case MdBlockKind::TABLE: {
@@ -769,6 +827,7 @@ static F32 _MdLineHeight(const MdLine &line, const MdLineHeights &heights)
 {
   if (line.kind == MdLineKind::RULE) return heights.rule;
   if (line.kind == MdLineKind::CODE) return heights.code;
+  if (line.kind == MdLineKind::IMAGE) return line.image_h;
   if (line.heading >= 1 && line.heading <= 3) return heights.heading[line.heading];
   return heights.text;
 }

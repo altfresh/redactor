@@ -90,7 +90,7 @@ struct LayoutResult
   std::vector<std::string_view> wrap_lines; // the lines of every WRAP_TEXT, in order
   // MARKDOWN: the lines of every one, in order, with each line's top and
   // height (layout units, from its element's top).
-  const std::vector<RefCnt<const MdDoc>> *markdown_docs = nullptr;
+  const std::vector<UiMarkdownSource> *markdown_docs = nullptr;
   std::vector<MdLine> md_lines;
   std::vector<F32> md_tops;
   std::vector<F32> md_heights;

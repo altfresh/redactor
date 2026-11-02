@@ -149,6 +149,44 @@ static auto _PrintHighlightFences(const std::string &html) -> std::string
   return out;
 }
 
+// md_html's <img src="..."> with a relative path made a file:// URL under
+// `dir` (the printed file's folder): the page is written somewhere else, so
+// "docs/arch.png" would point next to it. URLs with a scheme ("https:",
+// "data:"), absolute paths' "//host" form and "#..." stay as they are. md_html
+// has already percent-encoded the value, so only the folder is encoded here.
+static auto _PrintResolveImages(const std::string &html, const std::string &dir) -> std::string
+{
+  static const std::string_view OPEN = "<img src=\"";
+  std::string base = FileUrl(dir);
+  if (base.empty() || base.back() != '/') base += '/';
+  std::string out;
+  size_t at = 0;
+  while (true) {
+    size_t open = html.find(OPEN, at);
+    if (open == std::string::npos) break;
+    size_t start = open + OPEN.size();
+    size_t end = html.find('"', start);
+    if (end == std::string::npos) break;
+    std::string_view src(html.data() + start, end - start);
+    out.append(html, at, start - at);
+
+    size_t colon = src.find(':'), slash = src.find('/');
+    bool has_scheme = colon != std::string_view::npos && colon > 0 && (slash == std::string_view::npos || colon < slash);
+    if (src.empty() || has_scheme || src[0] == '#' || src.substr(0, 2) == "//") {
+      out += src;
+    } else if (src[0] == '/') {
+      out += "file://";
+      out += src;
+    } else {
+      out += base;
+      out += src;
+    }
+    at = end;
+  }
+  out.append(html, at, std::string::npos);
+  return out;
+}
+
 static const char *_PRINT_CSS = R"(
 body { margin: 0; background: #ffffff; color: #222222;
        font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -202,6 +240,10 @@ auto RenderPrintHtml(Editor &editor, const PrintOptions &options) -> std::string
             MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_TASKLISTS | MD_FLAG_PERMISSIVEURLAUTOLINKS |
             MD_FLAG_PERMISSIVEWWWAUTOLINKS | MD_FLAG_NOHTML,
             MD_HTML_FLAG_SKIP_UTF8_BOM);
+    if (editor.file_target.is_file && !editor.file_target.filename.empty()) {
+      std::string dir = std::filesystem::absolute(std::filesystem::path(editor.file_target.filename)).parent_path().string();
+      rendered = _PrintResolveImages(rendered, dir);
+    }
     out += _PrintHighlightFences(rendered);
     out += "</div>\n";
   } else {

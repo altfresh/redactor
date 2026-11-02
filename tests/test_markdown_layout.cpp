@@ -250,6 +250,92 @@ void test_markdown_heading_anchors()
   for (size_t l = 0; l < lines.size(); l++) assert(lines[l].block == (int)l);
 }
 
+// A paragraph that is one image and nothing else is an image block: its alt
+// text as runs (the source when there's none), linked to the image. An image
+// beside text, inside a link (a badge), several in one paragraph, or on a
+// list item's marker line stays inline, as a link.
+void test_markdown_image_blocks()
+{
+  MdDoc doc = MdParse("![The *arch*](docs/arch.png \"t\")\n\n![](a.png)\n");
+  assert(doc.blocks.size() == 2);
+  const MdBlock &arch = doc.blocks[0];
+  assert(arch.kind == MdBlockKind::IMAGE && arch.src == "docs/arch.png" && arch.source_line == 0);
+  std::string alt;
+  for (const MdRun &run : arch.runs) {
+    alt += run.text;
+    assert(run.link >= 0 && doc.links[run.link] == "docs/arch.png");
+  }
+  assert(alt == "The arch");
+  assert(doc.blocks[1].kind == MdBlockKind::IMAGE && doc.blocks[1].src == "a.png");
+  assert(doc.blocks[1].runs.size() == 1 && doc.blocks[1].runs[0].text == "a.png" &&
+         doc.blocks[1].runs[0].style == MD_LINK);
+
+  const char *inline_cases[] = {
+    "See ![x](x.png)",
+    "![x](x.png) after",
+    "[![badge](b.svg)](https://ci)",
+    "![a](a.png) ![b](b.png)",
+    "**![x](x.png)**",
+    "- ![x](x.png)",
+  };
+  for (const char *text : inline_cases) {
+    doc = MdParse(text);
+    for (const MdBlock &block : doc.blocks) assert(block.kind == MdBlockKind::PARAGRAPH);
+  }
+
+  // A later paragraph of a list item has no marker: it can be an image.
+  doc = MdParse("- item\n\n  ![x](x.png)\n");
+  assert(doc.blocks.size() == 2 && doc.blocks[1].kind == MdBlockKind::IMAGE && doc.blocks[1].indent == 1);
+  // Text after it still parses as before.
+  doc = MdParse("![x](x.png)\n\nnext *one*");
+  assert(doc.blocks.size() == 2 && doc.blocks[1].kind == MdBlockKind::PARAGRAPH && doc.blocks[1].runs.size() == 2);
+}
+
+// An image block whose size is known is one IMAGE line, shrunk to the width
+// and the height limit (never enlarged), stacked at its height; unknown, or
+// with no size callback, it's its alt text as a link, as before.
+void test_markdown_image_layout()
+{
+  MdDoc doc = MdParse("intro\n\n![big](big.png)\n\n![small](small.png)\n\n![tall](tall.png)\n\n![gone](gone.png)\n");
+  MdImageSize sizes = [](std::string_view src) -> std::optional<MdImageExtent> {
+    if (src == "big.png") return MdImageExtent{800, 200};
+    if (src == "small.png") return MdImageExtent{50, 20};
+    if (src == "tall.png") return MdImageExtent{100, 1000};
+    return std::nullopt;
+  };
+  MdLayoutStyle style;
+  auto lines = MdLayoutDoc(doc, 400, _MdMeasure, style, sizes);
+  assert(lines.size() == 5);
+
+  assert(lines[1].kind == MdLineKind::IMAGE && lines[1].block == 1);
+  assert(lines[1].image_w == 400 && lines[1].image_h == 100);
+  assert(_MdLineText(lines[1]) == "big" && lines[1].segments[0].link >= 0);
+  assert(doc.links[lines[1].segments[0].link] == "big.png");
+  assert(lines[2].image_w == 50 && lines[2].image_h == 20);
+  assert(lines[3].image_h == style.image_max_height && lines[3].image_w == 40);
+
+  assert(lines[4].kind == MdLineKind::TEXT && _MdLineText(lines[4]) == "gone");
+  assert(lines[4].segments[0].style & MD_LINK);
+
+  MdLineHeights heights;
+  heights.text = 16;
+  MdStack stack = MdStackLines(lines, heights);
+  assert(stack.heights[1] == 100 && stack.heights[2] == 20 && stack.heights[4] == 16);
+  assert(stack.tops[2] == stack.tops[1] + 100 + lines[2].gap_before);
+
+  // In a list: the indent comes off the width it's fitted to.
+  doc = MdParse("- item\n\n  ![big](big.png)\n");
+  lines = MdLayoutDoc(doc, 400, _MdMeasure, style, sizes);
+  assert(lines.back().kind == MdLineKind::IMAGE && lines.back().indent == style.indent_step);
+  assert(lines.back().image_w == 400 - style.indent_step);
+
+  // No callback: every image is its alt text.
+  lines = MdLayoutDoc(MdParse("![big](big.png)"), 400, _MdMeasure);
+  assert(lines.size() == 1 && lines[0].kind == MdLineKind::TEXT && _MdLineText(lines[0]) == "big");
+}
+
+REGISTER_TEST(test_markdown_image_blocks);
+REGISTER_TEST(test_markdown_image_layout);
 REGISTER_TEST(test_markdown_escape);
 REGISTER_TEST(test_markdown_parse);
 REGISTER_TEST(test_markdown_fence_language);

@@ -269,6 +269,11 @@ struct MdLayoutEntry
   RefCnt<const MdDoc> doc;
   F32 width = 0;
   F32 scale = 0;
+  // Its images: the folder they're found in, and the FileImages generation
+  // their sizes are from (an image that changes lays it out again).
+  std::string image_base;
+  const ResourcePack *images_res = nullptr;
+  U64 images_generation = 0;
   MdLineHeights heights;
   std::vector<MdLine> lines;
   MdStack stack;
@@ -289,14 +294,17 @@ constexpr size_t MD_LAYOUT_CACHE_ENTRIES = 8;
 constexpr size_t MD_LAYOUT_CACHE_LINES = 200000;
 
 static const MdLayoutEntry &MarkdownLayout(const RefCnt<const MdDoc> &doc, F32 width,
-                                           ResourcePack *res, F32 scale)
+                                           ResourcePack *res, F32 scale, const std::string &image_base)
 {
   static std::vector<MdLayoutEntry> cache;
 
   MdLineHeights heights = MarkdownLineHeights(res);
+  U64 generation = res ? res->file_images.generation : 0;
   for (size_t i = 0; i < cache.size(); i++) {
     const MdLayoutEntry &entry = cache[i];
-    if (entry.doc.get() == doc.get() && entry.width == width && entry.scale == scale && SameLineHeights(entry.heights, heights)) {
+    if (entry.doc.get() == doc.get() && entry.width == width && entry.scale == scale &&
+        SameLineHeights(entry.heights, heights) && entry.image_base == image_base && entry.images_res == res &&
+        entry.images_generation == generation) {
       std::rotate(cache.begin(), cache.begin() + i, cache.begin() + i + 1);
       return cache.front();
     }
@@ -311,11 +319,29 @@ static const MdLayoutEntry &MarkdownLayout(const RefCnt<const MdDoc> &doc, F32 w
   MdMeasure measure = [res, scale](U8 style, std::string_view text) {
     return MarkdownTextWidth(res, style, text, scale);
   };
-  entry.lines = MdLayoutDoc(*doc, width, measure);
+  // Images by their files' paths, loaded as they're asked for (a renderer
+  // is needed to load them; without one, each shows as its alt text).
+  MdImageSize image_size;
+  if (res && res->renderer) {
+    image_size = [res, &image_base](std::string_view src) -> std::optional<MdImageExtent> {
+      std::string path = ResolveImagePath(image_base, src);
+      const FileImages::Entry *image = res->file_images.Get(*res, path);
+      if (!image) return std::nullopt;
+      return MdImageExtent{image->w, image->h, path};
+    };
+  }
+  entry.lines = MdLayoutDoc(*doc, width, measure, MdLayoutStyle{}, image_size);
+  entry.image_base = image_base;
+  entry.images_res = res;
+  entry.images_generation = res ? res->file_images.generation : 0;
   entry.stack = MdStackLines(entry.lines, heights);
   // Its width is its widest line, its height the stack of its lines.
   for (const MdLine &line : entry.lines) {
     F32 indent = line.indent + line.quote * 12.0f;
+    if (line.kind == MdLineKind::IMAGE) {
+      entry.widest = Math::Max(entry.widest, indent + line.image_w);
+      continue;
+    }
     for (const MdSegment &seg : line.segments) {
       entry.widest = Math::Max(entry.widest, indent + seg.x + MarkdownTextWidth(res, seg.style, seg.text, scale));
     }
@@ -366,16 +392,17 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     LayoutResultObj *obj = _AddResultObj(result);
     obj->element = element;
     obj->end = result->count;
-    RefCnt<const MdDoc> doc = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
-      ? (*result->markdown_docs)[element->markdown_index]
-      : RefCnt<const MdDoc>();
+    const UiMarkdownSource *source = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
+      ? &(*result->markdown_docs)[element->markdown_index]
+      : nullptr;
+    RefCnt<const MdDoc> doc = source ? source->doc : RefCnt<const MdDoc>();
 
     // Laid out at the width it has been given so far (see LayoutSettleWrapWidths).
     F32 width = element->wrap_width > 0 ? element->wrap_width : LAYOUT_DIMENSION_MAX;
     obj->wrap_first = result->md_lines.size();
     obj->wrap_count = 0;
     if (doc) {
-      const MdLayoutEntry &laid = MarkdownLayout(doc, width, result->res, result->scale);
+      const MdLayoutEntry &laid = MarkdownLayout(doc, width, result->res, result->scale, source->image_base);
       obj->wrap_count = laid.lines.size();
       result->md_lines.insert(result->md_lines.end(), laid.lines.begin(), laid.lines.end());
       result->md_tops.insert(result->md_tops.end(), laid.stack.tops.begin(), laid.stack.tops.end());

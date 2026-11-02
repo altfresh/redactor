@@ -261,6 +261,13 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj, co
         gfx->AddRect(QUOTE_COLOR, {rect.x + (F32)level * QUOTE_STEP * scale, top, QUOTE_BAR * scale, height});
       }
       F32 start = rect.x + (line.indent + (F32)line.quote * QUOTE_STEP) * scale;
+      if (line.kind == MdLineKind::IMAGE) {
+        // Looking it up also notices its file changed (FileImages), which
+        // lays the markdown out again at the new size.
+        const FileImages::Entry *image = layout.res ? layout.res->file_images.Get(*layout.res, line.image) : nullptr;
+        if (image) gfx->AddImage(image->res_id, {start, top, line.image_w * scale, height});
+        continue;
+      }
       for (const MdSegment &seg : line.segments) {
         Rgba color = obj->element->color;
         if (line.kind == MdLineKind::CODE || (seg.style & MD_CODE)) color = 0xE6C07BFF;

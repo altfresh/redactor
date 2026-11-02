@@ -599,6 +599,7 @@ add_executable(unit_tests
   tests/test_umka_sqlite.cpp
   tests/test_doc_detect.cpp
   tests/test_markdown_layout.cpp
+  tests/test_markdown_images.cpp
   tests/test_text_area.cpp
   tests/test_scrollbar.cpp
   tests/test_keymap.cpp

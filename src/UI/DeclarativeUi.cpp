@@ -254,7 +254,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
     }
 
     case WidgetKind::MARKDOWN: {
-      ui.Markdown(w.text, w.style.text_color);
+      ui.Markdown(w.text, w.style.text_color, w.image_base);
       break;
     }
 
