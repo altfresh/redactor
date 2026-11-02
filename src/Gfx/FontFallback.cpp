@@ -134,6 +134,7 @@ auto FindStyleFace(std::string_view regular_path, std::string_view style,
 
   std::vector<std::string> styles = {std::string(style)};
   if (style == "Italic") styles.push_back("Oblique");
+  if (style == "BoldItalic") styles.push_back("BoldOblique");
 
   std::vector<std::string> candidates;
   for (const std::string &s : styles) {

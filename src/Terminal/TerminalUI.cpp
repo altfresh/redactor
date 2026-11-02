@@ -785,11 +785,87 @@ int _EncodeUtf8(Rune r, char *buf)
   }
 }
 
+// a and b mixed, half and half (a dim colour: the text's halfway to its background).
+static Rgba _Mix(Rgba a, Rgba b)
+{
+  Rgba out = 0;
+  for (int shift = 0; shift < 32; shift += 8) {
+    U32 ca = (a >> shift) & 0xFF, cb = (b >> shift) & 0xFF;
+    out |= ((ca + cb) / 2) << shift;
+  }
+  return out;
+}
+
+// Where a cell's lines go, from the font: its baseline and line thickness.
+struct _CellLines
+{
+  F32 ascent; // the top of the cell's glyphs to their baseline
+  F32 glyph_dy;
+  F32 thickness;
+  Vector2f origin;
+};
+
+// A cell's underline (SGR 4, 4:n, 21), strikethrough (9) and overline (53).
+// Curly and dotted ones follow the text area's grid, so they run on from
+// cell to cell.
+static void _DrawCellLines(GfxBuilder &gfx, const _CellLines &l, Rect r, U16 attrs, Rgba text_color, Rgba ul_color)
+{
+  F32 t = l.thickness;
+  F32 baseline = r.y + l.glyph_dy + l.ascent;
+  switch (VtWindow::UnderlineOf(attrs)) {
+  case VtWindow::Underline::None:
+    break;
+  case VtWindow::Underline::Single:
+    gfx.AddRect(ul_color, {r.x, std::min(baseline + t, r.y + r.h - t), r.w, t});
+    break;
+  case VtWindow::Underline::Double: {
+    F32 y = std::min(baseline + t, r.y + r.h - 3 * t);
+    gfx.AddRect(ul_color, {r.x, y, r.w, t});
+    gfx.AddRect(ul_color, {r.x, y + 2 * t, r.w, t});
+    break;
+  }
+  case VtWindow::Underline::Curly: {
+    // A triangle wave, one period a cell wide, in steps of a line's thickness
+    F32 amplitude = std::max(t, std::round(l.ascent / 8));
+    F32 top = std::min(baseline + t, r.y + r.h - amplitude - t);
+    F32 period = r.w;
+    for (F32 px = 0; px < r.w; px += t) {
+      F32 phase = std::fmod(r.x + px - l.origin.x, period) / period;
+      F32 wave = phase < 0.5f ? phase * 2 : 2 - phase * 2;
+      gfx.AddRect(ul_color, {r.x + px, std::round(top + wave * amplitude), std::min(t, r.w - px), t});
+    }
+    break;
+  }
+  case VtWindow::Underline::Dotted: {
+    F32 y = std::min(baseline + t, r.y + r.h - t);
+    F32 step = 2 * t;
+    F32 first = step - std::fmod(r.x - l.origin.x, step);
+    if (first >= step) first = 0;
+    for (F32 px = first; px < r.w; px += step) gfx.AddRect(ul_color, {r.x + px, y, std::min(t, r.w - px), t});
+    break;
+  }
+  case VtWindow::Underline::Dashed:
+    // A dash half a cell long in each cell, so the gaps show
+    gfx.AddRect(ul_color, {std::round(r.x + r.w * 0.25f), std::min(baseline + t, r.y + r.h - t), std::round(r.w * 0.5f), t});
+    break;
+  }
+  if (attrs & VtWindow::ATTR_STRIKE) {
+    // Through the middle of the lowercase letters
+    gfx.AddRect(text_color, {r.x, std::round(baseline - l.ascent * 0.3f - t / 2), r.w, t});
+  }
+  if (attrs & VtWindow::ATTR_OVERLINE) {
+    gfx.AddRect(text_color, {r.x, r.y + l.glyph_dy, r.w, t});
+  }
+}
+
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   const char *font_id = _TermFont(res);
   // Bold text in the bold face, where the window has one.
   const char *bold_font_id = res.GetFont("font.terminal.bold") ? "font.terminal.bold" : font_id;
+  // Italic (SGR 3), and bold italic, likewise.
+  const char *italic_font_id = res.GetFont("font.terminal.italic") ? "font.terminal.italic" : font_id;
+  const char *bold_italic_font_id = res.GetFont("font.terminal.bold_italic") ? "font.terminal.bold_italic" : bold_font_id;
   Vector2f chr_dims = _CellDims(res, font_id, line_height, letter_spacing);
   // The glyphs' own size, centred in the cell.
   Vector2f glyph = GetTextSize(res, font_id, "m");
@@ -807,6 +883,17 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
   static constexpr Uint64 BLINK_MS = 530;
   bool cursor_blinked_off = cursor_blinks && is_focused && ((SDL_GetTicks() - blink_epoch) / BLINK_MS) % 2 == 1;
   Vector2f origin = m_text_origin;
+  // Underlines and strikethrough: the font's baseline, scaled to the glyphs'
+  // drawn height, and a line as thick as the font size calls for.
+  _CellLines lines = {};
+  {
+    TTF_Font *ttf = res.GetFont(font_id);
+    F32 ascent_ratio = ttf && TTF_GetFontHeight(ttf) > 0 ? (F32)TTF_GetFontAscent(ttf) / (F32)TTF_GetFontHeight(ttf) : 0.8f;
+    lines = {glyph_h * ascent_ratio, glyph_dy, std::max(1.0f, std::round(glyph_h / 14)), origin};
+  }
+  // Blinking text (SGR 5) is hidden in the off half of its own blink.
+  static constexpr Uint64 TEXT_BLINK_MS = 600;
+  bool text_blinked_off = (SDL_GetTicks() / TEXT_BLINK_MS) % 2 == 1;
   Vector2i tty_size = remote_client ? m_vt.screen_size : m_tty.Size();
 
   gfx.AddRect(colorscheme.background, m_viewport);
@@ -905,13 +992,14 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     I64 run_start_x = -1;
     I64 run_cols = 0;
     Rgba run_color = 0;
-    bool run_bold = false;
+    const char *run_font = font_id;
+    bool run_plain = true; // neither bold nor italic: shaped in runs
 
     auto FlushRun = [&]() {
       if (run_start_x >= 0 && !run_text.empty()) {
         Rect r_run = {run_start_x * chr_dims.x + origin.x + glyph_dx, y * chr_dims.y + origin.y + glyph_dy,
                       (F32)run_cols * chr_dims.x, glyph_h};
-        gfx.AddText(run_bold ? bold_font_id : font_id, run_text, run_color, r_run);
+        gfx.AddText(run_font, run_text, run_color, r_run);
         run_text.clear();
         run_start_x = -1;
         run_cols = 0;
@@ -959,12 +1047,16 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       // so a reversed cell always has a background.
       bool has_bg = cell.bg.kind != TermColor::Kind::TEXT;
       bool bold = (cell.attrs & VtWindow::ATTR_BOLD) != 0;
+      bool italic = (cell.attrs & VtWindow::ATTR_ITALIC) != 0;
+      const char *cell_font = bold ? (italic ? bold_italic_font_id : bold_font_id) : (italic ? italic_font_id : font_id);
       TermColor fg = cell.fg;
       if (bold && bold_is_bright && fg.kind != TermColor::Kind::TEXT && fg.kind != TermColor::Kind::RGB) {
         fg.is_bright = true;
       }
       Rgba fg_color = colorscheme.Get(fg);
       Rgba bg_color = has_bg ? colorscheme.Get(cell.bg) : colorscheme.background;
+      // Dim (SGR 2): the text halfway to its background
+      if (cell.attrs & VtWindow::ATTR_DIM) fg_color = _Mix(fg_color, bg_color);
       if (cell.attrs & VtWindow::ATTR_REVERSE) {
         std::swap(fg_color, bg_color);
         has_bg = true;
@@ -1058,17 +1150,33 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       }
 
-      // Text rendering: batch non-wide, non-space glyphs into runs for HarfBuzz ligature shaping
-      if (is_continuation || cell.rune == 0 || cell.rune == ' ') {
+      // Invisible text (SGR 8), and blinking text in its off half: the
+      // background only.
+      bool hidden = (cell.attrs & VtWindow::ATTR_INVISIBLE) ||
+                    ((cell.attrs & VtWindow::ATTR_BLINK) && text_blinked_off);
+      constexpr U16 LINES = VtWindow::ATTR_UNDERLINE_MASK | VtWindow::ATTR_STRIKE | VtWindow::ATTR_OVERLINE;
+      if (!hidden && (cell.attrs & LINES)) {
+        // The underline colour (SGR 58), unless the text's own colour was
+        // replaced (selected, a search match, under the cursor)
+        Rgba ul_color = cell.ul.kind != TermColor::Kind::TEXT && text_color == fg_color ? colorscheme.Get(cell.ul) : text_color;
+        _DrawCellLines(gfx, lines, r, cell.attrs, text_color, ul_color);
+      }
+
+      // Text rendering: batch non-wide, non-space glyphs into runs for HarfBuzz
+      // ligature shaping. Only in the regular face: a bold or italic one's
+      // glyphs can be wider (made bold or slanted), so each goes in its cell.
+      if (hidden || is_continuation || cell.rune == 0 || cell.rune == ' ') {
         FlushRun();
       } else if (is_wide) {
         FlushRun();
         char buf[5] = {};
         _EncodeUtf8(cell.rune, buf);
         Rect r_wide = {r.x + glyph_dx, r.y + glyph_dy, chr_dims.x * 2.0f, glyph_h};
-        gfx.AddText(bold ? bold_font_id : font_id, buf, text_color, r_wide);
+        gfx.AddText(cell_font, buf, text_color, r_wide);
       } else {
-        if (shape_runs && !bold && run_start_x >= 0 && run_color == text_color && !run_bold && run_start_x + run_cols == x) {
+        bool plain = !bold && !italic;
+        if (shape_runs && plain && run_start_x >= 0 && run_color == text_color && run_plain &&
+            run_start_x + run_cols == x) {
           char buf[5] = {};
           int n = _EncodeUtf8(cell.rune, buf);
           run_text.append(buf, n);
@@ -1081,7 +1189,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           run_start_x = x;
           run_cols = 1;
           run_color = text_color;
-          run_bold = bold;
+          run_font = cell_font;
+          run_plain = plain;
         }
       }
     }

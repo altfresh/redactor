@@ -63,14 +63,27 @@ struct VtWindow
     Rune rune = ' ';
     TermColor bg = {};
     TermColor fg = {};
-    U8 attrs = 0;  // ATTR_* bits
+    U16 attrs = 0;     // ATTR_* bits, and the underline style (ATTR_UNDERLINE_*)
+    TermColor ul = {}; // underline colour (SGR 58); TEXT: the text's
   };
-  static constexpr U8 ATTR_REVERSE = 1 << 0;  // SGR 7: fg and bg drawn swapped
+  static constexpr U16 ATTR_REVERSE = 1 << 0;  // SGR 7: fg and bg drawn swapped
   // On a row's last cell: the text ran on past it into the next row (an
   // autowrap), so copying joins the two. Kept in the cell so it moves with
   // the row, into the scrollback too.
-  static constexpr U8 ATTR_WRAPPED = 1 << 1;
-  static constexpr U8 ATTR_BOLD = 1 << 2;     // SGR 1, off with 22
+  static constexpr U16 ATTR_WRAPPED = 1 << 1;
+  static constexpr U16 ATTR_BOLD = 1 << 2;      // SGR 1, off with 22
+  static constexpr U16 ATTR_DIM = 1 << 3;       // SGR 2, off with 22
+  static constexpr U16 ATTR_ITALIC = 1 << 4;    // SGR 3 / 23
+  static constexpr U16 ATTR_STRIKE = 1 << 5;    // SGR 9 / 29
+  static constexpr U16 ATTR_INVISIBLE = 1 << 6; // SGR 8 / 28
+  static constexpr U16 ATTR_BLINK = 1 << 7;     // SGR 5 or 6 / 25
+  static constexpr U16 ATTR_OVERLINE = 1 << 8;  // SGR 53 / 55
+  // The underline style, in three bits: SGR 4 (single), 21 (double), 4:n
+  // (0 none, 1 single, 2 double, 3 curly, 4 dotted, 5 dashed), off with 24.
+  static constexpr int ATTR_UNDERLINE_SHIFT = 9;
+  static constexpr U16 ATTR_UNDERLINE_MASK = 7 << ATTR_UNDERLINE_SHIFT;
+  enum class Underline : U8 { None = 0, Single, Double, Curly, Dotted, Dashed };
+  static auto UnderlineOf(U16 attrs) -> Underline { return (Underline)((attrs & ATTR_UNDERLINE_MASK) >> ATTR_UNDERLINE_SHIFT); }
 
   // The visible cells. Rows are reached through a row table, so scrolling
   // (a region, IL, DL) moves row numbers instead of every cell below.
@@ -141,7 +154,8 @@ struct VtWindow
   std::string osc_buf;
   TermColor bg={};
   TermColor fg={};
-  U8 attrs=0;  // Cell::attrs for printed text (SGR)
+  U16 attrs=0;     // Cell::attrs for printed text (SGR)
+  TermColor ul={}; // Cell::ul for printed text (SGR 58 / 59)
   // Character sets designated to G0 and G1 ("ESC ( 0": DEC line drawing,
   // "ESC ( B": ASCII), and the one in use (SO picks G1, SI G0).
   U8 charsets[2]={'B', 'B'};

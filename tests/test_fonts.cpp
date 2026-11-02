@@ -55,12 +55,16 @@ void test_font_style_face()
 {
   std::set<std::string> files = {"/f/Inter-Regular.ttf", "/f/Inter-Bold.ttf", "/f/Inter-Italic.ttf",
                                  "/f/DejaVuSans.ttf", "/f/DejaVuSans-Bold.ttf", "/f/DejaVuSans-Oblique.ttf",
+                                 "/f/Inter-BoldItalic.ttf", "/f/DejaVuSans-BoldOblique.ttf",
                                  "assets/uifont.ttf", "assets/uifont-bold.ttf"};
   auto exists = [&](const std::string &path) { return files.count(path) > 0; };
   assert(FindStyleFace("/f/Inter-Regular.ttf", "Bold", exists) == "/f/Inter-Bold.ttf");
   assert(FindStyleFace("/f/Inter-Regular.ttf", "Italic", exists) == "/f/Inter-Italic.ttf");
   assert(FindStyleFace("/f/DejaVuSans.ttf", "Bold", exists) == "/f/DejaVuSans-Bold.ttf");
   assert(FindStyleFace("/f/DejaVuSans.ttf", "Italic", exists) == "/f/DejaVuSans-Oblique.ttf");
+  // Bold italic, for the terminal's SGR 1;3
+  assert(FindStyleFace("/f/Inter-Regular.ttf", "BoldItalic", exists) == "/f/Inter-BoldItalic.ttf");
+  assert(FindStyleFace("/f/DejaVuSans.ttf", "BoldItalic", exists) == "/f/DejaVuSans-BoldOblique.ttf");
   assert(FindStyleFace("assets/uifont.ttf", "Bold", exists) == "assets/uifont-bold.ttf");
   assert(FindStyleFace("assets/uifont.ttf", "Italic", exists).empty());
   assert(FindStyleFace("/other/Inter-Regular.ttf", "Bold", exists).empty());

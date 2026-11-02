@@ -23,6 +23,7 @@
 #include "Basics/StringSearch.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
+#include <tuple>
 #include <string_view>
 #include <set>
 #include <algorithm>
@@ -590,7 +591,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
   window.res.pack.SetRenderFontSize("font.terminal", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
-  window.res.pack.SetRenderFontSize("font.terminal.bold", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
+  for (const char *id : {"font.terminal.bold", "font.terminal.italic", "font.terminal.bold_italic"}) {
+    window.res.pack.SetRenderFontSize(id, window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
+  }
   window.res.pack.SetRenderFontSize("font.filetree", window.scale*15*window.GetSidebarZoom(SidebarViewKind::FILE_TREE));
   window.res.pack.SetRenderFontSize("font.sidebar", window.scale*20*window.GetSidebarZoom(window.sidebar_view));
   window.res.pack.SetRenderFontSize("font.sidebar.small", window.scale*15*window.GetSidebarZoom(window.sidebar_view));
@@ -900,12 +903,14 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.terminal", config.TerminalFont(), config.terminal_font_size, TTF_STYLE_NORMAL, mono_fallbacks});
-  // Bold text in the terminal: the font's own bold face next to it, or else
-  // made from it.
-  {
-    std::string face = FindStyleFace(Paths::Resource(config.TerminalFont()), "Bold", exists);
-    fonts.push_back({"font.terminal.bold", face.empty() ? config.TerminalFont() : face, config.terminal_font_size,
-                     face.empty() ? (U32)TTF_STYLE_BOLD : (U32)TTF_STYLE_NORMAL, mono_fallbacks});
+  // Bold and italic text in the terminal: the font's own faces next to it,
+  // or else made from it.
+  for (auto [id, name, style] : {std::tuple{"font.terminal.bold", "Bold", (U32)TTF_STYLE_BOLD},
+                                 std::tuple{"font.terminal.italic", "Italic", (U32)TTF_STYLE_ITALIC},
+                                 std::tuple{"font.terminal.bold_italic", "BoldItalic", (U32)(TTF_STYLE_BOLD | TTF_STYLE_ITALIC)}}) {
+    std::string face = FindStyleFace(Paths::Resource(config.TerminalFont()), name, exists);
+    fonts.push_back({id, face.empty() ? config.TerminalFont() : face, config.terminal_font_size,
+                     face.empty() ? style : (U32)TTF_STYLE_NORMAL, mono_fallbacks});
   }
   fonts.push_back({"font.filetree", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
   fonts.push_back({"font.sidebar", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks});
@@ -1379,7 +1384,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   // each font's glyph cache intact from frame to frame.
   this->res.pack.SetFontPhase(FontPhase::LAYOUT);
   this->res.pack.SetLayoutFontSize("font.terminal", this->app->config.terminal_font_size * this->terminal_font_scale);
-  this->res.pack.SetLayoutFontSize("font.terminal.bold", this->app->config.terminal_font_size * this->terminal_font_scale);
+  for (const char *id : {"font.terminal.bold", "font.terminal.italic", "font.terminal.bold_italic"}) {
+    this->res.pack.SetLayoutFontSize(id, this->app->config.terminal_font_size * this->terminal_font_scale);
+  }
   this->res.pack.SetLayoutFontSize("font.filetree", 15.0f * this->GetSidebarZoom(SidebarViewKind::FILE_TREE));
   this->res.pack.SetLayoutFontSize("font.sidebar", 20.0f * this->GetSidebarZoom(this->sidebar_view));
   this->res.pack.SetLayoutFontSize("font.sidebar.small", 15.0f * this->GetSidebarZoom(this->sidebar_view));
