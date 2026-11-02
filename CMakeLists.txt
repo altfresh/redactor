@@ -3,6 +3,25 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.10 CACHE STRING "Minimum policy version for s
 set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 project(redactor VERSION 1.0.0)
 
+# Faster local builds when the tools are installed; nothing changes when
+# they aren't. Pass -DCMAKE_<LANG>_COMPILER_LAUNCHER= / -DCMAKE_LINKER_TYPE=
+# to override.
+find_program(REDACTOR_CCACHE ccache)
+if(REDACTOR_CCACHE AND NOT EMSCRIPTEN)
+  if(NOT DEFINED CMAKE_C_COMPILER_LAUNCHER)
+    set(CMAKE_C_COMPILER_LAUNCHER "${REDACTOR_CCACHE}")
+  endif()
+  if(NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER)
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${REDACTOR_CCACHE}")
+  endif()
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID AND NOT DEFINED CMAKE_LINKER_TYPE)
+  find_program(REDACTOR_MOLD mold)
+  if(REDACTOR_MOLD)
+    set(CMAKE_LINKER_TYPE MOLD)
+  endif()
+endif()
+
 # Default to an optimized build with debug info when no build type/generator
 # config was specified, so a plain `cmake .. && cmake --build .` produces
 # meaningful performance numbers instead of an unoptimized -O0 binary.
@@ -408,12 +427,18 @@ else()
   target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5)
 endif()
 
-# Everything but the entry point, one unity file per module: the app and
-# unit_tests both build exactly these, so the tests link what ships.
+# Everything but the entry point, as unity files (one per module; the biggest
+# modules are split in a few so they compile in parallel and an edit rebuilds
+# less). Compiled once into redactor_core, which the app and unit_tests both
+# link, so the tests link what ships.
 set(REDACTOR_CORE_SOURCES
   src/Gfx/_amalgam.cpp
   src/Ext/_amalgam.cpp
+  src/Ext/_amalgam_scripting.cpp
   src/Redactor/_amalgam.cpp
+  src/Redactor/_amalgam_window.cpp
+  src/Redactor/_amalgam_views.cpp
+  src/Redactor/_amalgam_agent.cpp
   src/Basics/_amalgam.cpp
   src/UI/_amalgam.cpp
   src/Doctor/_amalgam.cpp
@@ -424,7 +449,31 @@ set(REDACTOR_CORE_SOURCES
   src/Acp/_amalgam.cpp
   src/Terminal/_amalgam.cpp
 )
-set(SOURCES src/Boot/Boot_Redactor.cpp ${REDACTOR_CORE_SOURCES})
+add_library(redactor_core OBJECT ${REDACTOR_CORE_SOURCES})
+target_include_directories(redactor_core PRIVATE src)
+# SYSTEM: their headers' warnings aren't ours to fix (see REDACTOR_WARNING_FLAGS).
+target_include_directories(redactor_core SYSTEM PRIVATE
+  vendored/toml-c
+  vendored/cJSON
+  vendored/tree-sitter/lib/include
+  ${XDIFF_DIR}
+  vendored/sqlite
+  ${WASM3_DIR}/source
+  vendored/umka/src
+  vendored/lua
+)
+target_compile_definitions(redactor_core PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>)
+target_compile_options(redactor_core PRIVATE ${REDACTOR_WARNING_FLAGS})
+# unit_tests force-enables assert() (see -UNDEBUG there); the core used to be
+# compiled into the tests with it, so keep its asserts on in every build but
+# the shipped ones.
+target_compile_options(redactor_core PRIVATE $<$<NOT:$<CONFIG:Release,MinSizeRel>>:-UNDEBUG>)
+if(ANDROID)
+  # Linked into the app's shared library.
+  set_target_properties(redactor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+set(SOURCES src/Boot/Boot_Redactor.cpp)
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html")
@@ -455,9 +504,11 @@ option(USE_TSAN "Enable ThreadSanitizer" OFF)
 option(REDACTOR_COVERAGE "Instrument unit_tests with gcov/llvm-cov code coverage" OFF)
 
 if (USE_ASAN)
+  target_compile_options(redactor_core PRIVATE -fsanitize=address -fno-omit-frame-pointer)
   target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
   target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
 elseif (USE_TSAN)
+  target_compile_options(redactor_core PRIVATE -fsanitize=thread)
   target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
   target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
 endif()
@@ -523,6 +574,7 @@ if(EMSCRIPTEN)
   set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
+  target_compile_definitions(redactor_core PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
     SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
@@ -541,6 +593,10 @@ else()
     target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
   endif()
 endif()
+# PUBLIC: the core's objects need these at link time, and their include
+# directories at compile time.
+target_link_libraries(redactor_core PUBLIC ${COMMON_LIBRARIES} lua ${REDACTOR_QUICKJS_LIBRARIES})
+target_link_libraries(${PROJECT_NAME} PRIVATE redactor_core)
 
 add_executable(unit_tests
   tests/main_test.cpp
@@ -634,8 +690,8 @@ add_executable(unit_tests
   tests/test_app_lsp.cpp
   tests/test_app_debugger.cpp
   tests/test_app_window_events.cpp
-  ${REDACTOR_CORE_SOURCES}
 )
+target_link_libraries(unit_tests PRIVATE redactor_core)
 # The tests that run Umka programs (the lessons, tasks' "@umka") use the umka
 # built next to the test binary.
 if(TARGET umka-cli)
@@ -667,6 +723,10 @@ elseif (USE_TSAN)
 endif()
 
 if (REDACTOR_COVERAGE)
+  # The core is what coverage is measured on; INTERFACE puts --coverage on the
+  # link of everything that links it (the app too).
+  target_compile_options(redactor_core PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline)
+  target_link_options(redactor_core INTERFACE --coverage)
   target_compile_options(unit_tests PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline)
   target_link_options(unit_tests PRIVATE --coverage)
 endif()
