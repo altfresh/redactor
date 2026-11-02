@@ -704,7 +704,8 @@ auto _EdCut(Editor &editor) -> void
   edit.range = range;
   edit.type = TxtAction::Type::REMOVE;
   edit.txt = data;
-  _EdPerformEdit(editor, edit);
+  _EdDo(editor, edit);
+  _EdStage(editor);  // the cut is its own undo step, apart from what's typed next
 }
 
 static

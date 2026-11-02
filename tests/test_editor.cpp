@@ -1513,6 +1513,40 @@ void test_copy_cut_multiple_selections()
 }
 REGISTER_TEST(test_copy_cut_multiple_selections);
 
+// A single-cursor cut is its own undo step: undo puts the cut text back where
+// it was, and a second undo takes back the typing before it.
+void test_cut_is_undoable()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "one two\nthree");
+  ed.cursor_a = ed.cursor_b = {1, 5};
+  EditorType(ed, res, "!");
+  assert(EditorText(ed) == "one two\nthree!");
+
+  ed.cursor_b = {0, 4};
+  ed.cursor_a = {0, 7};
+  EditorKey(ed, res, SDLK_X, SDL_KMOD_CTRL);
+  assert(EditorText(ed) == "one \nthree!");
+
+  ed.Undo();
+  assert(EditorText(ed) == "one two\nthree!");
+  ed.Undo();
+  assert(EditorText(ed) == "one two\nthree");
+
+  // A whole-line cut (nothing selected) too.
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  EditorKey(ed, res, SDLK_X, SDL_KMOD_CTRL);
+  assert(EditorText(ed) == "three");
+  ed.Undo();
+  assert(EditorText(ed) == "one two\nthree");
+}
+REGISTER_TEST(test_cut_is_undoable);
+
 // Plugin diagnostics and decorations are kept until cleared; with no LSP
 // client, the editor's own diagnostics are the plugin's.
 void test_plugin_diagnostics_and_decorations()
