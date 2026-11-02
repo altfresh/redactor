@@ -929,6 +929,18 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     }
   }
 
+  // While a program's redraw is under way (synchronized output), the screen
+  // as it was before it began.
+  if (m_vt.synchronized && m_vt.sync_count != sync_count_seen) {
+    sync_count_seen = m_vt.sync_count;
+    sync_since = SDL_GetTicks();
+  }
+  bool frozen = m_vt.synchronized && SDL_GetTicks() - sync_since < SYNC_TIMEOUT_MS &&
+                m_vt.sync_screen.size() == m_vt.screen.size();
+  const VtWindow::Screen &screen = frozen ? m_vt.sync_screen : m_vt.screen;
+  Vector2i vt_cursor = frozen ? m_vt.sync_cursor : m_vt.cursor;
+  bool show_cursor = frozen ? m_vt.sync_show_cursor : m_vt.show_cursor;
+
   if (!this->pending_paste.empty()) {
     static constexpr Uint64 PASTE_WAIT_MS = 2000;
     if (m_vt.bracketed_paste) {
@@ -957,7 +969,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       } else {
         I64 idx = x + logical_y * tty_size.x;
-        if (idx >= 0 && idx < (I64)m_vt.screen.size()) cell = m_vt.screen[idx];
+        if (idx >= 0 && idx < (I64)screen.size()) cell = screen[idx];
       }
       line_text += cell.rune ? (char)cell.rune : ' ';
     }
@@ -1017,8 +1029,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       } else {
         I64 idx = x + logical_y * tty_size.x;
-        if (idx >= 0 && idx < (I64)m_vt.screen.size()) {
-          cell = m_vt.screen[idx];
+        if (idx >= 0 && idx < (I64)screen.size()) {
+          cell = screen[idx];
         }
       }
 
@@ -1034,7 +1046,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           }
         } else {
           I64 next_idx = (x + 1) + logical_y * tty_size.x;
-          if (next_idx >= 0 && next_idx < (I64)m_vt.screen.size()) next_cell = m_vt.screen[next_idx];
+          if (next_idx >= 0 && next_idx < (I64)screen.size()) next_cell = screen[next_idx];
         }
         if (next_cell.rune == 0 && cell.rune != 0 && cell.rune != ' ') {
           is_wide = true;
@@ -1063,9 +1075,9 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
       Rgba text_color = fg_color;
 
-      bool is_cursor_cell = (x == m_vt.cursor.x && logical_y == m_vt.cursor.y);
-      if (is_cursor_cell && (m_vt.show_cursor || is_focused) && !(m_vt.show_cursor && cursor_blinked_off)) {
-        if (m_vt.show_cursor) {
+      bool is_cursor_cell = (x == vt_cursor.x && logical_y == vt_cursor.y);
+      if (is_cursor_cell && (show_cursor || is_focused) && !(show_cursor && cursor_blinked_off)) {
+        if (show_cursor) {
           switch (cursor_style) {
           case VtWindow::CursorStyle::Block:
             gfx.AddRect(colorscheme.default_text, r);

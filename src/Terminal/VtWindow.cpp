@@ -593,6 +593,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.charsets[0] = self.charsets[1] = 'B';
       self.charset_shift = 0;
       self.cursor_style_set = false;
+      self.synchronized = false;
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -896,6 +897,14 @@ void _VtFeed(VtWindow &self, U8 byte)
             }
           } else if (arg == 2004) { /* Bracketed paste mode on */
             self.bracketed_paste = true;
+          } else if (arg == 2026) { /* Synchronized output: begin */
+            if (!self.synchronized) {
+              self.synchronized = true;
+              self.sync_count++;
+              self.sync_screen = self.screen;
+              self.sync_cursor = self.cursor;
+              self.sync_show_cursor = self.show_cursor;
+            }
           } else if (arg == 1000 || arg == 1002) { /* Mouse reporting on */
             self.mouse_reporting = true;
           } else if (arg == 1006) { /* SGR extended mouse on */
@@ -924,6 +933,8 @@ void _VtFeed(VtWindow &self, U8 byte)
             }
           } else if (arg == 2004) { /* Bracketed paste mode off */
             self.bracketed_paste = false;
+          } else if (arg == 2026) { /* Synchronized output: done */
+            self.synchronized = false;
           } else if (arg == 1000 || arg == 1002) { /* Mouse reporting off */
             self.mouse_reporting = false;
           } else if (arg == 1006) { /* SGR extended mouse off */
@@ -1008,6 +1019,28 @@ void _VtFeed(VtWindow &self, U8 byte)
         /* Primary DA — respond as VT100 / VT220: CSI ? 1 ; 2 c */
         _VtRespondF(self, "\x1b[?1;2c");
       }
+      _VtReset(self);
+    } else if (byte == 'p' && self.state.intermediate == '$') { /* DECRQM: is mode n set? */
+      // CSI ? n ; m $ y: 1 set, 2 reset, 0 a mode we don't know. Programs
+      // ask before they use one (synchronized output above all).
+      int state = 0;
+      if (self.state.is_private) {
+        auto flag = [](bool on) { return on ? 1 : 2; };
+        switch (self.state.n) {
+        case 6:    state = flag(self.origin_mode); break;
+        case 7:    state = flag(self.auto_wrap); break;
+        case 25:   state = flag(self.show_cursor); break;
+        case 47:
+        case 1049: state = flag(self.alt_screen_active); break;
+        case 1000:
+        case 1002: state = flag(self.mouse_reporting); break; // one flag for both
+        case 1006: state = flag(self.mouse_sgr); break;
+        case 2004: state = flag(self.bracketed_paste); break;
+        case 2026: state = flag(self.synchronized); break;
+        default: break;
+        }
+      }
+      _VtRespondF(self, "\x1b[%s%d;%d$y", self.state.is_private ? "?" : "", (int)self.state.n, state);
       _VtReset(self);
     } else if (byte == 'n') { /* Device Status Report (DSR) */
       switch (self.state.n) {
@@ -1235,6 +1268,9 @@ static void _VtReflow(VtWindow &self, VtWindow::Screen &screen, Vector2i &cursor
 
 void VtWindow::Resize(I16 width, I16 height)
 {
+  // The kept screen is the old size; the program draws again after a resize anyway.
+  this->synchronized = false;
+
   if (width <= 0 || height <= 0) {
     this->screen.Reset(0, 0);
     if (this->alt_screen_active) this->alt_screen.Reset(0, 0);

@@ -2724,6 +2724,85 @@ void test_terminal_ui_italic_faces()
 }
 REGISTER_TEST(test_terminal_ui_italic_faces);
 
+// Synchronized output (?2026): the screen as it was when a block began is
+// kept until it ends; RIS and a resize end it.
+void test_vt_synchronized_output()
+{
+  VtWindow vt(10, 3);
+  _FeedVt(vt, "old");
+  _FeedVt(vt, "\x1b[?2026h\x1b[2J\x1b[Hnew\x1b[?25l");
+  assert(vt.synchronized && vt.sync_count == 1);
+  assert(_VtRow(vt, 0) == "new");
+  assert(vt.sync_screen[0].rune == 'o' && vt.sync_cursor.x == 3 && vt.sync_show_cursor);
+  // Setting it again inside the block keeps the first snapshot
+  _FeedVt(vt, "\x1b[?2026h");
+  assert(vt.sync_count == 1 && vt.sync_screen[0].rune == 'o');
+  _FeedVt(vt, "\x1b[?2026l");
+  assert(!vt.synchronized);
+
+  _FeedVt(vt, "\x1b[?2026h");
+  assert(vt.synchronized && vt.sync_count == 2);
+  _FeedVt(vt, "\x1b" "c");
+  assert(!vt.synchronized);
+  _FeedVt(vt, "\x1b[?2026h");
+  vt.Resize(12, 4);
+  assert(!vt.synchronized);
+}
+REGISTER_TEST(test_vt_synchronized_output);
+
+// DECRQM (CSI ? n $ p): set, reset, or not a mode we know. Programs ask it
+// before using synchronized output.
+void test_vt_mode_query()
+{
+  VtWindow vt(10, 3);
+  _FeedVt(vt, "\x1b[?2026$p");
+  assert(_Reply(vt) == "\x1b[?2026;2$y");
+  _FeedVt(vt, "\x1b[?2026h\x1b[?2026$p");
+  assert(_Reply(vt) == "\x1b[?2026;1$y");
+  _FeedVt(vt, "\x1b[?2026l\x1b[?25$p\x1b[?7$p\x1b[?2004$p");
+  assert(_Reply(vt) == "\x1b[?25;1$y\x1b[?7;1$y\x1b[?2004;2$y");
+  _FeedVt(vt, "\x1b[?1049h\x1b[?1049$p\x1b[?1049l");
+  assert(_Reply(vt) == "\x1b[?1049;1$y");
+  // Unknown, private or not
+  _FeedVt(vt, "\x1b[?9999$p\x1b[4$p");
+  assert(_Reply(vt) == "\x1b[?9999;0$y\x1b[4;0$y");
+  // Nothing printed, and a plain "p" isn't a query
+  assert(_VtRow(vt, 0).empty());
+}
+REGISTER_TEST(test_vt_mode_query);
+
+// While a synchronized block is open the terminal shows the screen from
+// before it; once it ends (or after the timeout) the new one.
+void test_terminal_ui_synchronized_output_draws_old_screen()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("before");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "before"));
+
+  term->OnRemoteOutput("\x1b[?2026h\x1b[2J\x1b[Hhalf");
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "before") && !_Has(_DrawnText(buf), "half"));
+  term->OnRemoteOutput("-done\x1b[?2026l");
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "half-done") && !_Has(_DrawnText(buf), "before"));
+
+  // A block that doesn't end shows anyway after the timeout
+  term->OnRemoteOutput("\x1b[?2026h\x1b[2J\x1b[Hstuck");
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "half-done"));
+  SDL_Delay((Uint32)TerminalUI::SYNC_TIMEOUT_MS + 20);
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "stuck"));
+}
+REGISTER_TEST(test_terminal_ui_synchronized_output_draws_old_screen);
+
 // terminal_letter_spacing: wider cells, each glyph drawn on its own in the
 // middle of its cell (a shaped run would drift off the cells).
 void test_terminal_ui_letter_spacing()

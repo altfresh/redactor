@@ -133,9 +133,13 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
         hidden in the off half of a 600 ms blink.
       Each with its "off" code (22-29, 24, 55). A cell is still 32 bytes:
       a colour's kind is one byte now.
+- [x] `?2026` synchronized output: what was on screen when a block began is
+      drawn until it ends (or for at most 150 ms), so a redraw (Claude
+      Code, Neovim) shows whole. DECRQM (`CSI ? n $ p`) answers for the
+      modes we have (1 set, 2 reset, 0 unknown); programs ask it first.
 - [ ] Modes: DECCKM `?1`, `?1003` any-motion, motion reports during `?1002`
-      drags, modifier bits in mouse reports, `?1004` focus, `?2026`
-      synchronized output, `?1007` alternate scroll, IRM, DECSTR, DECRQM.
+      drags, modifier bits in mouse reports, `?1004` focus, `?1007`
+      alternate scroll, IRM, DECSTR.
 - [ ] Tab stops: HTS, TBC, CHT, CBT.
 - [ ] Replies: XTVERSION, DA3, XTGETTCAP, DECRQSS, real cell pixel sizes for
       `CSI 14/16 t` (today a guessed 8×16).

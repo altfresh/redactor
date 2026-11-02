@@ -74,6 +74,12 @@ struct TerminalUI
   bool default_cursor_blink = false;
   // When the cursor last came back on: typing keeps a blinking one shown.
   Uint64 blink_epoch = 0;
+  // Synchronized output (VtWindow::synchronized): the block being drawn
+  // around, and since when. One that hasn't ended after SYNC_TIMEOUT_MS
+  // shows as it is, so a program that never ends it can't freeze the view.
+  static constexpr Uint64 SYNC_TIMEOUT_MS = 150;
+  U64 sync_count_seen = 0;
+  Uint64 sync_since = 0;
   // Which Option keys are Alt on macOS (Esc+key); the others type what
   // Option makes. Alt is always Alt elsewhere.
   enum class OptionAsAlt : U8 { NONE, LEFT, RIGHT, BOTH };
