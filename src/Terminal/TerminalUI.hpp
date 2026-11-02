@@ -104,6 +104,10 @@ struct TerminalUI
   // The cell at (col, row) of the text, rows < 0 in the scrollback; null
   // outside it.
   auto CellAt(I64 col, I64 row) const -> const VtWindow::Cell *;
+  // How many cells row `row` has (scrollback rows keep the width they had),
+  // and whether its text runs on into the next row (an autowrap).
+  auto RowLength(I64 row) const -> I64;
+  auto RowWrapped(I64 row) const -> bool;
   // The cell under window point (x, y), its column clamped to the text.
   auto CellUnder(F32 x, F32 y) const -> Vector2i;
   // The word or line (or cell) at `at`, from `start` to `end` inclusive.

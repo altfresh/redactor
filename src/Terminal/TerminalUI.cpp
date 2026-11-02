@@ -107,42 +107,51 @@ auto TerminalUI::GetSelectedText() -> std::string
     std::swap(s_start, s_end);
   }
 
-  for (int r = s_start.y; r <= s_end.y; r++) {
-    int c_min = (r == s_start.y) ? s_start.x : 0;
-    int c_max = (r == s_end.y) ? s_end.x : m_vt.screen_size.x - 1;
+  for (I64 r = s_start.y; r <= s_end.y; r++) {
+    I64 row_len = RowLength(r);
+    I64 c_min = (r == s_start.y) ? s_start.x : 0;
+    I64 c_max = (r == s_end.y) ? s_end.x : row_len - 1;
     if (sel_block) {
-      c_min = (int)std::min(sel_start.x, sel_end.x);
-      c_max = (int)std::max(sel_start.x, sel_end.x);
+      c_min = std::min(sel_start.x, sel_end.x);
+      c_max = std::max(sel_start.x, sel_end.x);
     }
-    std::vector<VtWindow::Cell>* row_ptr = nullptr;
-    if (r < 0) {
-      int sb_idx = m_vt.scrollback.size() + r;
-      if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
-        row_ptr = &m_vt.scrollback[sb_idx];
-      }
-    } else if (r < m_vt.screen_size.y) {
-      row_ptr = &m_vt.screen;
-    }
-    if (row_ptr) {
-      for (int c = c_min; c <= c_max; c++) {
-        VtWindow::Cell cell;
-        if (r < 0) {
-          if (c >= 0 && c < (int)row_ptr->size()) cell = (*row_ptr)[c];
-        } else {
-          int idx = c + r * m_vt.screen_size.x;
-          if (idx >= 0 && idx < (int)row_ptr->size()) cell = (*row_ptr)[idx];
-        }
-        // A wide character's right half (rune 0) is part of it, not a space
-        if (cell.rune) {
-          char u[5] = {};
-          _EncodeUtf8(cell.rune, u);
-          text += u;
-        }
+    std::string line;
+    for (I64 c = std::max<I64>(c_min, 0); c <= c_max && c < row_len; c++) {
+      const VtWindow::Cell *cell = CellAt(c, r);
+      // A wide character's right half (rune 0) is part of it, not a space
+      if (cell && cell->rune) {
+        char u[5] = {};
+        _EncodeUtf8(cell->rune, u);
+        line += u;
       }
     }
-    if (r < s_end.y) text += "\n";
+    // A row the text ran on from continues on the next: no line break, and
+    // its blanks are text. Where a row really ends, its blanks aren't.
+    bool to_row_end = c_max >= row_len - 1;
+    bool joined = !sel_block && to_row_end && RowWrapped(r);
+    if (!joined && (to_row_end || sel_block)) {
+      while (!line.empty() && line.back() == ' ') line.pop_back();
+    }
+    text += line;
+    if (r < s_end.y && !joined) text += "\n";
   }
   return text;
+}
+
+auto TerminalUI::RowLength(I64 row) const -> I64
+{
+  if (row < 0) {
+    I64 sb_idx = (I64)m_vt.scrollback.size() + row;
+    return sb_idx >= 0 ? (I64)m_vt.scrollback[sb_idx].size() : 0;
+  }
+  return row < m_vt.screen_size.y ? m_vt.screen_size.x : 0;
+}
+
+auto TerminalUI::RowWrapped(I64 row) const -> bool
+{
+  I64 len = RowLength(row);
+  const VtWindow::Cell *last = len > 0 ? CellAt(len - 1, row) : nullptr;
+  return last && (last->attrs & VtWindow::ATTR_WRAPPED);
 }
 
 auto TerminalUI::CopyToClipboard() -> void
@@ -286,13 +295,15 @@ void TerminalUI::Restart()
 auto TerminalUI::CellAt(I64 col, I64 row) const -> const VtWindow::Cell *
 {
   I64 w = m_vt.screen_size.x;
-  if (col < 0 || col >= w) return nullptr;
+  if (col < 0) return nullptr;
   if (row < 0) {
+    // Its own width: the screen's when it scrolled off, maybe not now's
     I64 sb_idx = (I64)m_vt.scrollback.size() + row;
     if (sb_idx < 0) return nullptr;
     const auto &line = m_vt.scrollback[sb_idx];
     return col < (I64)line.size() ? &line[col] : nullptr;
   }
+  if (col >= w) return nullptr;
   I64 idx = col + row * w;
   return row < m_vt.screen_size.y && idx < (I64)m_vt.screen.size() ? &m_vt.screen[idx] : nullptr;
 }

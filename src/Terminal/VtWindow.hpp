@@ -66,6 +66,10 @@ struct VtWindow
     U8 attrs = 0;  // ATTR_* bits
   };
   static constexpr U8 ATTR_REVERSE = 1 << 0;  // SGR 7: fg and bg drawn swapped
+  // On a row's last cell: the text ran on past it into the next row (an
+  // autowrap), so copying joins the two. Kept in the cell so it moves with
+  // the row, into the scrollback too.
+  static constexpr U8 ATTR_WRAPPED = 1 << 1;
 
   enum class CursorStyle : U8 {
     Block = 0,     // DECSCUSR 0/1/2
