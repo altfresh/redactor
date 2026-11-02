@@ -8,6 +8,8 @@
 #include "DropdownMenu.hpp"
 #include "ActionMenu.hpp"
 #include "Popup.hpp"
+#include "StatusBar.hpp"
+#include "TabView.hpp"
 #include "Terminal/TerminalUI.hpp"
 #include "FileTree.hpp"
 #include "DockTree.hpp"

@@ -1,0 +1,7 @@
+#include "RedactorWindow.cpp"
+#include "RedactorWindow_Tabs.cpp"
+#include "RedactorWindow_FilePicker.cpp"
+#include "RedactorWindow_Lsp.cpp"
+#include "RedactorWindow_TerminalGit.cpp"
+#include "RedactorWindow_Session.cpp"
+#include "RedactorWindow_Events.cpp"

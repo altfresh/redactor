@@ -658,6 +658,8 @@ void OpenEmptyFile(RedactorWindow &window);
 void SaveFile(RedactorWindow &window);
 // Saves the current tab without that check (Save As if it can't be written).
 void SaveEditorNow(RedactorWindow &window);
+// Save As: asks for a path, then saves the current tab there.
+void SaveFileDialog(RedactorWindow &window);
 void AskSaveOverwrite(RedactorWindow &window, Editor &editor);
 // The file on disk against the tab's text, in the diff viewer.
 void OpenDiskDiff(RedactorWindow &window, Editor &editor);
