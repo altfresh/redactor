@@ -1,6 +1,7 @@
 # A small ACP agent for tests: newline-delimited JSON-RPC over stdio, offline.
 # What it does depends on words in the prompt:
 #   markdown  answers with headings, lists, code, a table, a quote and a link
+#   two edits changes "delta", then "beta" in <cwd>/notes.txt: two edit tool calls
 #   edit      changes "beta" in <cwd>/notes.txt, reporting it as an edit tool call
 #   perm      asks permission to run a command, then says what it was told
 #   long command  reports a finished six-line command
@@ -113,6 +114,20 @@ for line in sys.stdin:
         text = text_of(params)
         if "markdown" in text:
             say(MARKDOWN)
+            end_turn(mid)
+        elif "two edits" in text:
+            # Two edits of notes.txt in one turn: "delta" (line 4) first, then
+            # "beta" (line 2), which also adds a line above the first edit.
+            path = os.path.join(cwd, "notes.txt")
+            for tid, find, repl in (("t1", "delta", "delta, edited"), ("t2", "beta", "beta, edited\nbeta again")):
+                old = open(path).read()
+                new = old.replace(find, repl)
+                with open(path, "w") as f:
+                    f.write(new)
+                update({"sessionUpdate": "tool_call", "toolCallId": tid, "title": "Edit notes.txt",
+                        "kind": "edit", "status": "completed",
+                        "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]})
+            say("Edited notes.txt twice.")
             end_turn(mid)
         elif "edit" in text:
             path = os.path.join(cwd, "notes.txt")

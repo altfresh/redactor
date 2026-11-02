@@ -95,6 +95,34 @@ void test_app_agent_edit_reaches_open_tab()
 }
 REGISTER_TEST(test_app_agent_edit_reaches_open_tab);
 
+// A file in the turn's changed-files list opens at the topmost line the turn
+// changed: "delta" (line 4) was edited first, then "beta" (line 2), which
+// pushed the first edit down. Line 2 is where the file now first differs.
+void test_app_agent_turn_changes_open_at_changed_line()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\ngamma\ndelta\n"}, {"other.txt", "x\n"}}, "other.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "two edits please");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "alpha\nbeta, edited\nbeta again\ngamma\ndelta, edited\n");
+  t.Frames(3);
+  // The list's only row ("notes.txt  +3 -2"); no ID scope in the panel.
+  U64 hash = Fnv64::HashStr(Fnv64::HashInit(), "agent_turn_file_0");
+  auto &elements = t.Window().focus.elements;
+  assert(elements.count(hash));
+  Rect r = elements[hash].rect;
+  assert(r.w > 0 && r.h > 0);
+  t.Click(r.x + 10, r.y + r.h / 2);
+  assert(t.FramesUntil([&] {
+    Editor *editor = t.ActiveEditor();
+    return editor && editor->IsFile((t.workspace / "notes.txt").string());
+  }));
+  Editor *editor = t.ActiveEditor();
+  assert(editor->cursor_a.line == 1);
+  assert(editor->cursor_b.line == 1);
+}
+REGISTER_TEST(test_app_agent_turn_changes_open_at_changed_line);
+
 // The agent asks before running a command; the answer gets back to it.
 void test_app_agent_permission_answered()
 {

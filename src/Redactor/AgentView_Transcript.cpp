@@ -303,7 +303,10 @@ static std::string _AgentTranscriptText(const AcpClient &agent)
 struct AgentTurnChange {
   std::string path;
   std::pair<size_t, size_t> lines; // added, removed
-  int first_line;                  // the topmost line any of the turn's edits touched
+  // The topmost line any of the turn's edits touched: where the file now first
+  // differs. No edit of the turn starts above it, so none moved it, while the
+  // first edit's own line can have been pushed down by a later edit above it.
+  int first_line;
 };
 
 // The files the agent edited since the user's last prompt, in the order first
