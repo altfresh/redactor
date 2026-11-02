@@ -32,9 +32,15 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       selection following the pointer ("everything above the click gets
       selected").
 - [x] Selection stays on its text when output scrolls it into the scrollback.
-- [ ] Shift+drag selects even while a program reads the mouse (Claude Code,
-      vim, tmux).
-- [ ] Double-click word, triple-click line, Alt+drag block selection.
+- [x] Shift+drag (and Shift+double/triple-click) selects even while a program
+      reads the mouse (Claude Code, vim, tmux).
+- [x] Double-click selects a word (foot's default delimiters; paths and wide
+      characters stay whole), triple-click a line; dragging after extends by
+      words or lines. Copying no longer puts a space after each wide
+      character.
+- [ ] Alt+drag block selection.
+- [ ] A plain click on a URL opens it, though the hover underline shows only
+      with Ctrl held: open on Ctrl/Cmd+click only.
 - [ ] Copy-on-select becomes a setting (see open questions).
 - [ ] Wrapped lines: mark soft wraps so copying doesn't insert newlines, and
       drop trailing blanks.

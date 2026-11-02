@@ -1497,13 +1497,13 @@ SDL_Event _Key(SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE)
   return e;
 }
 
-SDL_Event _Click(SDL_EventType type, float x, float y, Uint8 button = SDL_BUTTON_LEFT)
+SDL_Event _Click(SDL_EventType type, float x, float y, Uint8 button = SDL_BUTTON_LEFT, Uint8 clicks = 1)
 {
   SDL_Event e{};
   e.type = type;
   e.button.button = button;
   e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-  e.button.clicks = 1;
+  e.button.clicks = clicks;
   e.button.x = x;
   e.button.y = y;
   return e;
@@ -1642,6 +1642,99 @@ void test_terminal_ui_selection_follows_scrolled_text()
   assert(term->GetSelectedText().empty());
 }
 REGISTER_TEST(test_terminal_ui_selection_follows_scrolled_text);
+
+namespace {
+// A press and release at cell (col, row), the click'th of a series.
+void _ClickCell(TerminalUI &term, int col, int row, Uint8 clicks)
+{
+  Vector2f p = _CellPoint(term, col, row);
+  _Send(term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, p.x, p.y, SDL_BUTTON_LEFT, clicks));
+  _Send(term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, p.x, p.y, SDL_BUTTON_LEFT, clicks));
+}
+} // namespace
+
+void test_terminal_ui_double_and_triple_click_select()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("ls /usr/local/bin foo(bar) a \xe4\xb8\xad\xe6\x96\x87x\r\nnext");
+  I64 cols = term->m_vt.screen_size.x;
+
+  // A double-click selects the word: a path whole, up to blanks and delimiters
+  _ClickCell(*term, 8, 0, 2);
+  assert(term->GetSelectedText() == "/usr/local/bin");
+  _ClickCell(*term, 23, 0, 2);
+  assert(term->GetSelectedText() == "bar");
+  // A one-letter word is still a selection
+  _ClickCell(*term, 27, 0, 2);
+  assert(term->GetSelectedText() == "a");
+  // Wide characters are part of the word around them
+  _ClickCell(*term, 30, 0, 2);
+  assert(term->GetSelectedText() == "\xe4\xb8\xad\xe6\x96\x87x");
+  // A blank is a word of its own
+  _ClickCell(*term, 2, 0, 2);
+  assert(term->GetSelectedText() == " ");
+
+  // Dragging after a double-click extends by whole words, either way
+  Vector2f press = _CellPoint(*term, 8, 0), right = _CellPoint(*term, 19, 0), left = _CellPoint(*term, 0, 0);
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, press.x, press.y, SDL_BUTTON_LEFT, 2));
+  _Send(*term, _Motion(right.x, right.y, SDL_BUTTON_LMASK));
+  assert(term->GetSelectedText() == "/usr/local/bin foo");
+  _Send(*term, _Motion(left.x, left.y, SDL_BUTTON_LMASK));
+  assert(term->GetSelectedText() == "ls /usr/local/bin");
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, left.x, left.y, SDL_BUTTON_LEFT, 2));
+
+  // A triple-click selects the row; dragging down adds the next
+  _ClickCell(*term, 5, 0, 3);
+  std::string line = term->GetSelectedText();
+  assert((I64)line.size() == cols + 2); // the two wide characters: 4 columns, 6 bytes
+  assert(line.rfind("ls /usr/local/bin", 0) == 0);
+  Vector2f row1 = _CellPoint(*term, 0, 1);
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, press.x, press.y, SDL_BUTTON_LEFT, 3));
+  _Send(*term, _Motion(row1.x, row1.y, SDL_BUTTON_LMASK));
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, row1.x, row1.y, SDL_BUTTON_LEFT, 3));
+  std::string two = term->GetSelectedText();
+  assert(two.find("\nnext") != std::string::npos);
+
+  // A fourth click is a plain press again: nothing selected
+  _ClickCell(*term, 5, 0, 4);
+  assert(term->GetSelectedText().empty());
+}
+REGISTER_TEST(test_terminal_ui_double_and_triple_click_select);
+
+// With a program reading the mouse (vim, Claude Code), Shift+drag selects
+// instead of sending the mouse to it.
+void test_terminal_ui_shift_drag_selects_over_mouse_reporting()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("one two three\x1b[?1000h\x1b[?1006h");
+  Vector2f a = _CellPoint(*term, 4, 0), b = _CellPoint(*term, 6, 0);
+
+  SDL_SetModState(SDL_KMOD_SHIFT);
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, a.x, a.y)));
+  assert(_Send(*term, _Motion(b.x, b.y, SDL_BUTTON_LMASK)));
+  // Shift let go before the button: the release still ends the selection here
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, b.x, b.y)));
+  assert(!term->selecting);
+  assert(term->GetSelectedText() == "two");
+  assert(!term->has_input); // nothing went to the program
+
+  // Shift+double-click selects a word the same way
+  SDL_SetModState(SDL_KMOD_SHIFT);
+  Vector2f c = _CellPoint(*term, 9, 0);
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, c.x, c.y, SDL_BUTTON_LEFT, 2));
+  _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, c.x, c.y, SDL_BUTTON_LEFT, 2));
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(term->GetSelectedText() == "three");
+  assert(!term->has_input);
+
+  // Without Shift the press goes to the program
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, a.x, a.y)));
+  assert(term->has_input && !term->selecting);
+}
+REGISTER_TEST(test_terminal_ui_shift_drag_selects_over_mouse_reporting);
 
 void test_terminal_ui_draw_selection_and_cursor()
 {

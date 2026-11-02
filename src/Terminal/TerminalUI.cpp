@@ -55,6 +55,8 @@ void TerminalUI::WriteOutput(std::span<U8> bytes)
   if (moved > 0) {
     sel_start.y -= (int)moved;
     sel_end.y -= (int)moved;
+    sel_anchor_start.y -= (int)moved;
+    sel_anchor_end.y -= (int)moved;
   }
 }
 
@@ -96,7 +98,7 @@ auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 
 auto TerminalUI::GetSelectedText() -> std::string
 {
-  if (sel_start == sel_end) return "";
+  if (sel_start == sel_end && !sel_active) return "";
   std::string text = "";
 
   // Normalize selection so s_start is always before s_end
@@ -126,12 +128,11 @@ auto TerminalUI::GetSelectedText() -> std::string
           int idx = c + r * m_vt.screen_size.x;
           if (idx >= 0 && idx < (int)row_ptr->size()) cell = (*row_ptr)[idx];
         }
+        // A wide character's right half (rune 0) is part of it, not a space
         if (cell.rune) {
           char u[5] = {};
           _EncodeUtf8(cell.rune, u);
           text += u;
-        } else {
-          text += " ";
         }
       }
     }
@@ -266,6 +267,7 @@ void TerminalUI::Restart()
   m_tty.Restart();
   m_vt = VtWindow(m_tty.Size().x, m_tty.Size().y);
   selecting = false;
+  sel_active = false;
   sel_start = sel_end = {0, 0};
   sel_rows_scrolled = 0;
   is_process_exited = false;
@@ -274,6 +276,73 @@ void TerminalUI::Restart()
   search_open = false;
   search_matches.clear();
   search_selected_match = -1;
+}
+
+auto TerminalUI::CellAt(I64 col, I64 row) const -> const VtWindow::Cell *
+{
+  I64 w = m_vt.screen_size.x;
+  if (col < 0 || col >= w) return nullptr;
+  if (row < 0) {
+    I64 sb_idx = (I64)m_vt.scrollback.size() + row;
+    if (sb_idx < 0) return nullptr;
+    const auto &line = m_vt.scrollback[sb_idx];
+    return col < (I64)line.size() ? &line[col] : nullptr;
+  }
+  I64 idx = col + row * w;
+  return row < m_vt.screen_size.y && idx < (I64)m_vt.screen.size() ? &m_vt.screen[idx] : nullptr;
+}
+
+auto TerminalUI::CellUnder(F32 x, F32 y) const -> Vector2i
+{
+  I64 col = (I64)std::floor((x - m_viewport.x) / m_chr_dims.x);
+  I64 row = (I64)std::floor((y - m_viewport.y) / m_chr_dims.y) - scroll_offset;
+  col = std::clamp<I64>(col, 0, std::max<I64>(m_vt.screen_size.x - 1, 0));
+  return {col, row};
+}
+
+// Part of a word for a double-click: not a blank, not one of foot's default
+// word delimiters, so paths, flags and URLs come out whole.
+static bool _IsWordCell(const VtWindow::Cell *cell)
+{
+  if (!cell) return false;
+  Rune r = cell->rune;
+  if (r == 0) return true; // the right half of a wide character
+  if (r == ' ' || r == '\t') return false;
+  static constexpr std::string_view DELIMITERS = ",`|:\"'()[]{}<>";
+  if (r < 0x80 && DELIMITERS.find((char)r) != std::string_view::npos) return false;
+  if (r == 0x2502) return false; // │, a box's side
+  return true;
+}
+
+void TerminalUI::UnitRange(Vector2i at, SelUnit unit, Vector2i &start, Vector2i &end) const
+{
+  start = end = at;
+  if (unit == SelUnit::LINE) {
+    start.x = 0;
+    end.x = std::max<I64>(m_vt.screen_size.x - 1, 0);
+  } else if (unit == SelUnit::WORD && _IsWordCell(CellAt(at.x, at.y))) {
+    while (_IsWordCell(CellAt(start.x - 1, at.y))) start.x--;
+    while (_IsWordCell(CellAt(end.x + 1, at.y))) end.x++;
+  }
+  // A blank or a delimiter is a word of its own, one cell
+}
+
+void TerminalUI::ExtendSelection(Vector2i at)
+{
+  if (sel_unit == SelUnit::CELL) {
+    sel_start = sel_anchor_start;
+    sel_end = at;
+    return;
+  }
+  // Whole words or lines: from the anchor's far side to the pointer's
+  Vector2i start, end;
+  UnitRange(at, sel_unit, start, end);
+  bool before = at.y < sel_anchor_start.y || (at.y == sel_anchor_start.y && at.x < sel_anchor_start.x);
+  sel_start = before ? start : sel_anchor_start;
+  sel_end = before ? sel_anchor_end : end;
+  if (sel_end.y < sel_anchor_end.y || (sel_end.y == sel_anchor_end.y && sel_end.x < sel_anchor_end.x)) {
+    sel_end = sel_anchor_end;
+  }
 }
 
 // A press on the scrollbar, and the drag it starts. The scrollbar takes the
@@ -446,13 +515,10 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     if (selecting && !(event.motion.state & SDL_BUTTON_LMASK)) {
       selecting = false;
     }
-    if (!m_vt.mouse_reporting && selecting) {
-      float mx = event.motion.x;
-      float my = event.motion.y;
-      int col = (int)((mx - m_viewport.x) / m_chr_dims.x);
-      int row = (int)((my - m_viewport.y) / m_chr_dims.y);
-      row -= scroll_offset;
-      sel_end = {col, row};
+    // Only a drag that started here selects (with a program reading the
+    // mouse, a Shift+drag)
+    if (selecting) {
+      ExtendSelection(CellUnder(event.motion.x, event.motion.y));
       return true;
     }
     break;
@@ -466,7 +532,11 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       return false;
     }
   }
-    if (m_vt.mouse_reporting) {
+    // Shift keeps the mouse from a program that reads it, for selecting
+    // (as in xterm and foot); a drag started that way ends here too.
+    bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    bool finishing_drag = event.type == SDL_EVENT_MOUSE_BUTTON_UP && selecting;
+    if (m_vt.mouse_reporting && !shift && !finishing_drag) {
       float mx = event.button.x;
       float my = event.button.y;
       int col = (int)((mx - m_viewport.x) / m_chr_dims.x) + 1;
@@ -496,25 +566,25 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       if (event.button.button == SDL_BUTTON_LEFT) {
         float mx = event.button.x;
         float my = event.button.y;
-        int col = (int)((mx - m_viewport.x) / m_chr_dims.x);
-        int row = (int)((my - m_viewport.y) / m_chr_dims.y);
-        row -= scroll_offset;
-        
+        Vector2i at = CellUnder(mx, my);
+
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+          // Clicks cycle cell, word, line (a fourth click is a press again)
+          int clicks = std::max<int>(event.button.clicks, 1);
+          sel_unit = (SelUnit)((clicks - 1) % 3);
+          UnitRange(at, sel_unit, sel_anchor_start, sel_anchor_end);
+          sel_start = sel_anchor_start;
+          sel_end = sel_anchor_end;
+          sel_active = sel_unit != SelUnit::CELL;
           selecting = true;
-          sel_start = {col, row};
-          sel_end = {col, row};
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
           if (!selecting) return true;
           selecting = false;
-          sel_end = {col, row};
-          if (sel_start == sel_end) {
+          ExtendSelection(at);
+          if (sel_unit == SelUnit::CELL && sel_start == sel_end) {
              // single click - check for URLs
-             I64 logical_y = row - 1 - scroll_offset; // Wait, row is 1-based, but we subtracted scroll_offset earlier: row -= scroll_offset.
-             // Let's reconstruct logical_y
-             int raw_row = (int)((my - m_viewport.y) / m_chr_dims.y);
-             logical_y = raw_row - scroll_offset;
-             int raw_col = (int)((mx - m_viewport.x) / m_chr_dims.x);
+             I64 logical_y = at.y;
+             int raw_col = (int)at.x;
              
              std::string line_text;
              for (I64 lx=0; lx<m_tty.Size().x; lx++) {
@@ -723,7 +793,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
 
       bool selected = false;
-      if (selecting || sel_start != sel_end) {
+      if (selecting || sel_active || sel_start != sel_end) {
         Vector2i a = sel_start;
         Vector2i b = sel_end;
         if (a.y > b.y || (a.y == b.y && a.x > b.x)) {
