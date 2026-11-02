@@ -139,6 +139,21 @@ static void _VtMarkWrapped(VtWindow &self)
   self.screen[(self.cursor.y + 1) * w - 1].attrs |= VtWindow::ATTR_WRAPPED;
 }
 
+// count blank cells at the cursor, pushing the rest of its row right (what
+// falls off the end goes): ICH, and printing in insert mode.
+static void _VtInsertBlanks(VtWindow &self, I64 count)
+{
+  I64 y = self.cursor.y, w = self.screen_size.x;
+  if (y < 0 || y >= self.screen_size.y) return;
+  for (I64 x = w - 1; x >= self.cursor.x; x--) {
+    if (x - count >= self.cursor.x) {
+      self.screen[x + y * w] = self.screen[(x - count) + y * w];
+    } else {
+      self.screen[x + y * w] = { ' ', self.bg, self.fg, 0 };
+    }
+  }
+}
+
 static
 void _VtPrintRune(VtWindow &self, Rune rune)
 {
@@ -171,6 +186,7 @@ void _VtPrintRune(VtWindow &self, Rune rune)
     }
   }
 
+  if (self.insert_mode) _VtInsertBlanks(self, w);
   _VtSetCell(self, self.cursor, rune, self.attrs);
   self.last_printed_rune = rune;
 
@@ -594,6 +610,12 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.charset_shift = 0;
       self.cursor_style_set = false;
       self.synchronized = false;
+      self.insert_mode = false;
+      self.app_cursor_keys = false;
+      self.focus_reporting = false;
+      self.alt_scroll = true;
+      self.mouse_tracking = 0;
+      self.mouse_reporting = false;
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -813,15 +835,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else if (byte == '@') { /* Insert Characters (ICH) */
       if (self.state.n == 0) self.state.n = 1;
-      I64 count = self.state.n;
-      I64 y = self.cursor.y;
-      for (I64 x = self.screen_size.x - 1; x >= self.cursor.x; x--) {
-        if (x - count >= self.cursor.x) {
-          self.screen[x + y * self.screen_size.x] = self.screen[(x - count) + y * self.screen_size.x];
-        } else {
-          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg, 0 };
-        }
-      }
+      _VtInsertBlanks(self, self.state.n);
       self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'b') { /* Repeat Preceding Character (REP) */
@@ -905,10 +919,17 @@ void _VtFeed(VtWindow &self, U8 byte)
               self.sync_cursor = self.cursor;
               self.sync_show_cursor = self.show_cursor;
             }
-          } else if (arg == 1000 || arg == 1002) { /* Mouse reporting on */
+          } else if (arg == 1000 || arg == 1002 || arg == 1003) { /* Mouse reports on */
+            self.mouse_tracking = (int)arg;
             self.mouse_reporting = true;
           } else if (arg == 1006) { /* SGR extended mouse on */
             self.mouse_sgr = true;
+          } else if (arg == 1) { /* DECCKM: application cursor keys */
+            self.app_cursor_keys = true;
+          } else if (arg == 1004) { /* Focus in / out reports */
+            self.focus_reporting = true;
+          } else if (arg == 1007) { /* Alternate scroll */
+            self.alt_scroll = true;
           } else if (arg == 7) { /* CSI ? 7 h = autowrap on */
             self.auto_wrap = true;
           } else if (arg == 6) { /* CSI ? 6 h = origin mode on */
@@ -916,6 +937,10 @@ void _VtFeed(VtWindow &self, U8 byte)
             self.cursor = {0, self.scroll_top};
             self.wrap_next = false;
           }
+        }
+      } else {
+        for (I64 i = 0; i <= self.state.nums_i; i++) {
+          if (self.state.nums[i] == 4) self.insert_mode = true; /* IRM */
         }
       }
       _VtReset(self);
@@ -935,10 +960,17 @@ void _VtFeed(VtWindow &self, U8 byte)
             self.bracketed_paste = false;
           } else if (arg == 2026) { /* Synchronized output: done */
             self.synchronized = false;
-          } else if (arg == 1000 || arg == 1002) { /* Mouse reporting off */
+          } else if (arg == 1000 || arg == 1002 || arg == 1003) { /* Mouse reports off (any of them, as in xterm) */
+            self.mouse_tracking = 0;
             self.mouse_reporting = false;
           } else if (arg == 1006) { /* SGR extended mouse off */
             self.mouse_sgr = false;
+          } else if (arg == 1) {
+            self.app_cursor_keys = false;
+          } else if (arg == 1004) {
+            self.focus_reporting = false;
+          } else if (arg == 1007) {
+            self.alt_scroll = false;
           } else if (arg == 7) { /* CSI ? 7 l = autowrap off */
             self.auto_wrap = false;
             self.wrap_next = false;
@@ -947,6 +979,10 @@ void _VtFeed(VtWindow &self, U8 byte)
             self.cursor = {0, 0};
             self.wrap_next = false;
           }
+        }
+      } else {
+        for (I64 i = 0; i <= self.state.nums_i; i++) {
+          if (self.state.nums[i] == 4) self.insert_mode = false; /* IRM */
         }
       }
       _VtReset(self);
@@ -1020,20 +1056,45 @@ void _VtFeed(VtWindow &self, U8 byte)
         _VtRespondF(self, "\x1b[?1;2c");
       }
       _VtReset(self);
+    } else if (byte == 'p' && self.state.intermediate == '!') { /* DECSTR: soft reset */
+      // The modes and the pen back to their defaults; the screen stays.
+      self.show_cursor = true;
+      self.insert_mode = false;
+      self.origin_mode = false;
+      self.auto_wrap = true;
+      self.app_cursor_keys = false;
+      self.alt_keypad_mode = false;
+      self.scroll_top = 0;
+      self.scroll_bottom = self.screen_size.y - 1;
+      self.bg = {};
+      self.fg = {};
+      self.ul = {};
+      self.attrs = 0;
+      self.charsets[0] = self.charsets[1] = 'B';
+      self.charset_shift = 0;
+      self.saved_cursor = {0, 0};
+      self.wrap_next = false;
+      _VtReset(self);
     } else if (byte == 'p' && self.state.intermediate == '$') { /* DECRQM: is mode n set? */
       // CSI ? n ; m $ y: 1 set, 2 reset, 0 a mode we don't know. Programs
       // ask before they use one (synchronized output above all).
       int state = 0;
-      if (self.state.is_private) {
-        auto flag = [](bool on) { return on ? 1 : 2; };
+      auto flag = [](bool on) { return on ? 1 : 2; };
+      if (!self.state.is_private) {
+        if (self.state.n == 4) state = flag(self.insert_mode);
+      } else {
         switch (self.state.n) {
+        case 1:    state = flag(self.app_cursor_keys); break;
+        case 1004: state = flag(self.focus_reporting); break;
+        case 1007: state = flag(self.alt_scroll); break;
         case 6:    state = flag(self.origin_mode); break;
         case 7:    state = flag(self.auto_wrap); break;
         case 25:   state = flag(self.show_cursor); break;
         case 47:
         case 1049: state = flag(self.alt_screen_active); break;
         case 1000:
-        case 1002: state = flag(self.mouse_reporting); break; // one flag for both
+        case 1002:
+        case 1003: state = flag(self.mouse_tracking == self.state.n); break;
         case 1006: state = flag(self.mouse_sgr); break;
         case 2004: state = flag(self.bracketed_paste); break;
         case 2026: state = flag(self.synchronized); break;

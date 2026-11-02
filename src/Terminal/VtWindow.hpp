@@ -125,8 +125,17 @@ struct VtWindow
   bool alt_keypad_mode=false;
   bool bracketed_paste=false;
   bool alt_screen_active=false;
-  bool mouse_reporting=false;  // CSI ? 1000/1002 h
+  bool mouse_reporting=false;  // CSI ? 1000/1002/1003 h: mouse_tracking isn't 0
+  // Which mouse reports a program asked for: 1000 presses and releases,
+  // 1002 those and drags, 1003 those and any motion; 0 none.
+  int mouse_tracking=0;
   bool mouse_sgr=false;        // CSI ? 1006 h (SGR extended mouse)
+  bool app_cursor_keys=false;  // CSI ? 1 h (DECCKM): arrows send ESC O A, not ESC [ A
+  bool focus_reporting=false;  // CSI ? 1004 h: focus in and out sent as CSI I / CSI O
+  // CSI ? 1007 h: on the alternate screen, without mouse reports, the wheel
+  // sends arrow keys (less, man). On by default, as in foot and VTE.
+  bool alt_scroll=true;
+  bool insert_mode=false;      // CSI 4 h (IRM): printing pushes the rest of the row right
   bool auto_wrap=true;         // CSI ? 7 h / l (DECAWM)
   bool origin_mode=false;       // CSI ? 6 h / l (DECOM)
   bool wrap_next=false;         // Pending wrap state for deferred wrapping

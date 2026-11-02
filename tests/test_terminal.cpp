@@ -1614,8 +1614,9 @@ std::string _Hex(std::string_view bytes)
 // Script that reads `count` bytes of input and prints them as hex on one line.
 std::string _DumpInput(int count)
 {
+  // macOS's od puts two spaces between bytes, Linux's one: squeezed to one
   return "stty raw -echo; echo READY; head -c " + std::to_string(count) +
-         " | od -An -tx1 | tr -d '\\n'; sleep 100";
+         " | od -An -tx1 | tr -d '\\n' | tr -s ' '; sleep 100";
 }
 
 // Rectangles drawn in `color`, in drawing order.
@@ -2407,6 +2408,93 @@ void test_terminal_ui_mouse_reporting_encodings()
 }
 REGISTER_TEST(test_terminal_ui_mouse_reporting_encodings);
 
+// ?1002: a drag of a reported press is reported, once a cell (button + 32);
+// with ?1000 only, or no button held, motion isn't.
+void test_terminal_ui_mouse_drag_reports()
+{
+  ResourcePack res;
+  auto term = _Ui(res, _DumpInput(28));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  term->OnRemoteOutput("\x1b[?1000h\x1b[?1006h");
+  Vector2f a = _CellPoint(*term, 2, 1), b = _CellPoint(*term, 4, 1);
+  assert(!_Send(*term, _Motion(b.x, b.y))); // ?1000: no motion
+  term->OnRemoteOutput("\x1b[?1002h");
+  assert(term->m_vt.mouse_tracking == 1002);
+  assert(!_Send(*term, _Motion(b.x, b.y))); // no button held
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, a.x, a.y)));
+  assert(_Send(*term, _Motion(a.x + 1, a.y, SDL_BUTTON_LMASK))); // same cell: nothing sent
+  assert(_Send(*term, _Motion(b.x, b.y, SDL_BUTTON_LMASK)));
+  assert(_Send(*term, _Motion(b.x + 1, b.y, SDL_BUTTON_LMASK)));
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, b.x, b.y)));
+  std::string want = "\x1b[<0;3;2M" "\x1b[<32;5;2M" "\x1b[<0;5;2m";
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+  assert(!term->selecting);
+}
+REGISTER_TEST(test_terminal_ui_mouse_drag_reports);
+
+// ?1003: motion with no button is reported too (button 3 + 32), and the
+// modifier bits ride along on every report (Ctrl 16).
+void test_terminal_ui_mouse_any_motion_and_modifiers()
+{
+  ResourcePack res;
+  auto term = _Ui(res, _DumpInput(20));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  term->OnRemoteOutput("\x1b[?1003h\x1b[?1006h");
+  Vector2f a = _CellPoint(*term, 2, 1), b = _CellPoint(*term, 3, 1);
+  assert(_Send(*term, _Motion(b.x, b.y)));
+  assert(_Send(*term, _Motion(b.x + 1, b.y)));
+  SDL_SetModState(SDL_KMOD_LCTRL);
+  bool sent = _Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, a.x, a.y));
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(sent);
+  std::string want = "\x1b[<35;4;2M" "\x1b[<16;3;2M";
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+}
+REGISTER_TEST(test_terminal_ui_mouse_any_motion_and_modifiers);
+
+// ?1007 (on by default): on the alternate screen, without mouse reports,
+// the wheel sends three arrows a notch; ESC O ones with ?1 (DECCKM).
+void test_terminal_ui_alternate_scroll()
+{
+  ResourcePack res;
+  auto term = _Ui(res, _DumpInput(18));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  Vector2f p = _CellPoint(*term, 2, 1);
+  term->OnRemoteOutput("\x1b[?1049h\x1b[?1007l");
+  assert(_Send(*term, _Wheel(p.x, p.y, 1.0f))); // off: nothing sent
+  term->OnRemoteOutput("\x1b[?1007h");
+  assert(_Send(*term, _Wheel(p.x, p.y, 1.0f)));
+  term->OnRemoteOutput("\x1b[?1h");
+  assert(_Send(*term, _Wheel(p.x, p.y, -1.0f)));
+  std::string want = "\x1b[A\x1b[A\x1b[A" "\x1bOB\x1bOB\x1bOB";
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+}
+REGISTER_TEST(test_terminal_ui_alternate_scroll);
+
+// ?1004: the program is told when the terminal loses and gets back the
+// keyboard, the window's focus included; turning it on sends nothing, and
+// the reports don't count as typing (has_input).
+void test_terminal_ui_focus_reports()
+{
+  ResourcePack res;
+  auto term = _Ui(res, _DumpInput(6));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  term->OnRemoteOutput("\x1b[?1004h");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  term->is_focused = false;
+  _Draw(*term, res, buf);
+  term->is_focused = true;
+  term->window_focused = false;
+  _Draw(*term, res, buf); // still out of focus: nothing new
+  term->window_focused = true;
+  _Draw(*term, res, buf);
+  std::string want = "\x1b[O\x1b[I";
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+  assert(!term->has_input);
+}
+REGISTER_TEST(test_terminal_ui_focus_reports);
+
 void test_terminal_ui_mouse_reporting_legacy_encoding()
 {
   ResourcePack res;
@@ -2764,12 +2852,72 @@ void test_vt_mode_query()
   _FeedVt(vt, "\x1b[?1049h\x1b[?1049$p\x1b[?1049l");
   assert(_Reply(vt) == "\x1b[?1049;1$y");
   // Unknown, private or not
-  _FeedVt(vt, "\x1b[?9999$p\x1b[4$p");
-  assert(_Reply(vt) == "\x1b[?9999;0$y\x1b[4;0$y");
+  _FeedVt(vt, "\x1b[?9999$p\x1b[12$p");
+  assert(_Reply(vt) == "\x1b[?9999;0$y\x1b[12;0$y");
   // Nothing printed, and a plain "p" isn't a query
   assert(_VtRow(vt, 0).empty());
 }
 REGISTER_TEST(test_vt_mode_query);
+
+// The modes' flags: ?1 (DECCKM), ?1002 / ?1003 (any of them off turns
+// reports off), ?1004, ?1007, IRM (CSI 4 h); DECRQM answers for them, and
+// DECSTR (CSI ! p) and RIS put them back.
+void test_vt_modes_and_soft_reset()
+{
+  VtWindow vt(10, 3);
+  assert(!vt.app_cursor_keys && !vt.focus_reporting && vt.alt_scroll && !vt.insert_mode && vt.mouse_tracking == 0);
+  _FeedVt(vt, "\x1b[?1h\x1b[?1004h\x1b[?1007l\x1b[4h\x1b[?1003h");
+  assert(vt.app_cursor_keys && vt.focus_reporting && !vt.alt_scroll && vt.insert_mode);
+  assert(vt.mouse_tracking == 1003 && vt.mouse_reporting);
+  _FeedVt(vt, "\x1b[?1$p\x1b[?1004$p\x1b[?1007$p\x1b[4$p\x1b[?1003$p\x1b[?1000$p");
+  assert(_Reply(vt) == "\x1b[?1;1$y\x1b[?1004;1$y\x1b[?1007;2$y\x1b[4;1$y\x1b[?1003;1$y\x1b[?1000;2$y");
+  _FeedVt(vt, "\x1b[?1000l");
+  assert(vt.mouse_tracking == 0 && !vt.mouse_reporting);
+
+  // DECSTR: the modes and the pen go back, the screen stays
+  _FeedVt(vt, "x\x1b[?25l\x1b[?6h\x1b[?7l\x1b[2;3r\x1b[31;1m\x1b[!p");
+  assert(vt.show_cursor && !vt.origin_mode && vt.auto_wrap && !vt.insert_mode && !vt.app_cursor_keys);
+  assert(vt.scroll_top == 0 && vt.scroll_bottom == 2 && vt.attrs == 0 && vt.fg.kind == TermColor::Kind::TEXT);
+  assert(vt.screen[0].rune == 'x');
+
+  _FeedVt(vt, "\x1b[?1h\x1b[?1004h\x1b[?1002h\x1b[?1007l\x1b" "c");
+  assert(!vt.app_cursor_keys && !vt.focus_reporting && vt.mouse_tracking == 0 && vt.alt_scroll);
+}
+REGISTER_TEST(test_vt_modes_and_soft_reset);
+
+// IRM (CSI 4 h): printing pushes the rest of the row right, wide characters
+// by two; what falls off the end goes.
+void test_vt_insert_mode()
+{
+  VtWindow vt(6, 2);
+  _FeedVt(vt, "abcd\r\x1b[4hX");
+  assert(_VtRow(vt, 0) == "Xabcd" && vt.cursor.x == 1);
+  _FeedVt(vt, "\xe4\xb8\xad"); // 中
+  assert(vt.screen[1].rune == 0x4E2D && vt.screen[2].rune == 0 && vt.screen[3].rune == 'a' && vt.screen[5].rune == 'c');
+  _FeedVt(vt, "\x1b[4l\r12");
+  assert(vt.screen[0].rune == '1' && vt.screen[1].rune == '2' && vt.screen[3].rune == 'a');
+}
+REGISTER_TEST(test_vt_insert_mode);
+
+// ?1 (DECCKM): unmodified arrows, Home and End as ESC O; with a modifier
+// they keep the CSI form.
+void test_terminal_key_app_cursor()
+{
+  SDL_KeyboardEvent ev{};
+  ev.key = SDLK_UP;
+  assert(TerminalKey::Translate(ev, true, true) == "\x1bOA");
+  assert(TerminalKey::Translate(ev, true, false) == "\x1b[A");
+  ev.key = SDLK_LEFT;
+  assert(TerminalKey::Translate(ev, true, true) == "\x1bOD");
+  ev.key = SDLK_HOME;
+  assert(TerminalKey::Translate(ev, true, true) == "\x1bOH");
+  ev.key = SDLK_END;
+  assert(TerminalKey::Translate(ev, true, true) == "\x1bOF");
+  ev.key = SDLK_UP;
+  ev.mod = SDL_KMOD_SHIFT;
+  assert(TerminalKey::Translate(ev, true, true) == "\x1b[1;2A");
+}
+REGISTER_TEST(test_terminal_key_app_cursor);
 
 // While a synchronized block is open the terminal shows the screen from
 // before it; once it ends (or after the timeout) the new one.

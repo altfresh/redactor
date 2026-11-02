@@ -25,9 +25,15 @@
 
 static int _EncodeUtf8(Rune r, char *buf);
 
-auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key, bool alt_is_meta) -> std::string
+// The modifier bits of a mouse report: Shift 4, Alt (Meta) 8, Ctrl 16.
+static int _MouseMods(SDL_Keymod mod)
 {
-  return TerminalKey::Translate(key, alt_is_meta);
+  return ((mod & SDL_KMOD_SHIFT) ? 4 : 0) | ((mod & SDL_KMOD_ALT) ? 8 : 0) | ((mod & SDL_KMOD_CTRL) ? 16 : 0);
+}
+
+auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key, bool alt_is_meta, bool app_cursor) -> std::string
+{
+  return TerminalKey::Translate(key, alt_is_meta, app_cursor);
 }
 
 auto TerminalUI::ParseOptionAsAlt(std::string_view value) -> OptionAsAlt
@@ -620,7 +626,7 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
         return true;
       }
       bool meta = AltIsMeta(event.key.mod);
-      std::string seq = TranslateKey(event.key, meta);
+      std::string seq = TranslateKey(event.key, meta, m_vt.app_cursor_keys);
       if (!seq.empty()) {
         this->Write({(U8*)seq.data(), seq.size()});
         // Alt+B sent as Esc b: the "∫" Option+B makes on macOS comes next as
@@ -633,26 +639,24 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     break;
   case SDL_EVENT_MOUSE_WHEEL:
     if (m_vt.mouse_reporting) {
-      float mx = event.wheel.mouse_x;
-      float my = event.wheel.mouse_y;
-      int col = (int)((mx - m_text_origin.x) / m_chr_dims.x) + 1;
-      int row = (int)((my - m_text_origin.y) / m_chr_dims.y) + 1;
-      col = col < 1 ? 1 : col;
-      row = row < 1 ? 1 : row;
+      Vector2i cell = MouseCell(event.wheel.mouse_x, event.wheel.mouse_y);
       // button 64 = scroll up, 65 = scroll down
       int steps = (int)(event.wheel.y < 0 ? -event.wheel.y : event.wheel.y);
       if (steps < 1) steps = 1;
-      int button = event.wheel.y > 0 ? 64 : 65;
-      for (int i = 0; i < steps; i++) {
-        char buf[64];
-        if (m_vt.mouse_sgr) {
-          snprintf(buf, sizeof(buf), "\x1b[<%d;%d;%dM", button, col, row);
-        } else {
-          snprintf(buf, sizeof(buf), "\x1b[M%c%c%c",
-            (char)(button + 32), (char)(col + 32), (char)(row + 32));
-        }
-        Write({(U8*)buf, strlen(buf)});
-      }
+      int button = (event.wheel.y > 0 ? 64 : 65) | _MouseMods(SDL_GetModState());
+      for (int i = 0; i < steps; i++) SendMouse(button, cell, false);
+      return true;
+    } else if (m_vt.alt_screen_active && m_vt.alt_scroll) {
+      // Alternate scroll: a program on the alternate screen that doesn't
+      // read the mouse (less, man) gets arrow keys, three a notch.
+      float wy = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+      int lines = (int)std::lround(std::fabs(wy) * 3);
+      if (lines < 1) lines = 1;
+      const char *arrow = wy > 0 ? (m_vt.app_cursor_keys ? "\x1bOA" : "\x1b[A")
+                                 : (m_vt.app_cursor_keys ? "\x1bOB" : "\x1b[B");
+      std::string keys;
+      for (int i = 0; i < lines; i++) keys += arrow;
+      Write({(U8 *)keys.data(), keys.size()});
       return true;
     } else {
       // Positive is a scroll up (away from the user), which goes back into the
@@ -667,6 +671,24 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
   case SDL_EVENT_MOUSE_MOTION:
     last_mouse_x = event.motion.x;
     last_mouse_y = event.motion.y;
+    if (mouse_button_held >= 0 && !(event.motion.state & SDL_BUTTON_MASK(mouse_button_held + 1))) {
+      mouse_button_held = -1; // its release went elsewhere
+    }
+    // Motion reports: drags of a reported press (?1002, ?1003), and any
+    // motion over the text (?1003). Shift keeps the mouse for selecting.
+    if (m_vt.mouse_reporting && !selecting && !(SDL_GetModState() & SDL_KMOD_SHIFT)) {
+      SDL_FPoint point = {event.motion.x, event.motion.y};
+      bool drag = mouse_button_held >= 0 && m_vt.mouse_tracking >= 1002;
+      bool hover = mouse_button_held < 0 && m_vt.mouse_tracking == 1003 && SDL_PointInRectFloat(&point, &m_viewport);
+      if (drag || hover) {
+        Vector2i cell = MouseCell(event.motion.x, event.motion.y);
+        if (cell != mouse_last_cell) {
+          mouse_last_cell = cell;
+          SendMouse(32 + (drag ? mouse_button_held : 3) + _MouseMods(SDL_GetModState()), cell, false);
+        }
+        return true;
+      }
+    }
     // The release went elsewhere (the window dragged by its title bar, a tab
     // switched, a program turned mouse reporting on): with the button up, the
     // pointer moving on doesn't extend the selection.
@@ -695,24 +717,15 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
     bool finishing_drag = event.type == SDL_EVENT_MOUSE_BUTTON_UP && selecting;
     if (m_vt.mouse_reporting && !shift && !finishing_drag) {
-      float mx = event.button.x;
-      float my = event.button.y;
-      int col = (int)((mx - m_text_origin.x) / m_chr_dims.x) + 1;
-      int row = (int)((my - m_text_origin.y) / m_chr_dims.y) + 1;
-      col = col < 1 ? 1 : col;
-      row = row < 1 ? 1 : row;
-      int button = event.button.button - 1; // SDL 1-based → VT 0-based
+      Vector2i cell = MouseCell(event.button.x, event.button.y);
+      // SDL's 1-3 (left, middle, right) are 0-2; the side buttons 128, 129
+      int button = event.button.button <= 3 ? event.button.button - 1 : 128 + (event.button.button - 4);
       bool release = (event.type == SDL_EVENT_MOUSE_BUTTON_UP);
-      char buf[64];
-      if (m_vt.mouse_sgr) {
-        snprintf(buf, sizeof(buf), "\x1b[<%d;%d;%d%c",
-          button, col, row, release ? 'm' : 'M');
-      } else {
-        int b = release ? 3 : button;
-        snprintf(buf, sizeof(buf), "\x1b[M%c%c%c",
-          (char)(b + 32), (char)(col + 32), (char)(row + 32));
+      if (event.button.button <= 3) {
+        mouse_button_held = release ? -1 : button;
+        mouse_last_cell = cell;
       }
-      Write({(U8*)buf, strlen(buf)});
+      SendMouse(button | _MouseMods(SDL_GetModState()), cell, release);
       return true;
     } else {
       if (event.button.button == SDL_BUTTON_MIDDLE) {
@@ -928,6 +941,15 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       is_process_exited = true;
     }
   }
+
+  // Focus reports (?1004): the program is told when this terminal gains or
+  // loses the keyboard, the window's included. Off, it's kept in step, so
+  // turning it on doesn't send a report of its own.
+  bool focused_now = is_focused && window_focused;
+  if (m_vt.focus_reporting && focused_now != focus_reported) {
+    Send(focused_now ? "\x1b[I" : "\x1b[O");
+  }
+  focus_reported = focused_now;
 
   // While a program's redraw is under way (synchronized output), the screen
   // as it was before it began.
@@ -1249,10 +1271,38 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 auto TerminalUI::Write(std::span<U8> bytes) -> void
 {
   has_input = true;
+  Send({(const char *)bytes.data(), bytes.size()});
+}
+
+auto TerminalUI::Send(std::string_view bytes) -> void
+{
   if (remote_client && !remote_session_id.empty()) {
-    std::string data((const char*)bytes.data(), bytes.size());
-    remote_client->TermWrite(remote_session_id, data);
+    remote_client->TermWrite(remote_session_id, std::string(bytes));
     return;
   }
-  this->m_tty.Write(bytes.size(), bytes.data());
+  std::string data(bytes);
+  this->m_tty.Write(data.size(), (U8 *)data.data());
+}
+
+auto TerminalUI::MouseCell(F32 x, F32 y) const -> Vector2i
+{
+  I64 col = (I64)std::floor((x - m_text_origin.x) / m_chr_dims.x) + 1;
+  I64 row = (I64)std::floor((y - m_text_origin.y) / m_chr_dims.y) + 1;
+  return {std::clamp<I64>(col, 1, std::max<I64>(m_vt.screen_size.x, 1)),
+          std::clamp<I64>(row, 1, std::max<I64>(m_vt.screen_size.y, 1))};
+}
+
+auto TerminalUI::SendMouse(int code, Vector2i cell, bool release) -> void
+{
+  char buf[64];
+  if (m_vt.mouse_sgr) {
+    snprintf(buf, sizeof(buf), "\x1b[<%d;%d;%d%c", code, (int)cell.x, (int)cell.y, release ? 'm' : 'M');
+  } else {
+    // The old encoding: a release is button 3, and each number is a byte
+    // (+32), so columns and rows past 223 can't be told.
+    int b = release ? (code & ~3) | 3 : code;
+    snprintf(buf, sizeof(buf), "\x1b[M%c%c%c", (char)(b + 32), (char)(std::min<I64>(cell.x, 223) + 32),
+             (char)(std::min<I64>(cell.y, 223) + 32));
+  }
+  Write({(U8 *)buf, strlen(buf)});
 }
