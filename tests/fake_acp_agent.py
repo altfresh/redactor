@@ -3,6 +3,7 @@
 #   markdown  answers with headings, lists, code, a table, a quote and a link
 #   edit      changes "beta" in <cwd>/notes.txt, reporting it as an edit tool call
 #   perm      asks permission to run a command, then says what it was told
+#   long command  reports a finished six-line command
 #   run       leaves a command, a subagent and a plan in progress, with no answer
 #   fail      answers the prompt with a JSON-RPC error
 #   crash     exits mid-turn
@@ -41,6 +42,17 @@ int main() { return 0; }
 > a quoted line
 
 See [the docs](https://example.com/docs)."""
+
+
+# Three select options, as Claude Code offers (mode, model, effort).
+CONFIG_OPTIONS = [
+    {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default", "options": [
+        {"value": "default", "name": "Always ask"}, {"value": "acceptEdits", "name": "Accept edits"}]},
+    {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "big", "options": [
+        {"value": "big", "name": "Big model (recommended)"}, {"value": "small", "name": "Small model"}]},
+    {"id": "effort", "name": "Effort", "category": "effort", "type": "select", "currentValue": "high", "options": [
+        {"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+]
 
 
 def send(msg):
@@ -88,7 +100,7 @@ for line in sys.stdin:
             "authMethods": []}})
     elif method == "session/new":
         cwd = params.get("cwd", ".")
-        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION, "configOptions": CONFIG_OPTIONS}})
         update({"sessionUpdate": "available_commands_update", "availableCommands": [
             {"name": "compact", "description": "Summarize the context"},
             {"name": "clear", "description": "Start over"}]})
@@ -123,6 +135,12 @@ for line in sys.stdin:
                 "sessionId": SESSION, "toolCall": tool, "options": [
                     {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
                     {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+        elif "long command" in text:
+            command = "\n".join("echo step %d of a long script that goes on" % i for i in range(1, 7))
+            update({"sessionUpdate": "tool_call", "toolCallId": "long1", "title": command,
+                    "kind": "execute", "status": "completed", "rawInput": {"command": command}})
+            say("Ran it.")
+            end_turn(mid)
         elif "run" in text:
             update({"sessionUpdate": "tool_call", "toolCallId": "cmd1", "title": "Run long tests",
                     "kind": "execute", "status": "in_progress", "rawInput": {"command": "sleep 600"}})

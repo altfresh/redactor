@@ -97,6 +97,8 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
     ui.SetColor(AGENT_CARD_BG);
     ui.SetBorder(AGENT_BORDER);
 
+    // A command opens in a terminal from the title's row, which leaves its title the rest.
+    F32 terminal_w = tool.command.empty() ? 0 : _AgentElementWidth(view, ui, MD_PLAIN, "Terminal") + 10 + 6;
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       _AgentDot(ui, status_color);
@@ -107,20 +109,16 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
         // Titles often name files by absolute path; within the project, drop the prefix.
         std::string prefix = agent.cwd + "/";
         for (size_t at; (at = title.find(prefix)) != std::string::npos;) title.erase(at, prefix.size());
-        _AgentPutLines(ui, _AgentLines(view, ui, index * 8 + 0, title, width - 30), AGENT_TEXT);
+        // A long command (often the title) is cut to its first lines until asked for.
+        _AgentPutFoldedLines(view, ui, index * 8 + 0, title, width - 30 - terminal_w, AGENT_TEXT, TITLE_LINES);
       ui.End();
-    ui.End();
-
-    if (!tool.command.empty()) {
-      ui.InsertGap(0, 2);
-      ui.BeginRow();
-        ui.SetPadding(14, 0);
-        if (_AgentButton(ui, _AgentTruncate(ui, "font.ui", "Open in terminal", width - 20 - 16),
-                         TempStringBuf::Fmt("agent_term_%zu", index).data, AGENT_LINK)) {
+      if (!tool.command.empty()) {
+        ui.InsertGap(6, 0);
+        if (_AgentLink(ui, "Terminal", TempStringBuf::Fmt("agent_term_%zu", index).data, AGENT_LINK)) {
           _AgentOpenInTerminal(window, agent, tool);
         }
-      ui.End();
-    }
+      }
+    ui.End();
 
     for (size_t i = 0; i < tool.locations.size(); i++) {
       const AcpLocation &location = tool.locations[i];
@@ -207,7 +205,8 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
     ui.SetColor(0x3A3426FF);
     ui.SetBorder(AGENT_NOTICE);
     std::string question = "Allow: " + (request.title.empty() ? std::string("this action") : request.title) + "?";
-    _AgentPutLines(ui, _AgentLines(view, ui, (U64)-1 - index, question, width - 20), AGENT_TEXT);
+    // More of it than a tool card shows: it's what's being allowed.
+    _AgentPutFoldedLines(view, ui, (U64)-1 - index, question, width - 20, AGENT_TEXT, QUESTION_LINES);
     if (has_review) {
       _AgentPutLines(ui, _AgentLines(view, ui, (U64)-200 - index,
                                      "Review the edit in its tab: Save allows it, with any hunks you rejected left out.",
@@ -602,8 +601,11 @@ void AgentView::DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width)
         for (size_t row = 0; row <= std::min(children.size(), shown_children); row++) {
           const AcpToolCall &item = row == 0 ? tool : *children[row - 1];
           std::string label = item.command.empty() ? (item.title.empty() ? "Tool call" : item.title) : "$ " + item.command;
-          label += " · " + _AgentElapsed(item.started);
-          if (row == 0 && child_total > 0) label += " · " + std::to_string(child_total) + (child_total == 1 ? " tool call" : " tool calls");
+          std::string after = " · " + _AgentElapsed(item.started);
+          if (row == 0 && child_total > 0) after += " · " + std::to_string(child_total) + (child_total == 1 ? " tool call" : " tool calls");
+          // One line each: a long command is cut, keeping how long it has run.
+          F32 label_w = width - 30 - (row > 0 ? 14 : 0) - _AgentElementWidth(*this, ui, MD_PLAIN, after);
+          label = _AgentTruncate(ui, "font.ui", label, Math::Max(label_w, 40.0f)) + after;
           ui.BeginRow();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             if (row > 0) ui.InsertGap(14, 0);
