@@ -134,6 +134,14 @@ struct VtWindow
 
   Screen screen;
   Screen alt_screen;
+  // Synchronized output (CSI ? 2026 h ... l): a program redrawing asks for
+  // nothing of it to show until it's done. What was on screen when it began
+  // is kept here, and drawn instead of the live screen until it ends.
+  bool synchronized = false;
+  U64 sync_count = 0; // blocks begun, so a drawer can time each one
+  Screen sync_screen;
+  Vector2i sync_cursor = {0, 0};
+  bool sync_show_cursor = true;
   std::deque<std::vector<Cell>> scrollback;
   // Rows the scrollback keeps (terminal_scrollback); the oldest go first.
   UZ scrollback_limit = 5000;
