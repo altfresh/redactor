@@ -481,6 +481,21 @@ void test_settings_terminal_font()
   assert(config.terminal_font_size == Config::DEFAULT_TERMINAL_FONT_SIZE - 1);
   assert(TestApp::ReadFile(Paths::UserConfigFile()).find("terminal_font_size = 19") != std::string::npos);
 
+  // Line height in tenths, padding in steps of 2, from the font's own and none.
+  _ClickId(t, "terminal_line_height_up");
+  _ClickId(t, "terminal_line_height_up");
+  assert(config.terminal_line_height == 1.2f);
+  _ClickId(t, "terminal_line_height_down");
+  assert(config.terminal_line_height == 1.1f);
+  _ClickId(t, "terminal_padding_down");
+  assert(config.terminal_padding == 0.0f);
+  _ClickId(t, "terminal_padding_up");
+  _ClickId(t, "terminal_padding_up");
+  assert(config.terminal_padding == 4.0f);
+  std::string saved = TestApp::ReadFile(Paths::UserConfigFile());
+  assert(saved.find("terminal_line_height = 1.1") != std::string::npos);
+  assert(saved.find("terminal_padding = 4") != std::string::npos);
+
   _ClickId(t, "font_row_terminal");
   assert(t.Window().settings_view.font_picker == SettingsView::FontPicker::TERMINAL);
   t.Frames(1);

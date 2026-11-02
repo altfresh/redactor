@@ -199,8 +199,8 @@ int _RowOf(TerminalUI &term, const std::string &text)
 // Window point at the middle of cell (col, row) of the terminal's screen.
 Vector2f _CellAt(TerminalUI &term, int col, int row)
 {
-  return {term.m_viewport.x + (col + 0.5f) * term.m_chr_dims.x,
-          term.m_viewport.y + (row + 0.5f) * term.m_chr_dims.y};
+  return {term.m_text_origin.x + (col + 0.5f) * term.m_chr_dims.x,
+          term.m_text_origin.y + (row + 0.5f) * term.m_chr_dims.y};
 }
 
 // A mouse event at window point `at`, for the first window. A motion's

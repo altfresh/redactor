@@ -330,10 +330,14 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     }
   }
 
-  if (std::optional<double> size = _TomlNumber(toml, "terminal_font_size")) {
-    into.terminal_font_size = (F32)*size;
-  } else if (_HasKey(toml, "terminal_font_size")) {
-    return "invalid value for terminal_font_size";
+  for (auto [key, out] : {std::pair{"terminal_font_size", &into.terminal_font_size},
+                          std::pair{"terminal_line_height", &into.terminal_line_height},
+                          std::pair{"terminal_padding", &into.terminal_padding}}) {
+    if (std::optional<double> number = _TomlNumber(toml, key)) {
+      *out = (F32)*number;
+    } else if (_HasKey(toml, key)) {
+      return "invalid value for " + std::string(key);
+    }
   }
 
   if (std::optional<std::string> cos = TomlString(toml, "terminal_copy_on_select")) {
@@ -646,6 +650,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "terminal_copy_on_select", terminal_copy_on_select, defaults.terminal_copy_on_select, _TomlString(terminal_copy_on_select));
   line(top, "terminal_font", terminal_font, defaults.terminal_font, _TomlString(terminal_font));
   line(top, "terminal_font_size", terminal_font_size, defaults.terminal_font_size, _TomlFloat(terminal_font_size));
+  line(top, "terminal_line_height", terminal_line_height, defaults.terminal_line_height, _TomlFloat(terminal_line_height));
+  line(top, "terminal_padding", terminal_padding, defaults.terminal_padding, _TomlFloat(terminal_padding));
   line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
   line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
@@ -854,6 +860,8 @@ auto Config::ClampToValid() -> std::vector<Error>
 
   range("ui_scale", ui_scale, 0.25, 5.0, defaults.ui_scale);
   range("terminal_font_size", terminal_font_size, TERMINAL_FONT_SIZE_MIN, TERMINAL_FONT_SIZE_MAX, defaults.terminal_font_size);
+  range("terminal_line_height", terminal_line_height, TERMINAL_LINE_HEIGHT_MIN, TERMINAL_LINE_HEIGHT_MAX, defaults.terminal_line_height);
+  range("terminal_padding", terminal_padding, 0.0, TERMINAL_PADDING_MAX, defaults.terminal_padding);
   choice("editor.autosave", editor.autosave, {"off", "after_delay", "on_focus_change"}, defaults.editor.autosave);
   range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
   range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);

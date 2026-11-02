@@ -272,6 +272,32 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (Button(ui, "terminal_font_size_up", "+")) set_terminal_size(std::round(config.terminal_font_size) + 1.0f);
     ui.End();
 
+    PutSettingsRow(ui, "Terminal Line Height", text_color);
+      ui.MediaText("font.ui", TempStringBuf::Fmt("%.1f", (double)config.terminal_line_height).c_str(), bright_color);
+      ui.InsertGap(10, 0);
+      // In tenths, so steps land on 1.0, 1.1, ... and not near them.
+      auto set_line_height = [&](int tenths) {
+        config.terminal_line_height = Math::Clamp(tenths / 10.0f, Config::TERMINAL_LINE_HEIGHT_MIN, Config::TERMINAL_LINE_HEIGHT_MAX);
+        window.app->SaveConfig();
+      };
+      int tenths = (int)std::lround(config.terminal_line_height * 10.0f);
+      if (Button(ui, "terminal_line_height_down", "-")) set_line_height(tenths - 1);
+      ui.InsertGap(5, 0);
+      if (Button(ui, "terminal_line_height_up", "+")) set_line_height(tenths + 1);
+    ui.End();
+
+    PutSettingsRow(ui, "Terminal Padding", text_color);
+      ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_padding).c_str(), bright_color);
+      ui.InsertGap(10, 0);
+      auto set_padding = [&](F32 padding) {
+        config.terminal_padding = Math::Clamp(padding, 0.0f, Config::TERMINAL_PADDING_MAX);
+        window.app->SaveConfig();
+      };
+      if (Button(ui, "terminal_padding_down", "-")) set_padding(std::round(config.terminal_padding) - 2.0f);
+      ui.InsertGap(5, 0);
+      if (Button(ui, "terminal_padding_up", "+")) set_padding(std::round(config.terminal_padding) + 2.0f);
+    ui.End();
+
     ui.InsertGap(0, 25);
 
     // 3. Editor Preferences

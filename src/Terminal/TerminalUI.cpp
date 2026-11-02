@@ -77,12 +77,23 @@ static const char *_TermFont(ResourcePack &res)
   return res.GetFont("font.terminal") ? "font.terminal" : "font.code";
 }
 
+// A cell's size: the font's "m", its height times `line_height` (the glyphs
+// sit in the middle of it).
+static auto _CellDims(ResourcePack &res, const char *font_id, F32 line_height) -> Vector2f
+{
+  Vector2f glyph = GetTextSize(res, font_id, "m");
+  return {glyph.x, glyph.y * line_height};
+}
+
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
   const char *font_id = _TermFont(res);
-  Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, font_id, "m");
+  Vector2f chr_dims = this->m_chr_dims = _CellDims(res, font_id, line_height);
+  // Padding takes no more than a quarter of the viewport on each side.
+  F32 pad_x = std::min(padding, rect.w / 4), pad_y = std::min(padding, rect.h / 4);
+  this->m_text_origin = {rect.x + pad_x, rect.y + pad_y};
   Vector2i prev_chars = remote_client ? m_vt.screen_size : m_tty.Size();
-  Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
+  Vector2i curr_chars = {(I64)floor((rect.w - 2 * pad_x)/chr_dims.x), (I64)floor((rect.h - 2 * pad_y)/chr_dims.y)};
   this->m_viewport = rect;
   if (prev_chars == curr_chars || curr_chars.x <= 0 || curr_chars.y <= 0) {
     return;
@@ -327,8 +338,8 @@ auto TerminalUI::CellAt(I64 col, I64 row) const -> const VtWindow::Cell *
 
 auto TerminalUI::CellUnder(F32 x, F32 y) const -> Vector2i
 {
-  I64 col = (I64)std::floor((x - m_viewport.x) / m_chr_dims.x);
-  I64 row = (I64)std::floor((y - m_viewport.y) / m_chr_dims.y) - scroll_offset;
+  I64 col = (I64)std::floor((x - m_text_origin.x) / m_chr_dims.x);
+  I64 row = (I64)std::floor((y - m_text_origin.y) / m_chr_dims.y) - scroll_offset;
   col = std::clamp<I64>(col, 0, std::max<I64>(m_vt.screen_size.x - 1, 0));
   return {col, row};
 }
@@ -558,8 +569,8 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     if (m_vt.mouse_reporting) {
       float mx = event.wheel.mouse_x;
       float my = event.wheel.mouse_y;
-      int col = (int)((mx - m_viewport.x) / m_chr_dims.x) + 1;
-      int row = (int)((my - m_viewport.y) / m_chr_dims.y) + 1;
+      int col = (int)((mx - m_text_origin.x) / m_chr_dims.x) + 1;
+      int row = (int)((my - m_text_origin.y) / m_chr_dims.y) + 1;
       col = col < 1 ? 1 : col;
       row = row < 1 ? 1 : row;
       // button 64 = scroll up, 65 = scroll down
@@ -620,8 +631,8 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     if (m_vt.mouse_reporting && !shift && !finishing_drag) {
       float mx = event.button.x;
       float my = event.button.y;
-      int col = (int)((mx - m_viewport.x) / m_chr_dims.x) + 1;
-      int row = (int)((my - m_viewport.y) / m_chr_dims.y) + 1;
+      int col = (int)((mx - m_text_origin.x) / m_chr_dims.x) + 1;
+      int row = (int)((my - m_text_origin.y) / m_chr_dims.y) + 1;
       col = col < 1 ? 1 : col;
       row = row < 1 ? 1 : row;
       int button = event.button.button - 1; // SDL 1-based → VT 0-based
@@ -711,7 +722,11 @@ int _EncodeUtf8(Rune r, char *buf)
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   const char *font_id = _TermFont(res);
-  Vector2f chr_dims = GetTextSize(res, font_id, "m");
+  Vector2f chr_dims = _CellDims(res, font_id, line_height);
+  // The glyphs' own height, centred in the row.
+  F32 glyph_h = GetTextSize(res, font_id, "m").y;
+  F32 glyph_dy = (chr_dims.y - glyph_h) / 2;
+  Vector2f origin = m_text_origin;
   Vector2i tty_size = remote_client ? m_vt.screen_size : m_tty.Size();
 
   gfx.AddRect(colorscheme.background, m_viewport);
@@ -803,8 +818,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
     auto FlushRun = [&]() {
       if (run_start_x >= 0 && !run_text.empty()) {
-        Rect r_run = {run_start_x * chr_dims.x + m_viewport.x, y * chr_dims.y + m_viewport.y,
-                      (F32)run_cols * chr_dims.x, chr_dims.y};
+        Rect r_run = {run_start_x * chr_dims.x + origin.x, y * chr_dims.y + origin.y + glyph_dy,
+                      (F32)run_cols * chr_dims.x, glyph_h};
         gfx.AddText(font_id, run_text, run_color, r_run);
         run_text.clear();
         run_start_x = -1;
@@ -828,7 +843,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       }
 
-      Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
+      Rect r = {x*chr_dims.x+origin.x, y*chr_dims.y+origin.y, chr_dims.x, chr_dims.y};
       bool is_continuation = (cell.rune == 0);
       bool is_wide = false;
       if (!is_continuation && x + 1 < tty_size.x) {
@@ -917,10 +932,10 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         for (const auto &u : urls) {
           if (x >= u.start && x < u.end) {
             if ((SDL_GetModState() & UrlModifier()) &&
-                last_mouse_x >= m_viewport.x + u.start * chr_dims.x &&
-                last_mouse_x < m_viewport.x + u.end * chr_dims.x &&
-                last_mouse_y >= m_viewport.y + y * chr_dims.y &&
-                last_mouse_y < m_viewport.y + (y + 1) * chr_dims.y) {
+                last_mouse_x >= origin.x + u.start * chr_dims.x &&
+                last_mouse_x < origin.x + u.end * chr_dims.x &&
+                last_mouse_y >= origin.y + y * chr_dims.y &&
+                last_mouse_y < origin.y + (y + 1) * chr_dims.y) {
               is_url_hovered = true;
             }
             break;
@@ -957,7 +972,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         FlushRun();
         char buf[5] = {};
         _EncodeUtf8(cell.rune, buf);
-        Rect r_wide = {r.x, r.y, chr_dims.x * 2.0f, chr_dims.y};
+        Rect r_wide = {r.x, r.y + glyph_dy, chr_dims.x * 2.0f, glyph_h};
         gfx.AddText(font_id, buf, text_color, r_wide);
       } else {
         if (run_start_x >= 0 && run_color == text_color && run_start_x + run_cols == x) {
@@ -993,7 +1008,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
   if (is_process_exited) {
     char banner_buf[128];
     snprintf(banner_buf, sizeof(banner_buf), "[Process completed (exit code %d) - Press Enter to restart]", exit_code);
-    Rect banner_rect = {m_viewport.x + 8, m_viewport.y + m_viewport.h - chr_dims.y * 1.8f - 4, m_viewport.w - 16, chr_dims.y * 1.6f};
+    Rect banner_rect = {m_viewport.x + 8, m_viewport.y + m_viewport.h - glyph_h * 1.8f - 4, m_viewport.w - 16, glyph_h * 1.6f};
     gfx.AddRect(Th(0x331111EE), banner_rect);
     gfx.AddText(font_id, banner_buf, Th(0xFFAAAAFF), banner_rect);
   }
@@ -1001,7 +1016,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
   // Search Bar Overlay
   if (search_open) {
     F32 bar_w = std::min(m_viewport.w - 20.0f, 320.0f);
-    F32 bar_h = chr_dims.y + 10;
+    F32 bar_h = glyph_h + 10;
     F32 bar_x = m_viewport.x + m_viewport.w - bar_w - 15;
     F32 bar_y = m_viewport.y + 6;
     Rect bar_rect = {bar_x, bar_y, bar_w, bar_h};
