@@ -1,5 +1,6 @@
 #pragma once
 #include "SDL3/SDL_events.h"
+#include "SDL3/SDL_misc.h"
 #include "Teletype.hpp"
 #include "Terminal/TermColor.hpp"
 #include "VtWindow.hpp"
@@ -45,6 +46,9 @@ struct TerminalUI
   // A word or line was selected: with sel_start == sel_end that's one cell,
   // not nothing (a one-letter word).
   bool sel_active = false;
+  // An Alt+drag: the rectangle between sel_start and sel_end, not the text
+  // running from one to the other.
+  bool sel_block = false;
 
   // Process Exit & Restart State
   bool is_process_exited = false;
@@ -106,6 +110,14 @@ struct TerminalUI
   void UnitRange(Vector2i at, SelUnit unit, Vector2i &start, Vector2i &end) const;
   // Selects from the anchor to the unit at `at`.
   void ExtendSelection(Vector2i at);
+  // Whether the cell at (col, row) is in the selection, if there is one.
+  auto InSelection(I64 col, I64 row) const -> bool;
+  // Held with a click on a URL to open it: Cmd on macOS, Ctrl elsewhere.
+  static auto UrlModifier() -> SDL_Keymod;
+  // The http(s) URL over the cell at `at`, if it's on one.
+  auto UrlAt(Vector2i at) const -> std::string;
+  // Opens a clicked URL; tests swap it so nothing opens a browser.
+  bool (*open_url)(const char *url) = SDL_OpenURL;
   // Writes program output to the screen, keeping the selection on its text.
   void WriteOutput(std::span<U8> bytes);
 

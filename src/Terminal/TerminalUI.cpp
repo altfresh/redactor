@@ -110,6 +110,10 @@ auto TerminalUI::GetSelectedText() -> std::string
   for (int r = s_start.y; r <= s_end.y; r++) {
     int c_min = (r == s_start.y) ? s_start.x : 0;
     int c_max = (r == s_end.y) ? s_end.x : m_vt.screen_size.x - 1;
+    if (sel_block) {
+      c_min = (int)std::min(sel_start.x, sel_end.x);
+      c_max = (int)std::max(sel_start.x, sel_end.x);
+    }
     std::vector<VtWindow::Cell>* row_ptr = nullptr;
     if (r < 0) {
       int sb_idx = m_vt.scrollback.size() + r;
@@ -268,6 +272,7 @@ void TerminalUI::Restart()
   m_vt = VtWindow(m_tty.Size().x, m_tty.Size().y);
   selecting = false;
   sel_active = false;
+  sel_block = false;
   sel_start = sel_end = {0, 0};
   sel_rows_scrolled = 0;
   is_process_exited = false;
@@ -343,6 +348,54 @@ void TerminalUI::ExtendSelection(Vector2i at)
   if (sel_end.y < sel_anchor_end.y || (sel_end.y == sel_anchor_end.y && sel_end.x < sel_anchor_end.x)) {
     sel_end = sel_anchor_end;
   }
+}
+
+auto TerminalUI::InSelection(I64 col, I64 row) const -> bool
+{
+  Vector2i a = sel_start;
+  Vector2i b = sel_end;
+  if (sel_block) {
+    return row >= std::min(a.y, b.y) && row <= std::max(a.y, b.y) &&
+           col >= std::min(a.x, b.x) && col <= std::max(a.x, b.x);
+  }
+  if (a.y > b.y || (a.y == b.y && a.x > b.x)) {
+    std::swap(a, b);
+  }
+  if (row < a.y || row > b.y) return false;
+  if (row == a.y && col < a.x) return false;
+  if (row == b.y && col > b.x) return false;
+  return true;
+}
+
+auto TerminalUI::UrlAt(Vector2i at) const -> std::string
+{
+  std::string line_text;
+  for (I64 x = 0; x < m_vt.screen_size.x; x++) {
+    const VtWindow::Cell *cell = CellAt(x, at.y);
+    // A URL is ASCII; anything else (a wide character's halves too) ends it
+    line_text += (cell && cell->rune > ' ' && cell->rune < 0x7F) ? (char)cell->rune : ' ';
+  }
+  size_t pos = 0;
+  while ((pos = line_text.find("http", pos)) != std::string::npos) {
+    if (line_text.compare(pos, 7, "http://") == 0 || line_text.compare(pos, 8, "https://") == 0) {
+      size_t end = line_text.find_first_of(" \"'<>", pos);
+      if (end == std::string::npos) end = line_text.size();
+      if (at.x >= (I64)pos && at.x < (I64)end) return line_text.substr(pos, end - pos);
+      pos = end;
+    } else {
+      pos++;
+    }
+  }
+  return "";
+}
+
+auto TerminalUI::UrlModifier() -> SDL_Keymod
+{
+#if defined(__APPLE__)
+  return SDL_KMOD_GUI;
+#else
+  return SDL_KMOD_CTRL;
+#endif
 }
 
 // A press on the scrollbar, and the drag it starts. The scrollbar takes the
@@ -576,46 +629,17 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
           sel_start = sel_anchor_start;
           sel_end = sel_anchor_end;
           sel_active = sel_unit != SelUnit::CELL;
+          // Alt (Option) + drag: a block, for columns of output
+          sel_block = sel_unit == SelUnit::CELL && (SDL_GetModState() & SDL_KMOD_ALT);
           selecting = true;
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
           if (!selecting) return true;
           selecting = false;
           ExtendSelection(at);
-          if (sel_unit == SelUnit::CELL && sel_start == sel_end) {
-             // single click - check for URLs
-             I64 logical_y = at.y;
-             int raw_col = (int)at.x;
-             
-             std::string line_text;
-             for (I64 lx=0; lx<m_tty.Size().x; lx++) {
-                VtWindow::Cell cell = {};
-                if (logical_y < 0) {
-                  int sb_idx = m_vt.scrollback.size() + logical_y;
-                  if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
-                    if (lx < (I64)m_vt.scrollback[sb_idx].size()) cell = m_vt.scrollback[sb_idx][lx];
-                  }
-                } else {
-                  I64 idx = lx + logical_y * m_tty.Size().x;
-                  if (idx >= 0 && idx < (I64)m_vt.screen.size()) cell = m_vt.screen[idx];
-                }
-                line_text += cell.rune ? (char)cell.rune : ' ';
-             }
-             size_t pos = 0;
-             while ((pos = line_text.find("http", pos)) != std::string::npos) {
-               if (line_text.compare(pos, 7, "http://") == 0 || line_text.compare(pos, 8, "https://") == 0) {
-                 size_t end = pos;
-                 while (end < line_text.size() && line_text[end] != ' ' && line_text[end] != '\n' && line_text[end] != '\r' && line_text[end] != '"' && line_text[end] != '\'' && line_text[end] != '>' && line_text[end] != '<') {
-                   end++;
-                 }
-                 if (raw_col >= (int)pos && raw_col < (int)end) {
-                    SDL_OpenURL(line_text.substr(pos, end - pos).c_str());
-                    break;
-                 }
-                 pos = end;
-               } else {
-                 pos++;
-               }
-             }
+          if (sel_unit == SelUnit::CELL && sel_start == sel_end && (SDL_GetModState() & UrlModifier())) {
+             // Cmd/Ctrl + click on a URL opens it (as its hover underline shows)
+             std::string url = UrlAt(at);
+             if (!url.empty() && open_url) open_url(url.c_str());
           } else {
              CopyToClipboard();
           }
@@ -792,23 +816,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       }
 
-      bool selected = false;
-      if (selecting || sel_active || sel_start != sel_end) {
-        Vector2i a = sel_start;
-        Vector2i b = sel_end;
-        if (a.y > b.y || (a.y == b.y && a.x > b.x)) {
-          std::swap(a, b);
-        }
-        if (logical_y > a.y && logical_y < b.y) {
-          selected = true;
-        } else if (logical_y == a.y && logical_y == b.y) {
-          if (x >= a.x && x <= b.x) selected = true;
-        } else if (logical_y == a.y && x >= a.x) {
-          selected = true;
-        } else if (logical_y == b.y && x <= b.x) {
-          selected = true;
-        }
-      }
+      bool selected = (selecting || sel_active || sel_start != sel_end) && InSelection(x, logical_y);
 
       // The cell's colors; reverse video (SGR 7) swaps them, defaults included,
       // so a reversed cell always has a background.
@@ -877,7 +885,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         bool is_url_hovered = false;
         for (const auto &u : urls) {
           if (x >= u.start && x < u.end) {
-            if ((SDL_GetModState() & SDL_KMOD_CTRL) &&
+            if ((SDL_GetModState() & UrlModifier()) &&
                 last_mouse_x >= m_viewport.x + u.start * chr_dims.x &&
                 last_mouse_x < m_viewport.x + u.end * chr_dims.x &&
                 last_mouse_y >= m_viewport.y + y * chr_dims.y &&
