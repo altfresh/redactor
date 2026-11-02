@@ -83,12 +83,30 @@ static int _RuneWidth(Rune r)
 }
 
 static
-void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune)
+void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune, U8 attrs = 0)
 {
   if (cursor.y < 0 || cursor.y >= self.screen_size.y) return;
   if (cursor.x < 0 || cursor.x >= self.screen_size.x) return;
 
-  self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg};
+  self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg, attrs};
+}
+
+// DEC Special Graphics ("ESC ( 0"), 0x5F-0x7E: the line drawing set that
+// tmux, mc and dialog draw boxes with. Same table as xterm's.
+static const Rune DEC_GRAPHICS[32] = {
+  0x00A0, 0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, // _ ` a b c d e f
+  0x00B1, 0x2424, 0x240B, 0x2518, 0x2510, 0x250C, 0x2514, 0x253C, // g h i j k l m n
+  0x23BA, 0x23BB, 0x2500, 0x23BC, 0x23BD, 0x251C, 0x2524, 0x2534, // o p q r s t u v
+  0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7, // w x y z { | } ~
+};
+
+// A printable ASCII byte as the character set in use draws it.
+static Rune _VtCharsetRune(VtWindow &self, U8 byte)
+{
+  if (self.charsets[self.charset_shift] == '0' && byte >= 0x5F && byte <= 0x7E) {
+    return DEC_GRAPHICS[byte - 0x5F];
+  }
+  return byte;
 }
 
 static
@@ -111,7 +129,7 @@ void _VtPrintRune(VtWindow &self, Rune rune)
   // If a double-width character doesn't fit in the last column, wrap first
   if (w == 2 && self.cursor.x >= self.screen_size.x - 1) {
     if (self.auto_wrap) {
-      _VtSetCell(self, self.cursor, ' ');
+      _VtSetCell(self, self.cursor, ' ', self.attrs);
       self.cursor.x = 0;
       if (self.cursor.y == self.scroll_bottom) {
         _VtScrollRegionUp(self);
@@ -121,12 +139,12 @@ void _VtPrintRune(VtWindow &self, Rune rune)
     }
   }
 
-  _VtSetCell(self, self.cursor, rune);
+  _VtSetCell(self, self.cursor, rune, self.attrs);
   self.last_printed_rune = rune;
 
   if (w == 2) {
     if (self.cursor.x + 1 < self.screen_size.x) {
-      _VtSetCell(self, {self.cursor.x + 1, self.cursor.y}, 0);
+      _VtSetCell(self, {self.cursor.x + 1, self.cursor.y}, 0, self.attrs);
     }
     if (self.cursor.x + 2 >= self.screen_size.x) {
       self.cursor.x = self.screen_size.x - 1;
@@ -226,7 +244,11 @@ void _VtFlush(VtWindow &self)
         self.cursor.x = self.screen_size.x - 1;
       }
     } else if (byte >= ' ') {
-      _VtPrintRune(self, byte);
+      _VtPrintRune(self, _VtCharsetRune(self, byte));
+    } else if (byte == 0x0E) { /* SO: G1 */
+      self.charset_shift = 1;
+    } else if (byte == 0x0F) { /* SI: G0 */
+      self.charset_shift = 0;
     } else if (byte == '\b') {
       self.wrap_next = false;
       if (self.cursor.x > 0) {
@@ -254,60 +276,101 @@ void _VtClearScreen(VtWindow &self)
   self.wrap_next = false;
 }
 
+// How many params after i are its ':' sub-parameters (38:2::r:g:b).
+static int _VtSubParams(VtWindow &self, int i)
+{
+  int count = 0;
+  while (i + 1 + count <= self.state.nums_i && i + 1 + count < 16 &&
+         (self.state.colon_mask & (1u << (i + 1 + count)))) {
+    count++;
+  }
+  return count;
+}
+
+// An extended color (SGR 38, 48 or 58) starting at param i, in either form:
+// "38;5;n" / "38;2;r;g;b" with ';', or "38:5:n" / "38:2:cs:r:g:b" /
+// "38:2:r:g:b" with ':'. `skip` is how many params after i it took.
+static bool _VtExtendedColor(VtWindow &self, int i, bool is_bg, TermColor &out, int &skip)
+{
+  const I64 *nums = self.state.nums;
+  int subs = _VtSubParams(self, i);
+  if (subs > 0) {
+    skip = subs;
+    if (nums[i+1] == 5 && subs >= 2) {
+      out = TermColor::From256((int)nums[i+2], is_bg);
+      return true;
+    }
+    if (nums[i+1] == 2 && subs >= 4) {
+      int first = i + 2 + (subs >= 5 ? 1 : 0); // 5 or more: a color space id comes first
+      out = TermColor::FromRgb((U8)nums[first], (U8)nums[first+1], (U8)nums[first+2], is_bg);
+      return true;
+    }
+    return false;
+  }
+  if (i + 1 <= self.state.nums_i) {
+    if (nums[i+1] == 5 && i + 2 <= self.state.nums_i) {
+      out = TermColor::From256((int)nums[i+2], is_bg);
+      skip = 2;
+      return true;
+    }
+    if (nums[i+1] == 2 && i + 4 <= self.state.nums_i) {
+      out = TermColor::FromRgb((U8)nums[i+2], (U8)nums[i+3], (U8)nums[i+4], is_bg);
+      skip = 4;
+      return true;
+    }
+  }
+  return false;
+}
+
 static
 void _VtSetColorArg(VtWindow &self, int i, int &skip)
 {
   skip = 0;
   int arg = (int)self.state.nums[i];
+  TermColor color;
 
   switch (arg) {
-  case 0: 
-    self.bg = {}; 
-    self.fg = {}; 
+  case 0:
+    self.bg = {};
+    self.fg = {};
+    self.attrs = 0;
+    break;
+  case 7: /* Reverse video */
+    self.attrs |= VtWindow::ATTR_REVERSE;
+    break;
+  case 27:
+    self.attrs &= ~VtWindow::ATTR_REVERSE;
     break;
   case 38: /* Extended FG */
-    if (i + 1 <= self.state.nums_i) {
-      if (self.state.nums[i+1] == 5 && i + 2 <= self.state.nums_i) { // 256 color: 38;5;<n>
-        self.fg = TermColor::From256((int)self.state.nums[i+2], false);
-        skip = 2;
-      } else if (self.state.nums[i+1] == 2 && i + 4 <= self.state.nums_i) { // RGB: 38;2;<r>;<g>;<b>
-        self.fg = TermColor::FromRgb((U8)self.state.nums[i+2], (U8)self.state.nums[i+3], (U8)self.state.nums[i+4], false);
-        skip = 4;
-      }
-    }
-    break;
-  case 39: 
-    self.fg = {}; 
+    if (_VtExtendedColor(self, i, false, color, skip)) self.fg = color;
     break;
   case 48: /* Extended BG */
-    if (i + 1 <= self.state.nums_i) {
-      if (self.state.nums[i+1] == 5 && i + 2 <= self.state.nums_i) { // 256 color: 48;5;<n>
-        self.bg = TermColor::From256((int)self.state.nums[i+2], true);
-        skip = 2;
-      } else if (self.state.nums[i+1] == 2 && i + 4 <= self.state.nums_i) { // RGB: 48;2;<r>;<g>;<b>
-        self.bg = TermColor::FromRgb((U8)self.state.nums[i+2], (U8)self.state.nums[i+3], (U8)self.state.nums[i+4], true);
-        skip = 4;
-      }
+    if (_VtExtendedColor(self, i, true, color, skip)) self.bg = color;
+    break;
+  case 58: /* Underline color: not drawn yet, but its params aren't SGR codes */
+    _VtExtendedColor(self, i, false, color, skip);
+    break;
+  case 39:
+    self.fg = {};
+    break;
+  case 49:
+    self.bg = {};
+    break;
+  default:
+    if ((arg >= 30 && arg <= 37) || (arg >= 40 && arg <= 47) ||
+        (arg >= 90 && arg <= 97) || (arg >= 100 && arg <= 107)) {
+      color = TermColor::FromColorCode(arg);
+      if (color.is_background)
+        self.bg = color;
+      else
+        self.fg = color;
     }
-    break;
-  case 49: 
-    self.bg = {}; 
-    break;
-  case 7: { /* Reverse video */
-    auto temp = self.fg;
-    self.fg = self.bg;
-    self.bg = temp;
+    // Other codes (bold, italic, underline, blink...) are styles cells
+    // don't have yet: they leave the colors alone.
     break;
   }
-  default: {
-    TermColor color = TermColor::FromColorCode(arg);
-    if (color.is_background)
-      self.bg = color;
-    else
-      self.fg = color;
-    break;
-  }
-  }
+  // Sub-parameters of a code (4:3, a curly underline) are part of it.
+  if (skip == 0) skip = _VtSubParams(self, i);
 }
 
 static
@@ -367,6 +430,10 @@ void _VtFeed(VtWindow &self, U8 byte)
   case VtState::Kind::ESCAPE:
     if (byte == '[') {
       self.state.kind = VtState::Kind::CSI;
+    } else if (byte >= 0x20 && byte <= 0x2F) {
+      /* ESC ( B, ESC ) 0, ESC # 8, ESC % G, ...: the final byte is still to come */
+      self.state.intermediate = byte;
+      self.state.kind = VtState::Kind::ESCAPE_INTERMEDIATE;
     } else if (byte == ']') { 
       self.state.kind = VtState::Kind::OSC;
       self.osc_buf.clear();
@@ -417,9 +484,28 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.wrap_next = false;
       self.bg = {};
       self.fg = {};
+      self.attrs = 0;
+      self.charsets[0] = self.charsets[1] = 'B';
+      self.charset_shift = 0;
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
+      _VtReset(self);
+    } else {
+      _VtReset(self);
+    }
+    break;
+  case VtState::Kind::ESCAPE_INTERMEDIATE:
+    if (byte >= 0x20 && byte <= 0x2F) {
+      // More intermediates (ESC ( " 4): only the first one matters here
+    } else if (byte >= 0x30 && byte <= 0x7E) {
+      // SCS: designate a character set to G0 or G1. Others (G2/G3,
+      // DECALN, DOCS) are swallowed with their final byte.
+      if (self.state.intermediate == '(') {
+        self.charsets[0] = byte;
+      } else if (self.state.intermediate == ')') {
+        self.charsets[1] = byte;
+      }
       _VtReset(self);
     } else {
       _VtReset(self);
@@ -456,8 +542,9 @@ void _VtFeed(VtWindow &self, U8 byte)
           self.state.nums[self.state.nums_i] = 100000;
         }
       }
-    } else if (byte == ';' && self.state.nums_i < 15) {
+    } else if ((byte == ';' || byte == ':') && self.state.nums_i < 15) {
       self.state.nums_i++;
+      if (byte == ':') self.state.colon_mask |= (U16)(1u << self.state.nums_i);
     } else if (byte == '?') {
       self.state.is_private = true;
     } else if (byte == '>') {
@@ -584,7 +671,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         if (x + count < self.screen_size.x) {
           self.screen[x + y * self.screen_size.x] = self.screen[(x + count) + y * self.screen_size.x];
         } else {
-          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg };
+          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg, 0 };
         }
       }
       self.wrap_next = false;
@@ -597,7 +684,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         if (x - count >= self.cursor.x) {
           self.screen[x + y * self.screen_size.x] = self.screen[(x - count) + y * self.screen_size.x];
         } else {
-          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg };
+          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg, 0 };
         }
       }
       self.wrap_next = false;
@@ -646,7 +733,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'm') { /* SGR style / color */
-      for (I64 i = 0; i <= self.state.nums_i; i++) {
+      // Not "CSI > 4 ; 2 m" (XTMODKEYS, sent by vim) or "CSI ? ... m": those aren't SGR
+      for (I64 i = 0; !self.state.is_gt && !self.state.is_private && i <= self.state.nums_i; i++) {
         int skip = 0;
         _VtSetColorArg(self, i, skip);
         i += skip;

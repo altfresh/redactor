@@ -14,6 +14,7 @@ struct VtState
   {
     IDLE,
     ESCAPE,
+    ESCAPE_INTERMEDIATE, // ESC then 0x20-0x2F (e.g. "ESC (" before a charset), waiting for the final byte
     CSI, 
     OSC,
     OSC_ESCAPE,
@@ -24,6 +25,9 @@ struct VtState
   bool is_private = false;  // For sequences like CSI ? 25 h or CSI ? 1049 h
   bool is_gt = false;      // For sequences like CSI > c (Secondary DA)
   U8   intermediate = 0;   // Intermediate byte (0x20-0x2F), e.g. SP before q in DECSCUSR
+  // Bit i: param i followed a ':' (a sub-parameter of the one before, as in
+  // SGR 38:2::r:g:b), not a ';'.
+  U16  colon_mask = 0;
 
   // Named views of the first params. Anonymous structs are a GNU/MSVC
   // extension -Wpedantic flags; every compiler we build with supports them.
@@ -54,7 +58,9 @@ struct VtWindow
     Rune rune = ' ';
     TermColor bg = {};
     TermColor fg = {};
+    U8 attrs = 0;  // ATTR_* bits
   };
+  static constexpr U8 ATTR_REVERSE = 1 << 0;  // SGR 7: fg and bg drawn swapped
 
   enum class CursorStyle : U8 {
     Block = 0,     // DECSCUSR 0/1/2
@@ -94,6 +100,11 @@ struct VtWindow
   std::string osc_buf;
   TermColor bg={};
   TermColor fg={};
+  U8 attrs=0;  // Cell::attrs for printed text (SGR)
+  // Character sets designated to G0 and G1 ("ESC ( 0": DEC line drawing,
+  // "ESC ( B": ASCII), and the one in use (SO picks G1, SI G0).
+  U8 charsets[2]={'B', 'B'};
+  U8 charset_shift=0;
 
   // UTF-8 multi-byte accumulation
   U8  utf8_buf[4]={};
