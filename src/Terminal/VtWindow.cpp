@@ -2,7 +2,34 @@
 #include "Basics/Mem.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Terminal/TermColor.hpp"
+#include <algorithm>
 #include <cassert>
+
+void VtWindow::Screen::Reset(I64 w, I64 h)
+{
+  w = Math::Max<I64>(w, 0);
+  h = Math::Max<I64>(h, 0);
+  this->width = w;
+  this->cells.assign((UZ)(w * h), Cell{});
+  this->rows.resize((UZ)h);
+  for (I64 y = 0; y < h; y++) this->rows[(UZ)y] = (I32)y;
+}
+
+void VtWindow::Screen::ScrollUp(I64 top, I64 bottom, I64 count)
+{
+  if (top > bottom || count <= 0) return;
+  count = Math::Min<I64>(count, bottom - top + 1);
+  std::rotate(this->rows.begin() + top, this->rows.begin() + top + count, this->rows.begin() + bottom + 1);
+  for (I64 y = bottom - count + 1; y <= bottom; y++) std::fill_n(this->Row(y), this->width, Cell{});
+}
+
+void VtWindow::Screen::ScrollDown(I64 top, I64 bottom, I64 count)
+{
+  if (top > bottom || count <= 0) return;
+  count = Math::Min<I64>(count, bottom - top + 1);
+  std::rotate(this->rows.begin() + top, this->rows.begin() + bottom + 1 - count, this->rows.begin() + bottom + 1);
+  for (I64 y = top; y < top + count; y++) std::fill_n(this->Row(y), this->width, Cell{});
+}
 
 // Scroll the scroll region up by count lines (used for LF at bottom margin and SU)
 static void _VtScrollRegionUp(VtWindow &self, int count = 1) {
@@ -10,21 +37,24 @@ static void _VtScrollRegionUp(VtWindow &self, int count = 1) {
   if (w <= 0 || self.scroll_top > self.scroll_bottom) return;
   count = Math::Clamp<int>(count, 1, (int)(self.scroll_bottom - self.scroll_top + 1));
 
-  for (int c = 0; c < count; c++) {
-    if (!self.alt_screen_active && self.scroll_top == 0 && self.scroll_bottom == self.screen_size.y - 1) {
-      std::vector<VtWindow::Cell> row(self.screen.begin() + self.scroll_top * w, self.screen.begin() + (self.scroll_top + 1) * w);
+  if (!self.alt_screen_active && self.scroll_top == 0 && self.scroll_bottom == self.screen_size.y - 1) {
+    for (int c = 0; c < count; c++) {
+      // At the limit, the oldest row's storage takes the new one.
+      std::vector<VtWindow::Cell> row;
+      if (self.scrollback_limit > 0 && self.scrollback.size() >= self.scrollback_limit) {
+        row = std::move(self.scrollback.front());
+        self.scrollback.pop_front();
+      }
+      const VtWindow::Cell *src = self.screen.Row(c);
+      row.assign(src, src + w);
       self.scrollback.push_back(std::move(row));
       self.rows_scrolled++;
       while (self.scrollback.size() > self.scrollback_limit) {
         self.scrollback.pop_front();
       }
     }
-    self.screen.erase(self.screen.begin() + self.scroll_top * w,
-                      self.screen.begin() + (self.scroll_top + 1) * w);
-    // Insert blank row at the bottom of the region (now at index scroll_bottom*w after the erase)
-    self.screen.insert(self.screen.begin() + self.scroll_bottom * w,
-                       w, VtWindow::Cell{});
   }
+  self.screen.ScrollUp(self.scroll_top, self.scroll_bottom, count);
 }
 
 // Scroll the scroll region down by count lines (used for reverse-index at top margin and SD)
@@ -32,15 +62,7 @@ static void _VtScrollRegionDown(VtWindow &self, int count = 1) {
   I64 w = self.screen_size.x;
   if (w <= 0 || self.scroll_top > self.scroll_bottom) return;
   count = Math::Clamp<int>(count, 1, (int)(self.scroll_bottom - self.scroll_top + 1));
-
-  for (int c = 0; c < count; c++) {
-    // Erase bottom row of region; rows above it stay, rows below shift up
-    self.screen.erase(self.screen.begin() + self.scroll_bottom * w,
-                      self.screen.begin() + (self.scroll_bottom + 1) * w);
-    // Insert blank row at the top of the region
-    self.screen.insert(self.screen.begin() + self.scroll_top * w,
-                       w, VtWindow::Cell{});
-  }
+  self.screen.ScrollDown(self.scroll_top, self.scroll_bottom, count);
 }
 
 static
@@ -750,13 +772,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.y >= self.scroll_top && self.cursor.y <= self.scroll_bottom) {
         I64 count = (self.state.n == 0) ? 1 : self.state.n;
         count = Math::Clamp<I64>(count, 1, self.scroll_bottom - self.cursor.y + 1);
-        I64 w = self.screen_size.x;
-        for (I64 c = 0; c < count; c++) {
-          self.screen.erase(self.screen.begin() + self.cursor.y * w,
-                            self.screen.begin() + (self.cursor.y + 1) * w);
-          self.screen.insert(self.screen.begin() + self.scroll_bottom * w,
-                             w, VtWindow::Cell{});
-        }
+        self.screen.ScrollUp(self.cursor.y, self.scroll_bottom, count);
       }
       self.wrap_next = false;
       _VtReset(self);
@@ -907,13 +923,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.y >= self.scroll_top && self.cursor.y <= self.scroll_bottom) {
         I64 count = (self.state.n == 0) ? 1 : self.state.n;
         count = Math::Clamp<I64>(count, 1, self.scroll_bottom - self.cursor.y + 1);
-        I64 w = self.screen_size.x;
-        for (I64 c = 0; c < count; c++) {
-          self.screen.erase(self.screen.begin() + self.scroll_bottom * w,
-                            self.screen.begin() + (self.scroll_bottom + 1) * w);
-          self.screen.insert(self.screen.begin() + self.cursor.y * w,
-                             w, VtWindow::Cell{});
-        }
+        self.screen.ScrollDown(self.cursor.y, self.scroll_bottom, count);
       }
       self.wrap_next = false;
       _VtReset(self);
@@ -954,7 +964,7 @@ VtWindow::VtWindow(I16 width, I16 height)
 {
   Doctor::LogInfo("Creating VtWindow: %dx%d", (int)width, (int)height);
   this->screen_size = {width, height};
-  this->screen.resize(width*height);
+  this->screen.Reset(width, height);
   this->scroll_top = 0;
   this->scroll_bottom = height > 0 ? height - 1 : 0;
 }
@@ -968,15 +978,26 @@ auto VtWindow::Write(std::span<U8> bytes) -> void
 
 void VtWindow::Resize(I16 width, I16 height)
 {
-  std::vector<Cell> new_screen;
-  new_screen.resize(width*height);
-
-  for (I16 x=0; x<Math::Min<I64>(width, this->screen_size.x); x++)
-    for (I16 y=0; y<Math::Min<I64>(height, this->screen_size.y); y++) {
-      new_screen[x+y*width] = this->screen[x+y*this->screen_size.x];
-      // A wrap mark is for the old row end; this isn't reflow
-      new_screen[x+y*width].attrs &= ~VtWindow::ATTR_WRAPPED;
-    }
+  auto resized = [&](const Screen &old) {
+    Screen out;
+    out.Reset(width, height);
+    if (old.size() == 0) return out;
+    for (I16 x=0; x<Math::Min<I64>(width, old.width); x++)
+      for (I16 y=0; y<Math::Min<I64>(height, (I64)old.rows.size()); y++) {
+        out[x+y*width] = old[x+y*old.width];
+        // A wrap mark is for the old row end; this isn't reflow
+        out[x+y*width].attrs &= ~VtWindow::ATTR_WRAPPED;
+      }
+    return out;
+  };
+  Screen new_screen = resized(this->screen);
+  // The main screen, kept while a program has the alternate one, comes back
+  // at the new size too.
+  if (this->alt_screen_active) {
+    this->alt_screen = resized(this->alt_screen);
+    this->alt_saved_cursor.x = Math::Clamp<I64>(this->alt_saved_cursor.x, 0, Math::Max<I64>(width - 1, 0));
+    this->alt_saved_cursor.y = Math::Clamp<I64>(this->alt_saved_cursor.y, 0, Math::Max<I64>(height - 1, 0));
+  }
 
   // If the scroll region covered the full old screen, expand it to the new full screen
   bool was_full = (this->scroll_bottom == this->screen_size.y - 1);
@@ -996,7 +1017,7 @@ void VtWindow::Resize(I16 width, I16 height)
     this->scroll_bottom = 0;
   }
   this->wrap_next = false;
-  this->screen = new_screen;
+  this->screen = std::move(new_screen);
 }
 
 std::vector<U8> VtWindow::Flush()
