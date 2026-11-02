@@ -670,6 +670,15 @@ void RedactorApp::ApplyFonts()
   }
 }
 
+void RedactorApp::ApplyTerminalColors()
+{
+  auto colors = this->config.GetTermColorscheme();
+  if (!std::holds_alternative<TermColorscheme>(colors)) return;
+  for (auto &window : this->windows) {
+    for (auto &term : window->terminals) term->colorscheme = std::get<TermColorscheme>(colors);
+  }
+}
+
 void RedactorApp::SaveConfig()
 {
   std::string path = Paths::UserConfigFile();

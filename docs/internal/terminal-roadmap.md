@@ -20,7 +20,6 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
   Wayland), so it's a checklist, not a base. Decide before starting Phase 2.
 - **What exactly is wrong with the `--terminal` toolbar?** Known from the code
   (see Phase 0), but needs a screenshot of the reported bug.
-- **Option-as-Alt on macOS.** Left, right, both or neither by default.
 
 ## Phase 0: daily-driver blockers
 
@@ -79,13 +78,28 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 - [x] Line height (`terminal_line_height`, a multiple of the font's, 0.8 to
       2, glyphs centred in the row) and padding around the text
       (`terminal_padding`, like foot's `pad`), in Settings > Terminal.
-- [ ] Bold as bold face or as bright colours; letter spacing.
-- [ ] Scrollback length (hard-coded 5000), cursor style and blink.
-- [ ] Theme presets on top of the existing `terminal.*` colour keys; selection
-      colours.
-- [ ] Option-as-Alt, shell command and arguments, copy-on-select, word
-      delimiters for double-click.
-- [ ] Settings reachable in `--terminal` mode (it has no menu bar).
+- [x] Bold (SGR 1/22) in a bold face (the font's own Bold file next to it,
+      else made bold), glyph by glyph in its cell; `terminal_bold_is_bright`
+      for the old bright-colour bold. `terminal_letter_spacing` (glyphs drawn
+      one by one, no ligatures, while it isn't 0).
+- [x] `terminal_scrollback` (5000), `terminal_cursor_style` (block, bar,
+      underline) and `terminal_cursor_blink`: the terminal's cursor until a
+      program sets one (DECSCUSR 1-6; 0 and RIS go back to the setting).
+- [x] `terminal_theme` presets (Solarized Dark and Light, Gruvbox Dark,
+      Dracula, Nord) over the theme's `terminal.*` colours, `[colors]` over
+      both; `terminal.selection_background` and `_foreground`. Fixed on the
+      way: magenta and cyan were swapped, the dark theme's magenta was yellow,
+      and the shipped `redactor.toml` overrode every terminal colour (so the
+      light theme had a dark terminal, and presets couldn't apply).
+- [x] `terminal_option_as_alt` on macOS: `none` by default, as in iTerm2,
+      Ghostty, kitty and Terminal.app, so Option types `@`, `[` or `é` on the
+      layouts that need it; `left`, `right` or `both` send Esc+key. Arrows
+      keep their Alt either way. An Esc+key no longer types its Option
+      character too. Shell command (Settings, for new tabs), copy-on-select
+      and `terminal_word_delimiters` in Settings.
+- [x] Settings in `--terminal` mode: Ctrl+, (Cmd+,) or the gear button show
+      them in place of the terminals, the Terminal section first and without
+      the editor's; Escape goes back.
 
 ## Phase 2: core terminal features (foot parity)
 

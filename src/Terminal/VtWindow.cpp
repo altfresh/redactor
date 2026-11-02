@@ -15,7 +15,7 @@ static void _VtScrollRegionUp(VtWindow &self, int count = 1) {
       std::vector<VtWindow::Cell> row(self.screen.begin() + self.scroll_top * w, self.screen.begin() + (self.scroll_top + 1) * w);
       self.scrollback.push_back(std::move(row));
       self.rows_scrolled++;
-      if (self.scrollback.size() > 5000) {
+      while (self.scrollback.size() > self.scrollback_limit) {
         self.scrollback.pop_front();
       }
     }
@@ -345,6 +345,12 @@ void _VtSetColorArg(VtWindow &self, int i, int &skip)
     self.fg = {};
     self.attrs = 0;
     break;
+  case 1:
+    self.attrs |= VtWindow::ATTR_BOLD;
+    break;
+  case 22: /* Neither bold nor faint */
+    self.attrs &= ~VtWindow::ATTR_BOLD;
+    break;
   case 7: /* Reverse video */
     self.attrs |= VtWindow::ATTR_REVERSE;
     break;
@@ -501,6 +507,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.attrs = 0;
       self.charsets[0] = self.charsets[1] = 'B';
       self.charset_shift = 0;
+      self.cursor_style_set = false;
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -847,9 +854,15 @@ void _VtFeed(VtWindow &self, U8 byte)
       /* DECSCUSR — cursor style (CSI Ps SP q) */
       if (self.state.intermediate == 0x20) {
         switch (self.state.n) {
-        case 0: case 1: case 2: self.cursor_style = VtWindow::CursorStyle::Block;     break;
-        case 3: case 4:         self.cursor_style = VtWindow::CursorStyle::Underline;  break;
-        case 5: case 6:         self.cursor_style = VtWindow::CursorStyle::Bar;        break;
+        case 0:                 self.cursor_style_set = false;                      break;
+        case 1: case 2: self.cursor_style = VtWindow::CursorStyle::Block;     break;
+        case 3: case 4: self.cursor_style = VtWindow::CursorStyle::Underline; break;
+        case 5: case 6: self.cursor_style = VtWindow::CursorStyle::Bar;       break;
+        }
+        // 1, 3 and 5 blink; 2, 4 and 6 don't.
+        if (self.state.n >= 1 && self.state.n <= 6) {
+          self.cursor_style_set = true;
+          self.cursor_blink = self.state.n % 2 == 1;
         }
       }
       _VtReset(self);

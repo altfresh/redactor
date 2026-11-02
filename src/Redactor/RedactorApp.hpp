@@ -164,6 +164,9 @@ struct RedactorApp
   auto FontFamilies() -> const std::vector<FontFamily> *;
   // After config.font_ui or font_code changed: opens them in every window.
   void ApplyFonts();
+  // After the theme, terminal_theme or [colors] changed: every terminal's
+  // colours from them.
+  void ApplyTerminalColors();
   // Files or folders were made, moved or removed on disk: every window's file
   // tree re-reads its folder, once, at its next frame.
   void FilesChanged() { this->files_generation++; }

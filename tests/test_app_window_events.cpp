@@ -458,9 +458,24 @@ FocusElement *_ElementWithId(RedactorWindow &w, const char *id)
 
 void _ClickId(TestApp &t, const char *id)
 {
-  FocusElement *el = _ElementWithId(t.Window(), id);
+  RedactorWindow &w = t.Window();
+  FocusElement *el = _ElementWithId(w, id);
   if (!el) printf("no element %s\n", id);
   assert(el);
+  // Scrolled into view first: wheel steps over it until its bottom is in the window.
+  F32 window_h = w.GetOutputSize().h / w.scale;
+  for (int i = 0; i < 40 && el->rect.y + el->rect.h > window_h - 30; i++) {
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.windowID = t.WindowID();
+    wheel.wheel.y = -1;
+    wheel.wheel.mouse_x = el->rect.x + el->rect.w / 2;
+    wheel.wheel.mouse_y = window_h / 2;
+    t.Send(wheel);
+    t.Frames(2);
+    el = _ElementWithId(w, id);
+    assert(el);
+  }
   t.Click(el->rect.x + el->rect.w / 2, el->rect.y + el->rect.h / 2);
 }
 } // namespace
@@ -512,3 +527,89 @@ void test_settings_terminal_font()
   assert(config.terminal_font.empty());
 }
 REGISTER_TEST(test_settings_terminal_font);
+
+// A --terminal window's Settings (it has no menu bar): Ctrl+, or the gear
+// button shows them in place of the terminals, its Terminal section first and
+// no editor settings; Escape goes back. Each control saves its setting.
+void test_terminal_mode_settings()
+{
+  TestApp t({}, "", {"--terminal"});
+  t.Frames(3);
+  RedactorWindow &w = t.Window();
+  Config &config = t.app->config;
+
+  t.Key(SDLK_COMMA, SDL_KMOD_CTRL);
+  t.Frames(2);
+  assert(w.terminal_settings_open);
+  assert(_ElementWithId(w, "terminal_cursor_bar") && !_ElementWithId(w, "toggle_word_wrap"));
+
+  _ClickId(t, "terminal_cursor_bar");
+  assert(config.terminal_cursor_style == "bar");
+  _ClickId(t, "toggle_terminal_cursor_blink");
+  assert(config.terminal_cursor_blink);
+  _ClickId(t, "toggle_terminal_bold_is_bright");
+  assert(config.terminal_bold_is_bright);
+  _ClickId(t, "terminal_letter_spacing_up");
+  assert(config.terminal_letter_spacing == 0.5f);
+  _ClickId(t, "terminal_scrollback_up");
+  assert(config.terminal_scrollback == 6000);
+  _ClickId(t, "terminal_copy_clipboard");
+  assert(config.terminal_copy_on_select == "clipboard");
+#if defined(__APPLE__)
+  _ClickId(t, "terminal_option_left");
+  assert(config.terminal_option_as_alt == "left");
+#endif
+
+  // Colours: a preset from the list, on the running terminals at once
+  _ClickId(t, "terminal_theme_row");
+  t.Frames(1);
+  _ClickId(t, "terminal_theme_nord");
+  assert(config.terminal_theme == "nord" && !w.settings_view.terminal_theme_open);
+  assert(w.terminals[0]->colorscheme.background == 0x2E3440FF);
+
+  // The shell command: Enter saves it, split into words
+  _ClickId(t, "Default shell");
+  assert(w.settings_view.shell_input.focused);
+  t.Type("/bin/zsh -l \"a b\"");
+  t.Key(SDLK_RETURN);
+  assert(!w.settings_view.shell_input.focused);
+  assert((config.terminal_cmd == std::vector<std::string>{"/bin/zsh", "-l", "a b"}));
+  // Word delimiters: Escape puts back what's saved
+  _ClickId(t, "Double-click stops at blanks only");
+  t.Type(";");
+  t.Key(SDLK_ESCAPE);
+  assert(w.terminal_settings_open && config.terminal_word_delimiters == Config::DEFAULT_TERMINAL_WORD_DELIMITERS);
+  _ClickId(t, "Double-click stops at blanks only");
+  t.Key(SDLK_END);  // the click put the cursor where it landed
+  t.Type(";");
+  t.Key(SDLK_RETURN);
+  assert(config.terminal_word_delimiters == std::string(Config::DEFAULT_TERMINAL_WORD_DELIMITERS) + ";");
+
+  std::string saved = TestApp::ReadFile(Paths::UserConfigFile());
+  assert(saved.find("terminal_cursor_style = \"bar\"") != std::string::npos);
+  assert(saved.find("terminal_theme = \"nord\"") != std::string::npos);
+  assert(saved.find("terminal_scrollback = 6000") != std::string::npos);
+
+  // Escape goes back to the terminals; the gear button opens them again
+  t.Key(SDLK_ESCAPE);
+  assert(!w.terminal_settings_open);
+  t.Frames(1);
+  _ClickId(t, "term_settings");
+  assert(w.terminal_settings_open);
+  _ClickId(t, "term_settings");
+  assert(!w.terminal_settings_open);
+}
+REGISTER_TEST(test_terminal_mode_settings);
+
+// Settings' shell command as one line and back.
+void test_settings_shell_command_words()
+{
+  using V = std::vector<std::string>;
+  assert((SettingsView::SplitCommand("  zsh   -l ") == V{"zsh", "-l"}));
+  assert((SettingsView::SplitCommand("sh -c 'echo hi' \"\"") == V{"sh", "-c", "echo hi", ""}));
+  assert(SettingsView::SplitCommand("").empty());
+  for (const V &words : {V{"zsh", "-l"}, V{"sh", "-c", "echo \"hi\""}, V{"a b", ""}}) {
+    assert(SettingsView::SplitCommand(SettingsView::JoinCommand(words)) == words);
+  }
+}
+REGISTER_TEST(test_settings_shell_command_words);

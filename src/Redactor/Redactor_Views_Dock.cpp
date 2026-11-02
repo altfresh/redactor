@@ -489,6 +489,10 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.End();
 
+        // A --terminal window has no menu bar: its Settings are here.
+        if (standalone && BarButton("term_settings", "img.icons.settings", "Settings (Ctrl+,)", window.terminal_settings_open)) {
+          window.terminal_settings_open = !window.terminal_settings_open;
+        }
         if (BarButton("term_split_btn", nullptr, "Split Terminal", window.split_terminal)) {
           window.ToggleSplitTerminal();
         }
@@ -514,7 +518,14 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
       ui.BeginRow();
         ui.SetPadding(6, 6);
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        if (!window.split_terminal || window.terminals.size() < 2) {
+        if (standalone && window.terminal_settings_open) {
+          // In place of the terminals, which keep running.
+          ui.BeginColumn();
+            ui.SetID("terminal_settings");
+            ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+            window.settings_view.Draw(window, ui, true);
+          ui.End();
+        } else if (!window.split_terminal || window.terminals.size() < 2) {
           ui.BeginRow();
             ui.SetID("term");
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));

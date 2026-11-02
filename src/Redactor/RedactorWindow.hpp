@@ -596,7 +596,11 @@ struct RedactorWindow
   // A text field (a search box, the agent prompt, a popup's input...) has the keyboard.
   bool TextFieldHasKeys();
   bool KeybindingsFilterHasKeys();
-  bool FontFilterHasKeys();
+  // Whether a text field of Settings (shown) has the keyboard.
+  bool SettingsInputHasKeys();
+  // A --terminal window showing its Settings instead of its terminals
+  // (Ctrl+, or Cmd+,, its gear button; Escape goes back).
+  bool terminal_settings_open = false;
   // The active editor has the keyboard: not the terminal or a text field.
   bool EditorHasKeys();
   // Find (or find and replace) in the active editor, from the selection.

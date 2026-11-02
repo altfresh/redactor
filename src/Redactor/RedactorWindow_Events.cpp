@@ -110,6 +110,21 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Only the tab shortcuts are kept. Mouse events take the usual path.
   if (this->app->terminal_only &&
       (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT)) {
+    // Its Settings: Ctrl+, (Cmd+, on macOS) opens and closes them; while
+    // open, keys go to their text fields, and Escape goes back.
+    bool settings_key = event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_COMMA &&
+                        (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI));
+    if (settings_key) {  // with Ctrl or Cmd held, no text comes after it
+      this->terminal_settings_open = !this->terminal_settings_open;
+      return SDL_APP_CONTINUE;
+    }
+    if (this->terminal_settings_open) {
+      if (this->settings_view.HandleEvent(*this, event)) return SDL_APP_CONTINUE;
+      if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+        this->terminal_settings_open = false;
+      }
+      return SDL_APP_CONTINUE;
+    }
     if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
       bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
       size_t count = this->terminals.size();
@@ -819,13 +834,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
-  // The filter of Settings' font list
-  if (this->FontFilterHasKeys()) {
-    if (this->settings_view.font_filter.HandleEvent(event)) return SDL_APP_CONTINUE;
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-      this->settings_view.CloseFontPicker();
-      return SDL_APP_CONTINUE;
-    }
+  // Settings' text fields: the font list's filter, the shell command, the
+  // word delimiters
+  if (this->SettingsInputHasKeys() && this->settings_view.HandleEvent(*this, event)) {
+    return SDL_APP_CONTINUE;
   }
 
   // The Keyboard Shortcuts view's filter
@@ -1261,10 +1273,10 @@ bool RedactorWindow::TerminalHasKeys() const
   return this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused;
 }
 
-bool RedactorWindow::FontFilterHasKeys()
+bool RedactorWindow::SettingsInputHasKeys()
 {
-  const SettingsView &settings = this->settings_view;
-  if (settings.font_picker == SettingsView::FontPicker::NONE || !settings.font_filter.focused) return false;
+  if (!this->settings_view.FocusedInput()) return false;
+  if (this->app->terminal_only) return this->terminal_settings_open;
   Editor *ed = this->GetEditor();
   bool shown = (this->layout.show_sidebar && this->layout.show_sidebar_panel && this->sidebar_view == SidebarViewKind::SETTINGS) || (ed && ed->is_settings);
   return shown;
@@ -1278,7 +1290,7 @@ bool RedactorWindow::KeybindingsFilterHasKeys()
 
 bool RedactorWindow::TextFieldHasKeys()
 {
-  return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open || this->plugin_quick_pick.open || this->color_picker.open ||
+  return this->KeybindingsFilterHasKeys() || this->SettingsInputHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open || this->plugin_quick_pick.open || this->color_picker.open ||
          this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
          this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||

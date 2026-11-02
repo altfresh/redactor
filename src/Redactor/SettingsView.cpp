@@ -182,7 +182,206 @@ void SettingsView::PutFontList(RedactorWindow &window, UiBuilder &ui, FontPicker
   ui.InsertGap(0, 6);
 }
 
-void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
+void SettingsView::PutTerminalSettings(RedactorWindow &window, UiBuilder &ui)
+{
+  auto &config = window.app->config;
+  ExactColor heading_color{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
+  Rgba text_color    = 0xCCCCCCFF;
+  Rgba bright_color  = 0xFFFFFFFF;
+
+  ui.MediaText("font.ui", "TERMINAL", heading_color);
+  ui.InsertGap(0, 10);
+
+  PutFontRow(window, ui, FontPicker::TERMINAL, "Terminal Font");
+
+  PutSettingsRow(ui, "Terminal Font Size", text_color);
+    ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_font_size).c_str(), bright_color);
+    ui.InsertGap(10, 0);
+    auto set_terminal_size = [&](F32 size) {
+      config.terminal_font_size = Math::Clamp(size, Config::TERMINAL_FONT_SIZE_MIN, Config::TERMINAL_FONT_SIZE_MAX);
+      window.app->SaveConfig();
+    };
+    if (Button(ui, "terminal_font_size_down", "-")) set_terminal_size(std::round(config.terminal_font_size) - 1.0f);
+    ui.InsertGap(5, 0);
+    if (Button(ui, "terminal_font_size_up", "+")) set_terminal_size(std::round(config.terminal_font_size) + 1.0f);
+  ui.End();
+
+  PutSettingsRow(ui, "Terminal Line Height", text_color);
+    ui.MediaText("font.ui", TempStringBuf::Fmt("%.1f", (double)config.terminal_line_height).c_str(), bright_color);
+    ui.InsertGap(10, 0);
+    // In tenths, so steps land on 1.0, 1.1, ... and not near them.
+    auto set_line_height = [&](int tenths) {
+      config.terminal_line_height = Math::Clamp(tenths / 10.0f, Config::TERMINAL_LINE_HEIGHT_MIN, Config::TERMINAL_LINE_HEIGHT_MAX);
+      window.app->SaveConfig();
+    };
+    int tenths = (int)std::lround(config.terminal_line_height * 10.0f);
+    if (Button(ui, "terminal_line_height_down", "-")) set_line_height(tenths - 1);
+    ui.InsertGap(5, 0);
+    if (Button(ui, "terminal_line_height_up", "+")) set_line_height(tenths + 1);
+  ui.End();
+
+  PutSettingsRow(ui, "Terminal Padding", text_color);
+    ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_padding).c_str(), bright_color);
+    ui.InsertGap(10, 0);
+    auto set_padding = [&](F32 padding) {
+      config.terminal_padding = Math::Clamp(padding, 0.0f, Config::TERMINAL_PADDING_MAX);
+      window.app->SaveConfig();
+    };
+    if (Button(ui, "terminal_padding_down", "-")) set_padding(std::round(config.terminal_padding) - 2.0f);
+    ui.InsertGap(5, 0);
+    if (Button(ui, "terminal_padding_up", "+")) set_padding(std::round(config.terminal_padding) + 2.0f);
+  ui.End();
+
+  PutSettingsRow(ui, "Letter Spacing", text_color);
+    ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_letter_spacing).c_str(), bright_color);
+    ui.InsertGap(10, 0);
+    // In halves, so steps land on 0, 0.5, 1, ...
+    auto set_spacing = [&](int halves) {
+      config.terminal_letter_spacing = Math::Clamp(halves / 2.0f, Config::TERMINAL_LETTER_SPACING_MIN, Config::TERMINAL_LETTER_SPACING_MAX);
+      window.app->SaveConfig();
+    };
+    int halves = (int)std::lround(config.terminal_letter_spacing * 2.0f);
+    if (Button(ui, "terminal_letter_spacing_down", "-")) set_spacing(halves - 1);
+    ui.InsertGap(5, 0);
+    if (Button(ui, "terminal_letter_spacing_up", "+")) set_spacing(halves + 1);
+  ui.End();
+
+  // One of a few values, as buttons; the chosen one in brackets.
+  auto put_choice = [&](const char *id, const char *label, std::string &setting, const char *value) {
+    bool active = setting == value;
+    std::string text = active ? "[" + std::string(label) + "]" : label;
+    if (Button(ui, id, text)) {
+      setting = value;
+      window.app->SaveConfig();
+    }
+    ui.InsertGap(6, 0);
+  };
+  auto put_toggle = [&](const char *id, bool &setting) {
+    if (PutToggle(ui, id, setting)) {
+      setting = !setting;
+      window.app->SaveConfig();
+    }
+  };
+
+  PutSettingsRow(ui, "Bold Text in Bright Colors", text_color);
+    put_toggle("toggle_terminal_bold_is_bright", config.terminal_bold_is_bright);
+  ui.End();
+
+  // Colours: the theme's, or a preset over them, from a list under the row.
+  const TerminalTheme *current_theme = nullptr;
+  for (const TerminalTheme &theme : TerminalThemes()) {
+    if (theme.id == config.terminal_theme) current_theme = &theme;
+  }
+  PutSettingsRow(ui, "Terminal Colors", text_color);
+    if (Button(ui, "terminal_theme_row", current_theme ? current_theme->name : "Same as Theme", terminal_theme_open)) {
+      terminal_theme_open = !terminal_theme_open;
+    }
+  ui.End();
+  if (terminal_theme_open) {
+    ui.BeginColumn();
+      ui.SetID("terminal_theme_list");
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetColor(0x2A2A2AFF);
+      ui.SetBorder(0x444444FF);
+      ui.SetPadding(6, 6);
+      auto put_item = [&](const char *id, const char *name) {
+        bool selected = config.terminal_theme == id;
+        ui.BeginRow();
+          ui.SetID(std::string("terminal_theme_") + (*id ? id : "same"));
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 3);
+          ui.SetPointerCursor();
+          if (selected) ui.SetColor(0x334466FF);
+          else if (ui.IsHovered()) ui.SetColor(0x444444FF);
+          if (ui.IsClicked()) {
+            config.terminal_theme = id;
+            window.app->SaveConfig();
+            window.app->ApplyTerminalColors();
+            terminal_theme_open = false;
+          }
+          ui.MediaText("font.ui", name, selected ? 0xFFFFFFFF : 0xCCCCCCFF);
+        ui.End();
+      };
+      put_item("", "Same as Theme");
+      for (const TerminalTheme &theme : TerminalThemes()) put_item(theme.id, theme.name);
+    ui.End();
+    ui.InsertGap(0, 6);
+  }
+
+  PutSettingsRow(ui, "Cursor", text_color);
+    put_choice("terminal_cursor_block", "Block", config.terminal_cursor_style, "block");
+    put_choice("terminal_cursor_bar", "Bar", config.terminal_cursor_style, "bar");
+    put_choice("terminal_cursor_underline", "Underline", config.terminal_cursor_style, "underline");
+  ui.End();
+
+  PutSettingsRow(ui, "Blinking Cursor", text_color);
+    put_toggle("toggle_terminal_cursor_blink", config.terminal_cursor_blink);
+  ui.End();
+
+  PutSettingsRow(ui, "Scrollback Lines", text_color);
+    ui.MediaText("font.ui", TempStringBuf::Fmt("%d", (int)config.terminal_scrollback).c_str(), bright_color);
+    ui.InsertGap(10, 0);
+    // In thousands, from none.
+    auto set_scrollback = [&](I32 lines) {
+      config.terminal_scrollback = Math::Clamp<I32>(lines, 0, Config::TERMINAL_SCROLLBACK_MAX);
+      window.app->SaveConfig();
+    };
+    I32 thousands = (config.terminal_scrollback + 500) / 1000;
+    if (Button(ui, "terminal_scrollback_down", "-")) set_scrollback((thousands - 1) * 1000);
+    ui.InsertGap(5, 0);
+    if (Button(ui, "terminal_scrollback_up", "+")) set_scrollback((thousands + 1) * 1000);
+  ui.End();
+
+  PutSettingsRow(ui, "Copy on Select", text_color);
+    put_choice("terminal_copy_off", "Off", config.terminal_copy_on_select, "off");
+    put_choice("terminal_copy_clipboard", "Clipboard", config.terminal_copy_on_select, "clipboard");
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Only X11 and Wayland have a primary selection.
+    put_choice("terminal_copy_primary", "Primary Selection", config.terminal_copy_on_select, "primary");
+#endif
+  ui.End();
+
+#if defined(__APPLE__)
+  PutSettingsRow(ui, "Option as Alt", text_color);
+    put_choice("terminal_option_none", "None", config.terminal_option_as_alt, "none");
+    put_choice("terminal_option_left", "Left", config.terminal_option_as_alt, "left");
+    put_choice("terminal_option_right", "Right", config.terminal_option_as_alt, "right");
+    put_choice("terminal_option_both", "Both", config.terminal_option_as_alt, "both");
+  ui.End();
+#endif
+
+  // Text fields: what's saved, while they don't have the keyboard.
+  if (!shell_input.focused) {
+    std::vector<std::string> cmd = config.terminal_cmd;
+    shell_input.buf = cmd.empty() ? "" : JoinCommand(cmd);
+  }
+  if (!delimiters_input.focused) delimiters_input.buf = config.terminal_word_delimiters;
+
+  PutSettingsRow(ui, "Shell (new tabs)", text_color);
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(320), ui.DimAuto());
+      if (shell_input.Render(ui, "Default shell")) {
+        delimiters_input.focused = false;
+        font_filter.focused = false;
+      }
+    ui.End();
+  ui.End();
+
+  PutSettingsRow(ui, "Word Delimiters", text_color);
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(320), ui.DimAuto());
+      if (delimiters_input.Render(ui, "Double-click stops at blanks only")) {
+        shell_input.focused = false;
+        font_filter.focused = false;
+      }
+    ui.End();
+  ui.End();
+  if (shell_input.focused || delimiters_input.focused) {
+    ui.MediaText("font.ui.small", "Enter saves, Escape puts back what's saved.", 0x888888FF);
+  }
+}
+
+void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui, bool terminal_only) {
   auto &config = window.app->config;
   ExactColor heading_color{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
   Rgba text_color    = 0xCCCCCCFF;
@@ -198,6 +397,12 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.MediaText("font.ui", "Settings & Configuration", bright_color);
     ui.InsertGap(0, 25);
+
+    // A --terminal window's own settings first.
+    if (terminal_only) {
+      PutTerminalSettings(window, ui);
+      ui.InsertGap(0, 25);
+    }
 
     // 1. Appearance
     ui.MediaText("font.ui", "APPEARANCE", heading_color);
@@ -226,14 +431,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         config.SetTheme(theme);
         window.app->hl = HighlightScopes(config.GetHighlightScopes());
         window.app->SaveConfig();
-        auto term_c = config.GetTermColorscheme();
-        if (std::holds_alternative<TermColorscheme>(term_c)) {
-          for (auto &other : window.app->windows) {
-            for (auto &term : other->terminals) {
-              term->colorscheme = std::get<TermColorscheme>(term_c);
-            }
-          }
-        }
+        window.app->ApplyTerminalColors();
         // Their colors were set when they were highlighted.
         for (auto &ed : window.app->editor_controller.editors) {
           ed->Rehighlight();
@@ -255,51 +453,12 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.InsertGap(0, 25);
 
     // 2. Terminal
-    ui.MediaText("font.ui", "TERMINAL", heading_color);
-    ui.InsertGap(0, 10);
-
-    PutFontRow(window, ui, FontPicker::TERMINAL, "Terminal Font");
-
-    PutSettingsRow(ui, "Terminal Font Size", text_color);
-      ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_font_size).c_str(), bright_color);
-      ui.InsertGap(10, 0);
-      auto set_terminal_size = [&](F32 size) {
-        config.terminal_font_size = Math::Clamp(size, Config::TERMINAL_FONT_SIZE_MIN, Config::TERMINAL_FONT_SIZE_MAX);
-        window.app->SaveConfig();
-      };
-      if (Button(ui, "terminal_font_size_down", "-")) set_terminal_size(std::round(config.terminal_font_size) - 1.0f);
-      ui.InsertGap(5, 0);
-      if (Button(ui, "terminal_font_size_up", "+")) set_terminal_size(std::round(config.terminal_font_size) + 1.0f);
-    ui.End();
-
-    PutSettingsRow(ui, "Terminal Line Height", text_color);
-      ui.MediaText("font.ui", TempStringBuf::Fmt("%.1f", (double)config.terminal_line_height).c_str(), bright_color);
-      ui.InsertGap(10, 0);
-      // In tenths, so steps land on 1.0, 1.1, ... and not near them.
-      auto set_line_height = [&](int tenths) {
-        config.terminal_line_height = Math::Clamp(tenths / 10.0f, Config::TERMINAL_LINE_HEIGHT_MIN, Config::TERMINAL_LINE_HEIGHT_MAX);
-        window.app->SaveConfig();
-      };
-      int tenths = (int)std::lround(config.terminal_line_height * 10.0f);
-      if (Button(ui, "terminal_line_height_down", "-")) set_line_height(tenths - 1);
-      ui.InsertGap(5, 0);
-      if (Button(ui, "terminal_line_height_up", "+")) set_line_height(tenths + 1);
-    ui.End();
-
-    PutSettingsRow(ui, "Terminal Padding", text_color);
-      ui.MediaText("font.ui", TempStringBuf::Fmt("%g", (double)config.terminal_padding).c_str(), bright_color);
-      ui.InsertGap(10, 0);
-      auto set_padding = [&](F32 padding) {
-        config.terminal_padding = Math::Clamp(padding, 0.0f, Config::TERMINAL_PADDING_MAX);
-        window.app->SaveConfig();
-      };
-      if (Button(ui, "terminal_padding_down", "-")) set_padding(std::round(config.terminal_padding) - 2.0f);
-      ui.InsertGap(5, 0);
-      if (Button(ui, "terminal_padding_up", "+")) set_padding(std::round(config.terminal_padding) + 2.0f);
-    ui.End();
+    if (!terminal_only) PutTerminalSettings(window, ui);
 
     ui.InsertGap(0, 25);
 
+    // The rest isn't for a --terminal window.
+    if (!terminal_only) {
     // 3. Editor Preferences
     ui.MediaText("font.ui", "EDITOR PREFERENCES", heading_color);
     ui.InsertGap(0, 10);
@@ -547,6 +706,89 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         TryOpenFile(window, window.app->UserConfigForEditing());
       }
     ui.End();
+    }
 
   ui.End();
+}
+
+auto SettingsView::FocusedInput() -> TextInput *
+{
+  if (font_picker != FontPicker::NONE && font_filter.focused) return &font_filter;
+  if (shell_input.focused) return &shell_input;
+  if (delimiters_input.focused) return &delimiters_input;
+  return nullptr;
+}
+
+bool SettingsView::HandleEvent(RedactorWindow &window, SDL_Event &event)
+{
+  TextInput *input = FocusedInput();
+  if (!input) return false;
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+    if (input == &font_filter) CloseFontPicker();
+    else input->focused = false;  // the next frame shows what's saved
+    return true;
+  }
+  if (input != &font_filter && event.type == SDL_EVENT_KEY_DOWN &&
+      (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+    CommitInput(window, *input);
+    return true;
+  }
+  return input->HandleEvent(event);
+}
+
+void SettingsView::CommitInput(RedactorWindow &window, TextInput &input)
+{
+  Config &config = window.app->config;
+  if (&input == &shell_input) {
+    // Empty: the default (the user's login shell).
+    config.terminal_cmd = SplitCommand(input.buf);
+    if (config.terminal_cmd.empty()) config.terminal_cmd = Config().terminal_cmd;
+  } else if (&input == &delimiters_input) {
+    config.terminal_word_delimiters = input.buf;
+  }
+  input.focused = false;
+  window.app->SaveConfig();
+}
+
+auto SettingsView::JoinCommand(const std::vector<std::string> &words) -> std::string
+{
+  std::string line;
+  for (const std::string &word : words) {
+    if (!line.empty()) line += ' ';
+    bool plain = !word.empty() && word.find_first_of(" \t\"'") == std::string::npos;
+    if (plain) {
+      line += word;
+    } else if (word.find('"') == std::string::npos) {
+      line += '"' + word + '"';
+    } else {
+      line += '\'' + word + '\'';
+    }
+  }
+  return line;
+}
+
+auto SettingsView::SplitCommand(std::string_view line) -> std::vector<std::string>
+{
+  std::vector<std::string> words;
+  std::string word;
+  bool in_word = false;
+  char quote = 0;
+  for (char c : line) {
+    if (quote) {
+      if (c == quote) quote = 0;
+      else word += c;
+    } else if (c == '"' || c == '\'') {
+      quote = c;
+      in_word = true;
+    } else if (c == ' ' || c == '\t') {
+      if (in_word) words.push_back(std::move(word));
+      word.clear();
+      in_word = false;
+    } else {
+      word += c;
+      in_word = true;
+    }
+  }
+  if (in_word) words.push_back(std::move(word));
+  return words;
 }

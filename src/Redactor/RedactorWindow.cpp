@@ -552,6 +552,28 @@ const RedactorWindow::ContextZoneEntry *RedactorWindow::FindContextZone(Vector2f
   return nullptr;
 }
 
+// The terminal_* settings a terminal reads as it draws and takes input.
+static void _ApplyTerminalSettings(TerminalUI &term, const Config &config)
+{
+  term.copy_on_select = TerminalUI::ParseCopyOnSelect(config.terminal_copy_on_select);
+  term.line_height = config.terminal_line_height;
+  term.padding = config.terminal_padding;
+  term.letter_spacing = config.terminal_letter_spacing;
+  term.bold_is_bright = config.terminal_bold_is_bright;
+  term.default_cursor_style = config.terminal_cursor_style == "bar"       ? VtWindow::CursorStyle::Bar
+                            : config.terminal_cursor_style == "underline" ? VtWindow::CursorStyle::Underline
+                                                                          : VtWindow::CursorStyle::Block;
+  term.default_cursor_blink = config.terminal_cursor_blink;
+  term.option_as_alt = TerminalUI::ParseOptionAsAlt(config.terminal_option_as_alt);
+  if (term.word_delimiters_utf8 != config.terminal_word_delimiters) {
+    term.SetWordDelimiters(config.terminal_word_delimiters);
+  }
+  // A smaller limit lets go of the oldest rows now, not as more come.
+  term.m_vt.scrollback_limit = (UZ)std::max(0, config.terminal_scrollback);
+  while (term.m_vt.scrollback.size() > term.m_vt.scrollback_limit) term.m_vt.scrollback.pop_front();
+  term.scroll_offset = std::min<I64>(term.scroll_offset, (I64)term.m_vt.scrollback.size());
+}
+
 static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
   // Swap rather than move: the moved-from vector would lose its capacity, and
@@ -568,6 +590,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
   window.res.pack.SetRenderFontSize("font.terminal", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
+  window.res.pack.SetRenderFontSize("font.terminal.bold", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
   window.res.pack.SetRenderFontSize("font.filetree", window.scale*15*window.GetSidebarZoom(SidebarViewKind::FILE_TREE));
   window.res.pack.SetRenderFontSize("font.sidebar", window.scale*20*window.GetSidebarZoom(window.sidebar_view));
   window.res.pack.SetRenderFontSize("font.sidebar.small", window.scale*15*window.GetSidebarZoom(window.sidebar_view));
@@ -768,9 +791,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
           term->focus_requested = false;
         }
         term->is_focused = window.focus.IsFocused(obj->element->hash);
-        term->copy_on_select = TerminalUI::ParseCopyOnSelect(window.app->config.terminal_copy_on_select);
-        term->line_height = window.app->config.terminal_line_height;
-        term->padding = window.app->config.terminal_padding;
+        _ApplyTerminalSettings(*term, window.app->config);
         term->SetViewport(obj->rect, window.res.pack);
         term->Draw(window.res.pack, gfx);
       }
@@ -786,9 +807,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
           term->focus_requested = false;
         }
         term->is_focused = window.focus.IsFocused(obj->element->hash);
-        term->copy_on_select = TerminalUI::ParseCopyOnSelect(window.app->config.terminal_copy_on_select);
-        term->line_height = window.app->config.terminal_line_height;
-        term->padding = window.app->config.terminal_padding;
+        _ApplyTerminalSettings(*term, window.app->config);
         term->SetViewport(obj->rect, window.res.pack);
         term->Draw(window.res.pack, gfx);
       }
@@ -881,6 +900,13 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.terminal", config.TerminalFont(), config.terminal_font_size, TTF_STYLE_NORMAL, mono_fallbacks});
+  // Bold text in the terminal: the font's own bold face next to it, or else
+  // made from it.
+  {
+    std::string face = FindStyleFace(Paths::Resource(config.TerminalFont()), "Bold", exists);
+    fonts.push_back({"font.terminal.bold", face.empty() ? config.TerminalFont() : face, config.terminal_font_size,
+                     face.empty() ? (U32)TTF_STYLE_BOLD : (U32)TTF_STYLE_NORMAL, mono_fallbacks});
+  }
   fonts.push_back({"font.filetree", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
   fonts.push_back({"font.sidebar", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks});
   fonts.push_back({"font.sidebar.small", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
@@ -1353,6 +1379,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   // each font's glyph cache intact from frame to frame.
   this->res.pack.SetFontPhase(FontPhase::LAYOUT);
   this->res.pack.SetLayoutFontSize("font.terminal", this->app->config.terminal_font_size * this->terminal_font_scale);
+  this->res.pack.SetLayoutFontSize("font.terminal.bold", this->app->config.terminal_font_size * this->terminal_font_scale);
   this->res.pack.SetLayoutFontSize("font.filetree", 15.0f * this->GetSidebarZoom(SidebarViewKind::FILE_TREE));
   this->res.pack.SetLayoutFontSize("font.sidebar", 20.0f * this->GetSidebarZoom(this->sidebar_view));
   this->res.pack.SetLayoutFontSize("font.sidebar.small", 15.0f * this->GetSidebarZoom(this->sidebar_view));

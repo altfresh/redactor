@@ -38,7 +38,7 @@ constexpr size_t _FieldCount()
   else return N;
 }
 
-static_assert(_FieldCount<Config>() == 30, "a Config field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<Config>() == 38, "a Config field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: update Load, Save and test_config.cpp");
 static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: update Load, Save and test_config.cpp");
@@ -62,6 +62,14 @@ auto _EveryFieldChanged() -> Config
   c.terminal_font_size = 16.5f;
   c.terminal_line_height = 1.3f;
   c.terminal_padding = 6.0f;
+  c.terminal_letter_spacing = 1.5f;
+  c.terminal_bold_is_bright = !d.terminal_bold_is_bright;
+  c.terminal_scrollback = 1234;
+  c.terminal_cursor_style = "bar";
+  c.terminal_cursor_blink = !d.terminal_cursor_blink;
+  c.terminal_theme = "nord";
+  c.terminal_option_as_alt = "left";
+  c.terminal_word_delimiters = ",;\u2502";
   c.agent_enabled = !d.agent_enabled;
   c.agent_cmd = {"my-agent", "--acp"};
   c.claude_acp_package = "@example/agent@1.2.3";
@@ -171,7 +179,9 @@ auto _SavedKeys(const std::string &path) -> std::set<std::string>
 // Every key Save writes. A key Save starts writing must be added here (and so
 // to _EveryFieldChanged, or the test can't see it written).
 const std::set<std::string> _ALL_KEYS = {
-  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "terminal_copy_on_select", "terminal_font", "terminal_font_size", "terminal_line_height", "terminal_padding", "agent_enabled", "agent_cmd", "claude_acp_package",
+  "theme", "keymap_preset", "ui_scale", "terminal_cmd", "terminal_copy_on_select", "terminal_font", "terminal_font_size", "terminal_line_height", "terminal_padding",
+  "terminal_letter_spacing", "terminal_bold_is_bright", "terminal_scrollback", "terminal_cursor_style", "terminal_cursor_blink",
+  "terminal_theme", "terminal_option_as_alt", "terminal_word_delimiters", "agent_enabled", "agent_cmd", "claude_acp_package",
   "agent_templates", "font_ui", "font_code", "font_ui_bold", "font_ui_italic", "font_fallback", "vim_mode",
   "sidebar_side", "sidebar_hidden", "sidebar_order",
   "debug.enabled_contexts",
@@ -322,6 +332,15 @@ void test_config_load_hand_written_values()
   std::ofstream(path) << "terminal_padding = true\n";
   loaded = Config::Load(path);
   assert(std::get<Config::Error>(loaded) == "invalid value for terminal_padding");
+  std::ofstream(path) << "terminal_cursor_blink = \"yes\"\n";
+  loaded = Config::Load(path);
+  assert(std::get<Config::Error>(loaded) == "invalid value for terminal_cursor_blink (true or false)");
+  std::ofstream(path) << "terminal_scrollback = 20000\nterminal_cursor_style = \"bar\"\nterminal_theme = \"dracula\"\n";
+  loaded = Config::Load(path);
+  assert(std::get<Config>(loaded).terminal_scrollback == 20000 && std::get<Config>(loaded).terminal_cursor_style == "bar");
+  assert(std::get<Config>(loaded).terminal_theme == "dracula");
+  // Option as Alt: off by default (Option types its characters)
+  assert(Config().terminal_option_as_alt == "none");
 
   std::ofstream(path) << "[editor]\nfile_exclude = [\"out\", 3]\n";
   loaded = Config::Load(path);
@@ -396,6 +415,18 @@ void test_config_clamp_to_valid()
   c.terminal_padding = 500.0f;
   assert(c.ClampToValid().size() == 2);
   assert(c.terminal_line_height == Config::TERMINAL_LINE_HEIGHT_MAX && c.terminal_padding == Config::TERMINAL_PADDING_MAX);
+  // Unknown choices go back to the default, numbers into range.
+  c.terminal_cursor_style = "beam";
+  c.terminal_option_as_alt = "meta";
+  c.terminal_theme = "no-such-theme";
+  c.terminal_scrollback = -1;
+  c.terminal_letter_spacing = 99.0f;
+  problems = c.ClampToValid();
+  assert(problems.size() == 5);
+  assert(c.terminal_cursor_style == "block" && c.terminal_option_as_alt == "none" && c.terminal_theme.empty());
+  assert(c.terminal_scrollback == 0 && c.terminal_letter_spacing == Config::TERMINAL_LETTER_SPACING_MAX);
+  c.terminal_theme = "solarized-light";
+  assert(c.ClampToValid().empty());
 
   // NaN by hand in the file: Validate used to let it through.
   std::string path = (TestTempDir("config_nan") / "redactor.toml").string();
@@ -407,3 +438,38 @@ void test_config_clamp_to_valid()
   assert(n.ClampToValid().size() == 1 && n.ui_scale == d.ui_scale);
 }
 REGISTER_TEST(test_config_clamp_to_valid);
+
+// The terminal's colours: SGR's order (magenta 35 before cyan 36), a preset
+// over the theme's, [colors] over both, and the selection's from them.
+void test_config_terminal_colors()
+{
+  Config c;
+  c.SetTheme("dark");
+  auto scheme = std::get<TermColorscheme>(c.GetTermColorscheme());
+  assert(scheme.dark[int(TermColor::Kind::MAGENTA) - 1] == c.colorscheme.at("terminal.magenta"));
+  assert(scheme.dark[int(TermColor::Kind::CYAN) - 1] == c.colorscheme.at("terminal.cyan"));
+  assert(scheme.light[int(TermColor::Kind::MAGENTA) - 1] == c.colorscheme.at("terminal.light_magenta"));
+  // The dark theme's magenta isn't its yellow (it was)
+  assert(c.colorscheme.at("terminal.magenta") != c.colorscheme.at("terminal.yellow"));
+  assert(c.colorscheme.at("terminal.light_magenta") != c.colorscheme.at("terminal.light_yellow"));
+  // No selection colours in the theme: the text's swapped
+  assert(scheme.selection_bg == scheme.default_text && scheme.selection_fg == scheme.background);
+
+  // A preset over the theme
+  c.terminal_theme = "dracula";
+  scheme = std::get<TermColorscheme>(c.GetTermColorscheme());
+  assert(scheme.background == 0x282A36FF && scheme.default_text == 0xF8F8F2FF);
+  assert(scheme.dark[int(TermColor::Kind::MAGENTA) - 1] == 0xFF79C6FF);
+  assert(scheme.selection_bg == 0x44475AFF);
+  // [colors] over the preset
+  c.color_overrides["terminal.background"] = 0x000000FF;
+  scheme = std::get<TermColorscheme>(c.GetTermColorscheme());
+  assert(scheme.background == 0x000000FF && scheme.default_text == 0xF8F8F2FF);
+
+  // Every preset has every colour (none falls through to the theme's)
+  for (const TerminalTheme &theme : TerminalThemes()) {
+    assert(theme.colors.size() == 20);
+    for (const auto &[key, color] : theme.colors) assert(color != 0);
+  }
+}
+REGISTER_TEST(test_config_terminal_colors);
