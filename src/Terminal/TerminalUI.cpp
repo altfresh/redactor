@@ -42,7 +42,20 @@ TerminalUI::TerminalUI(RemoteClient *client, const std::string &session_id, Term
 void TerminalUI::OnRemoteOutput(std::string_view bytes)
 {
   std::span<U8> span((U8*)bytes.data(), bytes.size());
-  m_vt.Write(span);
+  WriteOutput(span);
+}
+
+void TerminalUI::WriteOutput(std::span<U8> bytes)
+{
+  m_vt.Write(bytes);
+  // Rows count up from the bottom of the scrollback: a row that scrolled up
+  // is now that much further back, and the selection goes with its text.
+  I64 moved = (I64)(m_vt.rows_scrolled - sel_rows_scrolled);
+  sel_rows_scrolled = m_vt.rows_scrolled;
+  if (moved > 0) {
+    sel_start.y -= (int)moved;
+    sel_end.y -= (int)moved;
+  }
 }
 
 void TerminalUI::OnRemoteExit(int code)
@@ -252,6 +265,9 @@ void TerminalUI::Restart()
 {
   m_tty.Restart();
   m_vt = VtWindow(m_tty.Size().x, m_tty.Size().y);
+  selecting = false;
+  sel_start = sel_end = {0, 0};
+  sel_rows_scrolled = 0;
   is_process_exited = false;
   exit_code = 0;
   scroll_offset = 0;
@@ -424,6 +440,12 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
   case SDL_EVENT_MOUSE_MOTION:
     last_mouse_x = event.motion.x;
     last_mouse_y = event.motion.y;
+    // The release went elsewhere (the window dragged by its title bar, a tab
+    // switched, a program turned mouse reporting on): with the button up, the
+    // pointer moving on doesn't extend the selection.
+    if (selecting && !(event.motion.state & SDL_BUTTON_LMASK)) {
+      selecting = false;
+    }
     if (!m_vt.mouse_reporting && selecting) {
       float mx = event.motion.x;
       float my = event.motion.y;
@@ -435,7 +457,15 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     }
     break;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
-  case SDL_EVENT_MOUSE_BUTTON_UP:
+  case SDL_EVENT_MOUSE_BUTTON_UP: {
+    // The focused terminal sees presses anywhere in the window: one on the tab
+    // bar or a toolbar button is theirs, not the start of a selection on the
+    // row above the text.
+    SDL_FPoint point = {event.button.x, event.button.y};
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !SDL_PointInRectFloat(&point, &m_viewport)) {
+      return false;
+    }
+  }
     if (m_vt.mouse_reporting) {
       float mx = event.button.x;
       float my = event.button.y;
@@ -573,7 +603,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
       if (ok && bytes_read>0) {
         std::span span = buf;
-        m_vt.Write(span.subspan(0, bytes_read));
+        WriteOutput(span.subspan(0, bytes_read));
         auto response = m_vt.Flush();
         if (!response.empty()) {
           auto [write_ok, _] = m_tty.Write(response.size(), response.data());

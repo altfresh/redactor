@@ -1,5 +1,8 @@
 # Redactor Terminal - Product Requirements Document (PRD)
 
+> Outdated: the current plan, with known bugs and missing features, is
+> [terminal-roadmap.md](terminal-roadmap.md).
+
 ## 1. Overview
 
 **Product Name:** Redactor Terminal  

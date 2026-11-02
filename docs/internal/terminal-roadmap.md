@@ -1,0 +1,104 @@
+# Terminal Roadmap: making it a daily driver
+
+Supersedes the feature lists in `terminal-prd.md`, which no longer match the
+code. Reference terminal for "what a modern terminal does": foot
+(<https://codeberg.org/dnkl/foot>). Conformance checks: `vttest`, `esctest`.
+
+Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
+`src/Terminal/TerminalUI.cpp` (input, selection, drawing),
+`src/Redactor/Redactor_Views_Dock.cpp` (`PutTerminalArea`: tab bar, toolbar,
+`--terminal` title bar), tests in `tests/test_terminal.cpp`.
+
+## Open questions
+
+- **Own parser or a library?** Phase 2 is mostly protocol work an existing
+  VT library already does. Candidates, behind the existing `VtWindow`
+  interface: libvterm (C, MIT, used by Neovim and Vim; mature, weaker on reflow
+  and newer protocols) or libghostty-vt (Ghostty's core with a C API; the most
+  complete, but needs a Zig toolchain and its API is still settling; check
+  before committing). foot is MIT but not a library (its parser is tied to
+  Wayland), so it's a checklist, not a base. Decide before starting Phase 2.
+- **What exactly is wrong with the `--terminal` toolbar?** Known from the code
+  (see Phase 0), but needs a screenshot of the reported bug.
+- **Copy-on-select default.** Today every drag overwrites the system
+  clipboard. Proposal: off by default on macOS and Windows, on Linux use
+  the primary selection instead.
+- **Option-as-Alt on macOS.** Left, right, both or neither by default.
+
+## Phase 0: daily-driver blockers
+
+- [x] Selection: a press outside the text area (tab bar, toolbar, title bar)
+      no longer starts a selection; a lost release no longer leaves the
+      selection following the pointer ("everything above the click gets
+      selected").
+- [x] Selection stays on its text when output scrolls it into the scrollback.
+- [ ] Shift+drag selects even while a program reads the mouse (Claude Code,
+      vim, tmux).
+- [ ] Double-click word, triple-click line, Alt+drag block selection.
+- [ ] Copy-on-select becomes a setting (see open questions).
+- [ ] Wrapped lines: mark soft wraps so copying doesn't insert newlines, and
+      drop trailing blanks.
+- [ ] SGR: bold/italic/underline codes reset the foreground colour
+      (`FromColorCode` returns the default), so `\e[31;1m` is uncoloured.
+- [ ] Character sets: `ESC ( B` (in `tput sgr0` for xterm-256color) prints a
+      stray `B`; add `ESC (`/`)` with DEC special graphics (line drawing).
+- [ ] Parse and skip DCS / APC / SOS / PM instead of printing their contents.
+- [ ] Set `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM` for the
+      shell (launched from Finder it gets no `TERM` at all).
+- [ ] Toolbar: zoom buttons use non-compact `PutIconButton` (18px icon, 10px
+      vertical padding in a 26px bar); tab and window buttons use 12px icons;
+      "+" and "||" are text. One icon size, compact padding, vertical centring.
+      Window buttons on the left on macOS in `--terminal` mode.
+
+## Phase 1: settings (Terminal section in SettingsView)
+
+- [ ] Font family and size of its own (today `font.terminal` reuses
+      `config.font_code`, and `terminal_font_scale` isn't saved).
+- [ ] Line height, cell padding, bold as bold face or as bright colours.
+- [ ] Scrollback length (hard-coded 5000), cursor style and blink.
+- [ ] Theme presets on top of the existing `terminal.*` colour keys; selection
+      colours.
+- [ ] Option-as-Alt, shell command and arguments, copy-on-select, word
+      delimiters for double-click.
+- [ ] Settings reachable in `--terminal` mode (it has no menu bar).
+
+## Phase 2: core terminal features (foot parity)
+
+- [ ] Cell attributes: bold, dim, italic, underline styles (curly, coloured:
+      SGR `4:3`, `58`), strikethrough, real reverse video (SGR 7/27; today 7
+      swaps fg and bg once), invisible, blink.
+- [ ] Colon sub-parameters in CSI (`38:2::r:g:b`).
+- [ ] Modes: DECCKM `?1`, `?1003` any-motion, motion reports during `?1002`
+      drags, modifier bits in mouse reports, `?1004` focus, `?2026`
+      synchronized output, `?1007` alternate scroll, IRM, DECSTR, DECRQM.
+- [ ] Tab stops: HTS, TBC, CHT, CBT.
+- [ ] Replies: XTVERSION, DA3, XTGETTCAP, DECRQSS, real cell pixel sizes for
+      `CSI 14/16 t` (today a guessed 8×16).
+- [ ] OSC 4/10/11/12 colour queries (Neovim and fish detect light or dark from
+      them), OSC 7 cwd (new tabs open there), OSC 8 hyperlinks, OSC 52
+      clipboard, OSC 133 prompt marks (jump between prompts, select a
+      command's output), OSC 9/777 notifications (an agent run finished),
+      title stack `CSI 22/23 t`.
+- [ ] Keyboard: kitty keyboard protocol (`CSI > u`), modifyOtherKeys.
+- [ ] Unicode: combining marks (dropped today), grapheme clusters and ZWJ
+      emoji, a generated width table, IME pre-edit (`SDL_EVENT_TEXT_EDITING`).
+- [ ] Reflow on resize; shrinking pushes rows into the scrollback instead of
+      cutting them.
+- [ ] Visual or urgent bell (today it writes BEL to stderr).
+
+## Phase 3: polish and performance
+
+- [ ] Damage tracking: redraw changed cells only. Each frame now builds every
+      row's text twice, rescans it for URLs, and checks every search match per
+      cell.
+- [ ] Read the pty off the frame loop (own thread or wake-ups).
+- [ ] Draw box-drawing and block glyphs natively.
+- [ ] Keyboard URL picker (foot's Ctrl+Shift+O), regex and Unicode-aware search
+      (today it lowercases runes cast to `char`), scrollback piped to a pager.
+- [ ] Sixel or kitty graphics.
+- [ ] Restore tabs and their directories on restart; more than two split panes.
+
+## Testing
+
+Every fix gets a case in `tests/test_terminal.cpp`. Run `vttest` and
+`esctest` by hand per phase and note the results here.

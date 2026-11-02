@@ -14,6 +14,7 @@ static void _VtScrollRegionUp(VtWindow &self, int count = 1) {
     if (!self.alt_screen_active && self.scroll_top == 0 && self.scroll_bottom == self.screen_size.y - 1) {
       std::vector<VtWindow::Cell> row(self.screen.begin() + self.scroll_top * w, self.screen.begin() + (self.scroll_top + 1) * w);
       self.scrollback.push_back(std::move(row));
+      self.rows_scrolled++;
       if (self.scrollback.size() > 5000) {
         self.scrollback.pop_front();
       }

@@ -33,6 +33,8 @@ struct TerminalUI
   bool selecting = false;
   Vector2i sel_start = {0,0};
   Vector2i sel_end = {0,0};
+  // m_vt.rows_scrolled when the selection was last moved with the text.
+  U64 sel_rows_scrolled = 0;
 
   // Process Exit & Restart State
   bool is_process_exited = false;
@@ -85,6 +87,8 @@ struct TerminalUI
   void SearchNextMatch();
   void SearchPrevMatch();
   void Restart();
+  // Writes program output to the screen, keeping the selection on its text.
+  void WriteOutput(std::span<U8> bytes);
 
   static auto TranslateKey(const SDL_KeyboardEvent &key) -> std::string;
 };

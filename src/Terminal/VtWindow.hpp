@@ -77,6 +77,9 @@ struct VtWindow
   std::vector<Cell> screen;
   std::vector<Cell> alt_screen;
   std::deque<std::vector<Cell>> scrollback;
+  // Rows ever pushed into the scrollback. Its rows are counted from the
+  // bottom, so whatever points at a row (a selection) moves up by the change.
+  U64 rows_scrolled = 0;
   Vector2i saved_cursor={0, 0};
   Vector2i alt_saved_cursor={0, 0};
 

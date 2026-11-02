@@ -1418,12 +1418,13 @@ SDL_Event _Click(SDL_EventType type, float x, float y, Uint8 button = SDL_BUTTON
   return e;
 }
 
-SDL_Event _Motion(float x, float y)
+SDL_Event _Motion(float x, float y, SDL_MouseButtonFlags held = 0)
 {
   SDL_Event e{};
   e.type = SDL_EVENT_MOUSE_MOTION;
   e.motion.x = x;
   e.motion.y = y;
+  e.motion.state = held;
   return e;
 }
 
@@ -1490,6 +1491,66 @@ void test_terminal_ui_selection_text()
   assert(term->GetSelectedText() == "one"); // the oldest row is the first line written
 }
 REGISTER_TEST(test_terminal_ui_selection_text);
+
+// The bug: a press on the tab bar above the text started a selection there,
+// its release went elsewhere, and every later pointer move selected from the
+// top row down to the pointer.
+void test_terminal_ui_selection_ignores_presses_outside_and_lost_releases()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->SetViewport({0, 40, 800, 500}, res); // the tab bar is the 40px above
+  term->OnRemoteOutput("one two\r\nthree four\r\nfive");
+
+  // A press above the text is left to the tab bar, and moving on selects nothing
+  assert(!_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, 100, 20)));
+  assert(!term->selecting);
+  Vector2f far = _CellPoint(*term, 3, 2);
+  _Send(*term, _Motion(far.x, far.y));
+  assert(!term->selecting && term->GetSelectedText().empty());
+
+  // Not with a program reading the mouse either
+  term->OnRemoteOutput("\x1b[?1000h");
+  assert(!_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, 100, 20)));
+  term->OnRemoteOutput("\x1b[?1000l");
+
+  // A drag in the text selects while the button is held
+  Vector2f a = _CellPoint(*term, 4, 0), b = _CellPoint(*term, 6, 0);
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, a.x, a.y)));
+  assert(term->selecting);
+  assert(_Send(*term, _Motion(b.x, b.y, SDL_BUTTON_LMASK)));
+  assert(term->GetSelectedText() == "two");
+
+  // Its release went elsewhere: moving with the button up ends the drag and
+  // keeps what was selected
+  _Send(*term, _Motion(far.x, far.y));
+  assert(!term->selecting);
+  assert(term->GetSelectedText() == "two");
+}
+REGISTER_TEST(test_terminal_ui_selection_ignores_presses_outside_and_lost_releases);
+
+void test_terminal_ui_selection_follows_scrolled_text()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("one two\r\n");
+  term->sel_start = {4, 0};
+  term->sel_end = {6, 0};
+  assert(term->GetSelectedText() == "two");
+
+  // Output pushes the row into the scrollback; the selection stays on "two"
+  std::string lines;
+  for (int i = 0; i < 60; i++) lines += "line" + std::to_string(i) + "\r\n";
+  term->OnRemoteOutput(lines);
+  assert(term->m_vt.scrollback.size() > 0);
+  assert(term->sel_start.y < 0);
+  assert(term->GetSelectedText() == "two");
+
+  // A restart starts with nothing selected
+  term->Restart();
+  assert(term->GetSelectedText().empty());
+}
+REGISTER_TEST(test_terminal_ui_selection_follows_scrolled_text);
 
 void test_terminal_ui_draw_selection_and_cursor()
 {
