@@ -66,9 +66,9 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       (the zoom buttons were 18px icons with 10px padding, taller than the bar,
       and sat below the window buttons); "+" and "||" are icons now; a divider
       between the terminal's buttons and the window's.
-- [ ] Window buttons on the left on macOS in `--terminal` mode.
-- [ ] Active terminal tab: its accent is a left border (`SetBorder` is top,
-      bottom, left, right); decide whether it was meant as an underline.
+- [x] Window buttons on the left on macOS in `--terminal` mode, in its order
+      (close, minimize, maximize); on the right, after a divider, elsewhere.
+- [x] Active terminal tab: its accent stays a left border (decided).
 
 ## Phase 1: settings (Terminal section in SettingsView)
 

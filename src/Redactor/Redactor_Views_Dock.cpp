@@ -311,6 +311,12 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
 // The terminal panel's tab bar: its height, and the one icon size in it.
 static constexpr F32 TERM_BAR_H = 26;
 static constexpr F32 TERM_BAR_ICON = 12;
+// Where a window's own buttons go: the left on macOS, as its traffic lights.
+#if defined(__APPLE__)
+static constexpr bool WINDOW_BUTTONS_LEFT = true;
+#else
+static constexpr bool WINDOW_BUTTONS_LEFT = false;
+#endif
 
 void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 {
@@ -369,6 +375,34 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
           ui.End();
           return clicked;
         };
+
+        // The window's buttons in --terminal mode, with a divider between them
+        // and the terminal's (the minimize reads like a zoom out). On macOS
+        // they're at the left, in its order: close, minimize, maximize.
+        auto WindowDivider = [&] {
+          ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+          ui.BeginRow();
+            ui.SetInteractive(false);
+            ui.SetDims(ui.DimPx(1), ui.DimPx(TERM_BAR_ICON + 4));
+            ui.SetColor(0x444444FF);
+          ui.End();
+          ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+        };
+        auto WindowButtons = [&] {
+          if (WINDOW_BUTTONS_LEFT) {
+            if (BarButton("term_close_window", "img.icons.close", "Close Window")) RequestCloseWindow(window);
+            if (BarButton("term_minimize", "img.icons.minimize", "Minimize")) SDL_MinimizeWindow(window.sdl_window);
+            if (BarButton("term_maximize", "img.icons.maximize", "Maximize")) MaximizeOrRestore(window.sdl_window);
+          } else {
+            if (BarButton("term_minimize", "img.icons.minimize", "Minimize")) SDL_MinimizeWindow(window.sdl_window);
+            if (BarButton("term_maximize", "img.icons.maximize", "Maximize")) MaximizeOrRestore(window.sdl_window);
+            if (BarButton("term_close_window", "img.icons.close", "Close Window")) RequestCloseWindow(window);
+          }
+        };
+        if (standalone && WINDOW_BUTTONS_LEFT) {
+          WindowButtons();
+          WindowDivider();
+        }
 
         // Drag-to-reorder: while a tab is held, crossing a neighbouring tab's
         // midpoint swaps the two, so the tab follows the cursor (and a click
@@ -466,17 +500,10 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
         }
 
         if (standalone) {
-          // A divider: the window's minimize reads like the zoom out next to it
-          ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-          ui.BeginRow();
-            ui.SetInteractive(false);
-            ui.SetDims(ui.DimPx(1), ui.DimPx(TERM_BAR_ICON + 4));
-            ui.SetColor(0x444444FF);
-          ui.End();
-          ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-          if (BarButton("term_minimize", "img.icons.minimize", "Minimize")) SDL_MinimizeWindow(window.sdl_window);
-          if (BarButton("term_maximize", "img.icons.maximize", "Maximize")) MaximizeOrRestore(window.sdl_window);
-          if (BarButton("term_close_window", "img.icons.close", "Close Window")) RequestCloseWindow(window);
+          if (!WINDOW_BUTTONS_LEFT) {
+            WindowDivider();
+            WindowButtons();
+          }
         } else if (BarButton("close_term_dock", "img.icons.close", "Close Panel")) {
           window.layout.show_term = false;
           if (window.GetEditor()) window.GetEditor()->is_focused = true;
