@@ -1436,6 +1436,112 @@ void test_vt_tabs_backspace_and_controls()
 }
 REGISTER_TEST(test_vt_tabs_backspace_and_controls);
 
+// Tab stops: every 8 columns at first; HTS (ESC H) sets one, TBC (CSI g,
+// CSI 3 g) clears them, CHT / CBT (CSI n I / Z) move by n of them. RIS
+// brings the defaults back; a resize keeps the stops and gives new columns
+// the default ones.
+void test_vt_tab_stops()
+{
+  VtWindow vt(30, 2);
+  _FeedVt(vt, "\t");
+  assert(vt.cursor.x == 8);
+  _FeedVt(vt, "\x1b[3g\r\t");
+  assert(vt.cursor.x == 29); // none left: the last column
+  _FeedVt(vt, "\x1b[5G\x1bH\x1b[12G\x1bH\x1b[20G\x1bH\r\t");
+  assert(vt.cursor.x == 4);
+  _FeedVt(vt, "\tX");
+  assert(vt.screen[11].rune == 'X' && vt.cursor.x == 12);
+  _FeedVt(vt, "\x1b[Z");
+  assert(vt.cursor.x == 11);
+  _FeedVt(vt, "\x1b[2Z");
+  assert(vt.cursor.x == 0);
+  _FeedVt(vt, "\x1b[2I");
+  assert(vt.cursor.x == 11);
+  _FeedVt(vt, "\x1b[9I");
+  assert(vt.cursor.x == 29);
+  _FeedVt(vt, "\x1b[5G\x1b[g\r\t"); // the one at column 4 cleared
+  assert(vt.cursor.x == 11);
+
+  _FeedVt(vt, "\x1b" "c\t");
+  assert(vt.cursor.x == 8);
+
+  VtWindow narrow(10, 2);
+  _FeedVt(narrow, "\x1b[3g");
+  narrow.Resize(20, 2);
+  _FeedVt(narrow, "\r\t");
+  assert(narrow.cursor.x == 16);
+}
+REGISTER_TEST(test_vt_tab_stops);
+
+// XTVERSION, DA3, and CSI 14 / 16 t with the cell size TerminalUI gives.
+void test_vt_identity_and_pixel_replies()
+{
+  VtWindow vt(80, 24);
+  _FeedVt(vt, "\x1b[>q");
+  std::string version = _Reply(vt);
+  assert(version.starts_with("\x1bP>|Redactor ") && version.ends_with("\x1b\\"));
+  _FeedVt(vt, "\x1b[=c");
+  assert(_Reply(vt) == "\x1bP!|00000000\x1b\\");
+  assert(_VtRow(vt, 0).empty()); // nothing printed by '='
+  vt.cell_pixels = {10, 21};
+  _FeedVt(vt, "\x1b[14t\x1b[16t");
+  assert(_Reply(vt) == "\x1b[4;504;800t\x1b[6;21;10t");
+}
+REGISTER_TEST(test_vt_identity_and_pixel_replies);
+
+// XTGETTCAP (DCS + q hex ST): one reply a name, 1 with the value in hex,
+// just the name for a boolean, 0 for one we don't have. DECRQSS (DCS $ q):
+// the pen (m), the margins (r), the cursor style (SP q). A long DCS (a
+// sixel image) is neither answered nor printed.
+void test_vt_xtgettcap_and_decrqss()
+{
+  VtWindow vt(20, 5);
+  _FeedVt(vt, "\x1bP+q436f;524742;78797a\x1b\\"); // Co, RGB, xyz
+  assert(_Reply(vt) == "\x1bP1+r436f=323536\x1b\\" "\x1bP1+r524742\x1b\\" "\x1bP0+r78797a\x1b\\");
+  _FeedVt(vt, "\x1bP+q544E\x1b\\"); // TN
+  assert(_Reply(vt) == "\x1bP1+r544E=787465726D2D323536636F6C6F72\x1b\\");
+  _FeedVt(vt, "\x1bP+qzz\x1b\\");
+  assert(_Reply(vt) == "\x1bP0+rzz\x1b\\");
+
+  _FeedVt(vt, "\x1bP$qm\x1b\\");
+  assert(_Reply(vt) == "\x1bP1$r0m\x1b\\");
+  _FeedVt(vt, "\x1b[1;3;4:3;91;48;2;1;2;3;58;5;9m\x1bP$qm\x1b\\");
+  assert(_Reply(vt) == "\x1bP1$r0;1;3;4:3;91;48:2::1:2:3;58:5:9m\x1b\\");
+  _FeedVt(vt, "\x1b[0m\x1b[2;4r\x1bP$qr\x1b\\");
+  assert(_Reply(vt) == "\x1bP1$r2;4r\x1b\\");
+  _FeedVt(vt, "\x1bP$q q\x1b\\\x1b[5 q\x1bP$q q\x1b\\");
+  assert(_Reply(vt) == "\x1bP1$r0 q\x1b\\" "\x1bP1$r5 q\x1b\\");
+  _FeedVt(vt, "\x1bP$qx\x1b\\");
+  assert(_Reply(vt) == "\x1bP0$r\x1b\\");
+
+  _FeedVt(vt, "\x1b[r\x1b[H\x1bPq" + std::string(5000, '#') + "\x1b\\ok");
+  assert(_Reply(vt).empty() && _VtRow(vt, 0) == "ok");
+}
+REGISTER_TEST(test_vt_xtgettcap_and_decrqss);
+
+// OSC 10 / 11 / 12 ; ? and OSC 4 ; n ; ?: the colours as rgb:rrrr/gggg/bbbb,
+// ended as the query was. Setting them isn't supported and gets no reply.
+void test_vt_color_queries()
+{
+  VtWindow vt(20, 5);
+  vt.colors.background = 0x112233FF;
+  vt.colors.default_text = 0xAABBCCFF;
+  vt.colors.dark[1] = 0x800000FF;
+  vt.colors.light[4] = 0x0000FEFF;
+  _FeedVt(vt, "\x1b]11;?\x07");
+  assert(_Reply(vt) == "\x1b]11;rgb:1111/2222/3333\x07");
+  _FeedVt(vt, "\x1b]10;?;?\x1b\\");
+  assert(_Reply(vt) == "\x1b]10;rgb:aaaa/bbbb/cccc\x1b\\" "\x1b]11;rgb:1111/2222/3333\x1b\\");
+  _FeedVt(vt, "\x1b]12;?\x07");
+  assert(_Reply(vt) == "\x1b]12;rgb:aaaa/bbbb/cccc\x07");
+  _FeedVt(vt, "\x1b]4;1;?;12;?;196;?;256;?\x1b\\");
+  assert(_Reply(vt) == "\x1b]4;1;rgb:8080/0000/0000\x1b\\" "\x1b]4;12;rgb:0000/0000/fefe\x1b\\"
+                       "\x1b]4;196;rgb:ffff/0000/0000\x1b\\");
+  _FeedVt(vt, "\x1b]11;#000000\x07\x1b]4;1;#ff0000\x07");
+  assert(_Reply(vt).empty() && vt.title.empty());
+}
+REGISTER_TEST(test_vt_color_queries);
+
 void test_vt_insert_delete_chars_at_edge()
 {
   VtWindow vt(6, 1);
@@ -2494,6 +2600,21 @@ void test_terminal_ui_focus_reports()
   assert(!term->has_input);
 }
 REGISTER_TEST(test_terminal_ui_focus_reports);
+
+// The replies use what's drawn: the terminal's colours and its cell size.
+void test_terminal_ui_replies_use_drawn_colors_and_cells()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->colorscheme.background = 0x102030FF;
+  term->OnRemoteOutput("\x1b]11;?\x07\x1b[16t");
+  char want[64];
+  snprintf(want, sizeof(want), "\x1b]11;rgb:1010/2020/3030\x07\x1b[6;%ld;%ldt",
+           std::lround(term->m_chr_dims.y), std::lround(term->m_chr_dims.x));
+  auto reply = term->m_vt.Flush();
+  assert(std::string(reply.begin(), reply.end()) == want);
+}
+REGISTER_TEST(test_terminal_ui_replies_use_drawn_colors_and_cells);
 
 void test_terminal_ui_mouse_reporting_legacy_encoding()
 {

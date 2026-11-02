@@ -19,8 +19,8 @@ struct VtState
     OSC,
     OSC_ESCAPE,
     // DCS (ESC P), SOS (ESC X), PM (ESC ^), APC (ESC _): a string up to ST
-    // (ESC \). Nothing reads them yet (sixel, kitty graphics, XTGETTCAP),
-    // so they're skipped rather than printed.
+    // (ESC \). A DCS's start is kept for the requests in it (XTGETTCAP,
+    // DECRQSS); the rest, and the other strings, are skipped.
     STRING,
     STRING_ESCAPE,
   };
@@ -29,6 +29,9 @@ struct VtState
   Kind kind = Kind::IDLE;
   bool is_private = false;  // For sequences like CSI ? 25 h or CSI ? 1049 h
   bool is_gt = false;      // For sequences like CSI > c (Secondary DA)
+  bool is_eq = false;      // CSI = c (Tertiary DA)
+  U8   string_kind = 0;    // STRING: the byte after ESC ('P' a DCS)
+  bool osc_bel = false;    // the OSC ended with BEL, so its reply does too
   U8   intermediate = 0;   // Intermediate byte (0x20-0x2F), e.g. SP before q in DECSCUSR
   // Bit i: param i followed a ':' (a sub-parameter of the one before, as in
   // SGR 38:2::r:g:b), not a ';'.
@@ -168,7 +171,15 @@ struct VtWindow
   std::vector<U8> feed;
   std::vector<U8> response;
   std::string title;
-  std::string osc_buf;
+  std::string osc_buf; // an OSC's text, or a DCS's (at most 4096 bytes)
+  // Tab stops, one flag a column (every 8th at first and in new columns);
+  // HTS sets one, TBC clears them.
+  std::vector<U8> tab_stops;
+  // What replies need from the drawing side, kept up to date by TerminalUI:
+  // the colours (OSC 4/10/11/12 queries) and a cell's size in pixels
+  // (CSI 14/16 t).
+  TermColorscheme colors = {};
+  Vector2i cell_pixels = {8, 16};
   TermColor bg={};
   TermColor fg={};
   U16 attrs=0;     // Cell::attrs for printed text (SGR)

@@ -463,6 +463,7 @@ target_include_directories(redactor_core SYSTEM PRIVATE
   vendored/lua
 )
 target_compile_definitions(redactor_core PRIVATE REDACTOR_QUICKJS=$<BOOL:${REDACTOR_QUICKJS}>)
+target_compile_definitions(redactor_core PRIVATE REDACTOR_VERSION="${PROJECT_VERSION}")
 target_compile_options(redactor_core PRIVATE ${REDACTOR_WARNING_FLAGS})
 # unit_tests force-enables assert() (see -UNDEBUG there); the core used to be
 # compiled into the tests with it, so keep its asserts on in every build but

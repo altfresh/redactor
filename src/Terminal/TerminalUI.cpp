@@ -92,6 +92,10 @@ void TerminalUI::OnRemoteOutput(std::string_view bytes)
 
 void TerminalUI::WriteOutput(std::span<U8> bytes)
 {
+  // What the replies report (colour queries, CSI 14/16 t): the colours and
+  // cell size as drawn now.
+  m_vt.colors = colorscheme;
+  if (m_chr_dims.x >= 1 && m_chr_dims.y >= 1) m_vt.cell_pixels = {(I64)std::lround(m_chr_dims.x), (I64)std::lround(m_chr_dims.y)};
   m_vt.Write(bytes);
   // Rows count up from the bottom of the scrollback: a row that scrolled up
   // is now that much further back, and the selection goes with its text.
