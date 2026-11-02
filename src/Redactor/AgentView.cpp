@@ -43,6 +43,8 @@ void MaximizeOrRestore(SDL_Window *window);
 void RequestCloseWindow(RedactorWindow &window);
 
 static constexpr int COLLAPSED_LINES = 4;
+static constexpr size_t TITLE_LINES = 2;    // a tool card's title (a command, often) until unfolded
+static constexpr size_t QUESTION_LINES = 8; // a permission question's
 
 std::vector<AgentChoice> AgentChoices(const Config &config)
 {
@@ -244,6 +246,7 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   view.whole_file_stats.clear();
   view.markdown.cache.clear();
   view.expanded.clear();
+  view.unfolded.clear();
   view.follow = true;
   view.open_picker = AgentView::PICKER_NONE;
 }
@@ -397,6 +400,43 @@ static void _AgentPutLines(UiBuilder &ui, const std::vector<std::string> &lines,
   for (size_t i = 0; i < count; i++) {
     ui.MediaText("font.ui", lines[i].empty() ? std::string_view(" ") : std::string_view(lines[i]), color);
   }
+}
+
+// Wrapped text cut to its first max_lines lines, with a toggle to show the
+// rest; a long command would otherwise fill the panel.
+static void _AgentPutFoldedLines(AgentView &view, UiBuilder &ui, U64 key, const std::string &text, F32 width,
+                                 Rgba color, size_t max_lines)
+{
+  const std::vector<std::string> &lines = _AgentLines(view, ui, key, text, width);
+  bool open = view.unfolded.count(key) > 0;
+  _AgentPutLines(ui, lines, color, open ? (size_t)-1 : max_lines);
+  if (lines.size() <= max_lines) return;
+  ui.BeginRow();
+    ui.SetID(TempStringBuf::Fmt("agent_unfold_%llx", (unsigned long long)key).data);
+    ui.SetPointerCursor();
+    if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+    if (ui.IsClicked()) {
+      if (open) view.unfolded.erase(key);
+      else view.unfolded.insert(key);
+    }
+    ui.MediaText("font.ui", open ? std::string("Show less")
+                                 : TempStringBuf::Fmt("Show all %zu lines", lines.size()).data, AGENT_LINK);
+  ui.End();
+}
+
+// A borderless button for the header and footer rows: text, lit when hovered.
+static bool _AgentLink(UiBuilder &ui, std::string_view label, std::string_view id, Rgba color = AGENT_TEXT)
+{
+  bool clicked = false;
+  ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(5, 3);
+    if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+    clicked = ui.IsClicked();
+    ui.MediaText("font.ui", label, color);
+  ui.End();
+  return clicked;
 }
 
 static bool _AgentButton(UiBuilder &ui, std::string_view label, std::string_view id, Rgba color = AGENT_TEXT)
@@ -1088,6 +1128,10 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 
   if (key_down) {
     SDL_Keycode key = event.key.key;
+    if (key == SDLK_F && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      this->OpenFind();
+      return true;
+    }
     if ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && !shift) {
       this->Submit(window);
       return true;
@@ -1178,6 +1222,16 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
   return false;
 }
 
+// The panel's width in UI units: the sidebar's, or with --agent the whole window's.
+static F32 _AgentPanelWidth(RedactorWindow &window)
+{
+  if (window.ActiveAgentView().host.agentOnly() && window.scale > 0) {
+    auto [out_w, out_h] = window.GetOutputSize();
+    return (F32)out_w / window.scale;
+  }
+  return window.layout.sidebar_width;
+}
+
 void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 {
   if (!this->client) StartAgent(window);
@@ -1207,23 +1261,26 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     this->wrap_cache.clear();
     this->markdown.cache.clear();
     this->expanded.clear();
+    this->unfolded.clear();
     this->cache_owner = &agent;
   }
 
   // Room for text inside the panel's padding and the cards' own.
-  F32 width = window.layout.sidebar_width - 44;
+  F32 width = _AgentPanelWidth(window) - 44;
 
   ui.SetPadding(10, 8);
 
+  this->chips_shown = this->FittingChips(ui, agent, width);
   std::vector<MoreEntry> more_entries = this->MoreEntries(agent);
-  // Header: which agent (a picker), its settings (one picker each), new session.
+  // Header, one row: which agent (a picker), History, New, More.
   if (this->DrawHeader(ui, agent, more_entries, width)) {
     StartAgent(window);
     return; // the client was replaced; draw it next frame
   }
 
-  // The open picker's choices.
-  if (this->DrawPicker(window, ui, agent, more_entries, width)) return; // the client was replaced
+  // The open picker's choices, under the header unless it's the footer's.
+  if (this->open_picker == PICKER_NONE) this->picker_below = false;
+  if (!this->picker_below && this->DrawPicker(window, ui, agent, more_entries, width)) return; // the client was replaced
 
   std::string needle = this->DrawFindBar(ui, agent);
   this->DrawRecoveryNote(ui, width);
@@ -1236,13 +1293,14 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     this->DrawTurnChanges(window, ui, agent, width);
     this->DrawRunning(ui, agent, width);
     this->DrawPlan(ui, agent, width);
-    this->DrawUsageLine(ui, agent, width);
   ui.End();
   if (this->DrawStatus(window, ui, agent, width)) return; // the client was replaced
   this->DrawQueuedPrompt(ui, agent, width);
   this->DrawCompletionPopups(window, ui, agent, width);
+  if (this->picker_below && this->DrawPicker(window, ui, agent, more_entries, width)) return; // the client was replaced
   this->DrawAttachments(window, ui, agent, width);
-  this->DrawPromptRow(window, ui);
+  this->DrawPromptRow(window, ui, agent, width);
+  this->DrawFooter(ui, agent, width);
 }
 
 // Opens the box around the cards under the transcript; the caller closes it.
@@ -1288,12 +1346,8 @@ void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui)
   // Agent mode (--agent): the panel is the whole window, and its tab bar is
   // the title bar (dragging, window buttons).
   bool standalone = session.host.agentOnly();
-  F32 width = window.layout.sidebar_width - 44;
-  if (standalone) {
-    int win_w = 0, win_h = 0;
-    SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
-    width = (F32)win_w / window.scale - 150;
-  }
+  // Standalone, the window buttons share the row.
+  F32 width = _AgentPanelWidth(window) - (standalone ? 150 : 44);
   size_t count = window.agent_views.size();
   F32 label_w = Math::Max(40.0f, (width - 40 - 26 * count) / count);
 
