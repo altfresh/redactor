@@ -4,6 +4,7 @@
 #include "Terminal/TerminalUI.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
