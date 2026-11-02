@@ -56,7 +56,7 @@ std::vector<AgentChoice> AgentChoices(const Config &config)
     config.claude_acp_package.empty() ? Config::DEFAULT_CLAUDE_ACP_PACKAGE : config.claude_acp_package;
   std::vector<AgentChoice> choices = {
     // Claude Code through its ACP adapter, which uses the `claude` login.
-    {"Claude Code", {"npx", "-y", claude_package}},
+    {"Claude Code", {"npx", "-y", claude_package}, Config::CLAUDE_ACP_MIN_NODE_MAJOR},
     {"OpenCode", {"opencode", "acp"}},
   };
   if (!config.agent_cmd.empty()) {
@@ -209,6 +209,7 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
     view.chosen_model = view.client->chosen_model;
   }
   view.client = Box<AcpClient>::Make(chosen->cmd, cwd);
+  view.client->min_node_major = chosen->min_node_major;
   if (!view.chosen_model.empty()) {
     view.client->chosen_model = view.chosen_model;
   }

@@ -151,6 +151,8 @@ struct Config
   // The npm package (with version) `npx` runs for the built-in Claude Code agent.
   // Pinned: the adapter's behaviour changes between releases.
   static constexpr const char *DEFAULT_CLAUDE_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp@0.90.0";
+  // The oldest Node.js that adapter runs on (its package.json "engines").
+  static constexpr int CLAUDE_ACP_MIN_NODE_MAJOR = 22;
   std::string claude_acp_package = DEFAULT_CLAUDE_ACP_PACKAGE;
   // Prompts saved from the Agent panel's Templates picker, oldest first.
   std::vector<std::string> agent_templates;

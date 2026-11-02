@@ -17,6 +17,7 @@ struct AgentChoice
 {
   std::string name;
   std::vector<std::string> cmd;
+  int min_node_major = 0; // a Node.js agent: the oldest Node it runs on (0: not one, or any)
 };
 
 // The active tab's selection, as the panel attaches it (ClaudeSelectionInfo's shape).
