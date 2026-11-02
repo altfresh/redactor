@@ -327,6 +327,8 @@ struct RedactorWindow
     uint64_t dock_drag_node_id = 0;
     F32 sidebar_edge_x = 0;
     SDL_FRect sidebar_panel_rect = {};
+    // Agent mode (--agent) with a file or review open: where the agent panel is, beside the editor.
+    SDL_FRect agent_only_panel_rect = {};
     F32 terminal_edge_y = 0;
     F32 terminal_bottom_y = 0;
     F32 terminal_left_x = 0;

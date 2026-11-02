@@ -760,6 +760,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       window.layout.sidebar_edge_x = window.app->config.sidebar_side == "right" ? obj->rect.x : obj->rect.x + obj->rect.w;
       window.layout.sidebar_panel_rect = obj->rect;
     }
+    if (obj->element->id == "agent_only_panel") {
+      window.layout.agent_only_panel_rect = obj->rect;
+    }
     if (window.minimap.show && obj->element->id.starts_with("minimap_")) {
       uint64_t leaf_id = 0;
       { std::string id_str(obj->element->id.substr(8)); if (!id_str.empty()) leaf_id = std::stoull(id_str); }
@@ -1411,8 +1414,28 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       } else if (this->app->terminal_only) {
         PutTerminalArea(*this, ui);
         ::PutAccessoryBar(*this, ui);
-      } else if (this->app->agent_only) {
+      } else if (this->app->agent_only && !this->GetEditor()) {
+        this->layout.agent_only_panel_rect = {};
         DrawAgentPanel(*this, ui);
+      } else if (this->app->agent_only) {
+        // A file or an edit to review is open (from the panel's links, or an
+        // edit the agent asks permission for): show it beside the panel. The
+        // panel stays on the right, where its tab bar keeps the window buttons.
+        ui.BeginRow();
+          ui.SetColor(0x222222FF);
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+            PutEditorArea(*this, ui);
+          ui.End();
+          ui.BeginColumn();
+            ui.SetID("agent_only_panel");
+            ui.SetDims(ui.DimPx(AgentOnlyPanelWidth(*this)), ui.DimProp(1.0f));
+            ui.SetColor(0x333333FF);
+            ui.SetBorder(0, 0, 0x444444FF, 0);
+            DrawAgentPanel(*this, ui);
+          ui.End();
+        ui.End();
       } else {
         PutTitleBar(*this, ui);
 
@@ -1541,6 +1564,10 @@ bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
 bool RedactorWindow::IsOverAgentPanel(F32 x, F32 y) const
 {
   if (this->app->agent_only) {
+    const SDL_FRect &r = this->layout.agent_only_panel_rect;
+    if (r.w > 0 && r.h > 0) {
+      return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    }
     auto [w, h] = this->GetOutputSize();
     return x >= 0 && x <= (F32)w && y >= 0 && y <= (F32)h;
   }
