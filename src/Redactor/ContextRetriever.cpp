@@ -21,7 +21,8 @@ ContextRetriever::~ContextRetriever()
 
 bool ContextRetriever::InitFts(const std::string &db_path)
 {
-  CloseFts();
+  std::lock_guard lock(mtx);
+  fts_db.Reset();
 
   int rc = sqlite3_open(db_path.c_str(), fts_db.Out());
   if (rc != SQLITE_OK) {
@@ -54,6 +55,8 @@ bool ContextRetriever::InitFts(const std::string &db_path)
 
 void ContextRetriever::CloseFts()
 {
+  // A worker may be indexing (IndexFile writes fts_db under mtx).
+  std::lock_guard lock(mtx);
   fts_db.Reset();
 }
 

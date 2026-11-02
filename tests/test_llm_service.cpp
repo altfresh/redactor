@@ -7,7 +7,9 @@
 #include <string>
 #include <cstdio>
 #include <filesystem>
+#include <atomic>
 #include <fstream>
+#include <thread>
 
 void test_llm_service()
 {
@@ -228,6 +230,31 @@ void test_context_retriever_index_directory_skips_build_dirs()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_context_retriever_index_directory_skips_build_dirs);
+
+// LlmService::Init closes and the next one reopens the FTS database while a
+// worker may still be indexing into it.
+void test_context_retriever_fts_close_while_indexing()
+{
+  ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_fts_close_race.db");
+  assert(retriever.InitFts(db));
+  std::atomic<bool> done{false};
+  std::thread indexer([&] {
+    for (int i = 0; i < 200; i++) {
+      retriever.IndexFile("f" + std::to_string(i) + ".cpp", "int value_" + std::to_string(i) + " = 1;\n");
+    }
+    done = true;
+  });
+  while (!done) {
+    retriever.CloseFts();
+    retriever.InitFts(db);
+  }
+  indexer.join();
+  assert(retriever.GetIndexedFileCount() == 200);
+  retriever.CloseFts();
+  std::filesystem::remove(db);
+}
+REGISTER_TEST(test_context_retriever_fts_close_while_indexing);
 
 void test_vector_embeddings_and_semantic_retrieval()
 {
