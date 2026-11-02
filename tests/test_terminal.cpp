@@ -1436,6 +1436,64 @@ void test_vt_tabs_backspace_and_controls()
 }
 REGISTER_TEST(test_vt_tabs_backspace_and_controls);
 
+// Grapheme clusters: combining marks join the character before them (they
+// were dropped), an emoji after a ZWJ joins the one before, and two
+// regional indicators make a flag. A cluster is one cell with an id into
+// the cluster table, as many columns wide as its parts (spacers after it).
+void test_vt_grapheme_clusters()
+{
+  VtWindow vt(20, 3);
+  _FeedVt(vt, "e\xcc\x81x"); // e + U+0301
+  assert(vt.screen[0].rune >= VtWindow::CLUSTER_BASE);
+  assert(vt.CellText(vt.screen[0].rune) == U"é");
+  assert(vt.BaseRune(vt.screen[0].rune) == 'e');
+  assert(vt.screen[1].rune == 'x' && vt.cursor.x == 2);
+  std::string utf8;
+  vt.AppendUtf8(vt.screen[0].rune, utf8);
+  assert(utf8 == "e\xcc\x81");
+
+  // Two marks; the same cluster again shares its entry
+  _FeedVt(vt, "\r\na\xcc\x81\xcc\x82 e\xcc\x81");
+  assert(vt.CellText(vt.screen[20].rune) == U"á̂");
+  // é, then á and á̂ (a cluster grows a mark at a time)
+  assert(vt.screen[22].rune == vt.screen[0].rune && vt.clusters.size() == 3);
+
+  // 👩‍💻: woman, ZWJ, laptop; 2 + 2 columns
+  VtWindow emoji(20, 3);
+  _FeedVt(emoji, "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb|");
+  assert(emoji.CellText(emoji.screen[0].rune) == U"\U0001F469‍\U0001F4BB");
+  assert(emoji.screen[1].rune == 0 && emoji.screen[2].rune == 0 && emoji.screen[3].rune == 0);
+  assert(emoji.screen[4].rune == '|');
+  // 🇨🇿🇨: a flag, then the third indicator on its own
+  _FeedVt(emoji, "\r\n\xf0\x9f\x87\xa8\xf0\x9f\x87\xbf\xf0\x9f\x87\xa8");
+  assert(emoji.CellText(emoji.screen[20].rune) == U"\U0001F1E8\U0001F1FF");
+  assert(emoji.screen[24].rune == 0x1F1E8);
+  // ❤️ (heart, VS16): still one column
+  _FeedVt(emoji, "\r\n\xe2\x9d\xa4\xef\xb8\x8f.");
+  assert(emoji.CellText(emoji.screen[40].rune) == U"❤️" && emoji.screen[41].rune == '.');
+
+  // A mark after the cursor moved, or with nothing before it, is dropped
+  VtWindow moved(10, 2);
+  _FeedVt(moved, "e\x1b[C\xcc\x81");
+  assert(moved.screen[0].rune == 'e' && moved.screen[1].rune == ' ');
+  _FeedVt(moved, "\r\n\xcc\x81");
+  assert(moved.screen[10].rune == ' ' && moved.clusters.empty());
+
+  // At the last column (wrap pending) the mark still joins
+  VtWindow edge(5, 2);
+  _FeedVt(edge, "abcde\xcc\x81" "f");
+  assert(edge.CellText(edge.screen[4].rune) == U"é" && edge.screen[5].rune == 'f');
+
+  // Clusters keep their text through scrollback and reflow
+  VtWindow flow(6, 2);
+  _FeedVt(flow, "abcde\xcc\x81\r\n\r\n");
+  flow.Resize(3, 2);
+  std::string all;
+  for (auto &row : flow.scrollback) for (auto &c : row) if (c.rune) flow.AppendUtf8(c.rune, all);
+  assert(all.find("e\xcc\x81") != std::string::npos);
+}
+REGISTER_TEST(test_vt_grapheme_clusters);
+
 // Tab stops: every 8 columns at first; HTS (ESC H) sets one, TBC (CSI g,
 // CSI 3 g) clears them, CHT / CBT (CSI n I / Z) move by n of them. RIS
 // brings the defaults back; a resize keeps the stops and gives new columns
@@ -2935,6 +2993,30 @@ void test_terminal_ui_bold_is_bright()
   assert(_TextColor(buf, "T") == 0x010203FF);
 }
 REGISTER_TEST(test_terminal_ui_bold_is_bright);
+
+// A cluster is copied and drawn whole: in a shaped run with the letters
+// around it (shaping puts the mark on its letter), an emoji sequence as one
+// wide glyph.
+void test_terminal_ui_draws_and_copies_clusters()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("cafe\xcc\x81 \xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb!");
+  term->sel_start = {0, 0};
+  term->sel_end = {9, 0}; // c a f é ' ' 👩‍💻 (4 columns) !
+  term->sel_active = true;
+  assert(term->GetSelectedText() == "cafe\xcc\x81 \xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb!");
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  bool run = false, emoji = false;
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type != GfxCmd::Type::TEXT) continue;
+    if (cmd.text.find("cafe\xcc\x81") != std::string::npos) run = true;
+    if (cmd.text == "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb") emoji = true;
+  }
+  assert(run && emoji);
+}
+REGISTER_TEST(test_terminal_ui_draws_and_copies_clusters);
 
 // Bold text goes glyph by glyph, each in its cell (a bold face's glyphs are
 // wider than the cells); the plain text around it is shaped in runs.
