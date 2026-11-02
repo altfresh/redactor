@@ -878,12 +878,16 @@ cJSON *RedactorServer::LspDiagnostics(cJSON *params, cJSON *&error_out)
 
   // Pull, not push (matches doc §3's v1 file-watching decision): diagnostics
   // are published asynchronously by the language server and just accumulate
-  // in client->diagnostics as LspService::Update() drains them (see
+  // in client->diagnostics_by_uri as LspService::Update() drains them (see
   // PumpSessions); reading the current set here needs no wait/round trip.
+  // (client->diagnostics is only the latest publish, maybe another file's.)
   cJSON *result = cJSON_CreateObject();
   cJSON *diags = cJSON_CreateArray();
-  for (const LspDiagnostic &d : it->second->client->diagnostics) {
-    if (d.uri != it->second->uri) continue;
+  static const std::vector<LspDiagnostic> none;
+  auto file = it->second->client->diagnostics_by_uri.find(it->second->uri);
+  const std::vector<LspDiagnostic> &file_diags =
+    file != it->second->client->diagnostics_by_uri.end() && file->second ? *file->second : none;
+  for (const LspDiagnostic &d : file_diags) {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "message", d.msg.c_str());
     cJSON_AddNumberToObject(item, "lineStart", (double)d.line_start);

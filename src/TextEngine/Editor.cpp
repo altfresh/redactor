@@ -3786,7 +3786,13 @@ void Editor::ClearPluginDiagnostics()
 const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
 {
   LspClient *lsp = const_cast<Editor*>(this)->GetLSP();
-  const std::vector<LspDiagnostic> *lsp_diags = (lsp && !lsp->diagnostics.empty()) ? &lsp->diagnostics : nullptr;
+  // This file's set: the client's `diagnostics` is only the latest publish,
+  // which may be for another file the same server has open.
+  const std::vector<LspDiagnostic> *lsp_diags = nullptr;
+  if (lsp) {
+    auto it = lsp->diagnostics_by_uri.find(NormalizePath(this->file_target.filename));
+    if (it != lsp->diagnostics_by_uri.end() && it->second && !it->second->empty()) lsp_diags = it->second.get();
+  }
   const std::vector<LspDiagnostic> *plug_diags = !this->plugin_diagnostics.empty() ? &this->plugin_diagnostics : nullptr;
 
   if (lsp_diags && plug_diags) {

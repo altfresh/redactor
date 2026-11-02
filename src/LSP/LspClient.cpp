@@ -816,9 +816,9 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 
         return false;
       });
-      // diagnostics above only holds the latest publish (it is what editor
-      // underlines bind to); keep every file's set so ClaudeBridge can report
-      // workspace-wide. An empty publish clears that file's entry.
+      // diagnostics above only holds the latest publish; keep every file's
+      // set, which is what editors (by their own file's URI), lsp.diagnostics
+      // and ClaudeBridge read. An empty publish clears that file's entry.
       if (client.diagnostics.empty()) {
         client.diagnostics_by_uri.erase(uri);
       } else {
