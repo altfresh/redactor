@@ -553,6 +553,7 @@ add_executable(unit_tests
   tests/test_buffer.cpp
   tests/test_editor.cpp
   tests/test_content_view.cpp
+  tests/test_web_page_view.cpp
   tests/test_csv.cpp
   tests/test_table_view.cpp
   tests/test_merge_view.cpp

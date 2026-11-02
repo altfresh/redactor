@@ -7,10 +7,10 @@
 struct Editor;
 struct ResourcePack;
 
-enum class ContentKind { TABLE, IMAGE, HEX };
+enum class ContentKind { TABLE, IMAGE, HEX, WEB };
 
 // What an editor shows in place of its text: a table over the buffer, an
-// image, or a hexdump of the file. An editor holds at most one, in
+// image, a hexdump of the file, or a web page. An editor holds at most one, in
 // Editor::content_view; while it is set, it draws the editor's rect and takes
 // its input, and the text view behind it is neither drawn nor edited.
 struct ContentView
