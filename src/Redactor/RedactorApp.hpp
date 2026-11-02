@@ -67,6 +67,9 @@ struct RedactorApp
   // Before job_pool: a scan still running when the app closes writes to it
   // until the pool's workers are joined.
   FontCatalog font_catalog;
+  // Before job_pool too: its retriever indexes the workspace on a worker
+  // (RedactorWindow::IndexWorkspaceForAi).
+  LlmService llm_service;
   AsyncJobPool job_pool;
   ClaudeBridge claude_bridge;
   // The agent last chosen (AgentChoice::name): new sessions start with it.
@@ -74,7 +77,6 @@ struct RedactorApp
   std::string agent_choice;
   // Config picks (model, mode, effort) by "agent/option id": a new session of that agent starts with them.
   std::map<std::string, std::string> agent_option_prefs;
-  LlmService llm_service;
   DapService dap;
   HighlightScopes hl;
   // What editors spellcheck against (Editor::spell_checker): the system

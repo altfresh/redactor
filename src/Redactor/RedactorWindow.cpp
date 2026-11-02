@@ -1115,11 +1115,13 @@ void RedactorWindow::HandleAccessoryKey(SDL_Keycode key, const char *text)
 void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 {
   Doctor::LogInfo("AI Search: Starting background indexing of %s", root_path.c_str());
-  this->app->job_pool.Enqueue([this, root_path]() {
-    this->app->llm_service.retriever.IndexDirectory(root_path);
+  // The app, not this window: the window may close before the task runs.
+  // (The app's llm_service outlives the pool's workers, see RedactorApp.)
+  ContextRetriever *retriever = &this->app->llm_service.retriever;
+  this->app->job_pool.Enqueue([retriever, root_path]() {
+    retriever->IndexDirectory(root_path);
     Doctor::LogInfo("AI Search: Indexing finished: %zu chunks (%zu files) indexed.",
-                    this->app->llm_service.retriever.GetChunkCount(),
-                    this->app->llm_service.retriever.GetIndexedFileCount());
+                    retriever->GetChunkCount(), retriever->GetIndexedFileCount());
   });
 }
 

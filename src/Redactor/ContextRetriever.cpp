@@ -252,19 +252,19 @@ void ContextRetriever::IndexDirectory(const std::string &root_path, const std::v
     ".lua", ".rb", ".sh", ".md", ".toml", ".json", ".sql", ".um"
   };
 
-  for (const auto &entry : fs::recursive_directory_iterator(root_path, fs::directory_options::skip_permission_denied, ec)) {
-    if (ec) break;
+  std::error_code iter_ec; // apart from ec: a file that can't be read ends only its own turn
+  fs::recursive_directory_iterator it(root_path, fs::directory_options::skip_permission_denied, iter_ec);
+  for (; !iter_ec && it != fs::recursive_directory_iterator(); it.increment(iter_ec)) {
+    const fs::directory_entry &entry = *it;
 
-    // Skip hidden dirs and build artifacts
-    if (entry.is_directory()) {
+    // Skip hidden dirs (.git) and build artifacts, with all that's in them
+    if (entry.is_directory(ec)) {
       std::string dir_name = entry.path().filename().string();
-      if (!dir_name.empty() && dir_name[0] == '.') {
-        // Skip hidden directories like .git
-        continue;
+      if ((!dir_name.empty() && dir_name[0] == '.') ||
+          dir_name == "build" || dir_name == "node_modules" || dir_name == "target" || dir_name == "dist") {
+        it.disable_recursion_pending();
       }
-      if (dir_name == "build" || dir_name == "node_modules" || dir_name == "target" || dir_name == "dist") {
-        continue;
-      }
+      continue;
     }
 
     if (!entry.is_regular_file(ec)) continue;

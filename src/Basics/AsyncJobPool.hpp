@@ -20,6 +20,7 @@ struct AsyncJobPool {
   std::mutex main_thread_mutex;
 
   AsyncJobPool(size_t thread_count = 0);
+  // Waits for the tasks already running; drops the ones still queued.
   ~AsyncJobPool();
 
   void Enqueue(Task task, std::function<void()> on_complete_main_thread = nullptr);

@@ -7,6 +7,7 @@
 #include <string>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 void test_llm_service()
 {
@@ -201,6 +202,32 @@ void test_bm25_context_retrieval()
   std::filesystem::remove(db);
 }
 REGISTER_TEST(test_bm25_context_retrieval);
+
+// Hidden and build directories are skipped with everything under them, not
+// just their own entry.
+void test_context_retriever_index_directory_skips_build_dirs()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_retriever_skip_dirs";
+  fs::remove_all(root);
+  for (const char *dir : {"src", "build/gen", "node_modules/pkg", ".git/objects", "dist", "target"}) {
+    fs::create_directories(root / dir);
+  }
+  const char *code = "int f() { return 1; }\n";
+  for (const char *file : {"src/a.cpp", "top.cpp", "build/gen/b.cpp", "node_modules/pkg/c.js",
+                           ".git/objects/d.cpp", "dist/e.js", "target/f.rs"}) {
+    std::ofstream(root / file) << code;
+  }
+
+  ContextRetriever retriever;
+  retriever.IndexDirectory(root.string());
+  assert(retriever.GetIndexedFileCount() == 2);
+  for (const auto &chunk : retriever.GetChunks()) {
+    assert(chunk.file_path.find("src") != std::string::npos || chunk.file_path.find("top.cpp") != std::string::npos);
+  }
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_context_retriever_index_directory_skips_build_dirs);
 
 void test_vector_embeddings_and_semantic_retrieval()
 {
