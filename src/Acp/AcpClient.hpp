@@ -252,6 +252,10 @@ struct AcpClientDelegates
 // client's JsonRpc::timeout_for. See AcpClient.cpp for the reasoning.
 auto AcpRequestTimeoutMs(std::string_view method) -> U64;
 
+// The Node.js major version in a line Node prints after a fatal error
+// ("Node.js v18.19.1"); 0 when the line isn't that.
+auto AcpNodeMajorFromLine(std::string_view line) -> int;
+
 struct AcpClient
 {
   AcpState state = AcpState::STARTING;
@@ -336,6 +340,11 @@ struct AcpClient
   static constexpr UZ STDERR_TAIL_LINES = 30;
   std::deque<std::string> stderr_tail;
   UZ stderr_dropped = 0;
+
+  // A Node.js agent's oldest Node (0: not one). When it dies on an older
+  // Node, which its stderr names, the error says that instead of only "exited".
+  int min_node_major = 0;
+  bool node_hint_given = false;
 
   // Bumped on every change, so the view can follow new output.
   U64 revision = 0;

@@ -1147,6 +1147,56 @@ void test_acp_client_stderr()
   assert(client.new_errors.size() == 1 && client.new_errors[0] == "stderr: late words");
 }
 
+void test_acp_node_major_from_line()
+{
+  assert(AcpNodeMajorFromLine("Node.js v18.19.1") == 18);
+  assert(AcpNodeMajorFromLine("Node.js v22.11.0  ") == 22);
+  assert(AcpNodeMajorFromLine("Node.js v9") == 9);
+  assert(AcpNodeMajorFromLine("Node.js v") == 0);
+  assert(AcpNodeMajorFromLine("Node.js vx") == 0);
+  assert(AcpNodeMajorFromLine("Node.js v18x") == 0);
+  assert(AcpNodeMajorFromLine("    at Node.js v18.19.1") == 0);
+  assert(AcpNodeMajorFromLine("SyntaxError: Unexpected token 'with'") == 0);
+}
+
+// The Claude Code adapter dying on an old Node (it needs 22): the error says so.
+void test_acp_client_old_node_hint()
+{
+  {
+    AcpClient client({}, "/work");
+    auto sent = _AcpDrainSent(client);
+    _AcpFree(sent);
+    client.min_node_major = 22;
+    JsonRpcShared &shared = *client.rpc->shared;
+    shared.PushStderr("SyntaxError: Unexpected token 'with'\n\nNode.js v18.19.1\n");
+    _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"No"}})");
+    assert(client.state == AcpState::FAILED);
+    // Its stderr (blank lines dropped), the refusal, then the hint.
+    assert(client.new_errors.size() == 4);
+    assert(client.new_errors[1] == "stderr: Node.js v18.19.1");
+    assert(client.new_errors[3] == client.status);
+    assert(client.status.find("needs Node.js 22 or newer") != std::string::npos);
+    assert(client.status.find("ran on Node.js 18") != std::string::npos);
+
+    // Said once, not again with the agent's later output.
+    client.new_errors.clear();
+    shared.PushStderr("Node.js v18.19.1\n");
+    client.Update();
+    assert(client.new_errors.size() == 1 && client.new_errors[0] == "stderr: Node.js v18.19.1");
+  }
+  // A new enough Node, or an agent with no Node requirement: no hint.
+  for (int min_major : {18, 0}) {
+    AcpClient client({}, "/work");
+    auto sent = _AcpDrainSent(client);
+    _AcpFree(sent);
+    client.min_node_major = min_major;
+    client.rpc->shared->PushStderr("Node.js v18.19.1\n");
+    _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"No"}})");
+    assert(client.state == AcpState::FAILED);
+    assert(client.status.find("Node.js") == std::string::npos);
+  }
+}
+
 void test_acp_client_chosen_model_reapplied()
 {
   AcpClient client({}, "/work");
@@ -1225,6 +1275,8 @@ void test_acp_client_chosen_model_reapplied()
 }
 
 REGISTER_TEST(test_acp_client_stderr);
+REGISTER_TEST(test_acp_node_major_from_line);
+REGISTER_TEST(test_acp_client_old_node_hint);
 REGISTER_TEST(test_acp_client_error_log);
 REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);

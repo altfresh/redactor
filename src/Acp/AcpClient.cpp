@@ -31,6 +31,19 @@ static constexpr int JSONRPC_INTERNAL_ERROR = -32603;
 //   session/load     5 min: it replays the whole conversation
 //   everything else  1 min (session/list, setting changes)
 // A request that times out takes its method's error path in HandleResponse.
+auto AcpNodeMajorFromLine(std::string_view line) -> int
+{
+  while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) line.remove_suffix(1);
+  constexpr std::string_view prefix = "Node.js v";
+  if (!line.starts_with(prefix)) return 0;
+  line.remove_prefix(prefix.size());
+  int major = 0;
+  UZ i = 0;
+  for (; i < line.size() && line[i] >= '0' && line[i] <= '9' && i < 4; i++) major = major * 10 + (line[i] - '0');
+  if (i == 0 || (i < line.size() && line[i] != '.')) return 0;
+  return major;
+}
+
 auto AcpRequestTimeoutMs(std::string_view method) -> U64
 {
   if (method == "session/prompt") return 0;
@@ -154,6 +167,13 @@ auto AcpClient::CollectStderr() -> void
   if (this->stderr_tail.empty() || (this->new_errors.empty() && !gone)) {
     return;
   }
+  // Node's last words name its version: too old for the agent, say so.
+  int node_major = 0;
+  if (gone && this->min_node_major > 0 && !this->node_hint_given) {
+    for (const std::string &line : this->stderr_tail) {
+      if (int major = AcpNodeMajorFromLine(line)) node_major = major;
+    }
+  }
   std::vector<std::string> report;
   if (this->stderr_dropped > 0) {
     report.push_back("stderr: (" + std::to_string(this->stderr_dropped) + " earlier lines skipped)");
@@ -165,6 +185,12 @@ auto AcpClient::CollectStderr() -> void
   this->stderr_dropped = 0;
   this->new_errors.insert(this->new_errors.begin(), std::make_move_iterator(report.begin()),
                           std::make_move_iterator(report.end()));
+  if (node_major > 0 && node_major < this->min_node_major) {
+    this->node_hint_given = true;
+    this->status = "The agent needs Node.js " + std::to_string(this->min_node_major) + " or newer; it ran on Node.js " +
+                   std::to_string(node_major) + ". Install a newer Node and restart Redactor.";
+    this->AddError(this->status);
+  }
 }
 
 auto AcpClient::Update() -> void
