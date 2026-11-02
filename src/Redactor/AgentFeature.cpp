@@ -137,6 +137,18 @@ void RegisterAgentCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "agent.find",
+    .title = "Find in Transcript",
+    .category = "Agent",
+    .execute = [](CommandContext &ctx) {
+      _ShowPanel(*ctx.window);
+      ctx.window->ActiveAgentView().OpenFind();
+      return true;
+    },
+    .is_enabled = _CommandEnabled
+  });
+
+  reg.Register({
     .id = "agent.stop",
     .title = "Stop",
     .category = "Agent",

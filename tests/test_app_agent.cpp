@@ -24,7 +24,7 @@ AgentView &_StartFakeAgent(TestApp &t)
   StartAgent(w, "Custom");
   AgentView &view = w.ActiveAgentView();
   bool ready = t.FramesUntil([&] { return view.client && view.client->state == AcpState::READY; }, 3000);
-  if (!ready) printf("agent state %d\n", view.client ? (int)view.client->state : -1);
+  if (!ready) printf("agent state %d: %s\n", view.client ? (int)view.client->state : -1, view.client ? view.client->status.c_str() : "");
   assert(ready);
   return view;
 }
@@ -136,7 +136,8 @@ void test_app_agent_pickers_and_tabs()
 
   for (int picker : {AgentView::PICKER_AGENT, AgentView::PICKER_SESSIONS, AgentView::PICKER_USAGE,
                      AgentView::PICKER_RULES, AgentView::PICKER_CONFIG, AgentView::PICKER_TEMPLATES,
-                     AgentView::PICKER_ERRORS, AgentView::PICKER_CONTEXT, AgentView::PICKER_MORE}) {
+                     AgentView::PICKER_ERRORS, AgentView::PICKER_CONTEXT, AgentView::PICKER_MORE,
+                     AgentView::PICKER_ATTACH}) {
     printf("picker %d\n", picker);
     view.open_picker = picker;
     assert(t.Frames(3) == SDL_APP_CONTINUE);
@@ -166,6 +167,59 @@ void test_app_agent_pickers_and_tabs()
   assert(_Said(view, AcpEntryKind::AGENT).find("second tab") == std::string::npos);
 }
 REGISTER_TEST(test_app_agent_pickers_and_tabs);
+
+// A long command is cut to its first lines in its card until unfolded.
+void test_app_agent_long_command_folds()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "long command");
+  assert(_TurnEnds(t, view));
+  t.Frames(3);
+  size_t index = 0;
+  while (index < view.client->entries.size() && view.client->entries[index].kind != AcpEntryKind::TOOL_CALL) index++;
+  assert(index < view.client->entries.size());
+  // The card's title: all six lines wrapped, fewer drawn.
+  U64 key = index * 8 + 0;
+  assert(view.wrap_cache.count(key) && view.wrap_cache[key].lines.size() >= 6);
+  assert(!view.unfolded.count(key));
+  view.unfolded.insert(key); // "Show all 6 lines"
+  assert(t.Frames(3) == SDL_APP_CONTINUE);
+}
+REGISTER_TEST(test_app_agent_long_command_folds);
+
+// The agent's options sit under the prompt as chips; those that don't fit a
+// narrow panel are rows of "More" instead, and come back when it's wider.
+void test_app_agent_option_chips_overflow_to_more()
+{
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  RedactorWindow &w = t.Window();
+  assert(view.client->config_options.size() == 3);
+  auto in_more = [&](const char *label) {
+    for (const AgentView::MoreEntry &entry : view.MoreEntries(*view.client)) {
+      if (entry.label.starts_with(label)) return true;
+    }
+    return false;
+  };
+  w.layout.sidebar_width = 900;
+  t.Frames(3);
+  assert(view.chips_shown == 3);
+  assert(!in_more("Effort: "));
+  // Cut to fit before any moves.
+  w.layout.sidebar_width = 340;
+  t.Frames(3);
+  assert(view.chips_shown == 3);
+  w.layout.sidebar_width = 220;
+  t.Frames(3);
+  assert(view.chips_shown < 3);
+  assert(in_more("Effort: High"));
+  // Picked from "More", an option opens its picker under the header.
+  view.open_picker = AgentView::PICKER_MORE;
+  t.Frames(2);
+  assert(!view.picker_below);
+}
+REGISTER_TEST(test_app_agent_option_chips_overflow_to_more);
 
 // The agent refusing a prompt is reported, and the panel goes on.
 void test_app_agent_prompt_refused()

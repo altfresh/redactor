@@ -23,61 +23,29 @@
 
 // Part of AgentView.cpp: compiled after it through _amalgam.cpp, so it sees its static helpers.
 
-// Status: what the agent is doing, or why it stopped. True when Restart was
-// clicked and the agent replaced (the caller stops drawing it this frame).
+// Why the agent stopped, and Restart. What it's doing otherwise is in the
+// footer. True when Restart was clicked and the agent replaced (the caller
+// stops drawing it this frame).
 bool AgentView::DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)
 {
-  bool can_stop = agent.state == AcpState::PROMPTING || !agent.queued_prompt.empty();
-  bool can_restart = !can_stop && (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED);
+  if (agent.state != AcpState::FAILED && agent.state != AcpState::EXITED) return false;
   // The text wraps beside the button rather than run under it. The row is
   // straight in the panel, not in a card, so it has the cards' padding too.
-  F32 text_w = width + 24 - (can_stop ? _AgentButtonWidth(*this, ui, "Stop") + 6
-                        : can_restart ? _AgentButtonWidth(*this, ui, "Restart") + 6 : 0);
-  // A single word ("Working...") too long for the room is cut, not split.
-  auto put_status = [&](const char *text, Rgba color) {
-    if (strchr(text, ' ')) _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-104, text, text_w), color);
-    else ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", text, text_w), color);
-  };
+  F32 text_w = width + 24 - _AgentButtonWidth(*this, ui, "Restart") - 6;
   ui.InsertGap(0, 6);
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      switch (agent.state) {
-      case AcpState::STARTING:
-      case AcpState::CREATING_SESSION:
-        put_status("Starting...", AGENT_DIM);
-        break;
-      case AcpState::PROMPTING:
-        put_status(agent.permissions.empty() ? "Working..." : "Waiting for you", AGENT_RUNNING);
-        break;
-      case AcpState::LOADING:
-        put_status("Opening the session...", AGENT_DIM);
-        break;
-      case AcpState::READY:
-        break;
-      case AcpState::FAILED:
-      case AcpState::EXITED:
-        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-102, agent.status, text_w), AGENT_ERROR);
-        break;
-      }
+      _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-102, agent.status, text_w), AGENT_ERROR);
     ui.End();
-    if (can_stop || can_restart) ui.InsertGap(6, 0);
-    if (can_stop) {
-      // What was queued isn't sent after a Stop; it goes back in the box instead.
-      if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) {
-        if (!agent.queued_prompt.empty()) this->prompt_input.focused = true;
-        this->UnqueuePrompt(agent);
-        agent.Cancel();
-      }
-    } else if (can_restart) {
-      if (_AgentButton(ui, "Restart", "agent_restart")) {
-        this->resume_session = agent.session_id;
-        this->auto_restarts = 0;
-        StartAgent(window);
-        ui.End();
-        return true;
-      }
+    ui.InsertGap(6, 0);
+    if (_AgentButton(ui, "Restart", "agent_restart")) {
+      this->resume_session = agent.session_id;
+      this->auto_restarts = 0;
+      StartAgent(window);
+      ui.End();
+      return true;
     }
   ui.End();
   return false;
@@ -165,7 +133,7 @@ void AgentView::DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpC
 
 void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)
 {
-  // What goes with the prompt: attached files and selections, and buttons to add them.
+  // What goes with the prompt: attached files and selections ("+" in the footer adds them).
   ui.InsertGap(0, 6);
   if (window.file_drop_in_progress && window.IsOverAgentPanel(window.file_drop_x, window.file_drop_y)) {
     ui.BeginRow();
@@ -259,37 +227,177 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
     ui.InsertGap(0, 2);
   }
   if (remove >= 0) this->attachments.erase(this->attachments.begin() + remove);
-  {
-    AgentSelection selection = this->host.selection();
-    bool has_selection = selection.has_file && !selection.text.empty();
-    // Straight in the panel: the room a card's padding would take is theirs.
-    int clicked = _AgentButtonRows(*this, ui, {{"Add file", "agent_add_file", selection.has_file ? AGENT_TEXT : AGENT_DIM},
-                                               {"Add selection", "agent_add_selection", has_selection ? AGENT_TEXT : AGENT_DIM}},
-                                   width + 24);
-    if (clicked == 0) this->AddCurrentFile();
-    if (clicked == 1) this->AddSelection();
-  }
 }
 
-void AgentView::DrawPromptRow(RedactorWindow &window, UiBuilder &ui)
+// Stop in Send's place while the agent works; Send comes back beside it
+// once there's something to queue.
+static bool _AgentShowsStop(const AcpClient &agent)
 {
-  // Prompt.
+  return agent.state == AcpState::PROMPTING || !agent.queued_prompt.empty();
+}
+
+static bool _AgentShowsSend(const AgentView &view, const AcpClient &agent)
+{
+  return !_AgentShowsStop(agent) || !view.prompt_input.buf.empty() || !view.attachments.empty();
+}
+
+void AgentView::DrawPromptRow(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)
+{
+  // Prompt and its buttons, the panel's whole width. The hint gets shorter where
+  // the box is too narrow for it. Straight in the panel: a card's padding is room too.
+  bool send = _AgentShowsSend(*this, agent), stop = _AgentShowsStop(agent);
+  F32 box_w = width + 24 - (send ? _AgentButtonWidth(*this, ui, "Send") + 6 : 0) -
+              (stop ? _AgentButtonWidth(*this, ui, "Stop") + 6 : 0);
+  F32 hint_w = box_w - 16;
+  std::string placeholder;
+  for (const char *hint : {"Ask the agent  (Shift+Enter: new line)", "Ask the agent (Shift+Enter: new line)"}) {
+    if (placeholder.empty() && _AgentElementWidth(*this, ui, MD_PLAIN, hint) <= hint_w) placeholder = hint;
+  }
+  if (placeholder.empty()) placeholder = _AgentTruncate(ui, "font.ui", "Ask the agent", hint_w);
   ui.InsertGap(0, 6);
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    // The hint gets shorter where the box is too narrow for it (the default
-    // width only just fits the first). Its room: the panel less its padding,
-    // the Send button and the gap before it, and the box's own padding.
-    F32 hint_w = window.layout.sidebar_width - 20 - _AgentButtonWidth(*this, ui, "Send") - 6 - 16;
-    std::string placeholder;
-    for (const char *hint : {"Ask the agent  (Shift+Enter: new line)", "Ask the agent (Shift+Enter: new line)"}) {
-      if (placeholder.empty() && _AgentElementWidth(*this, ui, MD_PLAIN, hint) <= hint_w) placeholder = hint;
+    this->prompt_input.Render(ui, "agent_prompt", placeholder.c_str(), box_w, 8, window.scale);
+    if (send) {
+      ui.InsertGap(6, 0);
+      if (_AgentButton(ui, "Send", "agent_send")) this->Submit(window);
     }
-    if (placeholder.empty()) placeholder = _AgentTruncate(ui, "font.ui", "Ask the agent", hint_w);
-    // Wrap width: the panel, less its padding and the Send button.
-    this->prompt_input.Render(ui, "agent_prompt", placeholder.c_str(),
-                              window.layout.sidebar_width - 20 - 70, 8, window.scale);
-    ui.InsertGap(6, 0);
-    if (_AgentButton(ui, "Send", "agent_send")) this->Submit(window);
+    if (stop) {
+      ui.InsertGap(6, 0);
+      // What was queued isn't sent after a Stop; it goes back in the box instead.
+      if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) {
+        if (!agent.queued_prompt.empty()) this->prompt_input.focused = true;
+        this->UnqueuePrompt(agent);
+        agent.Cancel();
+      }
+    }
+  ui.End();
+}
+
+// An option chip shows only the value: the picker it opens names the choices.
+// Long values are cut, down to CHIP_MIN_W, before a chip moves to "More".
+static constexpr F32 CHIP_MAX_W = 140;
+static constexpr F32 CHIP_MIN_W = 56;
+
+// `text`, cut with an ellipsis to at most max_w as the layout measures it
+// (_AgentTruncate measures with the drawing font, which can run narrower).
+static std::string _AgentFitText(AgentView &view, UiBuilder &ui, const std::string &text, F32 max_w)
+{
+  if (_AgentElementWidth(view, ui, MD_PLAIN, text) <= max_w) return text;
+  const char *ellipsis = "\xE2\x80\xA6"; // …
+  size_t lo = 0, hi = text.size(); // the longest prefix that fits is in [lo, hi)
+  while (hi - lo > 1) {
+    size_t mid = (lo + hi) / 2;
+    while (mid > lo && ((U8)text[mid] & 0xC0) == 0x80) mid--; // not inside a UTF-8 sequence
+    if (mid == lo) break;
+    if (_AgentElementWidth(view, ui, MD_PLAIN, text.substr(0, mid) + ellipsis) <= max_w) lo = mid;
+    else hi = mid;
+  }
+  return text.substr(0, lo) + ellipsis;
+}
+
+static std::string _AgentChipLabel(AgentView &view, UiBuilder &ui, const AcpConfigOption &option, F32 cap)
+{
+  return _AgentFitText(view, ui, option.ValueName(), cap) + " v";
+}
+
+// What a footer link takes: its label, padding, and the gap after it.
+static F32 _AgentLinkWidth(AgentView &view, UiBuilder &ui, std::string_view label)
+{
+  return _AgentElementWidth(view, ui, MD_PLAIN, label) + 10 + 2;
+}
+
+// The footer's room for everything but the chips and the status text.
+static F32 _AgentFooterFixedWidth(AgentView &view, UiBuilder &ui, const AcpClient &agent)
+{
+  F32 w = _AgentLinkWidth(view, ui, "+");
+  std::string usage = _AgentUsageShort(agent);
+  if (!usage.empty()) w += _AgentLinkWidth(view, ui, usage);
+  return w + 4;
+}
+
+size_t AgentView::FittingChips(UiBuilder &ui, const AcpClient &agent, F32 width)
+{
+  F32 room = width + 24 - _AgentFooterFixedWidth(*this, ui, agent);
+  F32 extra = _AgentLinkWidth(*this, ui, " v"); // a chip's arrow, padding and gap
+  this->chip_cap = CHIP_MAX_W;
+  // The most chips that fit, the first ones first: the widest values are cut
+  // to a common width (the rest keep theirs) when that leaves them CHIP_MIN_W.
+  for (size_t count = agent.config_options.size(); count > 0; count--) {
+    std::vector<F32> widths;
+    for (size_t i = 0; i < count; i++) {
+      widths.push_back(Math::Min(_AgentElementWidth(*this, ui, MD_PLAIN, agent.config_options[i].ValueName()), CHIP_MAX_W));
+    }
+    std::sort(widths.begin(), widths.end());
+    F32 left = room - extra * count;
+    F32 cap = CHIP_MAX_W;
+    for (size_t i = 0; i < count; i++) {
+      if (widths[i] * (count - i) > left) {
+        cap = left / (count - i);
+        break;
+      }
+      left -= widths[i];
+    }
+    if (cap >= CHIP_MIN_W) {
+      this->chip_cap = cap;
+      return count;
+    }
+  }
+  return 0;
+}
+
+void AgentView::DrawFooter(UiBuilder &ui, AcpClient &agent, F32 width)
+{
+  auto toggle_picker = [this](int picker) {
+    this->open_picker = this->open_picker == picker ? PICKER_NONE : picker;
+    this->picker_below = true;
+  };
+  std::string status;
+  Rgba status_color = AGENT_DIM;
+  switch (agent.state) {
+  case AcpState::STARTING:
+  case AcpState::CREATING_SESSION: status = "Starting..."; break;
+  case AcpState::LOADING: status = "Opening..."; break;
+  case AcpState::PROMPTING:
+    status = agent.permissions.empty() ? "Working..." : "Waiting for you";
+    status_color = AGENT_RUNNING;
+    break;
+  default: break;
+  }
+  // The status gets what the chips leave, or is left out.
+  F32 room = width + 24 - _AgentFooterFixedWidth(*this, ui, agent);
+  size_t chips = Math::Min(this->chips_shown, agent.config_options.size());
+  for (size_t i = 0; i < chips; i++) room -= _AgentLinkWidth(*this, ui, _AgentChipLabel(*this, ui, agent.config_options[i], this->chip_cap));
+  if (!status.empty() && _AgentElementWidth(*this, ui, MD_PLAIN, status) + 6 > room) status.clear();
+
+  ui.InsertGap(0, 4);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetAlign(0, 0.5f);
+    if (_AgentLink(ui, "+", "agent_attach", this->open_picker == PICKER_ATTACH ? AGENT_LINK : AGENT_TEXT)) {
+      toggle_picker(PICKER_ATTACH);
+    }
+    ui.InsertGap(2, 0);
+    for (size_t i = 0; i < chips; i++) {
+      const AcpConfigOption &option = agent.config_options[i];
+      if (_AgentLink(ui, _AgentChipLabel(*this, ui, option, this->chip_cap), TempStringBuf::Fmt("agent_option_%zu", i).data,
+                     this->open_picker == (int)i ? AGENT_LINK : AGENT_DIM)) {
+        toggle_picker((int)i);
+      }
+      ui.InsertGap(2, 0);
+    }
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.End();
+    if (!status.empty()) {
+      ui.MediaText("font.ui", status, status_color);
+      ui.InsertGap(6, 0);
+    }
+    // Context fill and cost; click for the breakdown.
+    std::string usage = _AgentUsageShort(agent);
+    if (!usage.empty()) {
+      Rgba color = this->open_picker == PICKER_USAGE ? AGENT_LINK : agent.usage.Any() ? _AgentUsageColor(agent.usage) : AGENT_DIM;
+      if (_AgentLink(ui, usage, "agent_usage", color)) toggle_picker(PICKER_USAGE);
+    }
   ui.End();
 }
