@@ -262,3 +262,64 @@ void test_js_value()
 }
 REGISTER_TEST(test_js_value);
 #endif
+
+// Assigning a Box or RefCnt from something its own old value owns (dropping
+// the head of a list: node = node->next) takes the new value before letting
+// go of the old one, which would otherwise take the new one down with it.
+static int chain_destroyed = 0;
+
+struct BoxChainNode {
+  int value;
+  Box<BoxChainNode> next;
+  BoxChainNode(int v) : value(v) {}
+  ~BoxChainNode() { chain_destroyed++; }
+};
+
+struct RefCntChainNode {
+  int value;
+  RefCnt<RefCntChainNode> next;
+  RefCntChainNode(int v) : value(v) {}
+  ~RefCntChainNode() { chain_destroyed++; }
+};
+
+void test_raii_assign_from_owned_value()
+{
+  chain_destroyed = 0;
+  {
+    Box<BoxChainNode> head = Box<BoxChainNode>::Make(1);
+    head->next = Box<BoxChainNode>::Make(2);
+    head->next->next = Box<BoxChainNode>::Make(3);
+    head = std::move(head->next);
+    assert(chain_destroyed == 1);
+    assert(head && head->value == 2);
+    assert(head->next && head->next->value == 3);
+  }
+  assert(chain_destroyed == 3);
+
+  // RefCnt, by copy and by move.
+  chain_destroyed = 0;
+  {
+    RefCnt<RefCntChainNode> head = RefCnt<RefCntChainNode>::Make(1);
+    head->next = RefCnt<RefCntChainNode>::Make(2);
+    head->next->next = RefCnt<RefCntChainNode>::Make(3);
+    head = head->next;
+    assert(chain_destroyed == 1);
+    assert(head && head->value == 2 && head.cb->count.load() == 1);
+    head = std::move(head->next);
+    assert(chain_destroyed == 2);
+    assert(head && head->value == 3 && head.cb->count.load() == 1);
+  }
+  assert(chain_destroyed == 3);
+
+  // A WeakRef assigned from one inside the object it follows.
+  struct WeakHolder { WeakRef<int> w; };
+  {
+    RefCnt<int> target = RefCnt<int>::Make(7);
+    RefCnt<WeakHolder> holder = RefCnt<WeakHolder>::Make();
+    holder->w = WeakRef<int>(target);
+    WeakRef<int> w = holder->w;
+    holder = RefCnt<WeakHolder>();
+    assert(w.Lock() && *w.Lock() == 7);
+  }
+}
+REGISTER_TEST(test_raii_assign_from_owned_value);

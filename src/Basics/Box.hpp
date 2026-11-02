@@ -24,11 +24,14 @@ struct Box {
     other.ptr = nullptr;
   }
 
+  // Takes `other`'s object before destroying the old one, which may own
+  // `other` (node = std::move(node->next)).
   Box& operator=(Box&& other) noexcept {
     if (this != &other) {
-      Destroy(ptr);
+      T* old = ptr;
       ptr = other.ptr;
       other.ptr = nullptr;
+      Destroy(old);
     }
     return *this;
   }
@@ -94,11 +97,10 @@ struct ArrayBox {
   
   ArrayBox& operator=(ArrayBox&& other) noexcept {
     if (this != &other) {
-      if (ptr) {
-        free(ptr);
-      }
+      T* old = ptr;
       ptr = other.ptr;
       other.ptr = nullptr;
+      free(old);
     }
     return *this;
   }
