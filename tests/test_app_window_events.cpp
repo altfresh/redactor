@@ -428,5 +428,17 @@ void test_terminal_bar_buttons_line_up()
     assert(std::fabs((r.y + r.h / 2) - (first.y + first.h / 2)) < 0.5f);
     assert(r.y >= bar->rect.y - 0.5f && r.y + r.h <= bar->rect.y + bar->rect.h + 0.5f);
   }
+
+  // The window's buttons: on macOS at the left, close first, before the
+  // tabs; elsewhere at the right, after the terminal's, close last.
+  auto x_of = [&](const char *id) { return w.focus.Get(Fnv64::HashStr(w.titlebar_hash, id))->rect.x; };
+  F32 close = x_of("term_close_window"), minimize = x_of("term_minimize"), maximize = x_of("term_maximize");
+#if defined(__APPLE__)
+  assert(close < minimize && minimize < maximize);
+  assert(maximize < x_of("new_term_tab"));
+#else
+  assert(minimize < maximize && maximize < close);
+  assert(minimize > x_of("term_zoom_out"));
+#endif
 }
 REGISTER_TEST(test_terminal_bar_buttons_line_up);
