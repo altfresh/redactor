@@ -2,6 +2,8 @@
 #include "test_app.hpp"
 #include "Terminal/TerminalUI.hpp"
 #include "Basics/Clipboard.hpp"
+#include "Services/RemoteClient.hpp"
+#include <thread>
 
 namespace {
 
@@ -440,3 +442,32 @@ void test_app_terminal_backspace_erases()
   assert(_Screen(term).find("bs-5XY") == std::string::npos);
 }
 REGISTER_TEST(test_app_terminal_backspace_erases);
+
+// A remote terminal's output and exit come on RemoteClient's socket thread.
+// They wait for the main loop: the terminal only changes inside a frame.
+void test_app_remote_terminal_events_wait_for_the_frame()
+{
+  RemoteClient client; // never connected: the terminal only needs a session id
+  TestApp t;
+  RedactorWindow &w = t.Window();
+  w.terminals.push_back(Box<TerminalUI>::Make(&client, "remote-1", TermColorscheme{}, 80, 24));
+  TerminalUI &term = *w.terminals.back();
+
+  std::thread socket_thread([&] {
+    t.app->PostRemoteTermOutput("remote-1", "HELLO");
+    t.app->PostRemoteTermOutput("other", "NOT MINE");
+    t.app->PostRemoteTermExit("remote-1", 3);
+  });
+  socket_thread.join();
+  assert(_Screen(term).find("HELLO") == std::string::npos);
+  assert(!term.is_process_exited);
+
+  t.Frames(1);
+  assert(_Screen(term).find("HELLO") != std::string::npos);
+  assert(_Screen(term).find("NOT MINE") == std::string::npos);
+  assert(term.is_process_exited && term.exit_code == 3);
+  assert(t.app->remote_term_events.empty());
+
+  w.terminals.pop_back();
+}
+REGISTER_TEST(test_app_remote_terminal_events_wait_for_the_frame);

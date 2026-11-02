@@ -560,24 +560,12 @@ bool RedactorApp::ConnectRemote(const std::string &url)
   this->remote_client = Box<RemoteClient>::Make();
   this->remote_vfs = Box<RemoteVfs>::Make(this->remote_client.get());
 
+  // Both come on the socket's thread: queued for the main thread.
   this->remote_client->on_term_output = [this](const std::string &session_id, const std::string &bytes) {
-    for (auto &win : this->windows) {
-      for (auto &term : win->terminals) {
-        if (term && term->remote_session_id == session_id) {
-          term->OnRemoteOutput(bytes);
-        }
-      }
-    }
+    this->PostRemoteTermOutput(session_id, bytes);
   };
-
   this->remote_client->on_term_exit = [this](const std::string &session_id, int exit_code) {
-    for (auto &win : this->windows) {
-      for (auto &term : win->terminals) {
-        if (term && term->remote_session_id == session_id) {
-          term->OnRemoteExit(exit_code);
-        }
-      }
-    }
+    this->PostRemoteTermExit(session_id, exit_code);
   };
 
   bool ok = this->remote_client->Connect(host, port, token);
@@ -591,6 +579,39 @@ bool RedactorApp::ConnectRemote(const std::string &url)
     Doctor::LogWarning("Failed to connect to remote server at %s:%d", host.c_str(), port);
   }
   return ok;
+}
+
+void RedactorApp::PostRemoteTermOutput(const std::string &session_id, const std::string &bytes)
+{
+  std::lock_guard<std::mutex> lock(this->remote_term_mtx);
+  this->remote_term_events.push_back(RemoteTermEvent{.session_id = session_id, .bytes = bytes});
+}
+
+void RedactorApp::PostRemoteTermExit(const std::string &session_id, int exit_code)
+{
+  std::lock_guard<std::mutex> lock(this->remote_term_mtx);
+  this->remote_term_events.push_back(RemoteTermEvent{.session_id = session_id, .exited = true, .exit_code = exit_code});
+}
+
+void RedactorApp::DrainRemoteTerminals()
+{
+  std::vector<RemoteTermEvent> events;
+  {
+    std::lock_guard<std::mutex> lock(this->remote_term_mtx);
+    events.swap(this->remote_term_events);
+  }
+  for (const RemoteTermEvent &ev : events) {
+    for (auto &win : this->windows) {
+      for (auto &term : win->terminals) {
+        if (!term || term->remote_session_id != ev.session_id) continue;
+        if (ev.exited) {
+          term->OnRemoteExit(ev.exit_code);
+        } else {
+          term->OnRemoteOutput(ev.bytes);
+        }
+      }
+    }
+  }
 }
 
 RedactorApp::~RedactorApp()
