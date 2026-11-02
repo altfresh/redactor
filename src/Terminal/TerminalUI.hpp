@@ -107,6 +107,15 @@ struct TerminalUI
 
   float last_mouse_x = 0;
   float last_mouse_y = 0;
+  // Mouse reports: the button whose press went to the program (0 left,
+  // 1 middle, 2 right; -1 none), so its drags go too, and the cell a motion
+  // was last reported in (one report a cell, not one a pixel).
+  int mouse_button_held = -1;
+  Vector2i mouse_last_cell = {-1, -1};
+  // Focus reports (?1004): whether this window has the system's focus (the
+  // window tells its terminals), and what the program was last told.
+  bool window_focused = true;
+  bool focus_reported = false;
 
   // Text to type into the shell once it's ready for it (see PasteWhenReady).
   std::string pending_paste;
@@ -119,6 +128,8 @@ struct TerminalUI
   // Opening a folder moves an untouched terminal there (see OpenTerminalsInFolder).
   std::string cwd;
   bool has_input = false;
+  // Bytes to the program, as a key press would send them; Send for those
+  // that aren't input (focus reports), so they don't count as has_input.
 
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme, const std::string &cwd = "");
   TerminalUI(struct RemoteClient *client, const std::string &session_id, TermColorscheme colorscheme, int cols = 80, int rows = 25);
@@ -127,6 +138,11 @@ struct TerminalUI
   auto Event(SDL_Event &event) -> bool;
   auto ScrollbarEvent(SDL_Event &event) -> bool;
   auto Write(std::span<U8> bytes) -> void;
+  auto Send(std::string_view bytes) -> void;
+  // A mouse report: button code (with its modifier bits) at a 1-based cell.
+  auto SendMouse(int code, Vector2i cell, bool release) -> void;
+  // The 1-based cell under a point, as mouse reports count them.
+  auto MouseCell(F32 x, F32 y) const -> Vector2i;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
   void OnRemoteOutput(std::string_view bytes);
   void OnRemoteExit(int code);
@@ -173,5 +189,5 @@ struct TerminalUI
   // Writes program output to the screen, keeping the selection on its text.
   void WriteOutput(std::span<U8> bytes);
 
-  static auto TranslateKey(const SDL_KeyboardEvent &key, bool alt_is_meta = true) -> std::string;
+  static auto TranslateKey(const SDL_KeyboardEvent &key, bool alt_is_meta = true, bool app_cursor = false) -> std::string;
 };

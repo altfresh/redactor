@@ -12,7 +12,7 @@ static int GetXtermModifier(SDL_Keymod mod)
   return result;
 }
 
-auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta) -> std::string
+auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta, bool app_cursor) -> std::string
 {
   SDL_Keycode code = key.key;
   SDL_Keymod mod = key.mod;
@@ -73,12 +73,12 @@ auto Translate(const SDL_KeyboardEvent &key, bool alt_is_meta) -> std::string
     case SDLK_TAB:       return "\t";
     case SDLK_BACKSPACE: return "\b";
     case SDLK_ESCAPE:    return "\x1b";
-    case SDLK_UP:        return "\x1b[A";
-    case SDLK_DOWN:      return "\x1b[B";
-    case SDLK_RIGHT:     return "\x1b[C";
-    case SDLK_LEFT:      return "\x1b[D";
-    case SDLK_HOME:      return "\x1b[H";
-    case SDLK_END:       return "\x1b[F";
+    case SDLK_UP:        return app_cursor ? "\x1bOA" : "\x1b[A";
+    case SDLK_DOWN:      return app_cursor ? "\x1bOB" : "\x1b[B";
+    case SDLK_RIGHT:     return app_cursor ? "\x1bOC" : "\x1b[C";
+    case SDLK_LEFT:      return app_cursor ? "\x1bOD" : "\x1b[D";
+    case SDLK_HOME:      return app_cursor ? "\x1bOH" : "\x1b[H";
+    case SDLK_END:       return app_cursor ? "\x1bOF" : "\x1b[F";
     case SDLK_INSERT:    return "\x1b[2~";
     case SDLK_DELETE:    return "\x1b[3~";
     case SDLK_PAGEUP:    return "\x1b[5~";

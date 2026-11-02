@@ -137,9 +137,20 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       drawn until it ends (or for at most 150 ms), so a redraw (Claude
       Code, Neovim) shows whole. DECRQM (`CSI ? n $ p`) answers for the
       modes we have (1 set, 2 reset, 0 unknown); programs ask it first.
-- [ ] Modes: DECCKM `?1`, `?1003` any-motion, motion reports during `?1002`
-      drags, modifier bits in mouse reports, `?1004` focus, `?1007`
-      alternate scroll, IRM, DECSTR.
+- [x] Modes:
+      - DECCKM `?1`: unmodified arrows, Home and End send `ESC O`;
+      - mouse: `?1002` reports drags and `?1003` all motion, once a cell;
+        Shift, Alt and Ctrl ride along in every report (4, 8, 16); side
+        buttons are 8 and 9;
+      - `?1004` focus: `CSI I` / `CSI O` when the terminal or its window
+        gets or loses the keyboard;
+      - `?1007` alternate scroll (on by default, as in foot and VTE): on the
+        alternate screen without mouse reports, a wheel notch sends three
+        arrows;
+      - IRM (`CSI 4 h`): printing pushes the rest of the row right;
+      - DECSTR (`CSI ! p`): soft reset of the modes, margins, pen,
+        charsets and saved cursor; the screen stays.
+      DECRQM answers for all of them; RIS resets them.
 - [ ] Tab stops: HTS, TBC, CHT, CBT.
 - [ ] Replies: XTVERSION, DA3, XTGETTCAP, DECRQSS, real cell pixel sizes for
       `CSI 14/16 t` (today a guessed 8×16).
@@ -187,3 +198,7 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 
 Every fix gets a case in `tests/test_terminal.cpp`. Run `vttest` and
 `esctest` by hand per phase and note the results here.
+
+The pty tests read what the terminal sends through `od`; macOS's `od`
+pads bytes with two spaces, so `_DumpInput` squeezes them (`tr -s ' '`).
+That was why four of them always failed on macOS.
