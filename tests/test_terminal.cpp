@@ -2023,6 +2023,33 @@ void test_terminal_ui_draw_reverse_video()
 }
 REGISTER_TEST(test_terminal_ui_draw_reverse_video);
 
+// Several matches on a row, side by side: each cell finds its own, and only
+// the selected one is orange.
+void test_terminal_ui_search_matches_on_one_row()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("x abab ab\r\nab");
+  F32 cw = term->m_chr_dims.x;
+  term->search_open = true;
+  term->search_query = "ab";
+  term->UpdateSearchMatches();
+  assert(term->search_matches.size() == 4);
+  term->SearchNextMatch(); // the second "ab" of "abab"
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto selected = _RectsIn(buf, 0xFF8800EE);
+  assert(selected.size() == 2 && selected[0].x == term->m_viewport.x + 4 * cw && selected[1].x == term->m_viewport.x + 5 * cw);
+  auto others = _RectsIn(buf, 0xAA7700AA);
+  assert(others.size() == 6);
+  for (const auto &r : others) {
+    I64 col = (I64)std::lround((r.x - term->m_viewport.x) / cw);
+    I64 row = (I64)std::lround((r.y - term->m_viewport.y) / term->m_chr_dims.y);
+    assert((row == 0 && (col == 2 || col == 3 || col == 7 || col == 8)) || (row == 1 && (col == 0 || col == 1)));
+  }
+}
+REGISTER_TEST(test_terminal_ui_search_matches_on_one_row);
+
 void test_terminal_ui_search_bar_and_matches()
 {
   ResourcePack res;

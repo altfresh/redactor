@@ -18,6 +18,23 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
   complete, but needs a Zig toolchain and its API is still settling; check
   before committing). foot is MIT but not a library (its parser is tied to
   Wayland), so it's a checklist, not a base. Decide before starting Phase 2.
+
+  **Decided (2026-11-02): our own parser.** A libvterm 0.3.3 spike behind the
+  same `VtWindow` (#546, closed) passed every TerminalUI and app test, but it
+  was slower (7.3 against our 11.1 MB/s then) and has gaps:
+  - `CSI s` is always DECSLRM (it homes the cursor instead of saving it);
+  - no SGR 58 (underline colour); `58;2;r;g;b` reset the colours;
+  - an ESC inside a DCS prints the rest of the sequence;
+  - no `CSI 18 t` reply.
+
+  Where libvterm was right and our own tests encode our behaviour, worth
+  taking over:
+  - reflow on resize;
+  - `ESC # 8` (DECALN) fills the screen with `E`;
+  - U+FFFD for a bad UTF-8 byte;
+  - `?1049h` keeps the cursor where it was, as in xterm.
+
+  libghostty-vt is the next library to look at if one is wanted.
 - **What exactly is wrong with the `--terminal` toolbar?** Known from the code
   (see Phase 0), but needs a screenshot of the reported bug.
 
@@ -131,9 +148,13 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       `memmove` of the whole screen per line), and a full scrollback reuses
       its oldest row. Streaming output (Release, 41 MB of mixed lines into
       160×50): 11 to 70 MB/s.
-- [ ] Damage tracking: redraw changed cells only. Each frame now builds every
-      row's text twice, rescans it for URLs, and checks every search match per
-      cell.
+- [x] Damage tracking: the renderer already redraws only the 256px tiles
+      whose draw commands changed, and caches shaped text. Building a full
+      200×60 frame's commands takes 0.3 ms (Release; the
+      `Terminal_Draw_200x60*` benchmarks, `unit_tests --benchmark=Terminal`),
+      so a per-row command cache isn't worth it. What was slow: every cell
+      checked every search match, 230 ms a frame searching for `e` with 3000
+      rows of scrollback; each row now walks its own matches (0.45 ms).
 - [ ] Read the pty off the frame loop (own thread or wake-ups).
 - [ ] Draw box-drawing and block glyphs natively.
 - [ ] Keyboard URL picker (foot's Ctrl+Shift+O), regex and Unicode-aware search
