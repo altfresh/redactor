@@ -3571,6 +3571,7 @@ void Editor::ApplyEditsAsOneStep(std::vector<LspTextEdit> edits)
       _EdDo(*this, TxtAction{ .type = TxtAction::Type::INSERT, .range = { from, from }, .txt = edit.new_text });
     }
   }
+  _EdStage(*this);  // what's typed next is a step of its own
 }
 
 void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)

@@ -733,14 +733,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
       if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (this->ai_edit.show_diff_preview) {
-          auto *editor = this->GetEditor();
-          if (editor) {
-            editor->buffer.Remove(this->ai_edit.target_range);
-            editor->buffer.Insert(this->ai_edit.target_range.from, this->ai_edit.proposed_code);
-            editor->cursor_a = this->ai_edit.target_range.from;
-            editor->cursor_b = editor->cursor_a;
-          }
-          this->ai_edit.open = false;
+          this->AcceptAiEdit();
           return SDL_APP_CONTINUE;
         } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
           auto *editor = this->GetEditor();
@@ -1263,6 +1256,25 @@ bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
     return HandlePickerNavKey(event, this->action_menu.open, this->action_menu.selected, this->action_menu.item_count, this->action_menu.execute);
   }
   return false;
+}
+
+void RedactorWindow::AcceptAiEdit()
+{
+  if (Editor *editor = this->GetEditor()) {
+    // Through the editor, not its buffer: the undo step, the parser, the
+    // language server and the file's changed state all follow.
+    BufferRange range = editor->buffer.SanitizeRange(this->ai_edit.target_range);
+    if (range.from > range.to) std::swap(range.from, range.to);
+    editor->extra_cursors.clear();
+    editor->ApplyEditsAsOneStep({LspTextEdit{
+      .start_line = range.from.line, .start_col = range.from.column,
+      .end_line = range.to.line, .end_col = range.to.column,
+      .new_text = this->ai_edit.proposed_code,
+    }});
+    editor->cursor_a = range.from;
+    editor->cursor_b = editor->cursor_a;
+  }
+  this->ai_edit.open = false;
 }
 
 auto RedactorWindow::Keys() -> Keymap &
