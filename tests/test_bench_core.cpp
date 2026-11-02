@@ -8,6 +8,8 @@
 #include "UI/Layout.hpp"
 #include "UI/Markdown.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "Gfx/Graphics.hpp"
+#include "Terminal/TerminalUI.hpp"
 #include <SDL3_ttf/SDL_ttf.h>
 #include <cassert>
 
@@ -231,4 +233,61 @@ BENCHMARK_WITH_CONFIG(Markdown_Frame_5k_Lines, 20, 2)
 BENCHMARK_WITH_CONFIG(Markdown_Frame_20k_Lines, 5, 1)
 {
   BenchMarkdownFrame(state, 20000);
+}
+
+// One frame of a full terminal (200x60 of coloured compiler-like output):
+// TerminalUI::Draw building its draw commands, before the renderer.
+static void BenchTerminalDraw(BenchmarkState &state, const char *search_query, int lines = 80)
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.code", "assets/d2coding.ttf", 20);
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  TerminalUI term(nullptr, "bench", TermColorscheme{}, 200, 60);
+  term.SetViewport({0, 0, 2000, 1400}, res);
+  std::string out;
+  for (int i = 0; i < lines; i++) {
+    out += "\x1b[1;31merror\x1b[0m: src/Terminal/VtWindow.cpp:" + std::to_string(i) +
+           ": \x1b[32mexpected\x1b[0m ';' after \x1b[38;5;208mexpression\x1b[0m, see https://example.com/e" +
+           std::to_string(i) + " for more \x1b[7mdetails\x1b[0m\r\n";
+  }
+  term.m_vt.Write({(U8 *)out.data(), out.size()});
+  if (search_query) {
+    term.search_open = true;
+    term.search_query = search_query;
+    term.UpdateSearchMatches();
+  }
+
+  size_t commands = 0;
+  while (state.KeepRunning()) {
+    GfxBuffer buf;
+    GfxBuilder gfx = GfxBuilder::Begin(&buf);
+    term.Draw(res, gfx);
+    commands += buf.commands.size();
+  }
+  state.SetMetric("commands_per_frame", (double)commands / std::max(1, state.Iterations()));
+}
+
+BENCHMARK_WITH_CONFIG(Terminal_Draw_200x60, 50, 5)
+{
+  BenchTerminalDraw(state, nullptr);
+}
+
+BENCHMARK_WITH_CONFIG(Terminal_Draw_200x60_Search, 50, 5)
+{
+  BenchTerminalDraw(state, "expected");
+}
+
+// A search for a common letter: thousands of matches on screen.
+BENCHMARK_WITH_CONFIG(Terminal_Draw_200x60_Search_Many, 20, 2)
+{
+  BenchTerminalDraw(state, "e");
+}
+
+// The same with 3000 lines of scrollback to search through.
+BENCHMARK_WITH_CONFIG(Terminal_Draw_200x60_Search_Many_Scrollback, 10, 1)
+{
+  BenchTerminalDraw(state, "e", 3000);
 }

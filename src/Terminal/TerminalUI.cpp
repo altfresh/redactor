@@ -873,6 +873,16 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
     }
 
+    // This row's search matches. They're in row and then column order, so
+    // the cells walk them once (each cell checking every match took a
+    // frame to 200 ms with a common letter and a full scrollback).
+    UZ match_i = search_matches.size();
+    if (search_open) {
+      match_i = (UZ)(std::lower_bound(search_matches.begin(), search_matches.end(), logical_y,
+                                      [](const auto &m, I64 row) { return m.logical_y < row; }) -
+                     search_matches.begin());
+    }
+
     std::string run_text;
     I64 run_start_x = -1;
     I64 run_cols = 0;
@@ -983,17 +993,14 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       } else {
         bool in_search_match = false;
         bool in_selected_search_match = false;
-        if (search_open && !search_matches.empty()) {
-          for (size_t mi = 0; mi < search_matches.size(); mi++) {
-            const auto &sm = search_matches[mi];
-            if (sm.logical_y == logical_y && x >= sm.col_start && x < sm.col_end) {
-              in_search_match = true;
-              if ((int)mi == search_selected_match) {
-                in_selected_search_match = true;
-              }
-              break;
-            }
-          }
+        while (match_i < search_matches.size() && search_matches[match_i].logical_y == logical_y &&
+               search_matches[match_i].col_end <= x) {
+          match_i++;
+        }
+        if (match_i < search_matches.size() && search_matches[match_i].logical_y == logical_y &&
+            x >= search_matches[match_i].col_start) {
+          in_search_match = true;
+          in_selected_search_match = (int)match_i == search_selected_match;
         }
 
         bool is_url_hovered = false;
