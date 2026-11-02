@@ -162,6 +162,23 @@ auto TerminalUI::CopyToClipboard() -> void
   }
 }
 
+auto TerminalUI::ParseCopyOnSelect(std::string_view value) -> CopyOnSelect
+{
+  if (value == "clipboard") return CopyOnSelect::CLIPBOARD;
+  if (value == "primary") return CopyOnSelect::PRIMARY;
+  return CopyOnSelect::OFF;
+}
+
+auto TerminalUI::PasteFromSelection() -> void
+{
+  if (copy_on_select != CopyOnSelect::PRIMARY) {
+    PasteFromClipboard();
+    return;
+  }
+  std::string text = Clipboard::GetPrimaryText();
+  if (!text.empty()) Paste(text);
+}
+
 auto TerminalUI::PasteFromClipboard() -> void
 {
   std::string text = Clipboard::GetText();
@@ -623,7 +640,7 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     } else {
       if (event.button.button == SDL_BUTTON_MIDDLE) {
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-          PasteFromClipboard();
+          PasteFromSelection();
         }
         return true;
       }
@@ -651,8 +668,11 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
              // Cmd/Ctrl + click on a URL opens it (as its hover underline shows)
              std::string url = UrlAt(at);
              if (!url.empty() && open_url) open_url(url.c_str());
-          } else {
+          } else if (copy_on_select == CopyOnSelect::CLIPBOARD) {
              CopyToClipboard();
+          } else if (copy_on_select == CopyOnSelect::PRIMARY) {
+             std::string text = GetSelectedText();
+             if (!text.empty()) Clipboard::SetPrimaryText(text);
           }
         }
         return true;

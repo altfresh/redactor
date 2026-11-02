@@ -1,6 +1,7 @@
 // The terminal panel on a real window (test_app.hpp), running a plain sh.
 #include "test_app.hpp"
 #include "Terminal/TerminalUI.hpp"
+#include "Basics/Clipboard.hpp"
 
 namespace {
 
@@ -197,7 +198,9 @@ SDL_Event _Mouse(TestApp &t, SDL_EventType type, Vector2f at, SDL_MouseButtonFla
 
 } // namespace
 
-// Dragging across a row selects it, and letting go copies it to the clipboard.
+// Dragging across a row selects it. Letting go copies it as
+// terminal_copy_on_select says: not at all (macOS and Windows), to the
+// clipboard, or to the primary selection (Linux), which middle-click pastes.
 void test_app_terminal_drag_select_copies()
 {
   TestApp t;
@@ -207,23 +210,76 @@ void test_app_terminal_drag_select_copies()
   int row = _RowOf(term, "select-8");
   assert(row >= 0);
 
-  // The pointer moves over the terminal first, then the button goes down
-  // and drags to the eighth cell.
-  t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 0, row)));
-  t.Frames(1);
-  t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_DOWN, _CellAt(term, 0, row)));
-  t.Frames(1);
-  t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 7, row), SDL_BUTTON_LMASK));
-  t.Frames(1);
-  assert(term.selecting);
-  t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_UP, _CellAt(term, 7, row)));
-  t.Frames(1);
+  auto drag = [&] {
+    // The pointer moves over the terminal first, then the button goes down
+    // and drags to the eighth cell.
+    t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 0, row)));
+    t.Frames(1);
+    t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_DOWN, _CellAt(term, 0, row)));
+    t.Frames(1);
+    t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 7, row), SDL_BUTTON_LMASK));
+    t.Frames(1);
+    assert(term.selecting);
+    t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_UP, _CellAt(term, 7, row)));
+    t.Frames(1);
+    assert(!term.selecting);
+    assert(term.GetSelectedText() == "select-8");
+  };
 
-  assert(!term.selecting);
-  assert(term.GetSelectedText() == "select-8");
+  // Off: the clipboard keeps what it had
+  t.app->config.terminal_copy_on_select = "off";
+  assert(SDL_SetClipboardText("before") == true);
+  drag();
+  assert(_Clipboard() == "before");
+
+  // Clipboard
+  t.app->config.terminal_copy_on_select = "clipboard";
+  drag();
   assert(_Clipboard() == "select-8");
+
+  // Primary: the primary selection, not the clipboard
+  t.app->config.terminal_copy_on_select = "primary";
+  assert(SDL_SetClipboardText("before") == true);
+  Clipboard::SetPrimaryText("");
+  drag();
+  assert(_Clipboard() == "before");
+  assert(Clipboard::GetPrimaryText() == "select-8");
 }
 REGISTER_TEST(test_app_terminal_drag_select_copies);
+
+// Middle-click pastes the primary selection when that's where selections go
+// (Linux), else the clipboard.
+void test_app_terminal_middle_click_pastes_selection()
+{
+  TestApp t;
+  TerminalUI &term = _OpenShell(t);
+  auto middle_click = [&] {
+    Vector2f at = _CellAt(term, 1, 1);
+    // Over the terminal first, as the pointer gets there
+    t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, at));
+    t.Frames(1);
+    SDL_Event e = _Mouse(t, SDL_EVENT_MOUSE_BUTTON_DOWN, at);
+    e.button.button = SDL_BUTTON_MIDDLE;
+    t.Send(e);
+    e = _Mouse(t, SDL_EVENT_MOUSE_BUTTON_UP, at);
+    e.button.button = SDL_BUTTON_MIDDLE;
+    t.Send(e);
+    t.Frames(1);
+  };
+
+  t.app->config.terminal_copy_on_select = "primary";
+  Clipboard::SetPrimaryText("echo from-primary-$((3+4))");
+  assert(SDL_SetClipboardText("echo from-clipboard-$((3+3))") == true);
+  middle_click();
+  t.Key(SDLK_RETURN);
+  assert(_Shows(t, term, "from-primary-7"));
+
+  t.app->config.terminal_copy_on_select = "off";
+  middle_click();
+  t.Key(SDLK_RETURN);
+  assert(_Shows(t, term, "from-clipboard-6"));
+}
+REGISTER_TEST(test_app_terminal_middle_click_pastes_selection);
 
 // Ctrl+Shift+C copies the selection, and Ctrl+Shift+V types the clipboard into the shell.
 void test_app_terminal_copy_and_paste_keys()

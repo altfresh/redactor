@@ -15,6 +15,20 @@ inline auto GetText() -> std::string
   return std::string(text.get());
 }
 
+// The X11/Wayland primary selection: what was last selected, which a
+// middle-click pastes. Elsewhere SDL keeps it in the app.
+inline auto GetPrimaryText() -> std::string
+{
+  Owned<char *, [](char *p) { SDL_free(p); }> text(SDL_GetPrimarySelectionText());
+  if (!text) return "";
+  return std::string(text.get());
+}
+
+inline auto SetPrimaryText(const std::string &text) -> bool
+{
+  return SDL_SetPrimarySelectionText(text.c_str());
+}
+
 inline auto HasText() -> bool
 {
   return SDL_HasClipboardText();

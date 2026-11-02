@@ -74,6 +74,16 @@ struct Config
   std::string theme = "dark";
   std::string keymap_preset = "standard"; // "standard", "vim", "emacs", "sublime"
   std::vector<std::string> terminal_cmd;
+  // What a mouse selection in the terminal does when the button comes up:
+  // "off", "clipboard" (copy it) or "primary" (the X11/Wayland primary
+  // selection, which middle-click pastes). Off on macOS and Windows, where a
+  // selection doesn't touch the clipboard until Cmd/Ctrl+C.
+#if defined(__linux__) && !defined(__ANDROID__)
+  static constexpr const char *DEFAULT_TERMINAL_COPY_ON_SELECT = "primary";
+#else
+  static constexpr const char *DEFAULT_TERMINAL_COPY_ON_SELECT = "off";
+#endif
+  std::string terminal_copy_on_select = DEFAULT_TERMINAL_COPY_ON_SELECT;
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   // Whether the Agent panel exists at all: its icon, commands and sessions.

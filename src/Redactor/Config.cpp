@@ -329,6 +329,15 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     }
   }
 
+  if (std::optional<std::string> cos = TomlString(toml, "terminal_copy_on_select")) {
+    if (*cos != "off" && *cos != "clipboard" && *cos != "primary") {
+      return "invalid value for terminal_copy_on_select (off, clipboard or primary)";
+    }
+    into.terminal_copy_on_select = *cos;
+  } else if (_HasKey(toml, "terminal_copy_on_select")) {
+    return "invalid value for terminal_copy_on_select (off, clipboard or primary)";
+  }
+
   if (std::optional<std::string> side = TomlString(toml, "sidebar_side")) {
     if (*side != "left" && *side != "right") return "invalid value for sidebar_side (left or right)";
     into.sidebar_side = *side;
@@ -627,6 +636,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "keymap_preset", keymap_preset, defaults.keymap_preset, _TomlString(keymap_preset));
   line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
   line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
+  line(top, "terminal_copy_on_select", terminal_copy_on_select, defaults.terminal_copy_on_select, _TomlString(terminal_copy_on_select));
   line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
   line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
@@ -838,6 +848,8 @@ auto Config::ClampToValid() -> std::vector<Error>
   range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
   range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);
   choice("pr.merge_method", pr.merge_method, {"squash", "merge", "rebase"}, defaults.pr.merge_method);
+  choice("terminal_copy_on_select", terminal_copy_on_select, {"off", "clipboard", "primary"},
+         defaults.terminal_copy_on_select);
   if (pr.gh_path.empty()) {
     problems.push_back("pr.gh_path must not be empty (using \"" + defaults.pr.gh_path + "\")");
     pr.gh_path = defaults.pr.gh_path;
