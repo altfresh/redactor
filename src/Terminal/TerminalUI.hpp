@@ -35,6 +35,16 @@ struct TerminalUI
   Vector2i sel_end = {0,0};
   // m_vt.rows_scrolled when the selection was last moved with the text.
   U64 sel_rows_scrolled = 0;
+  // What a drag selects in: cells (a press), words (a double-click), lines
+  // (a triple-click). The anchor is the unit that was pressed; the selection
+  // runs from it to the unit under the pointer.
+  enum class SelUnit : U8 { CELL, WORD, LINE };
+  SelUnit sel_unit = SelUnit::CELL;
+  Vector2i sel_anchor_start = {0, 0};
+  Vector2i sel_anchor_end = {0, 0};
+  // A word or line was selected: with sel_start == sel_end that's one cell,
+  // not nothing (a one-letter word).
+  bool sel_active = false;
 
   // Process Exit & Restart State
   bool is_process_exited = false;
@@ -87,6 +97,15 @@ struct TerminalUI
   void SearchNextMatch();
   void SearchPrevMatch();
   void Restart();
+  // The cell at (col, row) of the text, rows < 0 in the scrollback; null
+  // outside it.
+  auto CellAt(I64 col, I64 row) const -> const VtWindow::Cell *;
+  // The cell under window point (x, y), its column clamped to the text.
+  auto CellUnder(F32 x, F32 y) const -> Vector2i;
+  // The word or line (or cell) at `at`, from `start` to `end` inclusive.
+  void UnitRange(Vector2i at, SelUnit unit, Vector2i &start, Vector2i &end) const;
+  // Selects from the anchor to the unit at `at`.
+  void ExtendSelection(Vector2i at);
   // Writes program output to the screen, keeping the selection on its text.
   void WriteOutput(std::span<U8> bytes);
 
