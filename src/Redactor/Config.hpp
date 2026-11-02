@@ -84,6 +84,14 @@ struct Config
   static constexpr const char *DEFAULT_TERMINAL_COPY_ON_SELECT = "off";
 #endif
   std::string terminal_copy_on_select = DEFAULT_TERMINAL_COPY_ON_SELECT;
+  // The terminal's font file; empty: font_code's (TerminalFont).
+  std::string terminal_font;
+  // The terminal's font size, in the units of the code font's (20 at
+  // ui_scale 1); the terminal's zoom (Ctrl +/- in it) goes on top.
+  static constexpr F32 DEFAULT_TERMINAL_FONT_SIZE = 20.0f;
+  F32 terminal_font_size = DEFAULT_TERMINAL_FONT_SIZE;
+  static constexpr F32 TERMINAL_FONT_SIZE_MIN = 8.0f;
+  static constexpr F32 TERMINAL_FONT_SIZE_MAX = 64.0f;
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   // Whether the Agent panel exists at all: its icon, commands and sessions.
@@ -114,6 +122,8 @@ struct Config
   // Fonts for characters the fonts above don't have, tried before the
   // system's own fallbacks (symbols, CJK, emoji).
   std::vector<std::string> font_fallback;
+  // The font file the terminal uses: terminal_font, else font_code.
+  auto TerminalFont() const -> const std::string & { return terminal_font.empty() ? font_code : terminal_font; }
   bool vim_mode = false;
   // Which side of the window the sidebar is on: "left" or "right".
   std::string sidebar_side = "left";

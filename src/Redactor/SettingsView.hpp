@@ -10,8 +10,9 @@ struct SettingsView {
   std::string editing_command_id;
   bool waiting_for_key = false;
 
-  // The list of installed fonts open under the UI Font or Code Font row.
-  enum class FontPicker { NONE, UI, CODE };
+  // The list of installed fonts open under the UI Font, Code Font or
+  // Terminal Font row.
+  enum class FontPicker { NONE, UI, CODE, TERMINAL };
   FontPicker font_picker = FontPicker::NONE;
   TextInput font_filter;
 

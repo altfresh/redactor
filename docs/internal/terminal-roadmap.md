@@ -72,8 +72,10 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
 
 ## Phase 1: settings (Terminal section in SettingsView)
 
-- [ ] Font family and size of its own (today `font.terminal` reuses
-      `config.font_code`, and `terminal_font_scale` isn't saved).
+- [x] Font family and size of its own: `terminal_font` (empty: the code
+      font) and `terminal_font_size` (20, the code font's), in a Terminal
+      section of Settings. The terminal's zoom (`terminal_font_scale`) goes on
+      top, per window, kept in the session.
 - [ ] Line height, cell padding, bold as bold face or as bright colours.
 - [ ] Scrollback length (hard-coded 5000), cursor style and blink.
 - [ ] Theme presets on top of the existing `terminal.*` colour keys; selection

@@ -321,12 +321,19 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
   }
 
   for (auto [key, out] : {std::pair{"font_ui", &into.font_ui}, std::pair{"font_code", &into.font_code},
-                          std::pair{"font_ui_bold", &into.font_ui_bold}, std::pair{"font_ui_italic", &into.font_ui_italic}}) {
+                          std::pair{"font_ui_bold", &into.font_ui_bold}, std::pair{"font_ui_italic", &into.font_ui_italic},
+                          std::pair{"terminal_font", &into.terminal_font}}) {
     if (std::optional<std::string> font = TomlString(toml, key)) {
       *out = *font;
     } else if (_HasKey(toml, key)) {
       return "invalid value for " + std::string(key);
     }
+  }
+
+  if (std::optional<double> size = _TomlNumber(toml, "terminal_font_size")) {
+    into.terminal_font_size = (F32)*size;
+  } else if (_HasKey(toml, "terminal_font_size")) {
+    return "invalid value for terminal_font_size";
   }
 
   if (std::optional<std::string> cos = TomlString(toml, "terminal_copy_on_select")) {
@@ -637,6 +644,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
   line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
   line(top, "terminal_copy_on_select", terminal_copy_on_select, defaults.terminal_copy_on_select, _TomlString(terminal_copy_on_select));
+  line(top, "terminal_font", terminal_font, defaults.terminal_font, _TomlString(terminal_font));
+  line(top, "terminal_font_size", terminal_font_size, defaults.terminal_font_size, _TomlFloat(terminal_font_size));
   line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
   line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
@@ -844,6 +853,7 @@ auto Config::ClampToValid() -> std::vector<Error>
   };
 
   range("ui_scale", ui_scale, 0.25, 5.0, defaults.ui_scale);
+  range("terminal_font_size", terminal_font_size, TERMINAL_FONT_SIZE_MIN, TERMINAL_FONT_SIZE_MAX, defaults.terminal_font_size);
   choice("editor.autosave", editor.autosave, {"off", "after_delay", "on_focus_change"}, defaults.editor.autosave);
   range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
   range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);

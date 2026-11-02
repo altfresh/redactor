@@ -567,7 +567,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.h3", window.scale*22);
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
-  window.res.pack.SetRenderFontSize("font.terminal", window.scale*20*window.terminal_font_scale);
+  window.res.pack.SetRenderFontSize("font.terminal", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
   window.res.pack.SetRenderFontSize("font.filetree", window.scale*15*window.GetSidebarZoom(SidebarViewKind::FILE_TREE));
   window.res.pack.SetRenderFontSize("font.sidebar", window.scale*20*window.GetSidebarZoom(window.sidebar_view));
   window.res.pack.SetRenderFontSize("font.sidebar.small", window.scale*15*window.GetSidebarZoom(window.sidebar_view));
@@ -876,7 +876,7 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   // The code font at UI size: font.code follows the editor's zoom as well.
   fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
-  fonts.push_back({"font.terminal", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
+  fonts.push_back({"font.terminal", config.TerminalFont(), config.terminal_font_size, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.filetree", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
   fonts.push_back({"font.sidebar", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks});
   fonts.push_back({"font.sidebar.small", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
@@ -1348,7 +1348,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   // 20). Switching phases, rather than resizing one font back and forth, keeps
   // each font's glyph cache intact from frame to frame.
   this->res.pack.SetFontPhase(FontPhase::LAYOUT);
-  this->res.pack.SetLayoutFontSize("font.terminal", 20.0f * this->terminal_font_scale);
+  this->res.pack.SetLayoutFontSize("font.terminal", this->app->config.terminal_font_size * this->terminal_font_scale);
   this->res.pack.SetLayoutFontSize("font.filetree", 15.0f * this->GetSidebarZoom(SidebarViewKind::FILE_TREE));
   this->res.pack.SetLayoutFontSize("font.sidebar", 20.0f * this->GetSidebarZoom(this->sidebar_view));
   this->res.pack.SetLayoutFontSize("font.sidebar.small", 15.0f * this->GetSidebarZoom(this->sidebar_view));

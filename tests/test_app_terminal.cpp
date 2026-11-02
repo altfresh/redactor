@@ -66,6 +66,35 @@ void test_app_terminal_runs_commands()
 }
 REGISTER_TEST(test_app_terminal_runs_commands);
 
+// The terminal's own font and size (Settings > Terminal): a font apart from
+// the code font's, and a bigger size fits fewer columns.
+void test_app_terminal_font_settings()
+{
+  TestApp t;
+  TerminalUI &term = _OpenShell(t);
+  RedactorWindow &w = t.Window();
+  auto family = [&](const char *id) { return std::string(TTF_GetFontFamilyName(w.res.pack.GetFont(id))); };
+  assert(family("font.terminal") == family("font.code"));
+  int cols = term.m_vt.screen_size.x;
+  assert(cols > 0);
+
+  t.app->config.terminal_font = Config::BUNDLED_FONT_UI;
+  t.app->ApplyFonts();
+  t.Frames(2);
+  assert(family("font.terminal") != family("font.code"));
+  assert(family("font.terminal") == family("font.ui"));
+
+  t.app->config.terminal_font = "";
+  t.app->ApplyFonts();
+  t.app->config.terminal_font_size = Config::DEFAULT_TERMINAL_FONT_SIZE * 2;
+  t.Frames(3);
+  assert(family("font.terminal") == family("font.code"));
+  assert(term.m_vt.screen_size.x < cols * 3 / 4);
+  // The editor's code font keeps its size.
+  assert(TTF_GetFontSize(w.res.pack.GetFont("font.code")) < TTF_GetFontSize(w.res.pack.GetFont("font.terminal")));
+}
+REGISTER_TEST(test_app_terminal_font_settings);
+
 // Output past the screen goes to the scrollback, and the wheel scrolls back to it.
 void test_app_terminal_scrollback_and_wheel()
 {
