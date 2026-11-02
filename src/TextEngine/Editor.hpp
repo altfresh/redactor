@@ -17,6 +17,7 @@
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/HexView.hpp"
 #include "TextEngine/ImageView.hpp"
+#include "TextEngine/WebPageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
@@ -168,6 +169,8 @@ struct Editor
   // file without unsaved changes, text a hex tab whose file is text.
   bool ReopenAsHex();
   bool ReopenAsText();
+  // A web page (Browser: Open URL), shown in place of the text; not a file.
+  WebPageView *Web() const { return ContentViewAs<WebPageView>(this->content_view.get()); }
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
