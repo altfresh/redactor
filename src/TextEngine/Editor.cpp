@@ -585,7 +585,7 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   // The text view is hidden behind a table, and scrolling it to the cursor
   // rebuilds every line's highlights: per edit, a table action on a large
   // file took seconds.
-  if (!editor.table_view) _EdFocusCursor(editor);
+  if (!editor.IsTableShown()) _EdFocusCursor(editor);
 }
 
 static
@@ -972,8 +972,9 @@ void _EdShowHex(Editor &editor)
   editor.is_markdown = false;
   editor.is_dirty = false;
   editor.enable_completions = false;
-  editor.hex_view = Box<HexView>::Make();
-  editor.hex_view->Open(editor.file_target.filename);
+  auto hex = Box<HexView>::Make();
+  hex->Open(editor.file_target.filename);
+  editor.content_view = std::move(hex);
 }
 
 Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry)
@@ -1026,8 +1027,9 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   if (is_img(ext)) {
     this->is_dirty = false;
     this->enable_completions = false;
-    this->image_view = Box<ImageView>::Make();
-    this->image_view->Open(*this, resources, filename);
+    auto image = Box<ImageView>::Make();
+    image->Open(*this, resources, filename);
+    this->content_view = std::move(image);
     return;
   }
 
@@ -1106,7 +1108,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
 
 bool Editor::Save()
 {
-  if (this->file_target.is_file && !this->hex_view) {
+  if (this->file_target.is_file && !this->IsHex()) {
     auto text = RefCnt<const std::string>::Make(buffer.GetRange(buffer.GetWholeRange()));
     std::string buf_conv = DocConvToStr(*text, DocConvDir::WRITE, this->doc_info);
     bool existed = FS::GetFileModTime(this->file_target.filename).has_value();
@@ -1141,10 +1143,6 @@ bool Editor::Save()
 
 Editor::~Editor()
 {
-  if (this->image_view) {
-    this->image_view->Close(this->res);
-  }
-
   // Their answers would be written into this editor.
   this->lsp_service.CancelRequests(this);
 
@@ -1224,16 +1222,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     if (input == MergeView::Input::HANDLED) return true;
   }
 
-  if (this->image_view) {
-    return this->image_view->Event(*this, event, resources);
-  }
-  if (this->hex_view) {
-    return this->hex_view->Event(*this, event, resources);
-  }
-
-  // The table handles its own input; keys mustn't edit the hidden text.
-  if (this->table_view) {
-    return this->table_view->Event(*this, event, resources);
+  // The view handles its own input; keys mustn't edit the hidden text.
+  if (this->content_view) {
+    return this->content_view->Event(*this, event, resources);
   }
 
   if (_EdScrollbarEvent(*this, event)) return true;
@@ -1758,7 +1749,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
-    if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->table_view) {
+    if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->IsTableShown()) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(resources, {event.motion.x, event.motion.y});
       
@@ -1966,7 +1957,7 @@ bool Editor::IsFile(std::string_view path) const
 
 LspClient *Editor::GetLSP()
 {
-  if (this->file_target.is_file && !this->hex_view && !this->is_large_file) {
+  if (this->file_target.is_file && !this->IsHex() && !this->is_large_file) {
     return this->lsp_service.GetClient(this->file_target.filename);
   }
 
@@ -2019,7 +2010,7 @@ static void _EdAfterNonTypingEdit(Editor &editor)
 
 void Editor::Undo()
 {
-  if (this->hex_view) return;  // read-only
+  if (this->IsHex()) return;  // read-only
   Doctor::LogInfo("Undo");
   _EdUndo(*this);
   _EdAfterNonTypingEdit(*this);
@@ -2027,7 +2018,7 @@ void Editor::Undo()
 
 void Editor::Redo()
 {
-  if (this->hex_view) return;
+  if (this->IsHex()) return;
   Doctor::LogInfo("Redo");
   _EdRedo(*this);
   _EdAfterNonTypingEdit(*this);
@@ -2258,7 +2249,7 @@ void Editor::RefreshGitBaseline()
   this->git_repo_root.clear();
   this->gutter_diff_dirty = true;
 
-  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff || this->hex_view ||
+  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff || this->IsHex() ||
       this->is_large_file) {
     return;
   }
@@ -2293,7 +2284,7 @@ void Editor::RefreshGitBaseline()
 void Editor::UpdateGutterDiff()
 {
   // A large file's diff would copy and compare all of it every two seconds.
-  if (this->is_diff || this->IsSpecialTab() || this->hex_view || this->is_large_file) {
+  if (this->is_diff || this->IsSpecialTab() || this->IsHex() || this->is_large_file) {
     this->gutter_diffs.clear();
     return;
   }
@@ -2494,15 +2485,11 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  bool replaces_text = this->table_view || this->image_view || this->hex_view;
+  bool replaces_text = (bool)this->content_view;
   if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
   if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
-  if (this->image_view) {
-    this->image_view->Draw(*this, this->rect, gfx, resources);
-  } else if (this->hex_view) {
-    this->hex_view->Draw(*this, this->rect, gfx, resources);
-  } else if (this->table_view) {
-    this->table_view->Draw(*this, this->rect, gfx, resources);
+  if (this->content_view) {
+    this->content_view->Draw(*this, this->rect, gfx, resources);
   } else {
     this->UpdateGutterDiff();
     this->UpdateSymbolHighlights(SDL_GetTicks());
@@ -2523,7 +2510,7 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::ShowAsTable(ResourcePack &resources)
 {
   this->can_show_table = true;
-  if (!this->table_view) this->ToggleTableView(resources);
+  if (!this->IsTableShown()) this->ToggleTableView(resources);
 }
 
 void Editor::ToggleTableView(ResourcePack &resources)
@@ -2532,31 +2519,29 @@ void Editor::ToggleTableView(ResourcePack &resources)
     return;
   }
 
-  if (this->table_view) {
+  if (TableView *table = this->Table()) {
     // Back in the text where the table's active cell is, with any edit kept.
-    this->table_view->CommitEdit(*this);
-    BufferCurs at = this->table_view->ActiveCellCursor(*this);
-    this->table_view = Box<TableView>();
+    table->CommitEdit(*this);
+    BufferCurs at = table->ActiveCellCursor(*this);
+    this->content_view = Box<ContentView>();
     this->cursor_a = this->cursor_b = at;
-  } else {
-    this->table_view = Box<TableView>::Make();
-    this->table_view->Open(*this, resources);
+  } else if (!this->content_view) {  // an image or hex tab has no text to tabulate
+    auto table = Box<TableView>::Make();
+    table->Open(*this, resources);
+    this->content_view = std::move(table);
   }
 }
 
 bool Editor::ReopenAsHex()
 {
-  if (this->hex_view || this->is_dirty || !this->file_target.is_file || this->file_target.filename.empty() ||
+  if (this->IsHex() || this->is_dirty || !this->file_target.is_file || this->file_target.filename.empty() ||
       this->is_diff || this->review || this->merge_view || this->IsSpecialTab()) {
     return false;
   }
-  if (this->image_view) {
-    this->image_view->Close(this->res);
-    this->image_view = Box<ImageView>();
-  } else if (LspClient *lsp_client = this->GetLSP()) {
-    lsp_client->SendCloseFile({.path = this->file_target.filename});
+  if (!this->IsImage()) {
+    if (LspClient *lsp_client = this->GetLSP()) lsp_client->SendCloseFile({.path = this->file_target.filename});
   }
-  this->table_view = Box<TableView>();
+  this->content_view = Box<ContentView>();
   this->buffer = Buffer();
   this->action_log.Clear();
   this->cursor_a = this->cursor_b = {};
@@ -2569,7 +2554,7 @@ bool Editor::ReopenAsHex()
 
 bool Editor::ReopenAsText()
 {
-  if (!this->hex_view || !this->hex_view->head_is_text) return false;
+  if (!this->IsHex() || !this->Hex()->head_is_text) return false;
   const std::string &filename = this->file_target.filename;
   std::optional<FS::FileStamp> stamp = DiskStampOf(filename);
   std::optional<std::string> file = FS::ReadRawFileString(filename);
@@ -2577,13 +2562,13 @@ bool Editor::ReopenAsText()
   DocInfo info = DocDetect(*file);
   if (info.type == DocType::BINARY) return false;  // past the head
 
-  this->hex_view = Box<HexView>();
+  this->content_view = Box<ContentView>();
   DiskRecordBytes(this->disk, stamp, *file);
   _EdNormalizeDocInfo(info);
   this->doc_info = info;
   if (doc_info_override) doc_info_override(filename, this->doc_info);
   std::string ext = std::filesystem::path(filename).extension().string();
-  this->can_show_table = ext == ".csv";
+  this->can_show_table = ext == ".csv" || ext == ".tsv";
   this->is_markdown = ext == ".md" || ext == ".markdown";
   std::string text = DocConvToStr(*file, DocConvDir::READ, info);
   this->buffer.Insert({}, text);
@@ -2607,7 +2592,7 @@ auto Editor::GetCursorRect(ResourcePack &/*res*/) -> Rect
 
 auto Editor::GetCompletions() -> std::vector<std::string>
 {
-  if (this->table_view) {
+  if (this->IsTableShown()) {
     return {};
   }
 

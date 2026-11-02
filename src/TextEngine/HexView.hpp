@@ -3,6 +3,7 @@
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
+#include "TextEngine/ContentView.hpp"
 #include <SDL3/SDL.h>
 #include <filesystem>
 #include <optional>
@@ -16,8 +17,11 @@ struct ResourcePack;
 // A read-only hexdump of a file, shown in place of the text for files that
 // aren't text (or any file, on request). The file is read a page at a time,
 // as rows are shown, so a big one is never held whole.
-struct HexView
+struct HexView : ContentView
 {
+  static constexpr ContentKind KIND = ContentKind::HEX;
+  HexView() : ContentView(KIND) {}
+
   static constexpr U64 BYTES_PER_ROW = 16;
   static constexpr U64 PAGE_BYTES = 8192;
   static constexpr UZ MAX_PAGES = 64;  // pages kept; the least recently used goes
@@ -76,8 +80,8 @@ struct HexView
   // "Offset 0x10 (16): 0x41 = 65 'A'", for the status bar.
   auto StatusText() -> std::string;
 
-  auto Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void;
-  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool;
+  auto Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void override;
+  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool override;
 
 private:
   auto GetPage(U64 index) -> const std::vector<U8> *;

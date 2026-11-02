@@ -17,6 +17,7 @@ static std::string _FormatSize(size_t bytes)
 auto ImageView::Open(Editor &editor, ResourcePack &resources, std::string_view path) -> bool
 {
   (void)editor;
+  this->pack = &resources;
   this->file_path = std::string(path);
   this->fit_mode = true;
   this->pan_x = 0;
@@ -47,6 +48,11 @@ auto ImageView::Open(Editor &editor, ResourcePack &resources, std::string_view p
     this->error_msg = "Could not decode image file";
     return false;
   }
+}
+
+ImageView::~ImageView()
+{
+  if (this->pack) this->Close(*this->pack);
 }
 
 auto ImageView::Close(ResourcePack &resources) -> void

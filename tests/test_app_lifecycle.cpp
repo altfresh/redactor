@@ -5,12 +5,14 @@
 #include "Basics/Paths.hpp"
 #include "Ext/Notify.hpp"
 #include "Ext/UmkaHostApi.hpp"
+#include "Redactor/AgentView.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include "Services/RemoteClient.hpp"
 #include "UI/DeclarativeUi.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <optional>
 
@@ -120,6 +122,34 @@ void test_app_args_agent_mode()
   assert(w.ActiveAgentView().prompt_input.focused);
 }
 REGISTER_TEST(test_app_args_agent_mode);
+
+// With --agent the panel is the window: replies and the prompt use its
+// width, not the (unseen) sidebar's.
+void test_app_agent_mode_uses_window_width()
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake agent");
+  TestApp t({}, "", {"--agent"});
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_acp_agent.py";
+  t.app->config.agent_cmd = {"python3", "-I", script.string()};
+  RedactorWindow &w = t.Window();
+  SDL_SetWindowSize(w.sdl_window, 1200, 800);
+  w.layout.sidebar_width = 260;
+  StartAgent(w, "Custom");
+  AgentView &view = w.ActiveAgentView();
+  assert(t.FramesUntil([&] { return view.client && view.client->state == AcpState::READY; }, 3000));
+  view.prompt_input.focused = true;
+  t.Type("markdown please");
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(t.FramesUntil([&] { return view.client->state == AcpState::READY && !view.client->IsBusy(); }, 3000));
+  t.Frames(3);
+  auto [out_w, out_h] = w.GetOutputSize();
+  F32 window_w = (F32)out_w / w.scale;
+  assert(window_w > 600);
+  assert(!view.markdown.cache.empty());
+  for (const auto &[key, cache] : view.markdown.cache) assert(cache.width > window_w - 100);
+}
+REGISTER_TEST(test_app_agent_mode_uses_window_width);
 
 // The ws://host:port/?token=... form that --connect takes: the app connects to
 // the server, and the server's folder is read over that connection.

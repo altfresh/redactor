@@ -643,7 +643,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         window.RegisterContextZone({.zone = RedactorWindow::ContextZone::EDITOR, .rect = editor->rect, .leaf_id = leaf_id});
         editor->vim_mode = window.app->config.vim_mode;
         // The minimap is its scrollbar (tables have none: see PutDockNode).
-        editor->show_vscrollbar = (!window.minimap.show || editor->CanShowTable()) && !editor->IsImage() && !editor->IsHex();
+        editor->show_vscrollbar = (!window.minimap.show || editor->CanShowTable()) && editor->HasTextContent();
 
         if (editor == window.GetEditor() && window.search_view.pending_nav) {
           window.search_view.pending_nav = false;
@@ -736,7 +736,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       int ei = leaf ? leaf->editor_index : -1;
       auto editor = window.app->editor_controller.GetEditorAt(ei);
       
-      if (editor && !editor->CanShowTable() && !editor->IsImage() && !editor->IsHex()) {
+      if (editor && !editor->CanShowTable() && editor->HasTextContent()) {
         if (leaf == window.dock.GetActiveLeaf()) {
           window.minimap.rect = obj->rect;
         }
