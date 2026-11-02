@@ -173,8 +173,9 @@ Vector2f _CellAt(TerminalUI &term, int col, int row)
           term.m_viewport.y + (row + 0.5f) * term.m_chr_dims.y};
 }
 
-// A mouse event at window point `at`, for the first window.
-SDL_Event _Mouse(TestApp &t, SDL_EventType type, Vector2f at)
+// A mouse event at window point `at`, for the first window. A motion's
+// `held` buttons are down while it moves, as SDL reports them.
+SDL_Event _Mouse(TestApp &t, SDL_EventType type, Vector2f at, SDL_MouseButtonFlags held = 0)
 {
   SDL_Event e{};
   e.type = type;
@@ -182,6 +183,7 @@ SDL_Event _Mouse(TestApp &t, SDL_EventType type, Vector2f at)
     e.motion.windowID = t.WindowID();
     e.motion.x = at.x;
     e.motion.y = at.y;
+    e.motion.state = held;
   } else {
     e.button.windowID = t.WindowID();
     e.button.button = SDL_BUTTON_LEFT;
@@ -211,7 +213,7 @@ void test_app_terminal_drag_select_copies()
   t.Frames(1);
   t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_DOWN, _CellAt(term, 0, row)));
   t.Frames(1);
-  t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 7, row)));
+  t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 7, row), SDL_BUTTON_LMASK));
   t.Frames(1);
   assert(term.selecting);
   t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_UP, _CellAt(term, 7, row)));
