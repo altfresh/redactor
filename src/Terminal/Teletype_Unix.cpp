@@ -17,11 +17,37 @@
 #include <signal.h>
 #include <dirent.h>
 #include <cstdlib>
+#include <cstring>
 #if defined(__linux__)
   #include <sys/syscall.h>
 #endif
 
 extern char **environ;
+
+// The shell's environment: ours, with the variables that say what terminal
+// it's in set to this one. Without them a shell started from Finder (no TERM)
+// thinks it's on a dumb terminal, and one started from another terminal
+// (TERM=foot, TERM_PROGRAM=iTerm.app) asks for that terminal's features.
+static std::vector<std::string> ShellEnvironment()
+{
+  static const char *const OURS[] = {
+    "TERM=xterm-256color",
+    "COLORTERM=truecolor",
+    "TERM_PROGRAM=Redactor",
+  };
+  auto replaced = [](const char *entry) {
+    for (const char *name : {"TERM=", "COLORTERM=", "TERM_PROGRAM=", "TERM_PROGRAM_VERSION="}) {
+      if (strncmp(entry, name, strlen(name)) == 0) return true;
+    }
+    return false;
+  };
+  std::vector<std::string> env;
+  for (char **e = environ; e && *e; e++) {
+    if (!replaced(*e)) env.push_back(*e);
+  }
+  for (const char *entry : OURS) env.push_back(entry);
+  return env;
+}
 
 static void CloseInheritedFds()
 {
@@ -112,6 +138,14 @@ struct TeletypeImpl
     }
     argv.push_back(nullptr);
 
+    // Built before the fork too: the child mustn't allocate.
+    std::vector<std::string> env = ShellEnvironment();
+    std::vector<char *> envp;
+    for (std::string &entry : env) {
+      envp.push_back(entry.data());
+    }
+    envp.push_back(nullptr);
+
     pid_t p = fork();
     if (p == 0) {  // child
       close(master_fd.get());
@@ -132,7 +166,7 @@ struct TeletypeImpl
         chdir(saved_cwd.c_str());
       }
 
-      execve(argv[0], argv.data(), environ);
+      execve(argv[0], argv.data(), envp.data());
       Doctor::Fatal("TeletypeImpl[Unix] execve failed");
     }
 
