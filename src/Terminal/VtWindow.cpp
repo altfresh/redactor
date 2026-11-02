@@ -438,14 +438,22 @@ void _VtFeed(VtWindow &self, U8 byte)
         }
         return;
       }
-      // Invalid continuation — reset and fall through
+      // Cut short: the replacement character, then the byte as itself
       self.utf8_pos = 0;
       self.utf8_len = 0;
+      _VtPrintRune(self, 0xFFFD);
     }
     if (byte >= 0xC2 && byte <= 0xF4) { // multi-byte start
       self.utf8_buf[0] = byte;
       self.utf8_pos = 1;
       self.utf8_len = (byte < 0xE0) ? 2 : (byte < 0xF0) ? 3 : 4;
+      return;
+    }
+    // A byte no UTF-8 character starts with: a continuation byte on its
+    // own, or 0xC0, 0xC1, 0xF5-0xFF. It printed as a Latin-1 character.
+    // (0x9B and 0x9D stay the 8-bit CSI and OSC.)
+    if (byte >= 0x80 && byte != 0x9B && byte != 0x9D && (byte <= 0xC1 || byte >= 0xF5)) {
+      _VtPrintRune(self, 0xFFFD);
       return;
     }
   }
@@ -542,12 +550,20 @@ void _VtFeed(VtWindow &self, U8 byte)
     if (byte >= 0x20 && byte <= 0x2F) {
       // More intermediates (ESC ( " 4): only the first one matters here
     } else if (byte >= 0x30 && byte <= 0x7E) {
-      // SCS: designate a character set to G0 or G1. Others (G2/G3,
-      // DECALN, DOCS) are swallowed with their final byte.
+      // SCS: designate a character set to G0 or G1. Others (G2/G3, DOCS)
+      // are swallowed with their final byte.
       if (self.state.intermediate == '(') {
         self.charsets[0] = byte;
       } else if (self.state.intermediate == ')') {
         self.charsets[1] = byte;
+      } else if (self.state.intermediate == '#' && byte == '8') {
+        // DECALN (vttest's screen alignment test): the screen full of E,
+        // the margins the whole screen, the cursor home.
+        for (auto &c : self.screen) c = {'E'};
+        self.scroll_top = 0;
+        self.scroll_bottom = self.screen_size.y - 1;
+        self.cursor = {0, 0};
+        self.wrap_next = false;
       }
       _VtReset(self);
     } else {
@@ -818,7 +834,9 @@ void _VtFeed(VtWindow &self, U8 byte)
             if (!self.alt_screen_active) {
               self.alt_screen = self.screen;
               self.alt_saved_cursor = self.cursor;
+              // A blank screen; the cursor stays where it was, as in xterm
               _VtClearScreen(self);
+              self.cursor = self.alt_saved_cursor;
               self.alt_screen_active = true;
             }
           } else if (arg == 2004) { /* Bracketed paste mode on */

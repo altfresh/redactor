@@ -179,7 +179,7 @@ void test_vt_sequences()
   std::string enter_alt = "\x1b[?1049h";
   vt.Write({(U8*)enter_alt.data(), enter_alt.size()});
   assert(vt.alt_screen_active);
-  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  assert(vt.cursor.x == 4 && vt.cursor.y == 0); // where it was, as in xterm
 
   std::string exit_alt = "\x1b[?1049l";
   vt.Write({(U8*)exit_alt.data(), exit_alt.size()});
@@ -962,11 +962,12 @@ void test_vt_alt_screen_round_trip()
   _FeedVt(vt, "MAIN");
   assert(vt.cursor.x == 4);
 
+  // A blank screen, the cursor where it was (as in xterm)
   _FeedVt(vt, "\x1b[?1049h");
   assert(vt.alt_screen_active);
-  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  assert(vt.cursor.x == 4 && vt.cursor.y == 0);
   assert(_VtRow(vt, 0).empty());
-  _FeedVt(vt, "ALT");
+  _FeedVt(vt, "\x1b[HALT");
   // Setting it again while on the alt screen keeps the alt content
   _FeedVt(vt, "\x1b[?47h");
   assert(_VtRow(vt, 0) == "ALT");
@@ -1061,7 +1062,7 @@ REGISTER_TEST(test_vt_sgr_styles_keep_colors);
 void test_vt_charsets_and_line_drawing()
 {
   VtWindow vt(20, 2);
-  _FeedVt(vt, "a\x1b(Bb\x1b)0c\x1b#8d\x1b%Ge");
+  _FeedVt(vt, "a\x1b(Bb\x1b)0c\x1b#3d\x1b%Ge");
   assert(_VtRow(vt, 0).substr(0, 5) == "abcde");
 
   // DEC line drawing in G0, then back to ASCII
@@ -1078,6 +1079,19 @@ void test_vt_charsets_and_line_drawing()
   assert(vt.screen[0].rune == 'q');
 }
 REGISTER_TEST(test_vt_charsets_and_line_drawing);
+
+// ESC # 8 (DECALN, vttest's screen alignment test) fills the screen with E,
+// in the default colours, and sends the cursor home with full margins.
+void test_vt_decaln_fills_screen()
+{
+  VtWindow vt(4, 3);
+  _FeedVt(vt, "\x1b[2;3r\x1b[31m\x1b[3;3Hx\x1b#8");
+  for (int y = 0; y < 3; y++) assert(_VtRow(vt, y) == "EEEE");
+  assert(vt.screen[10].fg.kind == TermColor::Kind::TEXT && vt.screen[10].attrs == 0);
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  assert(vt.scroll_top == 0 && vt.scroll_bottom == 2);
+}
+REGISTER_TEST(test_vt_decaln_fills_screen);
 
 // DCS, APC, PM and SOS strings (XTGETTCAP, DECRQSS, sixel, kitty graphics)
 // printed their contents as text.
@@ -1376,11 +1390,22 @@ void test_vt_utf8_split_across_writes()
   assert(vt.screen[1].rune == 0x4E2D);
   assert(vt.cursor.x == 3);
 
-  // A lead byte followed by a non-continuation byte is dropped; the byte
-  // after it is printed
+  // A lead byte followed by a non-continuation byte is a U+FFFD, and the
+  // byte after it prints as itself
   _FeedVt(vt, "\xC3" "Q");
-  assert(vt.screen[3].rune == 'Q');
-  assert(vt.cursor.x == 4);
+  assert(vt.screen[3].rune == 0xFFFD && vt.screen[4].rune == 'Q');
+  assert(vt.cursor.x == 5);
+
+  // So is a byte no character starts with: a lone continuation byte (it
+  // printed as Latin-1, here a ©), 0xC0 or 0xFF
+  _FeedVt(vt, "\r\n\xA9" "a\xC0\xFF" "b");
+  assert(_VtRow(vt, 1) == "?a??b");
+  assert(vt.screen[10].rune == 0xFFFD && vt.screen[12].rune == 0xFFFD && vt.screen[13].rune == 0xFFFD);
+
+  // A sequence cut short by an escape: U+FFFD, then the escape works
+  VtWindow esc(10, 2);
+  _FeedVt(esc, "\xE4\xB8\x1b[31mz");
+  assert(esc.screen[0].rune == 0xFFFD && esc.screen[1].rune == 'z' && esc.screen[1].fg.kind == TermColor::Kind::RED);
 }
 REGISTER_TEST(test_vt_utf8_split_across_writes);
 
