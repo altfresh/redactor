@@ -273,6 +273,44 @@ void RegisterLayoutCommands(RedactorApp &app)
     .in_terminal = true,
   });
 
+  // Shell integration (OSC 133 prompt marks; fish, and zsh or bash with
+  // their integration scripts, send them).
+  reg.Register({
+    .id = "terminal.action.previousPrompt",
+    .title = "Terminal: Go to Previous Prompt",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+Shift+Up",
+    .execute = [](CommandContext &ctx) {
+      return ctx.window->terminal_ui && ctx.window->terminal_ui->JumpToPrompt(-1);
+    },
+    .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "terminal.action.nextPrompt",
+    .title = "Terminal: Go to Next Prompt",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+Shift+Down",
+    .execute = [](CommandContext &ctx) {
+      return ctx.window->terminal_ui && ctx.window->terminal_ui->JumpToPrompt(1);
+    },
+    .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "terminal.action.selectCommandOutput",
+    .title = "Terminal: Select Command Output",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+Shift+Alt+Up",
+    .execute = [](CommandContext &ctx) {
+      return ctx.window->terminal_ui && ctx.window->terminal_ui->SelectCommandOutput();
+    },
+    .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
+    .in_terminal = true,
+  });
+
   reg.Register({
     .id = "fileTree.action.zoomIn",
     .title = "File Tree: Zoom In",

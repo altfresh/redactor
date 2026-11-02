@@ -1249,6 +1249,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   bool panel_shown = this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->layout.show_sidebar_panel;
   this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());
   this->app->dap.Update();
+  this->PumpTerminals();
   FlushOpenFileQueue(*this);
   // Commands given with --command, once the first frame is up.
   if (!this->app->startup_commands.empty()) {

@@ -32,6 +32,7 @@ struct VtState
   bool is_eq = false;      // CSI = c (Tertiary DA)
   U8   string_kind = 0;    // STRING: the byte after ESC ('P' a DCS)
   bool osc_bel = false;    // the OSC ended with BEL, so its reply does too
+  bool osc_overflow = false; // the OSC was longer than osc_buf keeps
   U8   intermediate = 0;   // Intermediate byte (0x20-0x2F), e.g. SP before q in DECSCUSR
   // Bit i: param i followed a ':' (a sub-parameter of the one before, as in
   // SGR 38:2::r:g:b), not a ';'.
@@ -87,6 +88,12 @@ struct VtWindow
   static constexpr U16 ATTR_UNDERLINE_MASK = 7 << ATTR_UNDERLINE_SHIFT;
   enum class Underline : U8 { None = 0, Single, Double, Curly, Dotted, Dashed };
   static auto UnderlineOf(U16 attrs) -> Underline { return (Underline)((attrs & ATTR_UNDERLINE_MASK) >> ATTR_UNDERLINE_SHIFT); }
+  // Shell integration marks (OSC 133), on a row's first cell so they move
+  // with the row: a prompt starts on it (A), a command's output does (C).
+  // Printing or erasing over the cell keeps them.
+  static constexpr U16 ATTR_PROMPT = 1 << 12;
+  static constexpr U16 ATTR_OUTPUT = 1 << 13;
+  static constexpr U16 ATTR_MARKS = ATTR_PROMPT | ATTR_OUTPUT;
 
   // The visible cells. Rows are reached through a row table, so scrolling
   // (a region, IL, DL) moves row numbers instead of every cell below.
@@ -171,6 +178,19 @@ struct VtWindow
   std::vector<U8> feed;
   std::vector<U8> response;
   std::string title;
+  // CSI 22 t pushes the title, CSI 23 t pops it (at most 10 kept).
+  std::vector<std::string> title_stack;
+  // OSC 7: the shell's directory, from file://host/path (decoded), and the
+  // host it named (empty if none).
+  std::string cwd;
+  std::string cwd_host;
+  // For TerminalUI and the window to take: text a program put on the
+  // clipboard (OSC 52; target 'c' the clipboard, 'p' the primary selection),
+  // and notifications it sent (OSC 9, OSC 777;notify).
+  struct ClipboardWrite { char target = 'c'; std::string text; };
+  std::vector<ClipboardWrite> clipboard_writes;
+  struct Notification { std::string title; std::string body; };
+  std::vector<Notification> notifications;
   std::string osc_buf; // an OSC's text, or a DCS's (at most 4096 bytes)
   // Tab stops, one flag a column (every 8th at first and in new columns);
   // HTS sets one, TBC clears them.

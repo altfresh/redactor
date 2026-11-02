@@ -391,3 +391,38 @@ void test_app_terminal_tabs_split_and_close()
   assert(w.GetActiveTerminal() != &first);
 }
 REGISTER_TEST(test_app_terminal_tabs_split_and_close);
+
+// Shell integration through a real shell: OSC 52 puts text on the
+// clipboard; a tab in the background still reads its shell, so its
+// notification (OSC 777) shows as a toast; OSC 7 sends a new tab to the
+// shell's directory, unless it names another host.
+void test_app_terminal_shell_integration()
+{
+  TestApp t;
+  TerminalUI &first = _OpenShell(t);
+  RedactorWindow &w = t.Window();
+  assert(SDL_SetClipboardText("") == true);
+  _Run(t, "printf '\\033]52;c;%s\\007' \"$(printf clip-me | base64)\"");
+  assert(t.FramesUntil([&] { return _Clipboard() == "clip-me"; }, 2000));
+
+  _Run(t, "sleep 0.3; printf '\\033]777;notify;Build;done\\007'");
+  std::filesystem::path dir = t.workspace / "sub dir";
+  std::filesystem::create_directories(dir);
+  std::string encoded;
+  for (char ch : dir.string()) encoded += ch == ' ' ? std::string("%20") : std::string(1, ch);
+  first.OnRemoteOutput("\x1b]7;file://localhost" + encoded + "\x07");
+  assert(t.Command("workbench.action.newTerminal"));
+  TerminalUI *second = w.GetActiveTerminal();
+  assert(second && second != &first && second->cwd == dir.string());
+  assert(t.FramesUntil([&] {
+    return !w.toasts.toasts.empty() && w.toasts.toasts.back().text == "Build: done";
+  }, 2000));
+  // Clicking it goes back to that tab
+  w.toasts.toasts.back().on_click();
+  assert(w.GetActiveTerminal() == &first);
+
+  first.OnRemoteOutput("\x1b]7;file://elsewhere.example" + encoded + "\x07");
+  assert(t.Command("workbench.action.newTerminal"));
+  assert(w.GetActiveTerminal()->cwd != dir.string());
+}
+REGISTER_TEST(test_app_terminal_shell_integration);

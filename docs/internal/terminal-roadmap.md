@@ -167,10 +167,24 @@ Code: `src/Terminal/VtWindow.cpp` (parser and screen state),
       OSC 4 (palette), answered with the colours drawn, ended as asked (BEL
       or ST). Neovim and fish detect light or dark from them. Setting colours
       by OSC isn't supported yet.
-- [ ] OSC 7 cwd (new tabs open there), OSC 8 hyperlinks, OSC 52
-      clipboard, OSC 133 prompt marks (jump between prompts, select a
-      command's output), OSC 9/777 notifications (an agent run finished),
-      title stack `CSI 22/23 t`.
+- [x] OSC:
+      - 7: the shell's directory; a new tab opens there (a local shell's
+        only: another host's is ignored);
+      - 52: programs (vim, tmux, one over ssh) put text on the clipboard or
+        the primary selection, up to 4 MB of base64; reading it isn't
+        allowed;
+      - 133 prompt marks (A, C), kept on the row's first cell:
+        Terminal: Go to Previous / Next Prompt (Ctrl+Shift+Up / Down) and
+        Select Command Output (Ctrl+Shift+Alt+Up); without marks the keys
+        go to the program;
+      - 9 and 777;notify: a toast (clicking it shows the tab), and the
+        window flashes when it isn't focused. ConEmu's `9;n;` (progress)
+        is ignored;
+      - title stack `CSI 22/23 t` (10 deep).
+      Background tabs now read their shell every frame (they waited until
+      drawn), so their titles and notifications keep up.
+- [ ] OSC 8 hyperlinks: a link per cell (Cell is 32 bytes; needs a link
+      table and an id in the cell).
 - [ ] Keyboard: kitty keyboard protocol (`CSI > u`), modifyOtherKeys.
 - [ ] Unicode: combining marks (dropped today), grapheme clusters and ZWJ
       emoji, a generated width table, IME pre-edit (`SDL_EVENT_TEXT_EDITING`).
