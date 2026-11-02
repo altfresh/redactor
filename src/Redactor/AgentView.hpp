@@ -265,6 +265,7 @@ bool NewAgentView(RedactorWindow &window, const std::string &choice = "");
 void CloseAgentView(RedactorWindow &window, size_t index);
 // The panel: tab strip, then the active session.
 void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui);
+F32 AgentOnlyPanelWidth(RedactorWindow &window);
 // Called every frame for every session, shown or not.
 void UpdateAgentViews(RedactorWindow &window);
 static constexpr size_t MAX_AGENT_VIEWS = 8;

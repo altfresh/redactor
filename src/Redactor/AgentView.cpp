@@ -1222,10 +1222,12 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
   return false;
 }
 
-// The panel's width in UI units: the sidebar's, or with --agent the whole window's.
+// The panel's width in UI units: the sidebar's, or with --agent the whole
+// window's (its share of it with a file open beside it).
 static F32 _AgentPanelWidth(RedactorWindow &window)
 {
   if (window.ActiveAgentView().host.agentOnly() && window.scale > 0) {
+    if (window.GetEditor()) return AgentOnlyPanelWidth(window);
     auto [out_w, out_h] = window.GetOutputSize();
     return (F32)out_w / window.scale;
   }
@@ -1335,6 +1337,14 @@ void AgentView::BeginBottomCards(RedactorWindow &window, UiBuilder &ui)
     this->bottom_hash = ui.current->hash;
     ui.SetDims(ui.DimProp(1), this->bottom_cap > 0 ? ui.DimPx(this->bottom_cap) : ui.DimAuto());
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+}
+
+// Agent mode with a file open beside the panel: the panel's share of the window.
+F32 AgentOnlyPanelWidth(RedactorWindow &window)
+{
+  auto [out_w, out_h] = window.GetOutputSize();
+  F32 total = window.scale > 0 ? (F32)out_w / window.scale : (F32)out_w;
+  return Math::Min(total * 0.6f, Math::Max(window.layout.sidebar_width, total * 0.4f));
 }
 
 // The tab strip: a tab per session, and "+" for another. A dot shows what a
