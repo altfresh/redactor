@@ -9,6 +9,7 @@
 #include "UI/TextInput.hpp"
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct Config;
@@ -121,12 +122,24 @@ struct AgentView
   static constexpr int PICKER_CONTEXT = -9;  // what the next prompt carries (not choices)
   static constexpr int PICKER_MORE = -10;    // the rarely used header buttons; a pick opens that picker
   static constexpr int PICKER_RULE_EDIT = -11; // one permission rule (rule_edit): flip decision, widen, remove
+  static constexpr int PICKER_ATTACH = -12;  // the footer's "+": the current file or the selection
+  // "More" rows that do something rather than open a picker.
+  static constexpr int MORE_FIND = -20;
+  static constexpr int MORE_COMPACT = -21;
+  static constexpr int MORE_CLEAR = -22;
   size_t rule_edit = 0;
   // How many of them History shows; "Show more" adds a page (and has the
   // agent send its next page once the ones it sent run out).
   static constexpr size_t SESSIONS_PAGE = 30;
   size_t sessions_shown = SESSIONS_PAGE;
   int open_picker = PICKER_NONE;
+  // The open picker belongs to the footer under the prompt (an option chip,
+  // "+", usage) and is drawn over it, not under the header.
+  bool picker_below = false;
+  // How many of the agent's options fit in the footer as chips, in order; the
+  // rest are rows of "More". Worked out each frame before the header draws.
+  size_t chips_shown = 0;
+  F32 chip_cap = 0; // the widest a chip's value is drawn, so that they fit
   // The open picker has the keyboard (nothing behind the panel gets keys):
   // Up/Down and Tab/Shift+Tab move picker_highlight, Enter picks that row (on
   // the next frame, which knows the rows), Escape goes back a level
@@ -168,6 +181,9 @@ struct AgentView
 
   // Thoughts and tool output start collapsed; keyed by entry index.
   std::unordered_map<size_t, bool> expanded;
+  // Long tool titles (commands) and permission questions shown whole, by
+  // their wrap_cache key; they start cut to a few lines.
+  std::unordered_set<U64> unfolded;
   // The plan card's folded-away completed steps are showing.
   bool plan_done_open = false;
 
@@ -197,8 +213,8 @@ struct AgentView
   // the agent was replaced: Draw stops there and draws the new one next frame.
   struct MoreEntry
   {
-    const char *label;
-    int picker;
+    std::string label;
+    int picker; // a picker to open, an option's index, or a MORE_* action
   };
   std::vector<MoreEntry> MoreEntries(const AcpClient &agent) const;
   bool DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width); // true: "New"
@@ -214,13 +230,17 @@ struct AgentView
   void DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawPlan(UiBuilder &ui, AcpClient &agent, F32 width);
-  void DrawUsageLine(UiBuilder &ui, AcpClient &agent, F32 width);
   void BeginBottomCards(RedactorWindow &window, UiBuilder &ui);
-  bool DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  bool DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width); // a failure, and Restart
   void DrawQueuedPrompt(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
-  void DrawPromptRow(RedactorWindow &window, UiBuilder &ui);
+  void DrawPromptRow(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  // Under the prompt, on one row: "+", the option chips, what the agent is
+  // doing, and usage.
+  void DrawFooter(UiBuilder &ui, AcpClient &agent, F32 width);
+  size_t FittingChips(UiBuilder &ui, const AcpClient &agent, F32 width);
+  void OpenFind();
   // Sends the prompt box's text. Returns false when it couldn't be sent.
   bool Submit(RedactorWindow &window);
   // Keys and text for the prompt while it has focus. True if used.

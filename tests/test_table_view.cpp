@@ -31,7 +31,7 @@ struct TableFixture
     ed.ToggleTableView(res);
     Draw();
   }
-  TableView &tv() { return *ed.table_view; }
+  TableView &tv() { return *ed.Table(); }
   void Draw()
   {
     GfxBuilder gfx = GfxBuilder::Begin(&gfx_buf);
@@ -216,7 +216,7 @@ void test_table_toggle_off_puts_cursor_on_active_cell()
   TableFixture f("a,b\n1,\xC3\xA9x\n");
   f.tv().Select(1, 1, false);
   f.ed.ToggleTableView(f.res);
-  assert(!f.ed.table_view);
+  assert(!f.ed.IsTableShown());
   assert(f.ed.cursor_a.line == 1 && f.ed.cursor_a.column == 2);
 }
 REGISTER_TEST(test_table_toggle_off_puts_cursor_on_active_cell);
@@ -384,15 +384,15 @@ void test_table_settings_saved_per_file()
   };
 
   Editor *first = open();
-  first->table_view->HideColumns(0, 0);
+  first->Table()->HideColumns(0, 0);
   controller.SaveTableSettings();
-  assert(!first->table_view->settings_changed);
+  assert(!first->Table()->settings_changed);
   controller.editors.clear();
 
   Editor *again = open();
-  assert(!again->table_view->IsHidden(0));
+  assert(!again->Table()->IsHidden(0));
   controller.LoadTableSettings(*again);
-  assert(again->table_view->IsHidden(0));             // the same file: its settings come back
+  assert(again->Table()->IsHidden(0));             // the same file: its settings come back
   controller.editors.clear();
   std::remove(db.c_str());
 }
@@ -859,8 +859,8 @@ void test_table_opens_tsv()
   auto ed = Box<Editor>::Make(lsp, hl, res, registry, "/proj/data.tsv", std::string_view("a\tb, c\n1\t2\n"));
   assert(ed->CanShowTable());
   ed->ToggleTableView(res);
-  assert(ed->table_view->index.delimiter == '\t');
-  assert(ed->table_view->index.Cell(ed->buffer, 0, 1) == "b, c");
+  assert(ed->Table()->index.delimiter == '\t');
+  assert(ed->Table()->index.Cell(ed->buffer, 0, 1) == "b, c");
   assert(ed->buffer.GetRange(ed->buffer.GetWholeRange()) == "a\tb, c\n1\t2\n");  // tabs stay tabs
 }
 REGISTER_TEST(test_table_opens_tsv);

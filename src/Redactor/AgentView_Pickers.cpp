@@ -113,28 +113,6 @@ static std::string _AgentCost(const AcpUsage &usage)
   return _AgentCost(usage.cost, usage.currency);
 }
 
-// "48.2k / 200k (24%)  ·  $0.31": whatever the agent has reported.
-static std::string _AgentUsageSummary(const AcpUsage &usage)
-{
-  std::string out;
-  if (usage.context_used) {
-    out = _AgentCount(usage.context_used);
-    if (usage.context_size) {
-      out += " / " + _AgentCount(usage.context_size) +
-             TempStringBuf::Fmt(" (%d%%)", (int)(100.0 * usage.context_used / usage.context_size)).data;
-    } else {
-      out += " tokens";
-    }
-  } else if (usage.input_tokens || usage.output_tokens) {
-    out = _AgentCount(usage.input_tokens + usage.output_tokens) + " tokens";
-  }
-  if (!usage.currency.empty()) {
-    if (!out.empty()) out += "  \xC2\xB7  "; // ·
-    out += _AgentCost(usage);
-  }
-  return out;
-}
-
 // Amber from 80% full, red from 95%.
 static Rgba _AgentUsageColor(const AcpUsage &usage)
 {
@@ -173,15 +151,6 @@ static std::vector<std::string> _AgentContextLines(const AcpClient &agent)
   return lines;
 }
 
-// "Today: 38.4k tokens · $0.62", for a session that has used nothing yet.
-static std::string _AgentHistorySummary(const UsageHistory &history)
-{
-  UsageTotals totals = history.Since(UsageHistory::DateOf(std::time(nullptr)), 1);
-  std::string out = "Today: " + _AgentCount(totals.Tokens()) + " tokens";
-  if (!totals.currency.empty()) out += "  ·  " + _AgentCost(totals.cost, totals.currency);
-  return out;
-}
-
 // The breakdown the usage popup lists, one line each.
 static std::vector<std::string> _AgentUsageLines(const AcpUsage &usage, const UsageHistory &history)
 {
@@ -208,109 +177,88 @@ static std::vector<std::string> _AgentUsageLines(const AcpUsage &usage, const Us
   return lines;
 }
 
-// The "More" entries: the rarely used pickers, listed when it is open.
+// The "More" entries: the rarely used actions and pickers, and the agent's
+// options that don't fit in the footer, listed when it is open.
 std::vector<AgentView::MoreEntry> AgentView::MoreEntries(const AcpClient &agent) const
 {
   std::vector<MoreEntry> more_entries;
+  more_entries.push_back({"Find in transcript  (Ctrl+F)", MORE_FIND});
+  auto offers = [&agent](const char *name) {
+    return std::any_of(agent.commands.begin(), agent.commands.end(),
+                       [name](const AcpSlashCommand &command) { return command.name == name; });
+  };
+  // Compact summarizes the context in place, Clear empties it: not mid-turn.
+  if (agent.state == AcpState::READY && offers("compact")) more_entries.push_back({"Compact context", MORE_COMPACT});
+  if (agent.state == AcpState::READY && offers("clear")) more_entries.push_back({"Clear context", MORE_CLEAR});
+  for (size_t i = this->chips_shown; i < agent.config_options.size(); i++) {
+    const AcpConfigOption &option = agent.config_options[i];
+    more_entries.push_back({option.name + ": " + option.ValueName(), (int)i});
+  }
   more_entries.push_back({"Templates", PICKER_TEMPLATES});
   more_entries.push_back({"Context", PICKER_CONTEXT});
   if (this->choice == "Claude Code") more_entries.push_back({"Config", PICKER_CONFIG});
   if (!agent.permission_rules.empty() || !agent.auto_decisions.empty()) more_entries.push_back({"Rules", PICKER_RULES});
+  if (!this->error_log.empty()) more_entries.push_back({"Error log", PICKER_ERRORS});
   return more_entries;
 }
 
+void AgentView::OpenFind()
+{
+  this->find_open = true;
+  this->find_input = TextInput{};
+  this->find_input.focused = true;
+  this->prompt_input.focused = false;
+  this->open_picker = PICKER_NONE;
+}
 
-// Header: which agent (a picker), its settings (one picker each), new session.
+// Header, one row: which agent (a picker), then History, New and More.
 // True when "New" was clicked: the caller restarts the agent.
 bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width)
 {
   bool restart = false;
-  // A long name or value is cut; the "v" that marks a picker stays. These
-  // rows are straight in the panel, with the room a card's padding takes.
-  F32 arrow_w = _AgentElementWidth(*this, ui, MD_PLAIN, "  v");
-  F32 row_w = width + 24;
-  ui.BeginColumn();
+  auto toggle_picker = [this](int picker) {
+    this->open_picker = this->open_picker == picker ? PICKER_NONE : picker;
+    this->picker_below = false;
+  };
+  // Reopening a session replaces the transcript, so not mid-turn.
+  bool has_history = agent.can_list_sessions && agent.can_load_sessions;
+  bool idle = agent.state == AcpState::READY;
+  // Lit while it or one of the pickers it opens is showing; red while there are errors to see.
+  bool more_active = this->open_picker == PICKER_MORE;
+  for (const MoreEntry &entry : more_entries) more_active = more_active || this->open_picker == entry.picker;
+  Rgba more_color = more_active ? AGENT_LINK : !this->error_log.empty() ? AGENT_ERROR : AGENT_TEXT;
+
+  // The name gets what the buttons leave (they're its padding and label each).
+  // Straight in the panel: the room a card's padding would take is the row's.
+  F32 buttons_w = 0;
+  for (const char *label : {"History", "New", "More"}) {
+    if (label[0] == 'H' && !has_history) continue;
+    buttons_w += _AgentElementWidth(*this, ui, MD_PLAIN, label) + 10;
+  }
+  F32 name_w = width + 24 - buttons_w - _AgentElementWidth(*this, ui, MD_PLAIN, "  v") - 16;
+  ui.BeginRow();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    ui.BeginColumn();
-      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      ui.BeginRow();
-        ui.SetID("agent_choice");
-        ui.SetPointerCursor();
-        if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
-        if (ui.IsClicked()) {
-          this->open_picker = this->open_picker == PICKER_AGENT ? PICKER_NONE : PICKER_AGENT;
-        }
-        std::string name = this->choice;
-        if (!agent.agent_name.empty() && agent.agent_name != name) name += " (" + agent.agent_name + ")";
-        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", name, row_w - arrow_w) + "  v", AGENT_TEXT);
-      ui.End();
-      for (size_t i = 0; i < agent.config_options.size(); i++) {
-        const AcpConfigOption &option = agent.config_options[i];
-        ui.BeginRow();
-          ui.SetID(TempStringBuf::Fmt("agent_option_%zu", i).data);
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetPointerCursor();
-          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
-          if (ui.IsClicked()) {
-            this->open_picker = this->open_picker == (int)i ? PICKER_NONE : (int)i;
-          }
-          std::string label = option.name + ": ";
-          ui.MediaText("font.ui", label, AGENT_DIM);
-          F32 value_w = row_w - _AgentElementWidth(*this, ui, MD_PLAIN, label) - arrow_w;
-          ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", option.ValueName(), value_w) + "  v", AGENT_LINK);
-        ui.End();
-      }
+    ui.BeginRow();
+      ui.SetID("agent_choice");
+      ui.SetPointerCursor();
+      ui.SetPadding(5, 3);
+      if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+      if (ui.IsClicked()) toggle_picker(PICKER_AGENT);
+      std::string name = this->choice;
+      if (!agent.agent_name.empty() && agent.agent_name != name) name += " (" + agent.agent_name + ")";
+      ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", name, name_w) + "  v", AGENT_TEXT);
     ui.End();
-    // Buttons under the name, wrapped onto more rows when the panel is narrow.
-    struct HeaderButton
-    {
-      std::string label;
-      const char *id;
-      Rgba color;
-      std::function<void()> on_click;
-    };
-    std::vector<HeaderButton> buttons;
-    auto toggle_picker = [this](int picker) { this->open_picker = this->open_picker == picker ? PICKER_NONE : picker; };
-    if (agent.can_list_sessions && agent.can_load_sessions) {
-      // Reopening a session replaces the transcript, so not mid-turn.
-      bool idle = agent.state == AcpState::READY;
-      buttons.push_back({"History", "agent_history", idle ? AGENT_TEXT : AGENT_DIM, [this, &agent, idle, toggle_picker]() {
-        if (!idle) return;
-        toggle_picker(PICKER_SESSIONS);
-        if (this->open_picker == PICKER_SESSIONS) {
-          this->sessions_shown = SESSIONS_PAGE;
-          agent.ListSessions();
-        }
-      }});
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.End();
+    if (has_history && _AgentLink(ui, "History", "agent_history", idle ? AGENT_TEXT : AGENT_DIM) && idle) {
+      toggle_picker(PICKER_SESSIONS);
+      if (this->open_picker == PICKER_SESSIONS) {
+        this->sessions_shown = SESSIONS_PAGE;
+        agent.ListSessions();
+      }
     }
-    buttons.push_back({"Find", "agent_find", this->find_open ? AGENT_LINK : AGENT_TEXT, [this]() {
-      this->find_open = !this->find_open;
-      this->find_input = TextInput{};
-      this->find_input.focused = this->find_open;
-      this->prompt_input.focused = !this->find_open;
-    }});
-    // Summarizes the context in place: the transcript stays, so not mid-turn.
-    bool offers_compact = std::any_of(agent.commands.begin(), agent.commands.end(),
-                                      [](const AcpSlashCommand &command) { return command.name == "compact"; });
-    if (offers_compact && agent.state == AcpState::READY) {
-      buttons.push_back({"Compact", "agent_compact", AGENT_TEXT, [&agent]() { agent.SendPrompt("/compact"); }});
-    }
-    // Empties the context: the transcript goes, so not mid-turn either.
-    bool offers_clear = std::any_of(agent.commands.begin(), agent.commands.end(),
-                                    [](const AcpSlashCommand &command) { return command.name == "clear"; });
-    if (offers_clear && agent.state == AcpState::READY) {
-      buttons.push_back({"Clear", "agent_clear", AGENT_TEXT, [this, &agent]() {
-        agent.SendPrompt("/clear");
-        this->expanded.clear();
-        this->follow = true;
-      }});
-    }
-    // Stays in the header while there are errors to see (red), else it has nothing to show.
-    if (!this->error_log.empty()) {
-      buttons.push_back({"Log", "agent_error_log", this->open_picker == PICKER_ERRORS ? AGENT_LINK : AGENT_ERROR,
-                         [toggle_picker]() { toggle_picker(PICKER_ERRORS); }});
-    }
-    buttons.push_back({"New", "agent_new", AGENT_TEXT, [this, &restart]() {
+    if (_AgentLink(ui, "New", "agent_new")) {
       // A clean panel: the recovery note and the resume belong to the old session,
       // and the tab's title is its first prompt (history.front()).
       this->recovery_note.clear();
@@ -319,40 +267,8 @@ bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<Mo
       this->history_pos = -1;
       this->history_draft.clear();
       restart = true;
-    }});
-    // Lit while it or one of the pickers it opens is showing.
-    bool more_active = this->open_picker == PICKER_MORE;
-    for (const MoreEntry &entry : more_entries) more_active = more_active || this->open_picker == entry.picker;
-    buttons.push_back({"More", "agent_more", more_active ? AGENT_LINK : AGENT_TEXT,
-                       [toggle_picker]() { toggle_picker(PICKER_MORE); }});
-
-    // Each button is its label, the button's padding and border, and the gap after it.
-    constexpr F32 BUTTON_EXTRA = 16 + 2 + 6;
-    TTF_Font *button_font = ui.res->GetFont("font.ui");
-    F32 row_width = 0;
-    bool row_open = false;
-    int rows = 0;
-    for (const HeaderButton &button : buttons) {
-      int label_w = 0;
-      if (button_font) TTF_MeasureString(button_font, button.label.data(), button.label.size(), 0, &label_w, nullptr);
-      F32 button_w = label_w + BUTTON_EXTRA;
-      if (row_open && row_width + button_w > width) {
-        ui.End();
-        row_open = false;
-      }
-      if (!row_open) {
-        if (rows > 0) ui.InsertGap(0, 4);
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-        row_open = true;
-        rows++;
-        row_width = 0;
-      }
-      if (_AgentButton(ui, button.label, button.id, button.color)) button.on_click();
-      ui.InsertGap(6, 0);
-      row_width += button_w;
     }
-    if (row_open) ui.End();
+    if (_AgentLink(ui, "More", "agent_more", more_color)) toggle_picker(PICKER_MORE);
   ui.End();
   return restart;
 }
@@ -424,7 +340,12 @@ void AgentView::PickerRows(UiBuilder &ui, const AcpClient &agent, const std::vec
     }
     picker_names.push_back("Save current prompt as a template");
   } else if (this->open_picker == PICKER_MORE) {
-    for (const MoreEntry &entry : more_entries) picker_names.push_back(entry.label);
+    for (const MoreEntry &entry : more_entries) picker_names.push_back(_AgentTruncate(ui, "font.ui", entry.label, width - 24));
+  } else if (this->open_picker == PICKER_ATTACH) {
+    // Fixed rows (HandlePick goes by index); one with nothing to add says so.
+    AgentSelection selection = this->host.selection();
+    picker_names.push_back(selection.has_file ? "Add current file" : "Add current file (no file open)");
+    picker_names.push_back(selection.has_file && !selection.text.empty() ? "Add selection" : "Add selection (nothing selected)");
   } else if (this->open_picker == PICKER_USAGE) {
     picker_names = _AgentUsageLines(agent.usage, agent.usage_history);
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
@@ -466,7 +387,23 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
       return true; // the client was replaced; draw it next frame
     }
   } else if (picker == PICKER_MORE) {
-    if ((size_t)picked < more_entries.size()) this->open_picker = more_entries[picked].picker;
+    int entry = (size_t)picked < more_entries.size() ? more_entries[picked].picker : PICKER_NONE;
+    if (entry == MORE_FIND) {
+      this->OpenFind();
+    } else if (entry == MORE_COMPACT) {
+      agent.SendPrompt("/compact");
+    } else if (entry == MORE_CLEAR) {
+      agent.SendPrompt("/clear");
+      this->expanded.clear();
+      this->unfolded.clear();
+      this->follow = true;
+    } else {
+      this->open_picker = entry;
+    }
+  } else if (picker == PICKER_ATTACH) {
+    if (picked == 0) this->AddCurrentFile();
+    if (picked == 1) this->AddSelection();
+    this->prompt_input.focused = true;
   } else if (picker == PICKER_SESSIONS) {
     size_t shown = Math::Min(this->sessions_shown, agent.sessions.size());
     if ((size_t)picked == shown && shown > 0) {
@@ -702,26 +639,18 @@ bool AgentView::DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &age
   return false;
 }
 
-void AgentView::DrawUsageLine(UiBuilder &ui, AcpClient &agent, F32 width)
+// The footer's usage: how full the context is, else the tokens or the cost
+// so far; "Usage" with only earlier days to show. Empty: nothing to show.
+static std::string _AgentUsageShort(const AcpClient &agent)
 {
-  // Usage: context fill and cost; click for the breakdown.
-  // Also shown with nothing used yet in this session, so the history stays reachable after a restart.
-  bool has_history = agent.usage_history.Since(UsageHistory::DateOf(std::time(nullptr)), 30).sessions > 0;
-  if (agent.usage.Any() || has_history) {
-    ui.InsertGap(0, 4);
-    ui.BeginRow();
-      ui.SetID("agent_usage");
-      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      ui.SetPointerCursor();
-      if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
-      if (ui.IsClicked()) this->open_picker = this->open_picker == PICKER_USAGE ? PICKER_NONE : PICKER_USAGE;
-      ui.BeginColumn();
-        ui.SetDims(ui.DimProp(1), ui.DimAuto());
-        // Wrapped, not cut: the cost comes last. Not in a card, so its padding is room too.
-        std::string summary = agent.usage.Any() ? _AgentUsageSummary(agent.usage) : _AgentHistorySummary(agent.usage_history);
-        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-105, summary, width + 24),
-                       agent.usage.Any() ? _AgentUsageColor(agent.usage) : AGENT_DIM);
-      ui.End();
-    ui.End();
+  const AcpUsage &usage = agent.usage;
+  if (usage.context_used && usage.context_size) {
+    return TempStringBuf::Fmt("%d%%", (int)(100.0 * usage.context_used / usage.context_size)).data;
   }
+  if (usage.context_used) return _AgentCount(usage.context_used);
+  if (usage.input_tokens || usage.output_tokens) return _AgentCount(usage.input_tokens + usage.output_tokens);
+  if (!usage.currency.empty()) return _AgentCost(usage);
+  // Also shown with nothing used yet in this session, so the history stays reachable after a restart.
+  if (agent.usage_history.Since(UsageHistory::DateOf(std::time(nullptr)), 30).sessions > 0) return "Usage";
+  return "";
 }
