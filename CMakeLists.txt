@@ -637,6 +637,7 @@ add_executable(unit_tests
   tests/test_llm_service.cpp
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
+  tests/test_main_inbox.cpp
   tests/test_dap.cpp
   tests/test_fuzzing.cpp
   tests/test_headless_runner.cpp
