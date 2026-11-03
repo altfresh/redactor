@@ -191,18 +191,28 @@ RedactorApp::RedactorApp(std::span<char*> args)
     return applied;
   };
 
-  // Plugins' notifyInfo/Warning/Error show as toasts in the window with the
-  // keyboard focus (else the first).
-  ExtNotify::GetHook() = [this](ExtNotify::Level level, const std::string &title, const std::string &message) {
-    if (this->windows.empty()) return;
+  // Plugins' notifyInfo/Warning/Error, and language servers exiting, show as
+  // toasts in the window with the keyboard focus (else the first).
+  auto toast_window = [this]() -> RedactorWindow * {
+    if (this->windows.empty()) return nullptr;
     RedactorWindow *target = this->windows[0].get();
     SDL_Window *focused = SDL_GetKeyboardFocus();
     for (auto &win : this->windows) {
       if (win->sdl_window == focused) target = win.get();
     }
+    return target;
+  };
+  ExtNotify::GetHook() = [toast_window](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    RedactorWindow *target = toast_window();
+    if (!target) return;
     Toast::Level toast_level = level == ExtNotify::Level::FAILED ? Toast::Level::FAILED
                                : level == ExtNotify::Level::WARN ? Toast::Level::WARN : Toast::Level::INFO;
     target->ShowToast(title.empty() ? message : message.empty() ? title : title + ": " + message, toast_level);
+  };
+  this->lsp_service->on_notice = [toast_window](const std::string &text, bool failed) {
+    if (RedactorWindow *target = toast_window()) {
+      target->ShowToast(text, failed ? Toast::Level::FAILED : Toast::Level::WARN);
+    }
   };
 
   // Register built-in language extensions

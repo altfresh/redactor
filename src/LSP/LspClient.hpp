@@ -26,7 +26,10 @@ enum class LspState
 {
   INIT_WAIT,
   INIT_SENT,
-  INIT_DONE
+  INIT_DONE,
+  // The server process ended, or never started: nothing more is answered,
+  // and every request fails (on_result(nullptr)). LspService restarts it.
+  EXITED
 };
 
 struct LspClientMsgFile
@@ -414,6 +417,8 @@ struct LspClient
   std::string root;        // the project folder it was started for; empty: none
   std::string language_id;
   LspState state = LspState::INIT_WAIT;
+  // Why it's EXITED, for showing: "clangd exited (code 1)".
+  std::string status;
 
   LspClient(LspClient &&other) = default;
   LspClient &operator=(LspClient &&other) = default;
@@ -423,6 +428,8 @@ struct LspClient
   LspClient(RefCnt<std::vector<std::string>> args, const std::string &root = "");
   ~LspClient();
 
+  // Handles what the server sent. Notices when it has exited: the client
+  // turns EXITED and fails its pending requests, then and from then on.
   auto Update() -> void;
 
   auto SendOpenFile(const LspClientMsgFile &msg) -> void;

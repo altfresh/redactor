@@ -67,6 +67,30 @@ struct LspService
   // Every server's LspClient::apply_edit. Unset: their edits are refused.
   std::function<bool(const LspWorkspaceEdit &edit)> apply_edit;
 
+  // A server that exits (or can't start) is started again, and the documents
+  // open on it are opened on the new one: after a pause, RESTART_DELAY_MS and
+  // doubling with each restart, at most RESTART_MAX times in
+  // RESTART_WINDOW_MS. One that exits more often than that stays stopped, and
+  // its files go without a server. Until it's restarted, GetClient hands out
+  // the exited client: its requests fail at once, and it keeps track of the
+  // documents opened and closed meanwhile, to open on the new one.
+  static constexpr UZ RESTART_MAX = 3;
+  static constexpr U64 RESTART_DELAY_MS = 1000;
+  static constexpr U64 RESTART_WINDOW_MS = 3 * 60'000;
+  struct Restarts
+  {
+    std::vector<U64> times; // when it was restarted, the last RESTART_WINDOW_MS
+    U64 due = 0;            // when the exited one is started again; 0: none waiting
+    bool gave_up = false;
+  };
+  std::unordered_map<std::string, Restarts> _restarts; // by _clients key
+  // Milliseconds, for the restart pauses; unset: SDL_GetTicks. Tests set their own.
+  std::function<U64()> clock;
+  // Tells the user a server exited and is being restarted (`failed` false),
+  // or exited too often and stays stopped (true); once each time it exits.
+  // Unset: it's only logged.
+  std::function<void(const std::string &text, bool failed)> on_notice;
+
   LspService(std::vector<LspLaunch> launch) : _launch(std::move(launch)) {}
   // Its clients call back into it (apply_edit), so it stays where it is.
   LspService(LspService &&) = delete;
@@ -79,6 +103,12 @@ struct LspService
   // else the default. False for files no server serves.
   auto FormatOnSave(const std::string &path) const -> bool;
   auto Update() -> void;
+  // See Restarts. `in_use`: someone asks for the client now (GetClient);
+  // else (Update) it's only restarted if documents are open on it. False:
+  // it stays stopped, there's no client to hand out.
+  auto _Revive(const std::string &key, LspClient &client, bool in_use) -> bool;
+  auto _Restart(LspClient &client) -> void;
+  auto _Now() const -> U64;
   // Every server's pending requests for `owner` (see LspClient), for an
   // owner going away.
   auto CancelRequests(const void *owner) -> void

@@ -262,6 +262,159 @@ void test_lsp_hung_request_times_out()
 }
 REGISTER_TEST(test_lsp_hung_request_times_out);
 
+// A server that crashes (fake_lsp_server.py --exit-on): what it was asked
+// fails at once instead of waiting for an answer that can't come, the user
+// is told once, and after a pause the server is started again in the same
+// LspClient, with the documents that were open on it opened again.
+void test_lsp_exited_server_restarts()
+{
+  std::string python = LspFindExecutable("python3");
+  if (python.empty()) TestSkip("no python3 for the fake language server");
+  fs::path dir = fs::temp_directory_path() / "redactor_lsp_exit_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  dir = fs::canonical(dir);
+  std::string file = (dir / "main.fake").string();
+  std::string text = "fn alpha()\nfn beta()\n";
+  std::ofstream(file) << text;
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_lsp_server.py";
+
+  std::vector<LspServerConfig> config(1);
+  config[0].name = "fake";
+  config[0].command = {python, "-I", script.string(), "--exit-on", "textDocument/hover"};
+  config[0].extensions = {".fake"};
+  LspService service(LspLaunches(config, [](std::string_view) { return std::string(); }));
+  U64 now = 1000;
+  service.clock = [&now] { return now; };
+  std::vector<std::pair<std::string, bool>> notices;
+  service.on_notice = [&](const std::string &notice, bool failed) { notices.push_back({notice, failed}); };
+  auto pump_until = [&](auto done) {
+    for (int i = 0; i < 2000 && !done(); i++) {
+      service.Update();
+      SDL_Delay(5);
+    }
+    return done();
+  };
+
+  LspClient *client = service.GetClient(file);
+  assert(client);
+  assert(pump_until([&] { return client->state == LspState::INIT_DONE; }));
+  client->SendOpenFile({.path = file, .file = text});
+
+  // The hover makes it exit; the symbols asked for after it never get an answer.
+  int owner = 0;
+  int hovers = 0, symbol_answers = 0;
+  bool hover_value = true;
+  std::vector<LspSymbol> symbols = {LspSymbol{}};
+  client->SendReqHover({.text_document_uri = file, .cursor_line = 0, .cursor_column = 4}, &owner,
+                       [&](std::optional<LspHoverInfo> info) { hovers++; hover_value = info.has_value(); });
+  client->SendReqDocumentSymbol({.text_document_uri = file}, &owner,
+                                [&](std::vector<LspSymbol> got) { symbol_answers++; symbols = std::move(got); });
+  assert(pump_until([&] { return client->state == LspState::EXITED; }));
+  assert(hovers == 1 && !hover_value);
+  assert(symbol_answers == 1 && symbols.empty());
+  assert(client->requests.empty());
+  assert(client->status.find("exited (code 3)") != std::string::npos);
+  assert(notices.size() == 1 && !notices[0].second);
+  assert(notices[0].first.find("exited (code 3); restarting it") != std::string::npos);
+
+  // Before the pause is over it's still the exited one: asking fails at once.
+  assert(service.GetClient(file) == client && client->state == LspState::EXITED);
+  client->SendReqDocumentSymbol({.text_document_uri = file}, &owner,
+                                [&](std::vector<LspSymbol> got) { symbol_answers++; symbols = std::move(got); });
+  service.Update();
+  assert(symbol_answers == 2 && symbols.empty());
+  for (int i = 0; i < 20; i++) {
+    service.Update();
+    SDL_Delay(5);
+  }
+  assert(notices.size() == 1); // told once, not every frame
+  assert(hovers == 1 && symbol_answers == 2); // each failed once
+
+  // Past the pause, a new server in the same place, which has the document.
+  now += LspService::RESTART_DELAY_MS;
+  service.Update();
+  assert(service.GetClient(file) == client && client->state != LspState::EXITED);
+  assert(pump_until([&] { return client->state == LspState::INIT_DONE; }));
+  assert(client->Version(file) == 1);
+  client->SendReqDocumentSymbol({.text_document_uri = file}, &owner,
+                                [&](std::vector<LspSymbol> got) { symbol_answers++; symbols = std::move(got); });
+  assert(pump_until([&] { return symbol_answers == 3; }));
+  assert(symbols.size() == 2 && symbols[0].name == "alpha" && symbols[1].name == "beta");
+  assert(notices.size() == 1);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_exited_server_restarts);
+
+// A server that exits as soon as it starts, and one that can't be started at
+// all: each is restarted RESTART_MAX times, then left stopped, and its files
+// get no server rather than one restarting forever.
+void test_lsp_restart_cap()
+{
+  std::string python = LspFindExecutable("python3");
+  if (python.empty()) TestSkip("no python3 for the fake language server");
+  fs::path dir = fs::temp_directory_path() / "redactor_lsp_restart_cap_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  dir = fs::canonical(dir);
+  std::string crashing = (dir / "main.fake").string();
+  std::string missing = (dir / "main.missing").string();
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_lsp_server.py";
+
+  std::vector<LspServerConfig> config(2);
+  config[0].name = "fake";
+  config[0].command = {python, "-I", script.string(), "--exit-on", "initialize"};
+  config[0].extensions = {".fake"};
+  config[1].name = "missing";
+  config[1].command = {"/no/such/language-server"};
+  config[1].extensions = {".missing"};
+  LspService service(LspLaunches(config, [](std::string_view) { return std::string(); }));
+  U64 now = 1000;
+  service.clock = [&now] { return now; };
+  std::vector<std::pair<std::string, bool>> notices;
+  service.on_notice = [&](const std::string &notice, bool failed) { notices.push_back({notice, failed}); };
+  auto count = [&](std::string_view what, bool failed) {
+    return std::count_if(notices.begin(), notices.end(), [&](const auto &notice) {
+      return notice.second == failed && notice.first.find(what) != std::string::npos;
+    });
+  };
+
+  LspClient *crashing_client = service.GetClient(crashing);
+  LspClient *missing_client = service.GetClient(missing);
+  assert(crashing_client && missing_client);
+  // Each is asked for every frame, as an open editor would. The clock runs
+  // faster than the real one, so the pauses pass, but all well within
+  // RESTART_WINDOW_MS.
+  for (int i = 0; i < 4000; i++) {
+    bool any = service.GetClient(crashing) != nullptr;
+    any = service.GetClient(missing) != nullptr || any;
+    if (!any) break;
+    service.Update();
+    now += 50;
+    SDL_Delay(2);
+  }
+  assert(!service.GetClient(crashing) && !service.GetClient(missing));
+  assert(now - 1000 < LspService::RESTART_WINDOW_MS);
+  assert(count("python3 exited (code 3); restarting it", false) == (long)LspService::RESTART_MAX);
+  assert(count("python3 exited (code 3), after", true) == 1);
+  // "couldn't be started", or exited 127 where spawning doesn't report it.
+  assert(count("language-server ", false) == (long)LspService::RESTART_MAX);
+  assert(count("language-server ", true) == 1);
+  assert(crashing_client->state == LspState::EXITED && missing_client->state == LspState::EXITED);
+
+  // And it stays that way, without another word.
+  size_t told = notices.size();
+  for (int i = 0; i < 50; i++) {
+    service.Update();
+    assert(!service.GetClient(crashing) && !service.GetClient(missing));
+    now += 1000;
+    SDL_Delay(2);
+  }
+  assert(notices.size() == told);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_restart_cap);
+
 // ---- Format on save (#141)
 
 // Which files format on save: the server's own setting, else the default.
