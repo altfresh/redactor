@@ -472,8 +472,7 @@ void test_remote_client_call_async_fails_on_drop()
       assert(client.CallAsync("fs.stat", nullptr, dropped.Fn()));
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       assert(dropped.calls == 0);
-      silent.server.stop();
-    }
+    } // the server goes (not stop() as well: that closes its socket twice)
     for (int i = 0; i < 200 && dropped.calls < 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     assert(dropped.calls == 2 && dropped.failures == 2);
 

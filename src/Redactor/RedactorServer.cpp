@@ -377,10 +377,8 @@ void RedactorServer::Stop()
   }
 
 #if !defined(REDACTOR_WEB)
-  if (server) {
-    server->stop();
-    server = Box<ix::WebSocketServer>();
-  }
+  // Its destructor stops it; not stop() first as well (see ClaudeBridge::Stop).
+  server = Box<ix::WebSocketServer>();
 #endif
 
   std::lock_guard<std::mutex> lock(mtx);
