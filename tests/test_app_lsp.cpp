@@ -68,6 +68,28 @@ void test_app_lsp_diagnostics()
 }
 REGISTER_TEST(test_app_lsp_diagnostics);
 
+// One server, two files: each editor shows its own file's diagnostics, not
+// the latest the server published (which is for the other file).
+void test_app_lsp_diagnostics_per_file()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}, {"other.fake", "TODO one\nTODO two\n"}}, "main.fake");
+  Editor *main_editor = _Open(t);
+  OpenFile(t.Window(), (t.workspace / "other.fake").string());
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor() != main_editor; }));
+  Editor *other = t.ActiveEditor();
+  assert(t.FramesUntil([&] {
+    const std::vector<LspDiagnostic> *diags = other->GetDiagnostics();
+    return diags && diags->size() == 2;
+  }, 3000));
+  assert((*other->GetDiagnostics())[0].line_start == 0 && (*other->GetDiagnostics())[1].line_start == 1);
+
+  const std::vector<LspDiagnostic> *diags = main_editor->GetDiagnostics();
+  assert(diags && diags->size() == 1 && (*diags)[0].line_start == 3);
+  t.Frames(3);  // drawn: both editors' squiggles and gutter marks
+}
+REGISTER_TEST(test_app_lsp_diagnostics_per_file);
+
 // Completions: asked for with Ctrl+Space, chosen with the arrows, inserted with Enter.
 void test_app_lsp_completion()
 {

@@ -1541,14 +1541,7 @@ void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
           if (ui.IsHovered()) ui.SetColor(0x2E7D32FF); else ui.SetColor(0x1B5E20FF);
           ui.SetBorder(0x4CAF50FF);
           if (ui.IsClicked()) {
-            auto *editor = window.GetEditor();
-            if (editor) {
-              editor->buffer.Remove(window.ai_edit.target_range);
-              editor->buffer.Insert(window.ai_edit.target_range.from, window.ai_edit.proposed_code);
-              editor->cursor_a = window.ai_edit.target_range.from;
-              editor->cursor_b = editor->cursor_a;
-            }
-            window.ai_edit.open = false;
+            window.AcceptAiEdit();
           }
           ui.MediaText("font.ui", "Apply (Ctrl+Enter)", 0xFFFFFFFF);
         ui.End();
