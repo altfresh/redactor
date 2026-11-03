@@ -1,6 +1,7 @@
 #include "FS.hpp"
 #include "Basics/Owned.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -169,26 +170,29 @@ struct LocalVFS : public IVFS
 };
 
 static LocalVFS s_local_vfs;
-static IVFS *s_backend = &s_local_vfs;
+// Set on the main thread, read from any (job-pool tasks read files through
+// it). As with GitService's remote client, whoever frees a backend stops the
+// threads that may be using it first.
+static std::atomic<IVFS *> s_backend{&s_local_vfs};
 
 void SetBackend(IVFS *backend)
 {
-  s_backend = backend ? backend : &s_local_vfs;
+  s_backend.store(backend ? backend : &s_local_vfs, std::memory_order_release);
 }
 
 IVFS *GetBackend()
 {
-  return s_backend;
+  return s_backend.load(std::memory_order_acquire);
 }
 
 void ResetBackend()
 {
-  s_backend = &s_local_vfs;
+  s_backend.store(&s_local_vfs, std::memory_order_release);
 }
 
 bool IsBackendLocal()
 {
-  return s_backend == &s_local_vfs;
+  return GetBackend() == &s_local_vfs;
 }
 
 namespace Local

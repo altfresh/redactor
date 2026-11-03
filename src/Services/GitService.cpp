@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Owned.hpp"
+#include <atomic>
 #include <sstream>
 #include <filesystem>
 
@@ -160,16 +161,21 @@ static bool IsPlainRevArg(std::string_view arg)
   return !arg.empty() && arg[0] != '-';
 }
 
-static RemoteClient *g_remote_git_client = nullptr;
+// Set on the main thread, read by job-pool tasks (the git status poll, git
+// views' fetches). Each reader loads it once and uses what it loaded, so a
+// clear meanwhile can't turn a checked pointer into a null one. Clearing
+// doesn't wait for readers: whoever frees the client must first stop the
+// threads that may still hold it (~RedactorApp stops its job pool first).
+static std::atomic<RemoteClient *> g_remote_git_client{nullptr};
 
 void GitService::SetRemoteClient(RemoteClient *client)
 {
-  g_remote_git_client = client;
+  g_remote_git_client.store(client, std::memory_order_release);
 }
 
 auto GitService::GetRemoteClient() -> RemoteClient *
 {
-  return g_remote_git_client;
+  return g_remote_git_client.load(std::memory_order_acquire);
 }
 
 static GitFileStatus::State ParseGitState(const std::string &st)
@@ -200,8 +206,8 @@ auto GitService::Local::DetectRepo(std::string_view search_path) -> std::optiona
 
 auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::string>
 {
-  if (g_remote_git_client) {
-    auto status_json = g_remote_git_client->GitStatus();
+  if (RemoteClient *remote = GetRemoteClient()) {
+    auto status_json = remote->GitStatus();
     if (!status_json) return std::nullopt;
     JsonDocument parsed(cJSON_Parse(status_json->c_str()));
     cJSON *doc = parsed.root;
@@ -290,9 +296,9 @@ auto GitService::Local::GetStatus(std::string_view repo_root) -> std::vector<Git
 
 auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>
 {
-  if (g_remote_git_client) {
+  if (RemoteClient *remote = GetRemoteClient()) {
     std::vector<GitFileStatus> result;
-    auto status_json = g_remote_git_client->GitStatus();
+    auto status_json = remote->GitStatus();
     if (!status_json) return result;
     JsonDocument parsed(cJSON_Parse(status_json->c_str()));
     cJSON *doc = parsed.root;
@@ -366,8 +372,8 @@ auto GitService::Local::GetCommits(std::string_view repo_root, int max_count, st
 
 auto GitService::GetCommits(std::string_view repo_root, int max_count, std::string_view ref) -> std::vector<GitCommitInfo>
 {
-  if (g_remote_git_client) {
-    auto res = g_remote_git_client->GitCommits(max_count);
+  if (RemoteClient *remote = GetRemoteClient()) {
+    auto res = remote->GitCommits(max_count);
     return res ? *res : std::vector<GitCommitInfo>{};
   }
   return Local::GetCommits(repo_root, max_count, ref);
@@ -457,8 +463,8 @@ auto GitService::Local::GetBranches(std::string_view repo_root, std::string &cur
 
 auto GitService::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>
 {
-  if (g_remote_git_client) {
-    auto res = g_remote_git_client->GitBranches(current_branch);
+  if (RemoteClient *remote = GetRemoteClient()) {
+    auto res = remote->GitBranches(current_branch);
     return res ? *res : std::vector<std::string>{};
   }
   return Local::GetBranches(repo_root, current_branch);
@@ -471,7 +477,7 @@ auto GitService::Local::StageFile(std::string_view repo_root, std::string_view r
 
 auto GitService::StageFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
-  if (g_remote_git_client) return g_remote_git_client->GitStage(std::string(rel_path));
+  if (RemoteClient *remote = GetRemoteClient()) return remote->GitStage(std::string(rel_path));
   return Local::StageFile(repo_root, rel_path);
 }
 
@@ -482,7 +488,7 @@ auto GitService::Local::UnstageFile(std::string_view repo_root, std::string_view
 
 auto GitService::UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
-  if (g_remote_git_client) return g_remote_git_client->GitUnstage(std::string(rel_path));
+  if (RemoteClient *remote = GetRemoteClient()) return remote->GitUnstage(std::string(rel_path));
   return Local::UnstageFile(repo_root, rel_path);
 }
 
@@ -493,7 +499,7 @@ auto GitService::Local::StageAll(std::string_view repo_root) -> bool
 
 auto GitService::StageAll(std::string_view repo_root) -> bool
 {
-  if (g_remote_git_client) return g_remote_git_client->GitStageAll();
+  if (RemoteClient *remote = GetRemoteClient()) return remote->GitStageAll();
   return Local::StageAll(repo_root);
 }
 
@@ -504,7 +510,7 @@ auto GitService::Local::Commit(std::string_view repo_root, std::string_view mess
 
 auto GitService::Commit(std::string_view repo_root, std::string_view message) -> bool
 {
-  if (g_remote_git_client) return g_remote_git_client->GitCommit(std::string(message));
+  if (RemoteClient *remote = GetRemoteClient()) return remote->GitCommit(std::string(message));
   return Local::Commit(repo_root, message);
 }
 
@@ -516,7 +522,7 @@ auto GitService::Local::SwitchBranch(std::string_view repo_root, std::string_vie
 
 auto GitService::SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool
 {
-  if (g_remote_git_client) return g_remote_git_client->GitSwitchBranch(std::string(branch_name));
+  if (RemoteClient *remote = GetRemoteClient()) return remote->GitSwitchBranch(std::string(branch_name));
   return Local::SwitchBranch(repo_root, branch_name);
 }
 
@@ -551,8 +557,8 @@ auto GitService::Local::GetFileDiff(std::string_view repo_root, std::string_view
 
 auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
 {
-  if (g_remote_git_client) {
-    auto res = g_remote_git_client->GitDiff(std::string(rel_path), staged);
+  if (RemoteClient *remote = GetRemoteClient()) {
+    auto res = remote->GitDiff(std::string(rel_path), staged);
     return res ? *res : "";
   }
   return Local::GetFileDiff(repo_root, rel_path, staged);
