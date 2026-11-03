@@ -1,6 +1,8 @@
 #include "test_common.hpp"
 #include "Redactor/ClaudeBridge.hpp"
+#include "test_app.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/MainInbox.hpp"
 #include "cJSON.h"
 #include <cassert>
 #include <string>
@@ -10,6 +12,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <mutex>
 #include <thread>
 #if !defined(REDACTOR_WEB)
 #include <ixwebsocket/IXWebSocket.h>
@@ -17,7 +21,8 @@
 
 void test_claude_bridge()
 {
-  ClaudeBridge bridge;
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
   bridge.workspace_dir = "/Users/test/project";
 
   // 1. Test initialize method
@@ -253,7 +258,8 @@ REGISTER_TEST(test_claude_bridge_pull_request_tools);
 // lock, so Stop must not hold it then (it used to hang here).
 void test_claude_bridge_stop_with_client_connected()
 {
-  ClaudeBridge bridge;
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
   assert(bridge.Start(std::filesystem::temp_directory_path().string(), 0));
 
   ix::WebSocket client;
@@ -284,4 +290,206 @@ void test_claude_bridge_stop_with_client_connected()
   client.stop();
 }
 REGISTER_TEST(test_claude_bridge_stop_with_client_connected);
+#endif
+
+#if !defined(REDACTOR_WEB)
+// A Claude Code stand-in: connects to `bridge` with its token and keeps the
+// text messages it receives.
+struct TestClaudeClient
+{
+  ix::WebSocket ws;
+  std::mutex mtx;
+  std::vector<std::string> received;
+  std::atomic<bool> open{false};
+
+  bool Connect(ClaudeBridge &bridge)
+  {
+    ws.setUrl("ws://127.0.0.1:" + std::to_string(bridge.port));
+    ws.setExtraHeaders({{"x-claude-code-ide-authorization", bridge.token}});
+    ws.disableAutomaticReconnection();
+    ws.setOnMessageCallback([this](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Open) open.store(true);
+      if (msg->type != ix::WebSocketMessageType::Message) return;
+      std::lock_guard<std::mutex> lock(mtx);
+      received.push_back(msg->str);
+    });
+    ws.start();
+    for (int i = 0; i < 250 && !(open.load() && bridge.HasClient()); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return open.load() && bridge.HasClient();
+  }
+  size_t Count()
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    return received.size();
+  }
+  ~TestClaudeClient() { ws.stop(); }
+};
+
+static bool WaitFor(const std::function<bool()> &done, int ms = 5000)
+{
+  for (int i = 0; i < ms / 10; i++) {
+    if (done()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return done();
+}
+
+static const char *WORKSPACE_FOLDERS_CALL =
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"getWorkspaceFolders\",\"arguments\":{}}}";
+
+// A client's message waits in the MainInbox, and is handled (its tool run, its
+// answer sent) on the main thread when that is drained, not on ix's thread.
+void test_claude_bridge_messages_handled_at_main_inbox_drain()
+{
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
+  std::atomic<int> calls{0};
+  std::atomic<bool> on_main{false};
+  bridge.delegates.getWorkspaceFolders = [&]() -> std::string {
+    calls++;
+    on_main.store(inbox.IsMainThread());
+    return "{\"workspaceFolders\":[]}";
+  };
+  assert(bridge.Start(std::filesystem::temp_directory_path().string(), 0));
+  {
+    TestClaudeClient client;
+    assert(client.Connect(bridge));
+    client.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() == 1; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(calls == 0 && client.Count() == 0); // not before the drain
+
+    assert(inbox.Drain() == 1);
+    assert(calls == 1 && on_main.load());
+    assert(WaitFor([&] { return client.Count() == 1; }));
+    std::lock_guard<std::mutex> lock(client.mtx);
+    assert(client.received[0].find("\"id\":7") != std::string::npos);
+  }
+  bridge.Stop();
+}
+REGISTER_TEST(test_claude_bridge_messages_handled_at_main_inbox_drain);
+
+// What a client sent before Stop is never handled: not after Stop, and not by
+// the bridge once it's started again.
+void test_claude_bridge_messages_before_stop_dropped()
+{
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
+  std::atomic<int> calls{0};
+  bridge.delegates.getWorkspaceFolders = [&]() -> std::string {
+    calls++;
+    return "{\"workspaceFolders\":[]}";
+  };
+  std::string dir = std::filesystem::temp_directory_path().string();
+  assert(bridge.Start(dir, 0));
+  {
+    TestClaudeClient client;
+    assert(client.Connect(bridge));
+    client.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() == 1; }));
+    bridge.Stop();
+    inbox.Drain();
+    assert(calls == 0);
+  }
+  // Again, with a restart between the post and the drain.
+  assert(bridge.Start(dir, 0));
+  {
+    TestClaudeClient client;
+    assert(client.Connect(bridge));
+    client.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() >= 1; }));
+    bridge.Stop();
+    assert(bridge.Start(dir, 0));
+    inbox.Drain();
+    assert(calls == 0);
+
+    // The new session's messages do get handled.
+    TestClaudeClient fresh;
+    assert(fresh.Connect(bridge));
+    fresh.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() == 1; }));
+    assert(inbox.Drain() == 1 && calls == 1);
+  }
+  bridge.Stop();
+}
+REGISTER_TEST(test_claude_bridge_messages_before_stop_dropped);
+
+// The selection_changed pushes `client` got so far: each one's filePath.
+static std::vector<std::string> SelectionPushes(TestClaudeClient &client)
+{
+  std::vector<std::string> files;
+  std::lock_guard<std::mutex> lock(client.mtx);
+  for (const std::string &raw : client.received) {
+    cJSON *msg = cJSON_Parse(raw.c_str());
+    cJSON *method = msg ? cJSON_GetObjectItem(msg, "method") : nullptr;
+    if (method && cJSON_IsString(method) && std::string(method->valuestring) == "selection_changed") {
+      cJSON *path = cJSON_GetObjectItem(cJSON_GetObjectItem(msg, "params"), "filePath");
+      files.push_back(path && cJSON_IsString(path) ? path->valuestring : "");
+    }
+    cJSON_Delete(msg);
+  }
+  return files;
+}
+
+static bool EndsWith(const std::string &s, const std::string &tail)
+{
+  return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+// With two windows each showing a file, Claude Code hears the focused one's
+// selection, once, not the two taking turns every frame.
+void test_app_claude_selection_from_focused_window_only()
+{
+  TestApp t({{"a.txt", "alpha\n"}, {"b.txt", "beta\n"}}, "a.txt");
+  RedactorWindow *second = t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  OpenFile(*second, (t.workspace / "b.txt").string());
+  t.Frames(2);
+  assert(GetClaudeSelectionInfo(t.Window(0)).has_file && GetClaudeSelectionInfo(*second).has_file);
+
+  auto focus = [&](size_t index) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    e.window.windowID = t.WindowID(index);
+    t.Send(e);
+  };
+  focus(0);
+  TestClaudeClient client;
+  assert(client.Connect(t.app->claude_bridge));
+  t.Frames(10);
+  WaitFor([&] { return SelectionPushes(client).size() >= 2; }, 300);
+  std::vector<std::string> pushes = SelectionPushes(client);
+  if (pushes.size() != 1) printf("selection_changed pushes: %zu\n", pushes.size());
+  assert(pushes.size() == 1 && EndsWith(pushes[0], "a.txt"));
+
+  focus(1);
+  t.Frames(10);
+  WaitFor([&] { return SelectionPushes(client).size() >= 3; }, 300);
+  pushes = SelectionPushes(client);
+  assert(pushes.size() == 2 && EndsWith(pushes[1], "b.txt"));
+}
+REGISTER_TEST(test_app_claude_selection_from_focused_window_only);
+
+// The workspace Claude Code is told about (lock file, getWorkspaceFolders,
+// the PR tools' cwd) is the open project, not where the app was started from.
+void test_app_claude_workspace_is_project_root()
+{
+  TestApp t({{"a.txt", "alpha\n"}}, "a.txt");
+  t.Frames(2);
+  ClaudeBridge &bridge = t.app->claude_bridge;
+  assert(bridge.running);
+  if (bridge.workspace_dir != t.workspace.string()) printf("workspace_dir: %s\n", bridge.workspace_dir.c_str());
+  assert(bridge.workspace_dir == t.workspace.string());
+  assert(!bridge.lockfile_path.empty());
+  cJSON *lock = cJSON_Parse(TestApp::ReadFile(bridge.lockfile_path).c_str());
+  assert(lock);
+  cJSON *folders = cJSON_GetObjectItem(lock, "workspaceFolders");
+  assert(folders && cJSON_GetArraySize(folders) == 1);
+  assert(std::string(cJSON_GetArrayItem(folders, 0)->valuestring) == t.workspace.string());
+  assert(std::string(cJSON_GetObjectItem(lock, "authToken")->valuestring) == bridge.token);
+  cJSON_Delete(lock);
+}
+REGISTER_TEST(test_app_claude_workspace_is_project_root);
 #endif

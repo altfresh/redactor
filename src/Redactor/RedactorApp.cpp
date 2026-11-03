@@ -435,6 +435,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   WireGithubHost(*this);
   extern void WireGitHost(RedactorApp &app);
   WireGitHost(*this);
+  // Until a window has a project: UpdateClaudeBridge then advertises the
+  // active window's project root instead.
   this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
 
 #ifndef REDACTOR_WEB

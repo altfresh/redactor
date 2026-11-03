@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include "Basics/Box.hpp"
+#include "Basics/MainInbox.hpp"
 #include <mutex>
 #include <functional>
 #include <optional>
@@ -53,6 +54,8 @@ struct ClaudeBridge {
   std::string token;
   std::string lockfile_path;
   std::string workspace_dir;
+  // What workspace_dir was made from (Start / SetWorkspaceDir's argument).
+  std::string workspace_given;
   bool running = false;
 
   ClaudeBridgeDelegates delegates;
@@ -63,16 +66,14 @@ struct ClaudeBridge {
 #endif
   mutable std::mutex mtx;
 
-  // Messages arrive on ixwebsocket's thread but tools touch editor/LSP state,
-  // so they are queued here and handled on the main thread by Update().
-  struct InboxMessage {
-#if !defined(REDACTOR_WEB)
-    std::weak_ptr<ix::WebSocket> client;
-#endif
-    std::string raw;
-  };
-  std::vector<InboxMessage> inbox;
-  std::mutex inbox_mtx;
+  // Messages arrive on ixwebsocket's threads but tools touch editor/LSP
+  // state, so each is Posted here and handled when the main thread drains
+  // it. Fixed at construction; Start fails without one.
+  MainInbox *inbox = nullptr;
+  // One per Start, cancelled by Stop: a message posted before Stop is
+  // dropped at the drain rather than handled by a stopped (or restarted)
+  // bridge.
+  CancelToken session;
 
   // Dedup state for selection_changed pushes, so we only notify on real change.
   bool has_last_selection = false;
@@ -80,14 +81,16 @@ struct ClaudeBridge {
   int last_selection_start_line = 0, last_selection_start_col = 0;
   int last_selection_end_line = 0, last_selection_end_col = 0;
 
-  ClaudeBridge();
+  explicit ClaudeBridge(MainInbox *inbox = nullptr);
   ~ClaudeBridge();
 
   bool Start(const std::string &workspace_dir = "", int explicit_port = 0);
   void Stop();
-
-  // Main thread, once per frame: handles queued JSON-RPC messages and replies.
-  void Update();
+  // Main thread. Advertises `dir` (made absolute) as the workspace from now
+  // on: workspace_dir and the lock file's workspaceFolders, which the Claude
+  // CLI matches its cwd against. The server and its client stay. Cheap when
+  // `dir` is what it was given last, so it can be called every frame.
+  void SetWorkspaceDir(const std::string &dir);
 
   // Core JSON-RPC 2.0 / MCP handling
   // Returns the response to send now, or "" when there is none yet: a
@@ -125,6 +128,14 @@ struct ClaudeBridge {
                           const std::string &selected_text);
 
 private:
+  // workspace_dir from `dir`: absolute, no trailing separator; the cwd if empty.
+  static std::string NormalizeWorkspaceDir(const std::string &dir);
+  // (Re)writes ~/.claude/ide/<port>.lock for the current port/workspace/token.
+  void WriteLockFile();
+#if !defined(REDACTOR_WEB)
+  // Main thread (posted to `inbox`): answers one message from `client`.
+  void HandleMessage(const std::weak_ptr<ix::WebSocket> &client, const std::string &raw);
+#endif
   // Takes ownership of params (may be nullptr).
   void SendNotification(const std::string &method, cJSON *params);
 };

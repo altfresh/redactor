@@ -29,6 +29,7 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
       event.type == SDL_EVENT_WINDOW_RESTORED) {
     // Window events have a window ID
     RedactorWindow *window = this->GetWindowByID(event.window.windowID);
+    if (window && event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) this->last_focused_window = event.window.windowID;
     if (window) {
       return window->Event(event);
     }
@@ -182,5 +183,37 @@ auto RedactorApp::Iterate() -> SDL_AppResult
     return SDL_APP_SUCCESS;
   }
 
+  this->UpdateClaudeBridge();
+
   return SDL_APP_CONTINUE;
+}
+
+RedactorWindow *RedactorApp::ActiveWindow()
+{
+  if (this->windows.empty()) return nullptr;
+  if (RedactorWindow *focused = this->last_focused_window ? this->GetWindowByID(this->last_focused_window) : nullptr) {
+    return focused;
+  }
+  return this->windows[0].get();
+}
+
+void RedactorApp::UpdateClaudeBridge()
+{
+  if (!this->claude_bridge.running) return;
+  RedactorWindow *window = this->ActiveWindow();
+  if (!window) return;
+  // The workspace Claude Code is told about is the active window's project
+  // (it started out as wherever the app was launched from), once it has one.
+  std::string root = GetProjectRoot(*window);
+  if (root != ".") this->claude_bridge.SetWorkspaceDir(root);
+
+  // Building the selection copies strings every frame, so only do it while
+  // a client is connected to receive the push. One window's, so two windows
+  // don't take turns (each a "change") every frame.
+  if (!this->claude_bridge.HasClient()) return;
+  ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*window);
+  if (sel.has_file) {
+    this->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
+                                               sel.end_line, sel.end_col, sel.text);
+  }
 }
