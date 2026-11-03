@@ -1378,25 +1378,32 @@ REGISTER_TEST(test_sqlite_query_scratchpad_logic);
 
 void test_async_job_pool()
 {
-  AsyncJobPool pool(2);
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 2);
 
   std::atomic<int> worker_counter{0};
   int main_thread_result = 0;
+  int completions = 0;
+  std::thread::id main_id = std::this_thread::get_id();
 
   pool.Enqueue([&worker_counter]() {
     worker_counter += 10;
-  }, [&main_thread_result, &worker_counter]() {
+  }, [&]() {
+    assert(std::this_thread::get_id() == main_id);
     main_thread_result = worker_counter.load();
+    completions++;
   });
 
-  // Give worker a moment to execute
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
-
-  // Process main thread callbacks
-  pool.ProcessMainThreadCallbacks();
+  // The completion runs only when the inbox is drained, on this thread.
+  for (int i = 0; i < 2000 && completions == 0; i++) {
+    inbox.Drain();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  for (int i = 0; i < 5; i++) inbox.Drain();
 
   assert(worker_counter.load() == 10);
   assert(main_thread_result == 10);
+  assert(completions == 1);
 }
 REGISTER_TEST(test_async_job_pool);
 
@@ -1409,7 +1416,8 @@ void test_async_job_pool_drops_queued_tasks()
 #endif
   std::atomic<bool> started{false}, finished{false}, queued_ran{false};
   {
-    AsyncJobPool pool(1);
+    MainInbox inbox;
+    AsyncJobPool pool(inbox, 1);
     pool.Enqueue([&] {
       started = true;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));

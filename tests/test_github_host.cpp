@@ -344,14 +344,15 @@ REGISTER_TEST(test_github_delivery_is_not_reentrant);
 void test_github_reads_on_the_pool()
 {
   GhFixture fx;
-  AsyncJobPool pool(1);
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
   fx.host.pool = &pool;
   auto runner = fx.MakeRunner("p", {"github"});
   fx.Call(runner, "startList", &fx.window_a);
   fx.host.Answer("p", true);
   int delivered = 0;
   for (int i = 0; i < 2000 && !delivered; i++) {
-    pool.ProcessMainThreadCallbacks();
+    inbox.Drain();
     delivered = fx.Pump(&fx.window_a);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }

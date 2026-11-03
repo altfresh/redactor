@@ -3,6 +3,7 @@
 #include "Acp/AcpClient.hpp"
 #include "Basics/AsyncJobPool.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/MainInbox.hpp"
 #include "Basics/Types.hpp"
 #include "DAP/DapService.hpp"
 #include "Ext/Extension.hpp"
@@ -25,7 +26,6 @@
 #include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
 #include <functional>
-#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -50,6 +50,16 @@ struct FontCatalog
 // Global application state shared across all windows
 struct RedactorApp
 {
+  // Where background work hands its results to the main thread: drained
+  // once a frame at the top of Iterate, before any window's Frame, so no
+  // window is "current" then (editor_controller still has the last frame's
+  // ResourcePack): a task that needs a window looks it up itself. Closed
+  // first thing in ~RedactorApp, so nothing posted runs once teardown has
+  // begun. First member: it's destroyed last, after the job pool's workers
+  // and the remote client's socket thread, which may still Post to it.
+  // No wake hook: SDL's callback loop iterates every vsync, it never sleeps.
+  MainInbox main_inbox;
+
   // Shared services and resources
   // The shipped settings (Paths::DefaultConfigFile) with the user's own
   // (Paths::UserConfigFile) over them.
@@ -70,7 +80,7 @@ struct RedactorApp
   // Before job_pool too: its retriever indexes the workspace on a worker
   // (RedactorWindow::IndexWorkspaceForAi).
   LlmService llm_service;
-  AsyncJobPool job_pool;
+  AsyncJobPool job_pool{main_inbox};
   ClaudeBridge claude_bridge;
   // The agent last chosen (AgentChoice::name): new sessions start with it.
   // The sessions themselves live on each window (agent_views).
@@ -128,22 +138,10 @@ struct RedactorApp
 
   // Remote editing support
   // Remote terminal output and exits. RemoteClient reports them on its
-  // socket's thread; they wait here (under remote_term_mtx) until
-  // DrainRemoteTerminals hands them to the terminals on the main thread.
-  struct RemoteTermEvent
-  {
-    std::string session_id;
-    std::string bytes;
-    bool exited = false;
-    int exit_code = 0;
-  };
-  std::mutex remote_term_mtx;
-  std::vector<RemoteTermEvent> remote_term_events;
-  // Any thread.
+  // socket's thread; these post them to main_inbox, which hands them to the
+  // terminals with that session id on the main thread. Any thread.
   void PostRemoteTermOutput(const std::string &session_id, const std::string &bytes);
   void PostRemoteTermExit(const std::string &session_id, int exit_code);
-  // Main thread, once a frame (Iterate).
-  void DrainRemoteTerminals();
   Box<RemoteClient> remote_client;
   Box<RemoteVfs> remote_vfs;
   bool ConnectRemote(const std::string &url);

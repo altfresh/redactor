@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MainInbox.hpp"
 #include <functional>
 #include <future>
 #include <mutex>
@@ -15,15 +16,16 @@ struct AsyncJobPool {
   std::mutex queue_mutex;
   std::condition_variable cv;
   bool stop = false;
+  // Where completions go: it must outlive the pool (a running task posts
+  // to it until the workers are joined).
+  MainInbox &inbox;
 
-  std::queue<std::function<void()>> main_thread_callbacks;
-  std::mutex main_thread_mutex;
-
-  AsyncJobPool(size_t thread_count = 0);
+  AsyncJobPool(MainInbox &inbox, size_t thread_count = 0);
   // Waits for the tasks already running; drops the ones still queued.
   ~AsyncJobPool();
 
+  // Runs `task` on a worker, then posts `on_complete_main_thread` (if any)
+  // to the inbox: it runs once, at the inbox's next Drain on the main thread.
   void Enqueue(Task task, std::function<void()> on_complete_main_thread = nullptr);
-  void ProcessMainThreadCallbacks();
   size_t PendingTasks();
 };

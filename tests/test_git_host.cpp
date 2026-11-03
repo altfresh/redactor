@@ -620,7 +620,8 @@ REGISTER_TEST(test_git_host_reload_and_forget_window);
 void test_git_host_async_job_pool()
 {
   GitFixture fix;
-  AsyncJobPool pool(2);
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 2);
   fix.host.pool = &pool;
 
   auto runner = fix.MakeRunner("async-plugin", {"git"});
@@ -631,7 +632,7 @@ void test_git_host_async_job_pool()
   int attempts = 0;
   while (attempts++ < 100) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    pool.ProcessMainThreadCallbacks();
+    inbox.Drain();
     if (fix.Pump(&fix.window_a) > 0) break;
   }
 

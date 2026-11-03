@@ -149,8 +149,9 @@ auto RedactorApp::Iterate() -> SDL_AppResult
   // Requests the editors raised (close, split, open, a save that made a file).
   this->DrainEditorEvents();
 
-  // Output and exits of remote terminals, received on the socket's thread.
-  this->DrainRemoteTerminals();
+  // What background work handed back (MainInbox), once per frame for all
+  // windows. Tasks find their own window: none is current here.
+  this->main_inbox.Drain();
 
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is

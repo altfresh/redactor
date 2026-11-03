@@ -581,41 +581,36 @@ bool RedactorApp::ConnectRemote(const std::string &url)
   return ok;
 }
 
-void RedactorApp::PostRemoteTermOutput(const std::string &session_id, const std::string &bytes)
+// Main thread: the terminals of every window attached to `session_id`.
+static void ForRemoteTerminals(RedactorApp &app, const std::string &session_id,
+                               const std::function<void(TerminalUI &)> &fn)
 {
-  std::lock_guard<std::mutex> lock(this->remote_term_mtx);
-  this->remote_term_events.push_back(RemoteTermEvent{.session_id = session_id, .bytes = bytes});
-}
-
-void RedactorApp::PostRemoteTermExit(const std::string &session_id, int exit_code)
-{
-  std::lock_guard<std::mutex> lock(this->remote_term_mtx);
-  this->remote_term_events.push_back(RemoteTermEvent{.session_id = session_id, .exited = true, .exit_code = exit_code});
-}
-
-void RedactorApp::DrainRemoteTerminals()
-{
-  std::vector<RemoteTermEvent> events;
-  {
-    std::lock_guard<std::mutex> lock(this->remote_term_mtx);
-    events.swap(this->remote_term_events);
-  }
-  for (const RemoteTermEvent &ev : events) {
-    for (auto &win : this->windows) {
-      for (auto &term : win->terminals) {
-        if (!term || term->remote_session_id != ev.session_id) continue;
-        if (ev.exited) {
-          term->OnRemoteExit(ev.exit_code);
-        } else {
-          term->OnRemoteOutput(ev.bytes);
-        }
-      }
+  for (auto &win : app.windows) {
+    for (auto &term : win->terminals) {
+      if (term && term->remote_session_id == session_id) fn(*term);
     }
   }
 }
 
+void RedactorApp::PostRemoteTermOutput(const std::string &session_id, const std::string &bytes)
+{
+  this->main_inbox.Post([this, session_id, bytes] {
+    ForRemoteTerminals(*this, session_id, [&](TerminalUI &term) { term.OnRemoteOutput(bytes); });
+  });
+}
+
+void RedactorApp::PostRemoteTermExit(const std::string &session_id, int exit_code)
+{
+  this->main_inbox.Post([this, session_id, exit_code] {
+    ForRemoteTerminals(*this, session_id, [&](TerminalUI &term) { term.OnRemoteExit(exit_code); });
+  });
+}
+
 RedactorApp::~RedactorApp()
 {
+  // What's still waiting would run against what's being torn down; posts
+  // from threads that haven't stopped yet go nowhere from here on.
+  this->main_inbox.Close();
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;

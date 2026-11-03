@@ -415,13 +415,14 @@ void test_pr_run_on_pool()
   PrFakeRunner fake;
   fake.Say(0, PR_UUID_JSON);
   fake.Say(0, PR_MERGED);
-  AsyncJobPool pool(1);
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
   PrRun run;
   PrConfig cfg;
   run.Start(pr_test_confirm(plan), plan, cfg, "", fake, &pool, 0);
   assert(run.State() == PrRunState::RUNNING);
   for (int i = 0; i < 2000 && !run.Finished(); i++) {
-    pool.ProcessMainThreadCallbacks();
+    inbox.Drain();
     run.Tick((U64)i);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -557,12 +558,13 @@ void test_pr_list_on_pool()
   RefCnt<Job> job = RefCnt<Job>::Make();
   PrFakeRunner fake;
   fake.Say(0, R"([{"number":4,"headRefName":"h","baseRefName":"main"}])");
-  AsyncJobPool pool(1);
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
   PrConfig cfg;
   pool.Enqueue([job, &fake, cfg]() { job->err = ListPrs(fake, cfg, "", {"o/r", "main"}, job->prs); },
                [job]() { job->done = true; });
   for (int i = 0; i < 2000 && !job->done; i++) {
-    pool.ProcessMainThreadCallbacks();
+    inbox.Drain();
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   assert(job->done && !job->err && job->prs.size() == 1 && job->prs[0].number == 4);
