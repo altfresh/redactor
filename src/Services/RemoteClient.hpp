@@ -80,7 +80,17 @@ struct RemoteClient
   Box<ix::WebSocket> ws;
 #endif
 
+  // Guards ws, direct_dispatch, direct_binary_dispatch and connection_id:
+  // Connect, Disconnect and SetDirectDispatcher (main thread) replace them
+  // while other threads (LSP bridges, job-pool tasks) Call and Send through
+  // them. Held to copy a dispatcher or hand ws a message, never while one
+  // runs or while waiting for an answer. Taken after mtx, never before.
+  mutable std::mutex conn_mtx;
+
   mutable std::mutex mtx;
+  // Bumped (under mtx) by each Disconnect: a Call still waiting for its
+  // answer gives up then, even when a Connect follows at once.
+  UZ conn_generation = 0;
   std::condition_variable cv_response;
   std::atomic<UZ> next_request_id{1};
 
@@ -169,7 +179,11 @@ struct RemoteClient
   using LspMessageFn = std::function<void(const std::string &message)>;
   void SetLspMessageHandler(const std::string &session_id, LspMessageFn fn);
   void ClearLspMessageHandler(const std::string &session_id);
-  bool IsDirect() const { return (bool)direct_dispatch; }
+  bool IsDirect() const
+  {
+    std::lock_guard<std::mutex> lock(conn_mtx);
+    return (bool)direct_dispatch;
+  }
   std::mutex lsp_handlers_mtx;
   std::unordered_map<std::string, LspMessageFn> lsp_message_handlers;
   auto LspHover(const std::string &session_id, int line, int column) -> RefCnt<JsonDocument>;

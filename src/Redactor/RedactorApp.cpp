@@ -435,6 +435,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   WireGithubHost(*this);
   extern void WireGitHost(RedactorApp &app);
   WireGitHost(*this);
+  // Until a window has a project: UpdateClaudeBridge then advertises the
+  // active window's project root instead.
   this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
 
 #ifndef REDACTOR_WEB
@@ -611,20 +613,28 @@ RedactorApp::~RedactorApp()
   // What's still waiting would run against what's being torn down; posts
   // from threads that haven't stopped yet go nowhere from here on.
   this->main_inbox.Close();
+  // The LSP bridges' threads, which call through the remote client: stopped
+  // while it's still connected, so they can close their server sessions.
+  if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
+  // Then the connection, so a call a job-pool task is waiting on fails now
+  // instead of at its timeout (and later ones fail at once).
+  if (this->remote_client) this->remote_client->Disconnect();
+  // Then the pool's workers: a task still running (a git poll, a PR fetch)
+  // may be inside RemoteClient::Call or reading through the remote FS
+  // backend, and both are freed below, while the member's own destructor
+  // would join only after this body. Queued tasks are dropped, never started.
+  // (The inbox they may Post to is the first member: it outlives them anyway.)
+  this->job_pool.Stop();
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;
   Editor::spell_checker = nullptr;
   Editor::project_root_for = nullptr;
   this->dap.SetRemoteClient(nullptr);
-  if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);
   FS::ResetBackend();
   this->remote_vfs = Box<RemoteVfs>();
-  if (this->remote_client) {
-    this->remote_client->Disconnect();
-    this->remote_client = Box<RemoteClient>();
-  }
+  this->remote_client = Box<RemoteClient>();
 
   // Editors hold references to window ResourcePacks and LspService.
   // Destroy them first while those are still alive.

@@ -733,14 +733,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
       if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (this->ai_edit.show_diff_preview) {
-          auto *editor = this->GetEditor();
-          if (editor) {
-            editor->buffer.Remove(this->ai_edit.target_range);
-            editor->buffer.Insert(this->ai_edit.target_range.from, this->ai_edit.proposed_code);
-            editor->cursor_a = this->ai_edit.target_range.from;
-            editor->cursor_b = editor->cursor_a;
-          }
-          this->ai_edit.open = false;
+          this->AcceptAiEdit();
           return SDL_APP_CONTINUE;
         } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
           this->SendAiEdit();
@@ -1260,13 +1253,34 @@ bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
   return false;
 }
 
+void RedactorWindow::AcceptAiEdit()
+{
+  if (Editor *editor = this->GetEditor()) {
+    // Through the editor, not its buffer: the undo step, the parser, the
+    // language server and the file's changed state all follow.
+    BufferRange range = editor->buffer.SanitizeRange(this->ai_edit.target_range);
+    if (range.from > range.to) std::swap(range.from, range.to);
+    editor->extra_cursors.clear();
+    editor->ApplyEditsAsOneStep({LspTextEdit{
+      .start_line = range.from.line, .start_col = range.from.column,
+      .end_line = range.to.line, .end_col = range.to.column,
+      .new_text = this->ai_edit.proposed_code,
+    }});
+    editor->cursor_a = range.from;
+    editor->cursor_b = editor->cursor_a;
+  }
+  this->ai_edit.open = false;
+}
+
 auto RedactorWindow::Keys() -> Keymap &
 {
   const auto &commands = this->app->commands.GetAll();
   const auto &overrides = this->app->config.keybindings;
-  if (commands.size() != this->keymap_commands || overrides != this->keymap_overrides) {
+  // By generation, not count: re-registering a command (a plugin reloaded)
+  // replaces it in place, maybe with another shortcut.
+  if (this->app->commands.generation != this->keymap_generation || overrides != this->keymap_overrides) {
     this->keymap.Build(commands, overrides);
-    this->keymap_commands = commands.size();
+    this->keymap_generation = this->app->commands.generation;
     this->keymap_overrides = overrides;
   }
   return this->keymap;

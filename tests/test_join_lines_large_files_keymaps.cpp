@@ -656,6 +656,23 @@ void test_keymap_presets_join_lines_and_bookmarks()
 }
 REGISTER_TEST(test_keymap_presets_join_lines_and_bookmarks);
 
+// A plugin that reloads registers its commands again under the same ids: the
+// count stays the same, but a changed shortcut must still reach the keys.
+void test_keymap_follows_reregistered_command()
+{
+  TestApp t;
+  const std::string id = "test.plugin.reloadedCommand";
+  t.app->commands.Register(Command{.id = id, .title = "Reloaded", .default_shortcut = "Ctrl+Alt+F9"});
+  Keymap &keys = t.Window().Keys();
+  assert(_Resolve(keys, "Ctrl+Alt+F9") == Ids{id});
+
+  t.app->commands.Register(Command{.id = id, .title = "Reloaded", .default_shortcut = "Ctrl+Alt+F10"});
+  Keymap &again = t.Window().Keys();
+  assert(_Resolve(again, "Ctrl+Alt+F10") == Ids{id});
+  assert(_Resolve(again, "Ctrl+Alt+F9").empty());
+}
+REGISTER_TEST(test_keymap_follows_reregistered_command);
+
 // Whatever key a preset gives join lines, the bookmarks, print or the
 // toggles, that key runs that command alone: no other command shares it or
 // starts a sequence with it.

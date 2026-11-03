@@ -79,7 +79,7 @@ void WireClaudeBridge(RedactorApp &app) {
 
     app.claude_bridge.delegates.getCurrentSelection = [&app]() -> std::string {
         ClaudeSelectionInfo sel;
-        if (!app.windows.empty()) sel = GetClaudeSelectionInfo(*app.windows[0]);
+        if (RedactorWindow *window = app.ActiveWindow()) sel = GetClaudeSelectionInfo(*window);
         if (!sel.has_file) {
             return "{\"success\":false,\"message\":\"No active editor found\"}";
         }

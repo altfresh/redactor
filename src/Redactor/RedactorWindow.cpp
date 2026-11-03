@@ -1350,19 +1350,6 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   CloseFinishedReviews(*this->app);
   AgentTick(*this);
-  if (this->app->claude_bridge.running) {
-    this->app->claude_bridge.Update();
-    // Building the selection copies strings every frame, so only do it while
-    // a client is connected to receive the push.
-    if (this->app->claude_bridge.HasClient()) {
-      ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
-      if (sel.has_file) {
-        this->app->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
-                                                    sel.end_line, sel.end_col, sel.text);
-      }
-    }
-  }
-
   Uint64 now = SDL_GetTicks();
   if (now - this->app->last_autosave_time > 5000) {
     this->app->crash_recovery.SaveDirtyBuffers(this->app->editor_controller);

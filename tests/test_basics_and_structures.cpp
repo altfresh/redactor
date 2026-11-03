@@ -1432,6 +1432,35 @@ void test_async_job_pool_drops_queued_tasks()
 }
 REGISTER_TEST(test_async_job_pool_drops_queued_tasks);
 
+// Stop does what destroying the pool does, while the pool is still there:
+// for an owner that frees what the tasks use before its members go. Later
+// Enqueues do nothing, and a second Stop (the destructor's) is a no-op.
+void test_async_job_pool_stop()
+{
+#ifdef REDACTOR_NO_THREADS
+  TestSkip("no worker threads");
+#endif
+  std::atomic<bool> started{false}, finished{false}, queued_ran{false}, late_ran{false};
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
+  pool.Enqueue([&] {
+    started = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    finished = true;
+  });
+  pool.Enqueue([&] { queued_ran = true; });
+  while (!started) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  pool.Stop();
+  assert(finished);
+  assert(!queued_ran);
+  pool.Enqueue([&] { late_ran = true; });
+  pool.Stop();
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  assert(!late_ran);
+  assert(pool.PendingTasks() == 0);
+}
+REGISTER_TEST(test_async_job_pool_stop);
+
 #define REQUIRE(cond) do { if (!(cond)) { throw std::runtime_error(std::string("Assertion failed: ") + #cond + " at " + __FILE__ + ":" + std::to_string(__LINE__)); } } while(0)
 
 void test_embedding_engine()

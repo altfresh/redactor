@@ -61,6 +61,11 @@ struct LspService
 
   RemoteClient *remote_client = nullptr;
   void SetRemoteClient(RemoteClient *client);
+  // Stops the bridges (joining their threads, which call through
+  // remote_client), keeping the client: for one about to reconnect, which
+  // must not be replaced under them. GetClient opens new ones once it's
+  // connected again.
+  void DropRemoteBridges() { this->_bridges.clear(); }
 
   // [editor] format_on_save: for files whose server doesn't set its own.
   bool format_on_save = false;

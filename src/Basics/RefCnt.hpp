@@ -45,13 +45,17 @@ struct RefCnt {
     }
   }
   
+  // The assignments take the new value before releasing the old one, which
+  // may be what keeps `other` alive (node = node->next).
   RefCnt& operator=(const RefCnt& other) {
     if (this != &other) {
-      Release();
-      cb = other.cb;
-      if (cb) {
-        cb->count.fetch_add(1, std::memory_order_relaxed);
+      ControlBlock* incoming = other.cb;
+      if (incoming) {
+        incoming->count.fetch_add(1, std::memory_order_relaxed);
       }
+      ControlBlock* old = cb;
+      cb = incoming;
+      ReleaseBlock(old);
     }
     return *this;
   }
@@ -63,9 +67,10 @@ struct RefCnt {
   
   RefCnt& operator=(RefCnt&& other) noexcept {
     if (this != &other) {
-      Release();
+      ControlBlock* old = cb;
       cb = other.cb;
       other.cb = nullptr;
+      ReleaseBlock(old);
     }
     return *this;
   }
@@ -106,13 +111,17 @@ struct RefCnt {
     Release();
   }
 
+  // Empties this one first: the value's destructor may reach it again.
   void Release() {
-    if (cb) {
-      if (cb->count.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-        cb->value.~T();
-        cb->ReleaseWeak(); // the strong references' share
-      }
-      cb = nullptr;
+    ControlBlock* old = cb;
+    cb = nullptr;
+    ReleaseBlock(old);
+  }
+
+  static void ReleaseBlock(ControlBlock* block) {
+    if (block && block->count.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+      block->value.~T();
+      block->ReleaseWeak(); // the strong references' share
     }
   }
 
@@ -180,13 +189,16 @@ struct WeakRef {
     }
   }
 
+  // Like RefCnt's: the new block first, then the old one let go.
   WeakRef& operator=(const WeakRef& other) {
     if (this != &other) {
-      Release();
-      cb = other.cb;
-      if (cb) {
-        cb->weak.fetch_add(1, std::memory_order_relaxed);
+      RefCntCounts* incoming = other.cb;
+      if (incoming) {
+        incoming->weak.fetch_add(1, std::memory_order_relaxed);
       }
+      RefCntCounts* old = cb;
+      cb = incoming;
+      if (old) old->ReleaseWeak();
     }
     return *this;
   }
@@ -197,9 +209,10 @@ struct WeakRef {
 
   WeakRef& operator=(WeakRef&& other) noexcept {
     if (this != &other) {
-      Release();
+      RefCntCounts* old = cb;
       cb = other.cb;
       other.cb = nullptr;
+      if (old) old->ReleaseWeak();
     }
     return *this;
   }
@@ -209,10 +222,9 @@ struct WeakRef {
   }
 
   void Release() {
-    if (cb) {
-      cb->ReleaseWeak();
-      cb = nullptr;
-    }
+    RefCntCounts* old = cb;
+    cb = nullptr;
+    if (old) old->ReleaseWeak();
   }
 
   // A strong reference, unless the last one is already gone (then it stays gone:

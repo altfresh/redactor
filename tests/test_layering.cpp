@@ -74,3 +74,38 @@ void test_module_layering()
   assert(ok && "see the includes printed above");
 }
 REGISTER_TEST(test_module_layering);
+
+// An editor's buffer changes only through the editor (Insert, Remove,
+// ApplyEditsAsOneStep, ...): that is what records the undo step, tells the
+// language server and the parser, and marks the file changed. Outside
+// TextEngine, nothing calls the buffer's own Insert/Remove. Justified
+// exceptions go here as "src/<file>", with why.
+void test_buffer_edits_go_through_the_editor()
+{
+  fs::path repo = fs::path(__FILE__).parent_path().parent_path();
+  fs::path src = repo / "src";
+  if (!fs::is_directory(src)) TestSkip("sources not found next to the test files");
+
+  const std::set<std::string> allowed = {};
+  const std::regex direct(R"(\bbuffer\s*(\.|->)\s*(Insert|Remove)\s*\()");
+  std::set<std::string> found;
+  for (const auto &entry : fs::recursive_directory_iterator(src)) {
+    if (!entry.is_regular_file()) continue;
+    std::string ext = entry.path().extension().string();
+    if (ext != ".cpp" && ext != ".hpp") continue;
+    std::string rel = fs::relative(entry.path(), repo).generic_string();
+    if (rel.rfind("src/TextEngine/", 0) == 0) continue;
+    std::ifstream in(entry.path());
+    std::string line;
+    int number = 0;
+    while (std::getline(in, line)) {
+      number++;
+      if (std::regex_search(line, direct) && !allowed.count(rel)) {
+        printf("  %s:%d edits a buffer directly: %s\n", rel.c_str(), number, line.c_str());
+        found.insert(rel);
+      }
+    }
+  }
+  assert(found.empty());
+}
+REGISTER_TEST(test_buffer_edits_go_through_the_editor);

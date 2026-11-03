@@ -39,15 +39,15 @@ bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
   SetState(RemoteConnectionState::Connecting);
 
   std::string url = "ws://" + host + ":" + std::to_string(port) + "/?token=" + token;
-  ws = Box<ix::WebSocket>::Make();
-  ws->setUrl(url);
+  Box<ix::WebSocket> socket = Box<ix::WebSocket>::Make();
+  socket->setUrl(url);
 
   // Enable auto-reconnection for resilience on mobile / dropped connections
-  ws->enableAutomaticReconnection();
-  ws->setMinWaitBetweenReconnectionRetries(1000);
-  ws->setMaxWaitBetweenReconnectionRetries(5000);
+  socket->enableAutomaticReconnection();
+  socket->setMinWaitBetweenReconnectionRetries(1000);
+  socket->setMaxWaitBetweenReconnectionRetries(5000);
 
-  ws->setOnMessageCallback([this](const ix::WebSocketMessagePtr &msg) {
+  socket->setOnMessageCallback([this](const ix::WebSocketMessagePtr &msg) {
     if (msg->type == ix::WebSocketMessageType::Open) {
       Doctor::LogInfo("RemoteClient: Connected to %s:%d", host.c_str(), port);
       SetState(RemoteConnectionState::Connected);
@@ -68,7 +68,13 @@ bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
     }
   });
 
-  ws->start();
+  // Only Disconnect frees it, on this (the main) thread.
+  ix::WebSocket *started = socket.get();
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    ws = std::move(socket);
+  }
+  started->start();
   return true;
 #else
   Doctor::LogError("RemoteClient: WebSocket client not built under REDACTOR_WEB");
@@ -80,25 +86,43 @@ bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
 void RemoteClient::SetDirectDispatcher(DirectDispatchFn fn, const std::string &cid, DirectBinaryDispatchFn bfn)
 {
   Disconnect();
-  this->direct_dispatch = std::move(fn);
-  this->direct_binary_dispatch = std::move(bfn);
-  this->connection_id = cid;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    this->direct_dispatch = std::move(fn);
+    this->direct_binary_dispatch = std::move(bfn);
+    this->connection_id = cid;
+  }
   SetState(RemoteConnectionState::Connected);
 }
 
 void RemoteClient::Disconnect()
 {
+  // Taken out under conn_mtx, so no other thread is (or will be) sending
+  // through them; freed here, outside it. A dispatcher another thread's Call
+  // is running right now is that Call's own copy, and stays until it returns.
 #if !defined(REDACTOR_WEB)
-  if (ws) {
-    ws->stop();
-    ws = Box<ix::WebSocket>();
-  }
+  Box<ix::WebSocket> old_ws;
 #endif
-  direct_dispatch = nullptr;
-  direct_binary_dispatch = nullptr;
+  DirectDispatchFn old_dispatch;
+  DirectBinaryDispatchFn old_binary_dispatch;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+#if !defined(REDACTOR_WEB)
+    old_ws = std::move(ws);
+#endif
+    old_dispatch = std::move(direct_dispatch);
+    old_binary_dispatch = std::move(direct_binary_dispatch);
+    direct_dispatch = nullptr;
+    direct_binary_dispatch = nullptr;
+  }
+#if !defined(REDACTOR_WEB)
+  // Joins the socket's thread. Not under conn_mtx: its callbacks Send.
+  if (old_ws) old_ws->stop();
+#endif
   SetState(RemoteConnectionState::Disconnected);
 
   std::lock_guard<std::mutex> lock(mtx);
+  conn_generation++;
   pending_responses.clear();
   pending_done.clear();
   cv_response.notify_all();
@@ -124,8 +148,16 @@ RefCnt<JsonDocument> RemoteClient::Call(const std::string &method, cJSON *params
   UZ id = next_request_id.fetch_add(1);
   std::string req = BuildRequestJson(id, method, params);
 
-  if (direct_dispatch) {
-    std::string resp = direct_dispatch(req, connection_id);
+  // A copy: a Disconnect meanwhile mustn't free the one running.
+  DirectDispatchFn direct;
+  std::string cid;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    direct = direct_dispatch;
+    if (direct) cid = connection_id;
+  }
+  if (direct) {
+    std::string resp = direct(req, cid);
     if (!resp.empty()) {
       cJSON *doc_root = cJSON_Parse(resp.c_str());
       if (doc_root) {
@@ -136,19 +168,21 @@ RefCnt<JsonDocument> RemoteClient::Call(const std::string &method, cJSON *params
   }
 
 #if !defined(REDACTOR_WEB)
-  if (!ws || state.load() != RemoteConnectionState::Connected) {
-    Doctor::LogError("RemoteClient: Cannot call '%s', not connected", method.c_str());
-    return RefCnt<JsonDocument>();
+  std::unique_lock<std::mutex> lock(mtx);
+  UZ generation = conn_generation;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    if (!ws || state.load() != RemoteConnectionState::Connected) {
+      Doctor::LogError("RemoteClient: Cannot call '%s', not connected", method.c_str());
+      return RefCnt<JsonDocument>();
+    }
+    pending_done[id] = false;
+    pending_responses[id] = RefCnt<JsonDocument>();
+    ws->sendText(req);
   }
 
-  std::unique_lock<std::mutex> lock(mtx);
-  pending_done[id] = false;
-  pending_responses[id] = RefCnt<JsonDocument>();
-
-  ws->sendText(req);
-
-  bool ok = cv_response.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, id] {
-    return pending_done[id] || state.load() == RemoteConnectionState::Disconnected;
+  bool ok = cv_response.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, id, generation] {
+    return pending_done[id] || conn_generation != generation;
   });
 
   RefCnt<JsonDocument> res;
@@ -287,18 +321,24 @@ bool RemoteClient::Send(const std::string &method, cJSON *params)
   UZ id = next_request_id.fetch_add(1);
   std::string req = BuildRequestJson(id, method, params);
 
-  if (direct_dispatch) {
-    direct_dispatch(req, connection_id);
-    return true;
-  }
-
+  DirectDispatchFn direct;
+  std::string cid;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
 #if !defined(REDACTOR_WEB)
-  if (ws && state.load() == RemoteConnectionState::Connected) {
-    // The answer finds no pending slot and is dropped by HandleIncomingMessage.
-    ws->sendText(req);
+    if (ws && state.load() == RemoteConnectionState::Connected) {
+      // The answer finds no pending slot and is dropped by HandleIncomingMessage.
+      ws->sendText(req);
+      return true;
+    }
+#endif
+    direct = direct_dispatch;
+    if (direct) cid = connection_id;
+  }
+  if (direct) {
+    direct(req, cid);
     return true;
   }
-#endif
   return false;
 }
 
@@ -434,17 +474,21 @@ bool RemoteClient::FsWriteFileBinary(const std::string &path, std::span<const U8
   frame.append(path);
   frame.append((const char*)bytes.data(), bytes.size());
 
-  if (direct_binary_dispatch) {
-    std::string resp = direct_binary_dispatch(frame);
+  DirectBinaryDispatchFn direct;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+#if !defined(REDACTOR_WEB)
+    if (!direct_binary_dispatch && ws && state.load() == RemoteConnectionState::Connected) {
+      ws->sendBinary(frame);
+      return true;
+    }
+#endif
+    direct = direct_binary_dispatch;
+  }
+  if (direct) {
+    std::string resp = direct(frame);
     return resp.size() >= 2 && (uint8_t)resp[0] == 0x02 && (uint8_t)resp[1] == 0x01;
   }
-
-#if !defined(REDACTOR_WEB)
-  if (ws && state.load() == RemoteConnectionState::Connected) {
-    ws->sendBinary(frame);
-    return true;
-  }
-#endif
   return false;
 }
 
