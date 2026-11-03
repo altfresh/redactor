@@ -8,13 +8,16 @@
 #include "Redactor/AgentView.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/RedactorServer.hpp"
+#include "Services/GitService.hpp"
 #include "Services/RemoteClient.hpp"
 #include "UI/DeclarativeUi.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
+#include <thread>
 
 namespace {
 
@@ -193,6 +196,70 @@ void test_app_connect_frames_read_local_project()
   assert(t.app->remote_vfs->ReadRawFileString("remote.txt") == std::optional<std::string>("served\n"));
 }
 REGISTER_TEST(test_app_connect_frames_read_local_project);
+
+// A job-pool task still inside a remote call when the app closes: the app
+// waits for it before freeing the client (it used to free the client, the
+// remote FS backend and the rest, and join the pool's workers only after).
+void test_app_close_waits_for_job_in_remote_call()
+{
+  struct Shared
+  {
+    std::atomic<bool> entered{false}, release{false}, job_done{false};
+    std::atomic<bool> client_gone{false}, gone_before_job_done{false};
+  };
+  // Goes with the client: its on_state_change holds the last one.
+  struct Probe
+  {
+    Shared *shared;
+    explicit Probe(Shared *s) : shared(s) {}
+    Probe(const Probe &) = delete;
+    ~Probe()
+    {
+      this->shared->gone_before_job_done = !this->shared->job_done.load();
+      this->shared->client_gone = true;
+    }
+  };
+  Shared shared;
+  Shared *sh = &shared;
+
+  TestApp t;
+  RedactorApp &app = *t.app;
+  app.remote_client = Box<RemoteClient>::Make();
+  app.remote_client->SetDirectDispatcher([sh](const std::string &raw, const std::string &) -> std::string {
+    Shared *s = sh; // (without the fix, this lambda is freed while it runs)
+    if (raw.find("\"test.block\"") == std::string::npos) return "";
+    s->entered = true;
+    for (int i = 0; i < 500 && !s->release; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}";
+  });
+  RefCnt<Probe> probe = RefCnt<Probe>::Make(sh);
+  app.remote_client->on_state_change = [probe](RemoteConnectionState) {};
+  probe = RefCnt<Probe>();
+  GitService::SetRemoteClient(app.remote_client.get());
+
+  app.job_pool.Enqueue([sh] {
+    RemoteClient *client = GitService::GetRemoteClient();
+    assert(client);
+    client->Call("test.block");
+    // Still using it after the answer, as a status poll does with its next call.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    sh->job_done = true;
+  });
+  for (int i = 0; i < 400 && !shared.entered; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  assert(shared.entered);
+
+  std::thread releaser([sh] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    sh->release = true;
+  });
+  t.app = Box<RedactorApp>();
+  releaser.join();
+
+  assert(shared.job_done);
+  assert(shared.client_gone);
+  assert(!shared.gone_before_job_done);
+}
+REGISTER_TEST(test_app_close_waits_for_job_in_remote_call);
 
 // A plugin opens a file or a new untitled buffer in the window.
 void test_app_ext_host_open_file_and_buffer()

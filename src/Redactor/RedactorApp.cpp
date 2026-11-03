@@ -611,6 +611,12 @@ RedactorApp::~RedactorApp()
   // What's still waiting would run against what's being torn down; posts
   // from threads that haven't stopped yet go nowhere from here on.
   this->main_inbox.Close();
+  // Then the pool's workers: a task still running (a git poll, a PR fetch)
+  // may be inside RemoteClient::Call or reading through the remote FS
+  // backend, and both are freed below, while the member's own destructor
+  // would join only after this body. Queued tasks are dropped, never started.
+  // (The inbox they may Post to is the first member: it outlives them anyway.)
+  this->job_pool.Stop();
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;
