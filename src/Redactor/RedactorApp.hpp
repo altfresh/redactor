@@ -183,6 +183,10 @@ struct RedactorApp
   // Once a frame, after every window's Frame: the active window's selection
   // to the connected Claude Code (ClaudeBridge dedups repeats).
   void UpdateClaudeBridge();
+  // Once a frame, before the windows' Frames so they act on what came in:
+  // the services the whole app shares (debugger, language servers, plugin
+  // panel clicks, table settings). Each window's Frame pumps only its own.
+  void PumpServices();
   RedactorWindow* FindWindowAtGlobal(float global_x, float global_y);
 
   // The installed fonts; null while they're being scanned (the first call

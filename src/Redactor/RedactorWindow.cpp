@@ -1245,14 +1245,16 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   s_tooltip_regs.clear();
   // Ensure editor creation during this frame uses this window's ResourcePack
   this->app->editor_controller.SetResources(this->res.pack);
+  // This window's own: its PR list, its git state, the plugin answers to
+  // requests made in it, its panel, its terminals. What the whole app shares
+  // is pumped once a frame by RedactorApp::PumpServices.
   this->pr_view.Tick(*this);
   this->app->ext_host.PumpGithub(this);
   this->PollGitInfo();
   this->app->ext_host.PumpGit(this);
   this->app->ext_host.PumpTasks(this);
   bool panel_shown = this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->layout.show_sidebar_panel;
-  this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());
-  this->app->dap.Update();
+  this->app->ext_host.RenderShownPanel(this, panel_shown ? this->plugin_panel : std::string());
   this->PumpTerminals();
   FlushOpenFileQueue(*this);
   // Commands given with --command, once the first frame is up.
@@ -1274,8 +1276,6 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     WatchFileTree(*this);
   }
   this->file_tree_generation = this->app->files_generation;
-  this->app->lsp_service->Update();
-  this->app->editor_controller.SaveTableSettings();
   this->UpdateSymbolPicker();
   this->UpdateOutline();
 

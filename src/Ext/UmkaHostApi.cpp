@@ -2149,7 +2149,7 @@ bool RegisterTasksModule(UmkaRunner &runner)
 
 // panel.um. The render function builds a widget tree with ui.um and hands its
 // root to setRoot. The tree is copied, and each button in it is wired to queue a
-// click; the queue is drained by ExtHost::PumpPanels, never run from inside a
+// click; the queue is drained by ExtHost::PumpPanelEvents, never run from inside a
 // draw, so a click can't replace the tree it came from.
 std::vector<PanelEvent> g_panel_events;
 

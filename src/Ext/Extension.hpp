@@ -222,7 +222,8 @@ struct ExtHost
 
   // Plugin sidebar panels, keyed "<plugin>/<panel id>". A panel is re-rendered
   // when it has never been rendered, when its plugin was reloaded, and after
-  // each click on it; PumpPanels does that once per frame, main thread.
+  // each click on it; RenderShownPanel does that once per frame per window,
+  // main thread.
   struct PanelState
   {
     PluginPanel decl;
@@ -258,7 +259,15 @@ struct ExtHost
   // WASM plugins already logged as lacking on_panel_event (logged once each).
   std::unordered_set<std::string> wasm_without_panel_events;
   // `shown` is the panel on screen in `window`, or "" for none.
+  // PumpPanelEvents then RenderShownPanel, for a host with one window.
   void PumpPanels(RedactorWindow *window, const std::string &shown);
+  // Hands the panel clicks queued since the last call (from any window) to
+  // their plugins, run with `window`'s context, and marks panels stale after
+  // document events. Once per frame for the whole app.
+  void PumpPanelEvents(RedactorWindow *window);
+  // Renders `shown`, the panel on screen in `window`, if it needs it. Once
+  // per frame per window.
+  void RenderShownPanel(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<LuaRunner> &runner);
   // How a plugin came up: NO_RUNTIME for one without a script in a language there is a

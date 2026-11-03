@@ -2,6 +2,8 @@
 // does, through the same event routing and main loop the app runs.
 #include "test_app.hpp"
 #include "test_git_repo.hpp"
+#include "Ext/LuaRunner.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Services/Command.hpp"
 
 #include <atomic>
@@ -954,3 +956,45 @@ void test_app_job_completion_runs_once_with_two_windows()
   assert(job->ran_on == std::this_thread::get_id());
 }
 REGISTER_TEST(test_app_job_completion_runs_once_with_two_windows);
+
+// A click on a plugin's panel is handled once a frame, not once per window,
+// and in the window the user works in. It used to be taken by whichever
+// window's Frame came first, so with the second window focused the plugin
+// ran against the first one's editor.
+void test_app_panel_click_runs_once_in_the_active_window()
+{
+  TestApp t({{"notes.txt", "hello\n"}, {"other.txt", "other\n"}}, "notes.txt");
+  Editor *first = _OpenNotes(t);
+  RedactorWindow *second_window = t.app->CreateWindow("second", 800, 600);
+  OpenFile(*second_window, (t.workspace / "other.txt").string());
+  assert(t.FramesUntil([&] {
+    Editor *ed = second_window->GetEditor();
+    return ed && std::filesystem::path(ed->file_target.filename).filename() == "other.txt";
+  }));
+  Editor *second = second_window->GetEditor();
+
+  auto manifest = ExtHost::ParseManifest(
+    "[plugin]\nname = \"clicks\"\nmain = \"main.lua\"\n"
+    "[[panels]]\nid = \"x\"\ntitle = \"X\"\nrender = \"renderIt\"\n");
+  assert(manifest.has_value());
+  RefCnt<LuaRunner> runner = RefCnt<LuaRunner>::Make();
+  runner->plugin_name = "clicks";
+  assert(runner->Init("clicks"));
+  assert(runner->RegisterHostModules());
+  assert(runner->LoadScript("main.lua", R"(
+    local editor = require("redactor.editor")
+    function renderIt(panelId) end
+    function onPanelEvent(panelId, eventId)
+      editor.insertText(0, 0, "clicked ")
+    end
+  )"));
+  t.app->ext_host.RegisterPanels(*manifest, runner);
+
+  t.Send(_WindowEvent(t, SDL_EVENT_WINDOW_FOCUS_GAINED, 1));
+  assert(t.app->ActiveWindow() == second_window);
+  UmkaHostApi::QueuePanelEvent("clicks/x", "go");
+  t.Frames(3);
+  assert(TestApp::Text(*second) == "clicked other\n");
+  assert(TestApp::Text(*first) == "hello\n");
+}
+REGISTER_TEST(test_app_panel_click_runs_once_in_the_active_window);
