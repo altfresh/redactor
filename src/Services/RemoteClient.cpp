@@ -58,6 +58,9 @@ bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
       if (state.load() == RemoteConnectionState::Connected) {
         SetState(RemoteConnectionState::Reconnecting);
       }
+      // Answers to this connection's requests went with it (the server sends
+      // them to the old connection), so nothing waits for them past here.
+      FailPendingCalls();
     } else if (msg->type == ix::WebSocketMessageType::Error) {
       Doctor::LogError("RemoteClient: Error: %s", msg->errorInfo.reason.c_str());
       if (state.load() == RemoteConnectionState::Connecting) {
@@ -120,12 +123,49 @@ void RemoteClient::Disconnect()
   if (old_ws) old_ws->stop();
 #endif
   SetState(RemoteConnectionState::Disconnected);
+  FailPendingCalls();
+}
 
-  std::lock_guard<std::mutex> lock(mtx);
-  conn_generation++;
-  pending_responses.clear();
-  pending_done.clear();
-  cv_response.notify_all();
+void RemoteClient::FailPendingCalls()
+{
+  std::unordered_map<UZ, PendingAsync> failed;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    conn_generation++;
+    pending_responses.clear();
+    pending_done.clear();
+    failed.swap(pending_async);
+    cv_response.notify_all();
+  }
+  if (!failed.empty()) {
+    Doctor::LogError("RemoteClient: %zu call(s) dropped with the connection", failed.size());
+  }
+  // Outside mtx: a callback may send again.
+  for (auto &pair : failed) {
+    if (pair.second.on_reply) pair.second.on_reply(RefCnt<JsonDocument>());
+  }
+}
+
+void RemoteClient::ExpireAsyncCalls()
+{
+  std::vector<PendingAsync> expired;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (pending_async.empty()) return;
+    auto now = std::chrono::steady_clock::now();
+    for (auto it = pending_async.begin(); it != pending_async.end();) {
+      if (it->second.deadline <= now) {
+        expired.push_back(std::move(it->second));
+        it = pending_async.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  for (auto &call : expired) {
+    Doctor::LogError("RemoteClient: Call '%s' timed out", call.method.c_str());
+    if (call.on_reply) call.on_reply(RefCnt<JsonDocument>());
+  }
 }
 
 std::string RemoteClient::BuildRequestJson(UZ id, const std::string &method, cJSON *params)
@@ -201,8 +241,54 @@ RefCnt<JsonDocument> RemoteClient::Call(const std::string &method, cJSON *params
 #endif
 }
 
+bool RemoteClient::CallAsync(const std::string &method, cJSON *params, ReplyFn on_reply, int timeout_ms)
+{
+  ExpireAsyncCalls();
+  UZ id = next_request_id.fetch_add(1);
+  std::string req = BuildRequestJson(id, method, params);
+
+  DirectDispatchFn direct;
+  std::string cid;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    direct = direct_dispatch;
+    if (direct) cid = connection_id;
+  }
+  if (direct) {
+    // In process, so the answer is here already.
+    RefCnt<JsonDocument> reply;
+    std::string resp = direct(req, cid);
+    if (!resp.empty()) {
+      cJSON *doc_root = cJSON_Parse(resp.c_str());
+      if (doc_root) reply = RefCnt<JsonDocument>::Make(doc_root);
+    }
+    if (on_reply) on_reply(reply);
+    return true;
+  }
+
+#if !defined(REDACTOR_WEB)
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    if (ws && state.load() == RemoteConnectionState::Connected) {
+      // In the map before it's sent, so the answer finds it.
+      auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+      pending_async[id] = PendingAsync{method, std::move(on_reply), deadline};
+      ws->sendText(req);
+      return true;
+    }
+  }
+#else
+  (void)timeout_ms;
+#endif
+  Doctor::LogError("RemoteClient: Cannot call '%s', not connected", method.c_str());
+  if (on_reply) on_reply(RefCnt<JsonDocument>());
+  return false;
+}
+
 void RemoteClient::HandleIncomingMessage(const std::string &raw_json)
 {
+  ExpireAsyncCalls();
   cJSON *root = cJSON_Parse(raw_json.c_str());
   if (!root) {
     Doctor::LogError("RemoteClient: Failed to parse incoming JSON: %s", raw_json.c_str());
@@ -212,12 +298,28 @@ void RemoteClient::HandleIncomingMessage(const std::string &raw_json)
   cJSON *id_item = cJSON_GetObjectItem(root, "id");
   if (id_item && cJSON_IsNumber(id_item)) {
     UZ id = (UZ)id_item->valuedouble;
-    std::lock_guard<std::mutex> lock(mtx);
-    auto it = pending_done.find(id);
-    if (it != pending_done.end()) {
-      pending_responses[id] = RefCnt<JsonDocument>::Make(root);
-      pending_done[id] = true;
-      cv_response.notify_all();
+    bool is_async = false;
+    ReplyFn on_reply;
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      auto it = pending_done.find(id);
+      if (it != pending_done.end()) {
+        pending_responses[id] = RefCnt<JsonDocument>::Make(root);
+        pending_done[id] = true;
+        cv_response.notify_all();
+        return;
+      }
+      auto async_it = pending_async.find(id);
+      if (async_it != pending_async.end()) {
+        is_async = true;
+        on_reply = std::move(async_it->second.on_reply);
+        pending_async.erase(async_it);
+      }
+    }
+    if (is_async) {
+      // Outside mtx: the callback may send again.
+      RefCnt<JsonDocument> reply = RefCnt<JsonDocument>::Make(root);
+      if (on_reply) on_reply(reply);
       return;
     }
   }
@@ -965,6 +1067,17 @@ bool RemoteClient::DapAttach(const std::string &session_id)
 
 // --- term.* helpers ---
 
+// For the term.* calls nobody waits on. An empty reply (not connected, timed
+// out, connection gone) was logged where it failed.
+static void LogTermFailure(const char *method, const std::string &session_id, const RefCnt<JsonDocument> &reply)
+{
+  if (!reply || !reply->root || cJSON_GetObjectItem(reply->root, "result")) return;
+  cJSON *error = cJSON_GetObjectItem(reply->root, "error");
+  cJSON *message = error ? cJSON_GetObjectItem(error, "message") : nullptr;
+  Doctor::LogError("RemoteClient: %s for session %s failed: %s", method, session_id.c_str(),
+                   cJSON_IsString(message) ? message->valuestring : "no result");
+}
+
 auto RemoteClient::TermStart(int cols, int rows) -> std::optional<std::string>
 {
   cJSON *params = cJSON_CreateObject();
@@ -991,8 +1104,11 @@ bool RemoteClient::TermWrite(const std::string &session_id, const std::string &d
   std::span<const U8> bytes((const U8*)data.data(), data.size());
   std::string encoded = Base64::Encode(bytes);
   cJSON_AddStringToObject(params, "dataBase64", encoded.c_str());
-  auto doc = Call("term.write", params);
-  return doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr;
+  // Each keystroke went through a blocking Call: a round trip on the UI
+  // thread. Nothing here needs the answer, so it's only logged if bad.
+  return CallAsync("term.write", params, [session_id](RefCnt<JsonDocument> reply) {
+    LogTermFailure("term.write", session_id, reply);
+  });
 }
 
 bool RemoteClient::TermResize(const std::string &session_id, int cols, int rows)
@@ -1001,17 +1117,18 @@ bool RemoteClient::TermResize(const std::string &session_id, int cols, int rows)
   cJSON_AddStringToObject(params, "sessionId", session_id.c_str());
   cJSON_AddNumberToObject(params, "cols", cols);
   cJSON_AddNumberToObject(params, "rows", rows);
-  auto doc = Call("term.resize", params);
-  if (doc && doc->root && cJSON_GetObjectItem(doc->root, "result") != nullptr) {
+  {
+    // The size asked for, without waiting to hear it was applied.
     std::lock_guard<std::mutex> lock(sessions_mtx);
     auto it = active_term_sessions.find(session_id);
     if (it != active_term_sessions.end()) {
       it->second.cols = cols;
       it->second.rows = rows;
     }
-    return true;
   }
-  return false;
+  return CallAsync("term.resize", params, [session_id](RefCnt<JsonDocument> reply) {
+    LogTermFailure("term.resize", session_id, reply);
+  });
 }
 
 bool RemoteClient::TermStop(const std::string &session_id)

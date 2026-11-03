@@ -9,6 +9,10 @@
 #include <fstream>
 #include <thread>
 #include <chrono>
+#if !defined(REDACTOR_WEB)
+#include <ixwebsocket/IXWebSocketServer.h>
+#include <ixwebsocket/IXGetFreePort.h>
+#endif
 
 void test_remote_client_direct_fs()
 {
@@ -365,4 +369,158 @@ void test_remote_client_reconnect_while_calling()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_remote_client_reconnect_while_calling);
+#endif
+
+// What CallAsync's callbacks saw. Declared before the client in each test:
+// the client's destructor fails what's still pending, into this.
+struct RemoteAsyncReplies
+{
+  std::atomic<int> calls{0}, failures{0}, results{0};
+  RemoteClient::ReplyFn Fn()
+  {
+    return [this](RefCnt<JsonDocument> reply) {
+      if (reply && reply->root && cJSON_GetObjectItem(reply->root, "result")) this->results++;
+      else this->failures++;
+      this->calls++;
+    };
+  }
+};
+
+// With a direct dispatcher the answer is there at once, so the callback has
+// run by the time CallAsync returns.
+void test_remote_client_call_async_direct()
+{
+  RedactorServer server;
+  server.workspace_dir = std::filesystem::temp_directory_path().string();
+  RemoteAsyncReplies replies;
+  RemoteClient client;
+  client.SetDirectDispatcher([&server](const std::string &raw, const std::string &cid) {
+    return server.HandleJsonRpc(raw, cid);
+  }, "test-async-direct");
+
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", ".");
+  assert(client.CallAsync("fs.stat", params, replies.Fn()));
+  assert(replies.calls == 1 && replies.results == 1);
+
+  client.Disconnect();
+  // Not connected: fails at once, and only once.
+  assert(!client.CallAsync("fs.stat", nullptr, replies.Fn()));
+  assert(replies.calls == 2 && replies.failures == 1);
+}
+REGISTER_TEST(test_remote_client_call_async_direct);
+
+#if !defined(REDACTOR_WEB)
+// Accepts connections and never answers: a slow server, or one about to go.
+struct RemoteAsyncSilentServer
+{
+  int port = ix::getFreePort();
+  ix::WebSocketServer server{port, "127.0.0.1"};
+  RemoteAsyncSilentServer()
+  {
+    server.setOnClientMessageCallback([](std::shared_ptr<ix::ConnectionState>, ix::WebSocket &, const ix::WebSocketMessagePtr &) {});
+    assert(server.listenAndStart());
+  }
+};
+
+static void RemoteAsyncConnect(RemoteClient &client, int port, const std::string &token)
+{
+  assert(client.Connect("127.0.0.1", port, token));
+  for (int i = 0; i < 100 && !client.IsConnected(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  assert(client.IsConnected());
+}
+
+void test_remote_client_call_async_reply()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_client_call_async_reply";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "live.txt") << "here\n";
+
+  RedactorServer server;
+  assert(server.Start(fs::weakly_canonical(root).string(), 0));
+  RemoteAsyncReplies replies;
+  RemoteClient client;
+  RemoteAsyncConnect(client, server.port, server.token);
+
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", "live.txt");
+  assert(client.CallAsync("fs.stat", params, replies.Fn()));
+  for (int i = 0; i < 200 && replies.calls == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  assert(replies.calls == 1 && replies.results == 1);
+
+  // Answered, so nothing is left for Disconnect to fail.
+  client.Disconnect();
+  assert(replies.calls == 1 && replies.failures == 0);
+  server.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_remote_client_call_async_reply);
+
+// Pending CallAsyncs fail, once each, when the connection goes: from the
+// server's side (the socket closes, and would reconnect) or the client's.
+void test_remote_client_call_async_fails_on_drop()
+{
+  RemoteAsyncReplies dropped, disconnected;
+  {
+    RemoteClient client;
+    {
+      RemoteAsyncSilentServer silent;
+      RemoteAsyncConnect(client, silent.port, "token");
+      assert(client.CallAsync("fs.stat", nullptr, dropped.Fn()));
+      assert(client.CallAsync("fs.stat", nullptr, dropped.Fn()));
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      assert(dropped.calls == 0);
+      silent.server.stop();
+    }
+    for (int i = 0; i < 200 && dropped.calls < 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(dropped.calls == 2 && dropped.failures == 2);
+
+    RemoteAsyncSilentServer silent;
+    RemoteAsyncConnect(client, silent.port, "token");
+    assert(client.CallAsync("fs.stat", nullptr, disconnected.Fn()));
+    client.Disconnect();
+    assert(disconnected.calls == 1 && disconnected.failures == 1);
+  }
+  // Nothing ran twice, nor again from the destructor.
+  assert(dropped.calls == 2 && disconnected.calls == 1);
+}
+REGISTER_TEST(test_remote_client_call_async_fails_on_drop);
+
+// Past its timeout, a pending CallAsync fails the next time the client sends.
+void test_remote_client_call_async_timeout()
+{
+  RemoteAsyncSilentServer silent;
+  RemoteAsyncReplies first, second;
+  RemoteClient client;
+  RemoteAsyncConnect(client, silent.port, "token");
+  assert(client.CallAsync("fs.stat", nullptr, first.Fn(), 20));
+  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  assert(client.CallAsync("fs.stat", nullptr, second.Fn()));
+  assert(first.calls == 1 && first.failures == 1);
+  assert(second.calls == 0);
+  client.Disconnect();
+  assert(second.calls == 1 && second.failures == 1);
+}
+REGISTER_TEST(test_remote_client_call_async_timeout);
+
+// Typing into a remote terminal waited for each keystroke's answer on the UI
+// thread; against a server that doesn't answer, 5 s each.
+void test_remote_client_term_write_does_not_block()
+{
+  RemoteAsyncSilentServer silent;
+  RemoteClient client;
+  RemoteAsyncConnect(client, silent.port, "token");
+  client.active_term_sessions["t1"] = RemoteClient::TrackedTermSession{.session_id = "t1"};
+
+  auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < 20; i++) assert(client.TermWrite("t1", "x"));
+  assert(client.TermResize("t1", 100, 30));
+  assert(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(1000));
+  assert(client.active_term_sessions["t1"].cols == 100 && client.active_term_sessions["t1"].rows == 30);
+
+  client.Disconnect();
+}
+REGISTER_TEST(test_remote_client_term_write_does_not_block);
 #endif
