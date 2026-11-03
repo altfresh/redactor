@@ -175,6 +175,14 @@ struct RedactorApp
   RedactorWindow* CreateWindow(const char* title, int w, int h);
   void CloseWindow(SDL_WindowID window_id);
   RedactorWindow* GetWindowByID(SDL_WindowID window_id);
+  // The window the user works in: the last one to gain keyboard focus that
+  // is still open (it stays the one while the user is in another program,
+  // e.g. a terminal running Claude Code), else the first. Null with none.
+  RedactorWindow* ActiveWindow();
+  SDL_WindowID last_focused_window = 0;
+  // Once a frame, after every window's Frame: the active window's selection
+  // to the connected Claude Code (ClaudeBridge dedups repeats).
+  void UpdateClaudeBridge();
   RedactorWindow* FindWindowAtGlobal(float global_x, float global_y);
 
   // The installed fonts; null while they're being scanned (the first call

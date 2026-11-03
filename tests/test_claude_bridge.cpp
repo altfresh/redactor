@@ -1,5 +1,6 @@
 #include "test_common.hpp"
 #include "Redactor/ClaudeBridge.hpp"
+#include "test_app.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/MainInbox.hpp"
 #include "cJSON.h"
@@ -414,4 +415,60 @@ void test_claude_bridge_messages_before_stop_dropped()
   bridge.Stop();
 }
 REGISTER_TEST(test_claude_bridge_messages_before_stop_dropped);
+
+// The selection_changed pushes `client` got so far: each one's filePath.
+static std::vector<std::string> SelectionPushes(TestClaudeClient &client)
+{
+  std::vector<std::string> files;
+  std::lock_guard<std::mutex> lock(client.mtx);
+  for (const std::string &raw : client.received) {
+    cJSON *msg = cJSON_Parse(raw.c_str());
+    cJSON *method = msg ? cJSON_GetObjectItem(msg, "method") : nullptr;
+    if (method && cJSON_IsString(method) && std::string(method->valuestring) == "selection_changed") {
+      cJSON *path = cJSON_GetObjectItem(cJSON_GetObjectItem(msg, "params"), "filePath");
+      files.push_back(path && cJSON_IsString(path) ? path->valuestring : "");
+    }
+    cJSON_Delete(msg);
+  }
+  return files;
+}
+
+static bool EndsWith(const std::string &s, const std::string &tail)
+{
+  return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+// With two windows each showing a file, Claude Code hears the focused one's
+// selection, once, not the two taking turns every frame.
+void test_app_claude_selection_from_focused_window_only()
+{
+  TestApp t({{"a.txt", "alpha\n"}, {"b.txt", "beta\n"}}, "a.txt");
+  RedactorWindow *second = t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  OpenFile(*second, (t.workspace / "b.txt").string());
+  t.Frames(2);
+  assert(GetClaudeSelectionInfo(t.Window(0)).has_file && GetClaudeSelectionInfo(*second).has_file);
+
+  auto focus = [&](size_t index) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    e.window.windowID = t.WindowID(index);
+    t.Send(e);
+  };
+  focus(0);
+  TestClaudeClient client;
+  assert(client.Connect(t.app->claude_bridge));
+  t.Frames(10);
+  WaitFor([&] { return SelectionPushes(client).size() >= 2; }, 300);
+  std::vector<std::string> pushes = SelectionPushes(client);
+  if (pushes.size() != 1) printf("selection_changed pushes: %zu\n", pushes.size());
+  assert(pushes.size() == 1 && EndsWith(pushes[0], "a.txt"));
+
+  focus(1);
+  t.Frames(10);
+  WaitFor([&] { return SelectionPushes(client).size() >= 3; }, 300);
+  pushes = SelectionPushes(client);
+  assert(pushes.size() == 2 && EndsWith(pushes[1], "b.txt"));
+}
+REGISTER_TEST(test_app_claude_selection_from_focused_window_only);
 #endif
