@@ -611,6 +611,12 @@ RedactorApp::~RedactorApp()
   // What's still waiting would run against what's being torn down; posts
   // from threads that haven't stopped yet go nowhere from here on.
   this->main_inbox.Close();
+  // The LSP bridges' threads, which call through the remote client: stopped
+  // while it's still connected, so they can close their server sessions.
+  if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
+  // Then the connection, so a call a job-pool task is waiting on fails now
+  // instead of at its timeout (and later ones fail at once).
+  if (this->remote_client) this->remote_client->Disconnect();
   // Then the pool's workers: a task still running (a git poll, a PR fetch)
   // may be inside RemoteClient::Call or reading through the remote FS
   // backend, and both are freed below, while the member's own destructor
@@ -623,14 +629,10 @@ RedactorApp::~RedactorApp()
   Editor::spell_checker = nullptr;
   Editor::project_root_for = nullptr;
   this->dap.SetRemoteClient(nullptr);
-  if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);
   FS::ResetBackend();
   this->remote_vfs = Box<RemoteVfs>();
-  if (this->remote_client) {
-    this->remote_client->Disconnect();
-    this->remote_client = Box<RemoteClient>();
-  }
+  this->remote_client = Box<RemoteClient>();
 
   // Editors hold references to window ResourcePacks and LspService.
   // Destroy them first while those are still alive.

@@ -117,6 +117,10 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
     // Mobile lifecycle resume: refresh files and reconnect remote client if needed
     this->FilesChanged();
     if (this->remote_client && !this->remote_client->IsConnected() && this->remote_client->port > 0) {
+      // The LSP bridges' threads call through the client, and their sessions
+      // were the old connection's: they go first. (Job-pool tasks may still
+      // Call meanwhile; RemoteClient guards its socket for that.)
+      if (this->lsp_service) this->lsp_service->DropRemoteBridges();
       this->remote_client->Connect(this->remote_client->host, this->remote_client->port, this->remote_client->token);
     }
   }

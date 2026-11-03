@@ -494,6 +494,47 @@ void test_app_resume_refreshes_files()
 }
 REGISTER_TEST(test_app_resume_refreshes_files);
 
+// Back in the foreground with the remote connection gone, the app reconnects
+// the same client. The LSP bridges (whose threads call through it) are
+// stopped first; they used to keep running across the Connect, which
+// replaces the socket under them. GetClient opens new ones once connected.
+void test_app_resume_reconnect_drops_remote_lsp_bridges()
+{
+  fs::path served = TestTempDir("lifecycle_resume_reconnect_served");
+  std::ofstream(served / "main.cpp") << "int main() {}\n";
+  RedactorServer server;
+  assert(server.Start(fs::weakly_canonical(served).string(), 0));
+
+  TestApp t;
+  RedactorApp &app = *t.app;
+  assert(app.lsp_service);
+  app.remote_client = Box<RemoteClient>::Make();
+  RemoteClient &client = *app.remote_client;
+  assert(client.Connect("127.0.0.1", server.port, server.token));
+  for (int i = 0; i < 500 && !client.IsConnected(); i++) SDL_Delay(10);
+  assert(client.IsConnected());
+  app.lsp_service->SetRemoteClient(&client);
+  assert(app.lsp_service->GetClient("main.cpp"));
+  assert(app.lsp_service->_bridges.size() == 1);
+
+  // The connection drops (the app was suspended); the client keeps where it
+  // was connected to.
+  client.Disconnect();
+  assert(!client.IsConnected() && client.port == server.port);
+
+  SDL_Event resume{};
+  resume.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+  t.Send(resume);
+  assert(app.lsp_service->_bridges.empty());
+  for (int i = 0; i < 500 && !client.IsConnected(); i++) SDL_Delay(10);
+  assert(client.IsConnected());
+  assert(app.lsp_service->GetClient("main.cpp"));
+  assert(app.lsp_service->_bridges.size() == 1);
+  t.app = Box<RedactorApp>();
+  server.Stop();
+}
+REGISTER_TEST(test_app_resume_reconnect_drops_remote_lsp_bridges);
+
 // Open files are looked at again once a second, not every frame: a change on
 // disk waits for the interval, or for a due check.
 void test_app_files_changed_on_disk_polling()

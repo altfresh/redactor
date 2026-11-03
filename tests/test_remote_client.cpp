@@ -3,6 +3,7 @@
 #include "Redactor/RedactorServer.hpp"
 #include "Services/LspService.hpp"
 #include "Basics/FS.hpp"
+#include <atomic>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -255,4 +256,113 @@ void test_remote_client_recovery_does_not_block_socket()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_remote_client_recovery_does_not_block_socket);
+#endif
+
+// Disconnect (or a reconnect, which starts with one) while another thread's
+// Call is inside the direct dispatcher: the one running stays alive until it
+// returns. Disconnect used to reset the dispatcher in place, freeing the
+// lambda (and what it captured) under the call.
+void test_remote_client_disconnect_keeps_running_dispatcher()
+{
+  struct Shared
+  {
+    std::atomic<bool> entered{false}, release{false}, returned{false}, body_done{false};
+    std::atomic<bool> gone{false}, gone_while_running{false};
+  };
+  struct Probe
+  {
+    Shared *shared;
+    explicit Probe(Shared *s) : shared(s) {}
+    Probe(const Probe &) = delete;
+    ~Probe()
+    {
+      this->shared->gone_while_running = this->shared->entered.load() && !this->shared->body_done.load();
+      this->shared->gone = true;
+    }
+  };
+  Shared shared;
+  Shared *sh = &shared;
+
+  RemoteClient client;
+  {
+    RefCnt<Probe> probe = RefCnt<Probe>::Make(sh);
+    client.SetDirectDispatcher([probe, sh](const std::string &, const std::string &) -> std::string {
+      Shared *s = sh;
+      s->entered = true;
+      for (int i = 0; i < 400 && !s->release; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      s->body_done = true;
+      return "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}";
+    });
+  }
+  std::thread caller([&client, sh] {
+    RefCnt<JsonDocument> doc = client.Call("fs.stat");
+    sh->returned = true;
+    assert(doc && doc->root);
+  });
+  for (int i = 0; i < 400 && !shared.entered; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  assert(shared.entered);
+
+  client.Disconnect();
+  assert(!client.IsConnected() && !client.IsDirect());
+  assert(!shared.gone);
+  shared.release = true;
+  caller.join();
+  assert(shared.gone);
+  assert(!shared.gone_while_running);
+}
+REGISTER_TEST(test_remote_client_disconnect_keeps_running_dispatcher);
+
+#if !defined(REDACTOR_WEB)
+// Calls and Sends from another thread while the main thread reconnects over
+// and over (what resuming the app does): Connect replaced the socket while
+// they were sending through it. Best effort: the race is timing-dependent;
+// it crashed (or tripped a sanitizer) only some of the time before.
+void test_remote_client_reconnect_while_calling()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_client_reconnect_calling";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "live.txt") << "here\n";
+
+  RedactorServer server;
+  assert(server.Start(fs::weakly_canonical(root).string(), 0));
+
+  RemoteClient client;
+  assert(client.Connect("127.0.0.1", server.port, server.token));
+  for (int i = 0; i < 100 && !client.IsConnected(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  assert(client.IsConnected());
+
+  std::atomic<bool> stop{false};
+  std::atomic<int> answered{0};
+  std::thread caller([&] {
+    while (!stop) {
+      if (client.FsReadFileString("live.txt") == std::optional<std::string>("here\n")) answered++;
+      client.Send("fs.stat", [] {
+        cJSON *params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "path", "live.txt");
+        return params;
+      }());
+      (void)client.IsDirect();
+    }
+  });
+
+  for (int round = 0; round < 8; round++) {
+    assert(client.Connect("127.0.0.1", server.port, server.token));
+    for (int i = 0; i < 100 && !client.IsConnected(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  // A Call waiting on the old connection gave up when it went, rather than
+  // waiting out its timeout across the reconnects.
+  auto start = std::chrono::steady_clock::now();
+  stop = true;
+  caller.join();
+  assert(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(3000));
+  assert(answered > 0);
+
+  client.Disconnect();
+  server.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_remote_client_reconnect_while_calling);
 #endif
