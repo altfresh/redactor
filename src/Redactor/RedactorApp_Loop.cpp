@@ -158,6 +158,8 @@ auto RedactorApp::Iterate() -> SDL_AppResult
   // windows. Tasks find their own window: none is current here.
   this->main_inbox.Drain();
 
+  this->PumpServices();
+
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is
   // safe because we re-index into the (possibly reallocated) vector.
@@ -195,6 +197,22 @@ RedactorWindow *RedactorApp::ActiveWindow()
     return focused;
   }
   return this->windows[0].get();
+}
+
+void RedactorApp::PumpServices()
+{
+  // Panel clicks don't say which window they came from, but the user
+  // clicked in the window they work in. A click's handler may open a file,
+  // whose editor takes that window's fonts.
+  if (RedactorWindow *window = this->ActiveWindow()) {
+    this->editor_controller.SetResources(window->res.pack);
+    this->ext_host.PumpPanelEvents(window);
+  }
+  // Their answers only update state (the debugger's, an editor's lsp_*
+  // fields); each window acts on what is its own in its Frame.
+  this->dap.Update();
+  if (this->lsp_service) this->lsp_service->Update();
+  this->editor_controller.SaveTableSettings();
 }
 
 void RedactorApp::UpdateClaudeBridge()

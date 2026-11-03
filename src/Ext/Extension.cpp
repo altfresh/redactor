@@ -604,6 +604,12 @@ void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRu
 
 void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
 {
+  PumpPanelEvents(window);
+  RenderShownPanel(window, shown);
+}
+
+void ExtHost::RenderShownPanel(RedactorWindow *window, const std::string &shown)
+{
   // Only the panel on screen is rendered. Coming on screen renders it again,
   // so a panel first shown before a folder was open catches up.
   std::string &was_shown = shown_panel[window];
@@ -618,6 +624,37 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     was_file = active_file;
   }
 
+  for (auto &[key, state] : panels) {
+    if (key != shown || !state.needs_render || (!state.wasm && !state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
+    state.needs_render = false;
+
+    CallScope scope(*this, window);
+    if (state.runner) UmkaHostApi::SetActiveRunner(state.runner);
+    else if (state.lua_runner) LuaHostApi::SetActiveRunner(state.lua_runner);
+    UmkaHostApi::SetCurrentPanel(key);
+    bool ok = state.wasm ? wasm_runner.CallFunction(state.plugin, state.decl.render_fn)
+            : state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
+                           : state.lua_runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
+    DeclarativeWidget root;
+    if (ok && UmkaHostApi::TakePanelRoot(root)) {
+      // A panel's content takes the sidebar's width (its wrapped text with it),
+      // unless the plugin gave the root a width of its own.
+      if (root.style.width.type == UnitType::AUTO) {
+        root.style.width.type = UnitType::PERCENT;
+        root.style.width.value = 1.0f;
+      }
+      state.root = std::move(root);
+      state.has_root = true;
+    } else if (!ok && !state.wasm) {
+      // A WASM plugin's failure is logged by the WASM runner.
+      Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(),
+          (state.runner ? state.runner->last_error : state.lua_runner->last_error).c_str());
+    }
+  }
+}
+
+void ExtHost::PumpPanelEvents(RedactorWindow *window)
+{
   // Clicks first: each may change what the panel shows.
   for (const UmkaHostApi::PanelEvent &event : UmkaHostApi::TakePanelEvents()) {
     auto it = panels.find(event.panel);
@@ -653,34 +690,6 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
   if (uint64_t events = UmkaHostApi::DocumentEventCount(); events != seen_document_events) {
     seen_document_events = events;
     for (auto &[key, state] : panels) state.needs_render = true;
-  }
-
-  for (auto &[key, state] : panels) {
-    if (key != shown || !state.needs_render || (!state.wasm && !state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
-    state.needs_render = false;
-
-    CallScope scope(*this, window);
-    if (state.runner) UmkaHostApi::SetActiveRunner(state.runner);
-    else if (state.lua_runner) LuaHostApi::SetActiveRunner(state.lua_runner);
-    UmkaHostApi::SetCurrentPanel(key);
-    bool ok = state.wasm ? wasm_runner.CallFunction(state.plugin, state.decl.render_fn)
-            : state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
-                           : state.lua_runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
-    DeclarativeWidget root;
-    if (ok && UmkaHostApi::TakePanelRoot(root)) {
-      // A panel's content takes the sidebar's width (its wrapped text with it),
-      // unless the plugin gave the root a width of its own.
-      if (root.style.width.type == UnitType::AUTO) {
-        root.style.width.type = UnitType::PERCENT;
-        root.style.width.value = 1.0f;
-      }
-      state.root = std::move(root);
-      state.has_root = true;
-    } else if (!ok && !state.wasm) {
-      // A WASM plugin's failure is logged by the WASM runner.
-      Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(),
-          (state.runner ? state.runner->last_error : state.lua_runner->last_error).c_str());
-    }
   }
 }
 
