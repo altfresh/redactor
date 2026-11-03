@@ -8,13 +8,16 @@
 #include "Redactor/AgentView.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/RedactorServer.hpp"
+#include "Services/GitService.hpp"
 #include "Services/RemoteClient.hpp"
 #include "UI/DeclarativeUi.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
+#include <thread>
 
 namespace {
 
@@ -193,6 +196,70 @@ void test_app_connect_frames_read_local_project()
   assert(t.app->remote_vfs->ReadRawFileString("remote.txt") == std::optional<std::string>("served\n"));
 }
 REGISTER_TEST(test_app_connect_frames_read_local_project);
+
+// A job-pool task still inside a remote call when the app closes: the app
+// waits for it before freeing the client (it used to free the client, the
+// remote FS backend and the rest, and join the pool's workers only after).
+void test_app_close_waits_for_job_in_remote_call()
+{
+  struct Shared
+  {
+    std::atomic<bool> entered{false}, release{false}, job_done{false};
+    std::atomic<bool> client_gone{false}, gone_before_job_done{false};
+  };
+  // Goes with the client: its on_state_change holds the last one.
+  struct Probe
+  {
+    Shared *shared;
+    explicit Probe(Shared *s) : shared(s) {}
+    Probe(const Probe &) = delete;
+    ~Probe()
+    {
+      this->shared->gone_before_job_done = !this->shared->job_done.load();
+      this->shared->client_gone = true;
+    }
+  };
+  Shared shared;
+  Shared *sh = &shared;
+
+  TestApp t;
+  RedactorApp &app = *t.app;
+  app.remote_client = Box<RemoteClient>::Make();
+  app.remote_client->SetDirectDispatcher([sh](const std::string &raw, const std::string &) -> std::string {
+    Shared *s = sh; // (without the fix, this lambda is freed while it runs)
+    if (raw.find("\"test.block\"") == std::string::npos) return "";
+    s->entered = true;
+    for (int i = 0; i < 500 && !s->release; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}";
+  });
+  RefCnt<Probe> probe = RefCnt<Probe>::Make(sh);
+  app.remote_client->on_state_change = [probe](RemoteConnectionState) {};
+  probe = RefCnt<Probe>();
+  GitService::SetRemoteClient(app.remote_client.get());
+
+  app.job_pool.Enqueue([sh] {
+    RemoteClient *client = GitService::GetRemoteClient();
+    assert(client);
+    client->Call("test.block");
+    // Still using it after the answer, as a status poll does with its next call.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    sh->job_done = true;
+  });
+  for (int i = 0; i < 400 && !shared.entered; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  assert(shared.entered);
+
+  std::thread releaser([sh] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    sh->release = true;
+  });
+  t.app = Box<RedactorApp>();
+  releaser.join();
+
+  assert(shared.job_done);
+  assert(shared.client_gone);
+  assert(!shared.gone_before_job_done);
+}
+REGISTER_TEST(test_app_close_waits_for_job_in_remote_call);
 
 // A plugin opens a file or a new untitled buffer in the window.
 void test_app_ext_host_open_file_and_buffer()
@@ -426,6 +493,47 @@ void test_app_resume_refreshes_files()
   assert(t.app->files_generation == before + 2);
 }
 REGISTER_TEST(test_app_resume_refreshes_files);
+
+// Back in the foreground with the remote connection gone, the app reconnects
+// the same client. The LSP bridges (whose threads call through it) are
+// stopped first; they used to keep running across the Connect, which
+// replaces the socket under them. GetClient opens new ones once connected.
+void test_app_resume_reconnect_drops_remote_lsp_bridges()
+{
+  fs::path served = TestTempDir("lifecycle_resume_reconnect_served");
+  std::ofstream(served / "main.cpp") << "int main() {}\n";
+  RedactorServer server;
+  assert(server.Start(fs::weakly_canonical(served).string(), 0));
+
+  TestApp t;
+  RedactorApp &app = *t.app;
+  assert(app.lsp_service);
+  app.remote_client = Box<RemoteClient>::Make();
+  RemoteClient &client = *app.remote_client;
+  assert(client.Connect("127.0.0.1", server.port, server.token));
+  for (int i = 0; i < 500 && !client.IsConnected(); i++) SDL_Delay(10);
+  assert(client.IsConnected());
+  app.lsp_service->SetRemoteClient(&client);
+  assert(app.lsp_service->GetClient("main.cpp"));
+  assert(app.lsp_service->_bridges.size() == 1);
+
+  // The connection drops (the app was suspended); the client keeps where it
+  // was connected to.
+  client.Disconnect();
+  assert(!client.IsConnected() && client.port == server.port);
+
+  SDL_Event resume{};
+  resume.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+  t.Send(resume);
+  assert(app.lsp_service->_bridges.empty());
+  for (int i = 0; i < 500 && !client.IsConnected(); i++) SDL_Delay(10);
+  assert(client.IsConnected());
+  assert(app.lsp_service->GetClient("main.cpp"));
+  assert(app.lsp_service->_bridges.size() == 1);
+  t.app = Box<RedactorApp>();
+  server.Stop();
+}
+REGISTER_TEST(test_app_resume_reconnect_drops_remote_lsp_bridges);
 
 // Open files are looked at again once a second, not every frame: a change on
 // disk waits for the interval, or for a due check.

@@ -45,6 +45,11 @@ AsyncJobPool::AsyncJobPool(MainInbox &inbox, size_t thread_count) : inbox(inbox)
 
 AsyncJobPool::~AsyncJobPool()
 {
+  this->Stop();
+}
+
+void AsyncJobPool::Stop()
+{
   std::queue<Task> dropped; // freed after the lock is released
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
@@ -58,6 +63,7 @@ AsyncJobPool::~AsyncJobPool()
       worker.join();
     }
   }
+  workers.clear();
 }
 
 void AsyncJobPool::Enqueue(Task task, std::function<void()> on_complete_main_thread)
