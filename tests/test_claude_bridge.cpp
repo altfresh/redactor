@@ -471,4 +471,25 @@ void test_app_claude_selection_from_focused_window_only()
   assert(pushes.size() == 2 && EndsWith(pushes[1], "b.txt"));
 }
 REGISTER_TEST(test_app_claude_selection_from_focused_window_only);
+
+// The workspace Claude Code is told about (lock file, getWorkspaceFolders,
+// the PR tools' cwd) is the open project, not where the app was started from.
+void test_app_claude_workspace_is_project_root()
+{
+  TestApp t({{"a.txt", "alpha\n"}}, "a.txt");
+  t.Frames(2);
+  ClaudeBridge &bridge = t.app->claude_bridge;
+  assert(bridge.running);
+  if (bridge.workspace_dir != t.workspace.string()) printf("workspace_dir: %s\n", bridge.workspace_dir.c_str());
+  assert(bridge.workspace_dir == t.workspace.string());
+  assert(!bridge.lockfile_path.empty());
+  cJSON *lock = cJSON_Parse(TestApp::ReadFile(bridge.lockfile_path).c_str());
+  assert(lock);
+  cJSON *folders = cJSON_GetObjectItem(lock, "workspaceFolders");
+  assert(folders && cJSON_GetArraySize(folders) == 1);
+  assert(std::string(cJSON_GetArrayItem(folders, 0)->valuestring) == t.workspace.string());
+  assert(std::string(cJSON_GetObjectItem(lock, "authToken")->valuestring) == bridge.token);
+  cJSON_Delete(lock);
+}
+REGISTER_TEST(test_app_claude_workspace_is_project_root);
 #endif

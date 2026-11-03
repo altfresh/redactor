@@ -195,12 +195,18 @@ RedactorWindow *RedactorApp::ActiveWindow()
 
 void RedactorApp::UpdateClaudeBridge()
 {
+  if (!this->claude_bridge.running) return;
+  RedactorWindow *window = this->ActiveWindow();
+  if (!window) return;
+  // The workspace Claude Code is told about is the active window's project
+  // (it started out as wherever the app was launched from), once it has one.
+  std::string root = GetProjectRoot(*window);
+  if (root != ".") this->claude_bridge.SetWorkspaceDir(root);
+
   // Building the selection copies strings every frame, so only do it while
   // a client is connected to receive the push. One window's, so two windows
   // don't take turns (each a "change") every frame.
-  if (!this->claude_bridge.running || !this->claude_bridge.HasClient()) return;
-  RedactorWindow *window = this->ActiveWindow();
-  if (!window) return;
+  if (!this->claude_bridge.HasClient()) return;
   ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*window);
   if (sel.has_file) {
     this->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,

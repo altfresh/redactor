@@ -54,6 +54,8 @@ struct ClaudeBridge {
   std::string token;
   std::string lockfile_path;
   std::string workspace_dir;
+  // What workspace_dir was made from (Start / SetWorkspaceDir's argument).
+  std::string workspace_given;
   bool running = false;
 
   ClaudeBridgeDelegates delegates;
@@ -84,6 +86,11 @@ struct ClaudeBridge {
 
   bool Start(const std::string &workspace_dir = "", int explicit_port = 0);
   void Stop();
+  // Main thread. Advertises `dir` (made absolute) as the workspace from now
+  // on: workspace_dir and the lock file's workspaceFolders, which the Claude
+  // CLI matches its cwd against. The server and its client stay. Cheap when
+  // `dir` is what it was given last, so it can be called every frame.
+  void SetWorkspaceDir(const std::string &dir);
 
   // Core JSON-RPC 2.0 / MCP handling
   // Returns the response to send now, or "" when there is none yet: a
@@ -121,6 +128,10 @@ struct ClaudeBridge {
                           const std::string &selected_text);
 
 private:
+  // workspace_dir from `dir`: absolute, no trailing separator; the cwd if empty.
+  static std::string NormalizeWorkspaceDir(const std::string &dir);
+  // (Re)writes ~/.claude/ide/<port>.lock for the current port/workspace/token.
+  void WriteLockFile();
 #if !defined(REDACTOR_WEB)
   // Main thread (posted to `inbox`): answers one message from `client`.
   void HandleMessage(const std::weak_ptr<ix::WebSocket> &client, const std::string &raw);

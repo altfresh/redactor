@@ -41,45 +41,27 @@ ClaudeBridge::~ClaudeBridge() {
   Stop();
 }
 
-bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
-  std::lock_guard<std::mutex> lock(mtx);
-  if (running) return true;
-  if (!inbox) {
-    Doctor::LogError("ClaudeBridge: no MainInbox to hand messages to the main thread");
-    return false;
-  }
-
-  this->workspace_dir = ws_dir;
-  if (this->workspace_dir.empty()) {
+std::string ClaudeBridge::NormalizeWorkspaceDir(const std::string &ws_dir) {
+  std::string dir = ws_dir;
+  if (dir.empty()) {
     std::error_code ec;
-    this->workspace_dir = std::filesystem::current_path(ec).string();
+    dir = std::filesystem::current_path(ec).string();
   } else {
     std::error_code ec;
-    std::filesystem::path abs = std::filesystem::absolute(this->workspace_dir, ec);
-    if (!ec) this->workspace_dir = abs.lexically_normal().string();
+    std::filesystem::path abs = std::filesystem::absolute(dir, ec);
+    if (!ec) dir = abs.lexically_normal().string();
   }
   // Node's path.resolve() (used by the Claude CLI for workspace matching) strips
   // trailing separators; keep ours in sync so folder-equality checks still match.
-  while (this->workspace_dir.size() > 1 &&
-         (this->workspace_dir.back() == '/' || this->workspace_dir.back() == '\\')) {
-    this->workspace_dir.pop_back();
+  while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) {
+    dir.pop_back();
   }
+  return dir;
+}
 
-  this->token = GenerateRandomToken();
-
+void ClaudeBridge::WriteLockFile() {
 #if !defined(REDACTOR_WEB)
-  int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
-  server = Box<ix::WebSocketServer>::Make(listen_port, "127.0.0.1");
-  auto res = server->listen();
-  if (!res.first) {
-    Doctor::LogError("ClaudeBridge: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
-    server = Box<ix::WebSocketServer>();
-    return false;
-  }
-
-  this->port = listen_port;
-
-  // Create discovery lockfile at ~/.claude/ide/<port>.lock
+  // Discovery lockfile at ~/.claude/ide/<port>.lock
   std::string home_dir;
   const char *h = getenv("HOME");
   if (h) home_dir = h;
@@ -123,6 +105,47 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
       }
     }
   }
+#endif
+}
+
+void ClaudeBridge::SetWorkspaceDir(const std::string &dir) {
+  if (dir == workspace_given) return;
+  workspace_given = dir;
+  std::string normalized = NormalizeWorkspaceDir(dir);
+  if (normalized == workspace_dir) return;
+  workspace_dir = normalized;
+  Doctor::LogInfo("ClaudeBridge: workspace is now %s", workspace_dir.c_str());
+#if !defined(REDACTOR_WEB)
+  if (running) WriteLockFile();
+#endif
+}
+
+bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
+  std::lock_guard<std::mutex> lock(mtx);
+  if (running) return true;
+  if (!inbox) {
+    Doctor::LogError("ClaudeBridge: no MainInbox to hand messages to the main thread");
+    return false;
+  }
+
+  this->workspace_given = ws_dir;
+  this->workspace_dir = NormalizeWorkspaceDir(ws_dir);
+
+  this->token = GenerateRandomToken();
+
+#if !defined(REDACTOR_WEB)
+  int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
+  server = Box<ix::WebSocketServer>::Make(listen_port, "127.0.0.1");
+  auto res = server->listen();
+  if (!res.first) {
+    Doctor::LogError("ClaudeBridge: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
+    server = Box<ix::WebSocketServer>();
+    return false;
+  }
+
+  this->port = listen_port;
+
+  WriteLockFile();
 
   // What this session's callbacks post with: Stop cancels it, so whatever
   // they posted and is still waiting is dropped.
