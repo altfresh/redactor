@@ -132,9 +132,9 @@ void RegisterAiCommands(RedactorApp &app)
       auto *editor = ctx.window->GetEditor();
       if (!editor) return false;
 
+      ctx.window->DismissAiEdit(); // what an earlier prompt was still waiting for
       ctx.window->ai_edit.open = true;
       ctx.window->ai_edit.show_diff_preview = false;
-      ctx.window->ai_edit.is_generating = false;
       ctx.window->ai_edit.input.buf.clear();
       ctx.window->ai_edit.input.cursor = 0;
       ctx.window->ai_edit.input.focused = true;

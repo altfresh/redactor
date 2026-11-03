@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/CmdBuf.hpp"
+#include "Basics/Lifeline.hpp"
 #include "Basics/Owned.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Basics/Types.hpp"
@@ -101,6 +102,14 @@ struct RedactorWindow
     std::string plugin;
   } git_consent;
   AiEditState ai_edit;
+  // Sends ai_edit's instruction to the model; the answer fills it in (at a
+  // later MainInbox drain) if this window is still open then.
+  void SendAiEdit();
+  // Closes the AI edit prompt, dropping the request it was waiting on.
+  void DismissAiEdit();
+  // Watched by work this window started (its AI edit's request), to skip
+  // delivering to it once it's closed.
+  Lifeline lifeline;
   // Puts the inline AI edit's proposed code in place of its range in the
   // active editor, as one undo step, and closes it.
   void AcceptAiEdit();

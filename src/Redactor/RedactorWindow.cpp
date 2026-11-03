@@ -575,6 +575,22 @@ static void _ApplyTerminalSettings(TerminalUI &term, const Config &config)
   term.scroll_offset = std::min<I64>(term.scroll_offset, (I64)term.m_vt.scrollback.size());
 }
 
+// Where the answer to an editor's ghost text request goes: into the
+// suggestion, if it's still the one asked for and the cursor hasn't moved
+// (and the editor is still open: its lifeline).
+static auto GhostTextReply(Editor &editor) -> LlmReply
+{
+  return {
+    .owner = editor.lifeline.Watching(),
+    .on_chunk = [&editor](const LlmChunk &chunk) {
+      if (chunk.id == editor.ghost.request_id && chunk.success) editor.ghost.Add(editor.cursor_a, chunk.delta);
+    },
+    .on_response = [&editor](const LlmResponse &resp) {
+      if (resp.id == editor.ghost.request_id && resp.success) editor.ghost.Set(editor.cursor_a, resp.completion);
+    },
+  };
+}
+
 static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
   // Swap rather than move: the moved-from vector would lose its capacity, and
@@ -696,37 +712,11 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
             std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
             std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
 
+            // A newer suggestion is wanted: the one still coming is cut off.
+            LlmService &llm = window.app->llm_service;
+            llm.Cancel(editor->ghost.request_id);
             editor->ghost.Start(editor->cursor_a,
-                window.app->llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename));
-          }
-
-          // Real-time streaming chunks
-          LlmChunk chunk;
-          while (window.app->llm_service.PollChunk(chunk)) {
-            if (chunk.id == editor->ghost.request_id && chunk.success) {
-              editor->ghost.Add(editor->cursor_a, chunk.delta);
-            } else if (chunk.id == window.ai_edit.request_id && chunk.success) {
-              window.ai_edit.proposed_code += chunk.delta;
-              if (chunk.is_done) {
-                window.ai_edit.is_generating = false;
-                window.ai_edit.show_diff_preview = true;
-              }
-            }
-          }
-
-          LlmResponse llm_resp;
-          while (window.app->llm_service.PollResponse(llm_resp)) {
-            if (llm_resp.id == editor->ghost.request_id && llm_resp.success) {
-              editor->ghost.Set(editor->cursor_a, llm_resp.completion);
-            } else if (llm_resp.id == window.ai_edit.request_id) {
-              window.ai_edit.is_generating = false;
-              if (llm_resp.success) {
-                window.ai_edit.proposed_code = llm_resp.completion;
-                window.ai_edit.show_diff_preview = true;
-              } else {
-                window.error_view.Error("AI Edit Failed", llm_resp.error.empty() ? "Model returned no output" : llm_resp.error);
-              }
-            }
+                llm.RequestCompletion(GhostTextReply(*editor), prefix, suffix, editor->file_target.filename));
           }
         }
 

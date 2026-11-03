@@ -23,6 +23,7 @@
 #include "TextEngine/ReviewHunks.hpp"
 #include "TextEngine/SpellChecker.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/Lifeline.hpp"
 #include "Basics/RefCnt.hpp"
 #include "TextEngine/VimEngine.hpp"
 #include <chrono>
@@ -290,6 +291,9 @@ struct Editor
 
   // LLM Ghost Text Completion
   GhostText ghost;
+  // Watched by work this editor started (its ghost text's request) to skip
+  // delivering to it once the tab is closed.
+  Lifeline lifeline;
   Uint64    last_edit_time = 0;
 
   // Accepting inserts the text (or its next word) as one edit; false if there
