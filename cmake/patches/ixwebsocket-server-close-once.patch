@@ -1,0 +1,66 @@
+--- a/ixwebsocket/IXSocketServer.cpp
++++ b/ixwebsocket/IXSocketServer.cpp
+@@ -95,6 +95,7 @@
+                << "at address " << _host << ":" << _port << " : " << strerror(Socket::getErrno());
+ 
+             Socket::closeSocket(_serverFd);
++            _serverFd = -1;
+             return std::make_pair(false, ss.str());
+         }
+ 
+@@ -112,6 +113,7 @@
+                    << strerror(Socket::getErrno());
+ 
+                 Socket::closeSocket(_serverFd);
++                _serverFd = -1;
+                 return std::make_pair(false, ss.str());
+             }
+ 
+@@ -124,6 +126,7 @@
+                    << strerror(Socket::getErrno());
+ 
+                 Socket::closeSocket(_serverFd);
++                _serverFd = -1;
+                 return std::make_pair(false, ss.str());
+             }
+         }
+@@ -141,6 +144,7 @@
+                    << strerror(Socket::getErrno());
+ 
+                 Socket::closeSocket(_serverFd);
++                _serverFd = -1;
+                 return std::make_pair(false, ss.str());
+             }
+ 
+@@ -153,6 +157,7 @@
+                    << strerror(Socket::getErrno());
+ 
+                 Socket::closeSocket(_serverFd);
++                _serverFd = -1;
+                 return std::make_pair(false, ss.str());
+             }
+         }
+@@ -167,6 +172,7 @@
+                << "at address " << _host << ":" << _port << " : " << strerror(Socket::getErrno());
+ 
+             Socket::closeSocket(_serverFd);
++            _serverFd = -1;
+             return std::make_pair(false, ss.str());
+         }
+ 
+@@ -229,7 +235,14 @@
+         }
+ 
+         _conditionVariable.notify_one();
+-        Socket::closeSocket(_serverFd);
++        // Forgotten once closed (as everywhere here): ~WebSocketServer and
++        // ~SocketServer both call stop(), and a second close() of the same
++        // number could close whatever another thread had opened under it.
++        if (_serverFd != -1)
++        {
++            Socket::closeSocket(_serverFd);
++            _serverFd = -1;
++        }
+     }
+ 
+     void SocketServer::setConnectionStateFactory(

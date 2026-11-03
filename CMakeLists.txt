@@ -135,7 +135,10 @@ if(NOT EMSCRIPTEN)
     ixwebsocket
     GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
     GIT_TAG v11.4.4
-    PATCH_COMMAND git apply --whitespace=fix "${CMAKE_SOURCE_DIR}/cmake/patches/ixwebsocket-echo-subprotocol.patch"
+    # From a clean checkout, so a build dir patched before re-applies them all.
+    PATCH_COMMAND git checkout -- .
+      COMMAND git apply --whitespace=fix "${CMAKE_SOURCE_DIR}/cmake/patches/ixwebsocket-echo-subprotocol.patch"
+                                         "${CMAKE_SOURCE_DIR}/cmake/patches/ixwebsocket-server-close-once.patch"
     UPDATE_DISCONNECTED 1
   )
   set(USE_TLS OFF CACHE BOOL "" FORCE)

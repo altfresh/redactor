@@ -17,6 +17,7 @@
 #include <functional>
 #include <atomic>
 #include <span>
+#include <chrono>
 
 #if !defined(REDACTOR_WEB)
 namespace ix {
@@ -88,8 +89,9 @@ struct RemoteClient
   mutable std::mutex conn_mtx;
 
   mutable std::mutex mtx;
-  // Bumped (under mtx) by each Disconnect: a Call still waiting for its
-  // answer gives up then, even when a Connect follows at once.
+  // Bumped (under mtx) by each Disconnect and each close of the socket: a
+  // Call still waiting for its answer gives up then, even when a Connect (or
+  // the socket's own reconnect) follows at once.
   UZ conn_generation = 0;
   std::condition_variable cv_response;
   std::atomic<UZ> next_request_id{1};
@@ -97,6 +99,20 @@ struct RemoteClient
   // Pending RPC response slots: id -> parsed doc
   std::unordered_map<UZ, RefCnt<JsonDocument>> pending_responses;
   std::unordered_map<UZ, bool> pending_done;
+
+  // Gets a CallAsync's reply ({"result": ...} or {"error": ...}), or an empty
+  // RefCnt when the call failed: not connected, timed out, or the connection
+  // went before the answer came.
+  using ReplyFn = std::function<void(RefCnt<JsonDocument> reply)>;
+  struct PendingAsync
+  {
+    std::string method;
+    ReplyFn on_reply;
+    std::chrono::steady_clock::time_point deadline;
+  };
+  // CallAsyncs sent and not yet answered, under mtx. Whoever takes one out
+  // runs its on_reply, so each runs exactly once.
+  std::unordered_map<UZ, PendingAsync> pending_async;
 
   RemoteClient();
   ~RemoteClient();
@@ -117,6 +133,18 @@ struct RemoteClient
   // Generic JSON-RPC 2.0 Call with timeout (in milliseconds).
   // Returns the parsed JsonDocument containing {"result": ...} or {"error": ...}
   RefCnt<JsonDocument> Call(const std::string &method, cJSON *params = nullptr, int timeout_ms = 5000);
+
+  // Call without waiting: sends the request and returns. on_reply (may be
+  // null) runs exactly once, on whichever thread settles the call: the
+  // socket's for an answer or a closed socket; the caller's, before this
+  // returns, for a direct dispatcher or a call that couldn't be sent;
+  // Disconnect's (or the destructor's) for calls still pending then. So keep
+  // it short, never Call from it (on the socket's thread nothing would
+  // answer), and Post to the MainInbox from it to reach the main thread.
+  // There's no timer: a call past its timeout fails the next time the client
+  // sends or receives, or at the latest when the connection goes.
+  // False if it couldn't be sent (on_reply has then run, failed).
+  bool CallAsync(const std::string &method, cJSON *params, ReplyFn on_reply, int timeout_ms = 5000);
 
   // Incoming message handler (called from WebSocket thread or direct tests)
   void HandleIncomingMessage(const std::string &raw_json);
@@ -207,6 +235,8 @@ struct RemoteClient
 
   // term.*
   auto TermStart(int cols = 80, int rows = 24) -> std::optional<std::string>;
+  // Typing and resizing don't wait for the server (see CallAsync): true once
+  // sent, and a failure is only logged.
   bool TermWrite(const std::string &session_id, const std::string &data);
   bool TermResize(const std::string &session_id, int cols, int rows);
   bool TermStop(const std::string &session_id);
@@ -216,4 +246,8 @@ private:
   void SetState(RemoteConnectionState new_state);
   std::string BuildRequestJson(UZ id, const std::string &method, cJSON *params);
   bool SendSessionRequest(const std::string &method, const std::string &session_id);
+  // The connection went: wakes the waiting Calls and fails the CallAsyncs.
+  void FailPendingCalls();
+  // Fails the CallAsyncs past their deadline.
+  void ExpireAsyncCalls();
 };

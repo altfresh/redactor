@@ -218,12 +218,12 @@ void ClaudeBridge::Stop() {
   }
 
 #if !defined(REDACTOR_WEB)
-  // Not under mtx: stop() joins the connection threads, and a closing
-  // connection's callback takes mtx (as RedactorServer::Stop).
-  if (server) {
-    server->stop();
-    server = Box<ix::WebSocketServer>();
-  }
+  // Not under mtx: stopping joins the connection threads, and a closing
+  // connection's callback takes mtx (as RedactorServer::Stop). Only the
+  // destructor stops it: ix's stop() closes the listening socket without
+  // forgetting it, so a stop() before the destructor's closed that fd number
+  // twice, by then maybe another thread's socket or pipe.
+  server = Box<ix::WebSocketServer>();
 #endif
   {
     std::lock_guard<std::mutex> lock(mtx);
