@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <cstdlib>
+#include <mutex>
 
 // Returns the first candidate found on PATH, or the first candidate as a
 // fallback (so the resulting spawn attempt still fails with a sensible
@@ -34,8 +35,35 @@ static std::string FindExecutableOnPath(const std::vector<std::string> &candidat
   return candidates.empty() ? "" : candidates.front();
 }
 
+// A remote call's reply, tagged with what was current when it was sent.
+struct DapRemoteReply
+{
+  DapRemoteOp op = DapRemoteOp::Action;
+  std::string method;
+  UZ generation = 0;
+  UZ actions = 0;
+  UZ token = 0;
+  RefCnt<JsonDocument> doc; // empty when the call failed
+};
+
+// Filled from the network's threads, drained by Update on the main thread.
+struct DapRemoteMailbox
+{
+  std::mutex mtx;
+  std::vector<DapRemoteReply> replies;
+};
+
+static void LogRemoteFailure(const DapRemoteReply &reply)
+{
+  cJSON *error = (reply.doc && reply.doc->root) ? cJSON_GetObjectItem(reply.doc->root, "error") : nullptr;
+  cJSON *message = error ? cJSON_GetObjectItem(error, "message") : nullptr;
+  Doctor::LogError("DapService: remote %s failed: %s", reply.method.c_str(),
+                   cJSON_IsString(message) ? message->valuestring : "no reply");
+}
+
 DapService::DapService()
 {
+  remote_mailbox = RefCnt<DapRemoteMailbox>::Make();
 }
 
 DapService::~DapService()
@@ -67,7 +95,7 @@ void DapService::ToggleBreakpoint(const std::string &file, int line)
   }
 
   if (remote_client && !remote_session_id.empty()) {
-    remote_client->DapToggleBreakpoint(remote_session_id, file, line);
+    SendRemoteToggleBreakpoint(file, line);
   } else if (client && (state == DapSessionState::RUNNING || state == DapSessionState::PAUSED)) {
     client->SetBreakpoints(file, GetBreakpointLines(file));
   }
@@ -131,10 +159,11 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
     auto sid = remote_client->DapStart("", program, program_args, cwd, "");
     if (!sid) return false;
     remote_session_id = *sid;
+    remote_generation++;
     state = DapSessionState::RUNNING;
     for (const auto &pair : breakpoints) {
       for (const auto &bp : pair.second) {
-        remote_client->DapToggleBreakpoint(remote_session_id, bp.file, bp.line);
+        SendRemoteToggleBreakpoint(bp.file, bp.line);
       }
     }
     return true;
@@ -254,10 +283,11 @@ bool DapService::StartDebuggingForFile(const std::string &file_path)
     auto sid = remote_client->DapStart(file_path, "", {}, "", cpp_debug_target);
     if (!sid) return false;
     remote_session_id = *sid;
+    remote_generation++;
     state = DapSessionState::RUNNING;
     for (const auto &pair : breakpoints) {
       for (const auto &bp : pair.second) {
-        remote_client->DapToggleBreakpoint(remote_session_id, bp.file, bp.line);
+        SendRemoteToggleBreakpoint(bp.file, bp.line);
       }
     }
     return true;
@@ -287,9 +317,12 @@ bool DapService::StartDebuggingForFile(const std::string &file_path)
 void DapService::StopDebugging()
 {
   if (remote_client && !remote_session_id.empty()) {
-    remote_client->DapStop(remote_session_id);
+    SendRemote(DapRemoteOp::Action, "dap.stop", nullptr);
     remote_session_id.clear();
   }
+  // Whatever is still coming back belongs to the session that just ended.
+  remote_generation++;
+  remote_evaluations.clear();
   if (client) {
     if (state == DapSessionState::RUNNING || state == DapSessionState::PAUSED) {
       client->Disconnect(true);
@@ -320,11 +353,9 @@ void DapService::RestartDebugging()
 void DapService::Continue()
 {
   if (remote_client && !remote_session_id.empty()) {
-    if (remote_client->DapContinue(remote_session_id)) {
-      state = DapSessionState::RUNNING;
-      stopped_file.clear();
-      stopped_line = 0;
-    }
+    // RUNNING once the server says so (DrainRemoteReplies).
+    remote_actions++;
+    SendRemote(DapRemoteOp::Continue, "dap.continue", nullptr);
     return;
   }
   if (client && state == DapSessionState::PAUSED) {
@@ -336,7 +367,7 @@ void DapService::Continue()
 void DapService::StepOver()
 {
   if (remote_client && !remote_session_id.empty()) {
-    remote_client->DapStepOver(remote_session_id);
+    SendRemoteControl("dap.stepOver");
     return;
   }
   if (client && state == DapSessionState::PAUSED) {
@@ -347,7 +378,7 @@ void DapService::StepOver()
 void DapService::StepInto()
 {
   if (remote_client && !remote_session_id.empty()) {
-    remote_client->DapStepInto(remote_session_id);
+    SendRemoteControl("dap.stepInto");
     return;
   }
   if (client && state == DapSessionState::PAUSED) {
@@ -358,7 +389,7 @@ void DapService::StepInto()
 void DapService::StepOut()
 {
   if (remote_client && !remote_session_id.empty()) {
-    remote_client->DapStepOut(remote_session_id);
+    SendRemoteControl("dap.stepOut");
     return;
   }
   if (client && state == DapSessionState::PAUSED) {
@@ -369,7 +400,7 @@ void DapService::StepOut()
 void DapService::Pause()
 {
   if (remote_client && !remote_session_id.empty()) {
-    remote_client->DapPause(remote_session_id);
+    SendRemoteControl("dap.pause");
     return;
   }
   if (client && state == DapSessionState::RUNNING) {
@@ -395,8 +426,11 @@ void DapService::SelectStackFrame(int frame_id)
 void DapService::EvaluateExpression(const std::string &expr, std::function<void(const std::string &)> on_result)
 {
   if (remote_client && !remote_session_id.empty()) {
-    auto res = remote_client->DapEvaluate(remote_session_id, expr);
-    if (res && on_result) on_result(*res);
+    UZ token = next_remote_token++;
+    remote_evaluations[token] = std::move(on_result);
+    cJSON *params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "expression", expr.c_str());
+    SendRemote(DapRemoteOp::Evaluate, "dap.evaluate", params, token);
     return;
   }
   if (client && state == DapSessionState::PAUSED) {
@@ -405,107 +439,191 @@ void DapService::EvaluateExpression(const std::string &expr, std::function<void(
   }
 }
 
+void DapService::SendRemote(DapRemoteOp op, const char *method, cJSON *params, UZ token)
+{
+  if (!params) params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "sessionId", remote_session_id.c_str());
+  DapRemoteReply pending;
+  pending.op = op;
+  pending.method = method;
+  pending.generation = remote_generation;
+  pending.actions = remote_actions;
+  pending.token = token;
+  // The callback runs on whichever thread settles the call, maybe after this
+  // DapService is gone: it only touches the mailbox, which it keeps alive.
+  RefCnt<DapRemoteMailbox> mailbox = remote_mailbox;
+  remote_client->CallAsync(method, params, [mailbox, pending](RefCnt<JsonDocument> reply) mutable {
+    pending.doc = std::move(reply);
+    std::lock_guard<std::mutex> lock(mailbox->mtx);
+    mailbox->replies.push_back(std::move(pending));
+  });
+}
+
+void DapService::SendRemoteToggleBreakpoint(const std::string &file, int line)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", file.c_str());
+  cJSON_AddNumberToObject(params, "line", line);
+  SendRemote(DapRemoteOp::Action, "dap.toggleBreakpoint", params);
+}
+
+void DapService::SendRemoteControl(const char *method)
+{
+  remote_actions++;
+  SendRemote(DapRemoteOp::Action, method, nullptr);
+}
+
+void DapService::DrainRemoteReplies()
+{
+  std::vector<DapRemoteReply> replies;
+  {
+    std::lock_guard<std::mutex> lock(remote_mailbox->mtx);
+    replies.swap(remote_mailbox->replies);
+  }
+  for (auto &reply : replies) {
+    // Read each time: a callback below may end the session.
+    bool current = reply.generation == remote_generation;
+    cJSON *result = (reply.doc && reply.doc->root) ? cJSON_GetObjectItem(reply.doc->root, "result") : nullptr;
+    switch (reply.op) {
+    case DapRemoteOp::State:
+      if (reply.generation == remote_poll_generation) remote_poll_in_flight = false;
+      // Not from an older session, nor sent before a step or continue (it
+      // shows the state from before that).
+      if (current && reply.actions == remote_actions && result) ApplyRemoteState(result);
+      break;
+    case DapRemoteOp::Continue:
+      if (!result) LogRemoteFailure(reply);
+      else if (current) {
+        state = DapSessionState::RUNNING;
+        stopped_file.clear();
+        stopped_line = 0;
+      }
+      break;
+    case DapRemoteOp::Evaluate: {
+      if (!result) LogRemoteFailure(reply);
+      auto it = remote_evaluations.find(reply.token);
+      if (it == remote_evaluations.end()) break; // the session ended meanwhile
+      auto on_result = std::move(it->second);
+      remote_evaluations.erase(it);
+      cJSON *value = result ? cJSON_GetObjectItem(result, "result") : nullptr;
+      if (current && on_result && cJSON_IsString(value)) on_result(value->valuestring);
+      break;
+    }
+    case DapRemoteOp::Action:
+      if (!result) LogRemoteFailure(reply);
+      break;
+    }
+  }
+}
+
+void DapService::ApplyRemoteState(cJSON *res)
+{
+  cJSON *st = cJSON_GetObjectItem(res, "state");
+  if (st && st->valuestring) {
+    std::string s = st->valuestring;
+    if (s == "IDLE") state = DapSessionState::IDLE;
+    else if (s == "INITIALIZING") state = DapSessionState::INITIALIZING;
+    else if (s == "RUNNING") state = DapSessionState::RUNNING;
+    else if (s == "PAUSED") state = DapSessionState::PAUSED;
+    else if (s == "STOPPED") state = DapSessionState::STOPPED;
+  }
+  cJSON *sf = cJSON_GetObjectItem(res, "stoppedFile");
+  if (sf && sf->valuestring) stopped_file = sf->valuestring;
+  cJSON *sl = cJSON_GetObjectItem(res, "stoppedLine");
+  if (sl) stopped_line = sl->valueint;
+  cJSON *sr = cJSON_GetObjectItem(res, "stoppedReason");
+  if (sr && sr->valuestring) stopped_reason = sr->valuestring;
+  cJSON *sd = cJSON_GetObjectItem(res, "stoppedDesc");
+  if (sd && sd->valuestring) stopped_desc = sd->valuestring;
+  cJSON *at = cJSON_GetObjectItem(res, "activeThreadId");
+  if (at) active_thread_id = at->valueint;
+  cJSON *af = cJSON_GetObjectItem(res, "activeFrameId");
+  if (af) active_frame_id = af->valueint;
+
+  // Threads
+  cJSON *th_arr = cJSON_GetObjectItem(res, "threads");
+  if (th_arr && cJSON_IsArray(th_arr)) {
+    threads.clear();
+    for (cJSON *it = th_arr->child; it; it = it->next) {
+      cJSON *id = cJSON_GetObjectItem(it, "id");
+      cJSON *nm = cJSON_GetObjectItem(it, "name");
+      if (id && nm && nm->valuestring) {
+        threads.push_back(DapThread{.id = id->valueint, .name = nm->valuestring});
+      }
+    }
+  }
+  // Frames
+  cJSON *fr_arr = cJSON_GetObjectItem(res, "stackFrames");
+  if (fr_arr && cJSON_IsArray(fr_arr)) {
+    stack_frames.clear();
+    for (cJSON *it = fr_arr->child; it; it = it->next) {
+      DapStackFrame f;
+      cJSON *id = cJSON_GetObjectItem(it, "id");
+      cJSON *nm = cJSON_GetObjectItem(it, "name");
+      cJSON *fl = cJSON_GetObjectItem(it, "file");
+      cJSON *ln = cJSON_GetObjectItem(it, "line");
+      cJSON *col = cJSON_GetObjectItem(it, "column");
+      if (id) f.id = id->valueint;
+      if (nm && nm->valuestring) f.name = nm->valuestring;
+      if (fl && fl->valuestring) f.file = fl->valuestring;
+      if (ln) f.line = ln->valueint;
+      if (col) f.column = col->valueint;
+      stack_frames.push_back(std::move(f));
+    }
+  }
+  // Scopes
+  cJSON *sc_arr = cJSON_GetObjectItem(res, "scopes");
+  if (sc_arr && cJSON_IsArray(sc_arr)) {
+    scopes.clear();
+    for (cJSON *it = sc_arr->child; it; it = it->next) {
+      DapScope sc;
+      cJSON *nm = cJSON_GetObjectItem(it, "name");
+      cJSON *vr = cJSON_GetObjectItem(it, "variablesReference");
+      cJSON *exp = cJSON_GetObjectItem(it, "expensive");
+      if (nm && nm->valuestring) sc.name = nm->valuestring;
+      if (vr) sc.variables_reference = vr->valueint;
+      if (exp) sc.expensive = cJSON_IsTrue(exp);
+      scopes.push_back(std::move(sc));
+    }
+  }
+  // Variables
+  cJSON *var_arr = cJSON_GetObjectItem(res, "variables");
+  if (var_arr && cJSON_IsArray(var_arr)) {
+    variables.clear();
+    for (cJSON *it = var_arr->child; it; it = it->next) {
+      DapVariable v;
+      cJSON *nm = cJSON_GetObjectItem(it, "name");
+      cJSON *val = cJSON_GetObjectItem(it, "value");
+      cJSON *tp = cJSON_GetObjectItem(it, "type");
+      cJSON *vr = cJSON_GetObjectItem(it, "variablesReference");
+      if (nm && nm->valuestring) v.name = nm->valuestring;
+      if (val && val->valuestring) v.value = val->valuestring;
+      if (tp && tp->valuestring) v.type = tp->valuestring;
+      if (vr) v.variables_reference = vr->valueint;
+      variables.push_back(std::move(v));
+    }
+  }
+  // Console output
+  cJSON *out_arr = cJSON_GetObjectItem(res, "consoleOutput");
+  if (out_arr && cJSON_IsArray(out_arr)) {
+    console_output.clear();
+    for (cJSON *it = out_arr->child; it; it = it->next) {
+      if (it->valuestring) console_output.push_back(it->valuestring);
+    }
+  }
+}
+
 void DapService::Update()
 {
+  DrainRemoteReplies();
   if (remote_client && !remote_session_id.empty()) {
-    auto doc = remote_client->DapState(remote_session_id);
-    if (doc && doc->root) {
-      cJSON *res = cJSON_GetObjectItem(doc->root, "result");
-      if (res) {
-        cJSON *st = cJSON_GetObjectItem(res, "state");
-        if (st && st->valuestring) {
-          std::string s = st->valuestring;
-          if (s == "IDLE") state = DapSessionState::IDLE;
-          else if (s == "INITIALIZING") state = DapSessionState::INITIALIZING;
-          else if (s == "RUNNING") state = DapSessionState::RUNNING;
-          else if (s == "PAUSED") state = DapSessionState::PAUSED;
-          else if (s == "STOPPED") state = DapSessionState::STOPPED;
-        }
-        cJSON *sf = cJSON_GetObjectItem(res, "stoppedFile");
-        if (sf && sf->valuestring) stopped_file = sf->valuestring;
-        cJSON *sl = cJSON_GetObjectItem(res, "stoppedLine");
-        if (sl) stopped_line = sl->valueint;
-        cJSON *sr = cJSON_GetObjectItem(res, "stoppedReason");
-        if (sr && sr->valuestring) stopped_reason = sr->valuestring;
-        cJSON *sd = cJSON_GetObjectItem(res, "stoppedDesc");
-        if (sd && sd->valuestring) stopped_desc = sd->valuestring;
-        cJSON *at = cJSON_GetObjectItem(res, "activeThreadId");
-        if (at) active_thread_id = at->valueint;
-        cJSON *af = cJSON_GetObjectItem(res, "activeFrameId");
-        if (af) active_frame_id = af->valueint;
-
-        // Threads
-        cJSON *th_arr = cJSON_GetObjectItem(res, "threads");
-        if (th_arr && cJSON_IsArray(th_arr)) {
-          threads.clear();
-          for (cJSON *it = th_arr->child; it; it = it->next) {
-            cJSON *id = cJSON_GetObjectItem(it, "id");
-            cJSON *nm = cJSON_GetObjectItem(it, "name");
-            if (id && nm && nm->valuestring) {
-              threads.push_back(DapThread{.id = id->valueint, .name = nm->valuestring});
-            }
-          }
-        }
-        // Frames
-        cJSON *fr_arr = cJSON_GetObjectItem(res, "stackFrames");
-        if (fr_arr && cJSON_IsArray(fr_arr)) {
-          stack_frames.clear();
-          for (cJSON *it = fr_arr->child; it; it = it->next) {
-            DapStackFrame f;
-            cJSON *id = cJSON_GetObjectItem(it, "id");
-            cJSON *nm = cJSON_GetObjectItem(it, "name");
-            cJSON *fl = cJSON_GetObjectItem(it, "file");
-            cJSON *ln = cJSON_GetObjectItem(it, "line");
-            cJSON *col = cJSON_GetObjectItem(it, "column");
-            if (id) f.id = id->valueint;
-            if (nm && nm->valuestring) f.name = nm->valuestring;
-            if (fl && fl->valuestring) f.file = fl->valuestring;
-            if (ln) f.line = ln->valueint;
-            if (col) f.column = col->valueint;
-            stack_frames.push_back(std::move(f));
-          }
-        }
-        // Scopes
-        cJSON *sc_arr = cJSON_GetObjectItem(res, "scopes");
-        if (sc_arr && cJSON_IsArray(sc_arr)) {
-          scopes.clear();
-          for (cJSON *it = sc_arr->child; it; it = it->next) {
-            DapScope sc;
-            cJSON *nm = cJSON_GetObjectItem(it, "name");
-            cJSON *vr = cJSON_GetObjectItem(it, "variablesReference");
-            cJSON *exp = cJSON_GetObjectItem(it, "expensive");
-            if (nm && nm->valuestring) sc.name = nm->valuestring;
-            if (vr) sc.variables_reference = vr->valueint;
-            if (exp) sc.expensive = cJSON_IsTrue(exp);
-            scopes.push_back(std::move(sc));
-          }
-        }
-        // Variables
-        cJSON *var_arr = cJSON_GetObjectItem(res, "variables");
-        if (var_arr && cJSON_IsArray(var_arr)) {
-          variables.clear();
-          for (cJSON *it = var_arr->child; it; it = it->next) {
-            DapVariable v;
-            cJSON *nm = cJSON_GetObjectItem(it, "name");
-            cJSON *val = cJSON_GetObjectItem(it, "value");
-            cJSON *tp = cJSON_GetObjectItem(it, "type");
-            cJSON *vr = cJSON_GetObjectItem(it, "variablesReference");
-            if (nm && nm->valuestring) v.name = nm->valuestring;
-            if (val && val->valuestring) v.value = val->valuestring;
-            if (tp && tp->valuestring) v.type = tp->valuestring;
-            if (vr) v.variables_reference = vr->valueint;
-            variables.push_back(std::move(v));
-          }
-        }
-        // Console output
-        cJSON *out_arr = cJSON_GetObjectItem(res, "consoleOutput");
-        if (out_arr && cJSON_IsArray(out_arr)) {
-          console_output.clear();
-          for (cJSON *it = out_arr->child; it; it = it->next) {
-            if (it->valuestring) console_output.push_back(it->valuestring);
-          }
-        }
-      }
+    // Polled without waiting, one at a time: the answer shows up in a later
+    // Update. Not while disconnected, where each try would only log a failure.
+    bool waiting = remote_poll_in_flight && remote_poll_generation == remote_generation;
+    if (!waiting && remote_client->IsConnected()) {
+      remote_poll_in_flight = true;
+      remote_poll_generation = remote_generation;
+      SendRemote(DapRemoteOp::State, "dap.state", nullptr);
     }
     return;
   }
