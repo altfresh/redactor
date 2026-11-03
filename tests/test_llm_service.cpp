@@ -1,8 +1,12 @@
 #include "test_common.hpp"
+#include "test_app.hpp"
 #include "Redactor/LlmService.hpp"
 #include "Redactor/SearchView.hpp"
 #include "TextEngine/Editor.hpp"
 #include "cJSON.h"
+#include "Basics/Box.hpp"
+#include <functional>
+#include <vector>
 #include <cassert>
 #include <string>
 #include <cstdio>
@@ -97,18 +101,19 @@ void test_llm_service()
   assert(parsed_anthropic == "int old_func() { return 42; }");
 
   // 5. Test LlmService Lifecycle & Queue
-  LlmService service;
-  assert(service.RequestCompletion("prefix", "suffix") == 0);
+  MainInbox inbox;
+  LlmService service(inbox);
+  assert(service.RequestCompletion({}, "prefix", "suffix") == 0);
 
   service.Init(ollama_cfg);
-  uint64_t id1 = service.RequestCompletion(prefix, suffix, "test.py");
+  uint64_t id1 = service.RequestCompletion({}, prefix, suffix, "test.py");
   assert(id1 > 0);
 
-  uint64_t id2 = service.RequestEdit("instruction", "code", "main.cpp");
+  uint64_t id2 = service.RequestEdit({}, "instruction", "code", "main.cpp");
   assert(id2 > id1);
 
   service.Stop();
-  assert(service.RequestCompletion(prefix, suffix) == 0);
+  assert(service.RequestCompletion({}, prefix, suffix) == 0);
 }
 REGISTER_TEST(test_llm_service);
 
@@ -487,3 +492,306 @@ void test_fts5_remove_file()
   std::filesystem::remove(db);
 }
 REGISTER_TEST(test_fts5_remove_file);
+
+#if !defined(_WIN32)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <chrono>
+
+// A stand-in for the model's HTTP endpoint on 127.0.0.1, one connection at a
+// time: reads a request and answers `{"response": reply}`, or with `hold`
+// never answers, keeping the connection open until the server is destroyed
+// (a slow model).
+struct FakeLlmEndpoint
+{
+  int listen_fd = -1;
+  int port = 0;
+  bool hold = false;
+  std::string reply;
+  std::atomic<bool> stop{false};
+  std::atomic<int> requests{0}; // read in full
+  std::thread thread;
+
+  explicit FakeLlmEndpoint(bool hold, std::string reply = "ok") : hold(hold), reply(std::move(reply))
+  {
+    this->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(this->listen_fd >= 0);
+    int one = 1;
+    setsockopt(this->listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(this->listen_fd, (sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(this->listen_fd, 8) == 0);
+    socklen_t len = sizeof(addr);
+    getsockname(this->listen_fd, (sockaddr *)&addr, &len);
+    this->port = ntohs(addr.sin_port);
+    this->thread = std::thread([this] { this->Serve(); });
+  }
+
+  ~FakeLlmEndpoint()
+  {
+    this->stop = true;
+    this->thread.join();
+    close(this->listen_fd);
+  }
+
+  std::string Url() const { return "http://127.0.0.1:" + std::to_string(this->port) + "/api/generate"; }
+
+  // Waits up to `ms` until `n` requests were read.
+  bool WaitRequests(int n, int ms = 5000)
+  {
+    auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (this->requests < n) {
+      if (std::chrono::steady_clock::now() > until) return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+  }
+
+private:
+  // False once stopping or the peer is gone.
+  bool WaitReadable(int fd)
+  {
+    while (!this->stop) {
+      pollfd p{fd, POLLIN, 0};
+      int r = poll(&p, 1, 20);
+      if (r > 0) return true;
+      if (r < 0) return false;
+    }
+    return false;
+  }
+
+  void Serve()
+  {
+    while (this->WaitReadable(this->listen_fd)) {
+      int fd = accept(this->listen_fd, nullptr, nullptr);
+      if (fd < 0) continue;
+      std::string in;
+      size_t body_at = std::string::npos, want = 0;
+      char buf[4096];
+      while (this->WaitReadable(fd)) {
+        ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        in.append(buf, (size_t)n);
+        if (body_at == std::string::npos && (body_at = in.find("\r\n\r\n")) != std::string::npos) {
+          body_at += 4;
+          size_t cl = in.find("Content-Length: ");
+          want = cl == std::string::npos ? 0 : std::stoul(in.substr(cl + 16));
+        }
+        if (body_at != std::string::npos && in.size() >= body_at + want) break;
+      }
+      if (body_at != std::string::npos) {
+        this->requests++;
+        if (this->hold) {
+          while (this->WaitReadable(fd)) {
+            if (recv(fd, buf, sizeof(buf), 0) <= 0) break; // the client gave up
+          }
+        } else {
+          std::string body = "{\"response\":\"" + this->reply + "\",\"done\":true}";
+          std::string out = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                            std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+          send(fd, out.data(), out.size(), MSG_NOSIGNAL);
+        }
+      }
+      close(fd);
+    }
+  }
+};
+
+static LlmConfig FakeEndpointConfig(const FakeLlmEndpoint &server)
+{
+  LlmConfig cfg;
+  cfg.enabled = true;
+  cfg.provider = "ollama";
+  cfg.endpoint = server.Url();
+  cfg.model = "test";
+  return cfg;
+}
+
+// What one requester heard back.
+struct HeardBack
+{
+  Lifeline lifeline;
+  std::vector<uint64_t> chunk_ids;
+  std::vector<LlmResponse> responses;
+
+  LlmReply Reply()
+  {
+    return {.owner = this->lifeline.Watching(),
+            .on_chunk = [this](const LlmChunk &c) { this->chunk_ids.push_back(c.id); },
+            .on_response = [this](const LlmResponse &r) { this->responses.push_back(r); }};
+  }
+};
+
+// Drains until `done`, up to 5 s.
+static bool DrainUntil(MainInbox &inbox, const std::function<bool()> &done)
+{
+  auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!done()) {
+    if (std::chrono::steady_clock::now() > until) return false;
+    inbox.Drain();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return true;
+}
+
+// Each answer goes to the reply its request was made with, and only there.
+void test_llm_service_routes_answers_by_request()
+{
+  FakeLlmEndpoint server(/*hold=*/false, "two words");
+  MainInbox inbox;
+  LlmService service(inbox);
+  service.Init(FakeEndpointConfig(server));
+  HeardBack a, b;
+  uint64_t id_a = service.RequestCompletion(a.Reply(), "int a = ", ";");
+  uint64_t id_b = service.RequestEdit(b.Reply(), "rename", "int b;");
+  assert(id_a && id_b && id_a != id_b);
+  assert(DrainUntil(inbox, [&] { return a.responses.size() + b.responses.size() == 2; }));
+
+  assert(a.responses.size() == 1 && a.responses[0].id == id_a && a.responses[0].success);
+  assert(a.responses[0].completion == "two words");
+  assert(b.responses.size() == 1 && b.responses[0].id == id_b);
+  assert(a.chunk_ids == std::vector<uint64_t>({id_a, id_a, id_a})); // "two ", "words ", done
+  assert(b.chunk_ids == std::vector<uint64_t>({id_b, id_b, id_b}));
+  assert(service.Outstanding() == 0);
+}
+REGISTER_TEST(test_llm_service_routes_answers_by_request);
+
+// A requester that's gone by the time its answer is drained hears nothing,
+// and its request is forgotten; another one's answer still arrives.
+void test_llm_service_skips_requester_that_is_gone()
+{
+  FakeLlmEndpoint server(/*hold=*/false);
+  MainInbox inbox;
+  LlmService service(inbox);
+  service.Init(FakeEndpointConfig(server));
+  Box<HeardBack> gone = Box<HeardBack>::Make();
+  HeardBack stays;
+  bool gone_called = false;
+  LlmReply reply = gone->Reply();
+  reply.on_chunk = [&](const LlmChunk &) { gone_called = true; };
+  reply.on_response = [&](const LlmResponse &) { gone_called = true; };
+  service.RequestCompletion(std::move(reply), "x = ", "");
+  uint64_t id = service.RequestCompletion(stays.Reply(), "y = ", "");
+  assert(server.WaitRequests(2));
+  gone = Box<HeardBack>(); // its Lifeline with it
+
+  assert(DrainUntil(inbox, [&] { return stays.responses.size() == 1; }));
+  assert(stays.responses[0].id == id);
+  assert(!gone_called);
+  assert(service.Outstanding() == 0);
+}
+REGISTER_TEST(test_llm_service_skips_requester_that_is_gone);
+
+// Stop doesn't wait out a request the model is slow to answer (the transfer
+// timeout is 15 s): it aborts it, and nothing of it is delivered.
+void test_llm_service_stop_aborts_slow_request()
+{
+  FakeLlmEndpoint server(/*hold=*/true);
+  MainInbox inbox;
+  LlmService service(inbox);
+  service.Init(FakeEndpointConfig(server));
+  HeardBack a;
+  assert(service.RequestCompletion(a.Reply(), "int main() {", "}") != 0);
+  assert(service.RequestCompletion(a.Reply(), "waiting behind it", "") != 0);
+  assert(server.WaitRequests(1));
+
+  auto t0 = std::chrono::steady_clock::now();
+  service.Stop();
+  auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+  assert(ms < 2000);
+
+  inbox.Drain();
+  assert(a.chunk_ids.empty() && a.responses.empty());
+  assert(service.Outstanding() == 0);
+}
+REGISTER_TEST(test_llm_service_stop_aborts_slow_request);
+
+// Cancel cuts off the request in flight: the next one is sent right away
+// rather than after the slow one times out, and the cancelled one is never
+// delivered.
+void test_llm_service_cancel_aborts_in_flight_request()
+{
+  FakeLlmEndpoint server(/*hold=*/true);
+  MainInbox inbox;
+  LlmService service(inbox);
+  service.Init(FakeEndpointConfig(server));
+  HeardBack a;
+  uint64_t first = service.RequestCompletion(a.Reply(), "first", "");
+  assert(server.WaitRequests(1));
+  service.RequestCompletion(a.Reply(), "second", "");
+  service.Cancel(first);
+  assert(server.WaitRequests(2, 2000));
+  inbox.Drain();
+  for (uint64_t id : a.chunk_ids) assert(id != first);
+  for (const LlmResponse &r : a.responses) assert(r.id != first);
+}
+REGISTER_TEST(test_llm_service_cancel_aborts_in_flight_request);
+
+// Two windows: each request's answer reaches the one that asked, wherever it
+// is drained. (It used to be whichever window polled first that took it: the
+// first window, with a file open, ate the second one's AI edit.)
+void test_app_llm_answers_reach_their_window()
+{
+  FakeLlmEndpoint server(/*hold=*/false, "two words");
+  TestApp t({{"a.cpp", "int x;\n"}}, "a.cpp");
+  t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  LlmConfig cfg = FakeEndpointConfig(server);
+  t.app->config.llm = cfg;
+  t.app->llm_service.Init(cfg);
+
+  RedactorWindow &first = t.Window(0), &second = t.Window(1);
+  Editor *editor = first.GetEditor();
+  assert(editor);
+  second.ai_edit.open = true;
+  second.ai_edit.input.buf = "rename it";
+  second.ai_edit.original_code = "int x;";
+  second.SendAiEdit();
+  assert(second.ai_edit.request_id != 0 && second.ai_edit.is_generating);
+  editor->ghost.Ask();
+  editor->last_edit_time = 0;
+
+  assert(t.FramesUntil([&] { return second.ai_edit.show_diff_preview && !editor->ghost.Empty(); }, 5000));
+  assert(t.FramesUntil([&] { return t.app->llm_service.Outstanding() == 0; }, 5000));
+  assert(second.ai_edit.proposed_code == "two words");
+  assert(!second.ai_edit.is_generating);
+  assert(editor->ghost.text == "two words");
+  assert(!first.ai_edit.show_diff_preview && first.ai_edit.proposed_code.empty());
+  t.app->llm_service.Stop(); // before `server` goes
+}
+REGISTER_TEST(test_app_llm_answers_reach_their_window);
+
+// A window closed while its request is out isn't delivered to: the answer
+// is dropped, along with the request.
+void test_app_llm_answer_for_closed_window_is_dropped()
+{
+  FakeLlmEndpoint server(/*hold=*/false);
+  TestApp t;
+  t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  LlmConfig cfg = FakeEndpointConfig(server);
+  t.app->config.llm = cfg;
+  t.app->llm_service.Init(cfg);
+
+  RedactorWindow &second = t.Window(1);
+  second.ai_edit.input.buf = "rename it";
+  second.ai_edit.original_code = "int x;";
+  second.SendAiEdit();
+  assert(t.app->llm_service.Outstanding() == 1);
+  second.pending_close = true;
+  t.Frames(1);
+  assert(t.app->windows.size() == 1);
+
+  assert(server.WaitRequests(1));
+  assert(t.FramesUntil([&] { return t.app->llm_service.Outstanding() == 0; }, 5000));
+  assert(t.Window(0).ai_edit.proposed_code.empty());
+  t.app->llm_service.Stop();
+}
+REGISTER_TEST(test_app_llm_answer_for_closed_window_is_dropped);
+#endif

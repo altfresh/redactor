@@ -1561,7 +1561,7 @@ void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
           if (ui.IsHovered()) ui.SetColor(0x555555FF); else ui.SetColor(0x333333FF);
           ui.SetBorder(0x777777FF);
           if (ui.IsClicked()) {
-            window.ai_edit.open = false;
+            window.DismissAiEdit();
           }
           ui.MediaText("font.ui", "Dismiss (Esc)", 0xCCCCCCFF);
         ui.End();

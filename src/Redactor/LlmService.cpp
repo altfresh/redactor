@@ -14,7 +14,7 @@
 #include <ixwebsocket/IXHttp.h>
 #endif
 
-LlmService::LlmService() = default;
+LlmService::LlmService(MainInbox &main_inbox) : inbox(main_inbox) {}
 
 LlmService::~LlmService() {
   Stop();
@@ -37,12 +37,21 @@ void LlmService::Init(const LlmConfig &cfg) {
 }
 
 void LlmService::Stop() {
+  // Every task the worker posted, or will, is for a request still in
+  // `routes` (one that delivered its response posts nothing more), and
+  // checks that request's token when it's drained: so with these cancelled
+  // nothing of them runs, and none of them reaches this service once it's gone.
+  for (auto &[id, route] : routes) route.cancel.Cancel();
+  routes.clear();
+
   bool was_running = false;
   {
     std::lock_guard<std::mutex> lock(req_mutex);
     was_running = running.exchange(false);
-    std::queue<LlmRequest> empty_req;
-    std::swap(pending_requests, empty_req);
+    pending_requests.clear();
+    // The worker may be inside a blocking HTTP call: ixwebsocket checks this
+    // between reads (every 1 ms), so the join below is prompt.
+    if (in_flight) in_flight->cancel = true;
   }
   if (was_running) {
     req_cv.notify_all();
@@ -51,25 +60,40 @@ void LlmService::Stop() {
     }
   }
 
-  {
-    std::lock_guard<std::mutex> lock2(resp_mutex);
-    std::queue<LlmResponse> empty_resp;
-    std::swap(completed_responses, empty_resp);
-    std::queue<LlmChunk> empty_chunks;
-    std::swap(completed_chunks, empty_chunks);
-  }
-
   retriever.CloseFts();
 }
 
-uint64_t LlmService::RequestCompletion(const std::string &prefix, const std::string &suffix,
+uint64_t LlmService::Enqueue(LlmRequest req, LlmReply reply) {
+  inbox.AssertMainThread();
+  req.id = next_request_id++;
+  uint64_t id = req.id;
+  routes[id] = Route{.reply = std::move(reply), .cancel = req.cancel};
+
+  std::deque<LlmRequest> dropped;
+  {
+    std::lock_guard<std::mutex> lock(req_mutex);
+    // A backlog is stale: the oldest waiting requests give way.
+    while (pending_requests.size() >= 3) {
+      dropped.push_back(std::move(pending_requests.front()));
+      pending_requests.pop_front();
+    }
+    pending_requests.push_back(std::move(req));
+  }
+  req_cv.notify_one();
+
+  // Their requesters hear that they won't be answered, at the next Drain
+  // like any answer: not from inside this call.
+  for (LlmRequest &old : dropped) {
+    PostResponse(old, {.id = old.id, .kind = old.kind, .success = false, .error = "Superseded by newer requests"});
+  }
+  return id;
+}
+
+uint64_t LlmService::RequestCompletion(LlmReply reply, const std::string &prefix, const std::string &suffix,
                                        const std::string &filename, const std::string &language) {
   if (!running || !config.enabled) return 0;
 
-  uint64_t req_id = next_request_id.fetch_add(1);
-
   LlmRequest req;
-  req.id = req_id;
   req.kind = LlmRequestKind::COMPLETION;
   req.prefix = prefix;
   req.suffix = suffix;
@@ -80,26 +104,14 @@ uint64_t LlmService::RequestCompletion(const std::string &prefix, const std::str
   std::string query = prefix.size() > 200 ? prefix.substr(prefix.size() - 200) : prefix;
   req.context_preamble = retriever.FormatContextPrompt(query, 2);
 
-  {
-    std::lock_guard<std::mutex> lock(req_mutex);
-    while (pending_requests.size() >= 3) {
-      pending_requests.pop();
-    }
-    pending_requests.push(std::move(req));
-  }
-  req_cv.notify_one();
-
-  return req_id;
+  return Enqueue(std::move(req), std::move(reply));
 }
 
-uint64_t LlmService::RequestEdit(const std::string &instruction, const std::string &code_selection,
+uint64_t LlmService::RequestEdit(LlmReply reply, const std::string &instruction, const std::string &code_selection,
                                  const std::string &filename, const std::string &language) {
   if (!running || !config.enabled) return 0;
 
-  uint64_t req_id = next_request_id.fetch_add(1);
-
   LlmRequest req;
-  req.id = req_id;
   req.kind = LlmRequestKind::INSTRUCTION_EDIT;
   req.instruction = instruction;
   req.prefix = code_selection;
@@ -109,42 +121,45 @@ uint64_t LlmService::RequestEdit(const std::string &instruction, const std::stri
   // Retrieve related project context for instruction
   req.context_preamble = retriever.FormatContextPrompt(instruction + " " + code_selection, 2);
 
-  {
-    std::lock_guard<std::mutex> lock(req_mutex);
-    while (pending_requests.size() >= 3) {
-      pending_requests.pop();
-    }
-    pending_requests.push(std::move(req));
+  return Enqueue(std::move(req), std::move(reply));
+}
+
+void LlmService::Cancel(uint64_t id) {
+  auto it = routes.find(id);
+  if (it == routes.end()) return;
+  it->second.cancel.Cancel();
+  routes.erase(it);
+
+  std::lock_guard<std::mutex> lock(req_mutex);
+  std::erase_if(pending_requests, [id](const LlmRequest &req) { return req.id == id; });
+  if (in_flight && in_flight_id == id) in_flight->cancel = true;
+}
+
+void LlmService::PostChunk(const LlmRequest &req, LlmChunk chunk) {
+  inbox.Post(req.cancel, [this, chunk = std::move(chunk)] { DeliverChunk(chunk); });
+}
+
+void LlmService::PostResponse(const LlmRequest &req, LlmResponse resp) {
+  inbox.Post(req.cancel, [this, resp = std::move(resp)] { DeliverResponse(resp); });
+}
+
+void LlmService::DeliverChunk(const LlmChunk &chunk) {
+  auto it = routes.find(chunk.id);
+  if (it == routes.end()) return;
+  if (it->second.reply.owner.Expired()) {
+    Cancel(chunk.id); // its requester is gone: nothing more of it is needed
+    return;
   }
-  req_cv.notify_one();
-
-  return req_id;
+  // A copy: the handler may Cancel this request, which frees the route.
+  auto on_chunk = it->second.reply.on_chunk;
+  if (on_chunk) on_chunk(chunk);
 }
 
-bool LlmService::PollResponse(LlmResponse &out_response) {
-  std::lock_guard<std::mutex> lock(resp_mutex);
-  if (completed_responses.empty()) return false;
-  out_response = std::move(completed_responses.front());
-  completed_responses.pop();
-  return true;
-}
-
-bool LlmService::PollChunk(LlmChunk &out_chunk) {
-  std::lock_guard<std::mutex> lock(resp_mutex);
-  if (completed_chunks.empty()) return false;
-  out_chunk = std::move(completed_chunks.front());
-  completed_chunks.pop();
-  return true;
-}
-
-void LlmService::PushResponse(const LlmResponse &resp) {
-  std::lock_guard<std::mutex> lock(resp_mutex);
-  completed_responses.push(resp);
-}
-
-void LlmService::PushChunk(const LlmChunk &chunk) {
-  std::lock_guard<std::mutex> lock(resp_mutex);
-  completed_chunks.push(chunk);
+void LlmService::DeliverResponse(const LlmResponse &resp) {
+  auto node = routes.extract(resp.id);
+  if (node.empty()) return;
+  LlmReply reply = std::move(node.mapped().reply);
+  if (!reply.owner.Expired() && reply.on_response) reply.on_response(resp);
 }
 
 std::string LlmService::FormatFimPrompt(const std::string &provider, const std::string &prefix,
@@ -383,23 +398,31 @@ void LlmService::WorkerLoop() {
       req_cv.wait(lock, [this]() { return !running || !pending_requests.empty(); });
       if (!running) break;
       req = std::move(pending_requests.front());
-      pending_requests.pop();
+      pending_requests.pop_front();
+      in_flight_id = req.id;
     }
+    if (req.cancel.IsCancelled()) continue;
 
     if (req.prefix.empty() && req.instruction.empty()) {
-      LlmResponse res;
-      res.id = req.id;
-      res.kind = req.kind;
-      res.success = false;
-      res.error = "Empty prompt";
-      PushResponse(res);
+      PostResponse(req, {.id = req.id, .kind = req.kind, .success = false, .error = "Empty prompt"});
       continue;
     }
 
 #if !defined(REDACTOR_WEB)
+    auto fail = [&](const std::string &err) {
+      PostChunk(req, {.id = req.id, .is_done = true, .success = false, .error = err});
+      PostResponse(req, {.id = req.id, .kind = req.kind, .success = false, .error = err});
+    };
+    ix::HttpClient httpClient;
+    ix::HttpRequestArgsPtr args = httpClient.createRequest();
+    {
+      // Stop and Cancel cut it off from here on; one that came before the
+      // lock is seen through the token.
+      std::lock_guard<std::mutex> lock(req_mutex);
+      in_flight = args.get();
+      if (req.cancel.IsCancelled()) args->cancel = true;
+    }
     try {
-      ix::HttpClient httpClient;
-      ix::HttpRequestArgsPtr args = httpClient.createRequest();
       args->extraHeaders["Content-Type"] = "application/json";
       if (!config.api_key.empty()) {
         if (config.provider == "anthropic") {
@@ -422,34 +445,20 @@ void LlmService::WorkerLoop() {
         std::istringstream word_stream(text);
         std::string token;
         while (word_stream >> token) {
-          PushChunk({.id = req.id, .delta = token + " ", .is_done = false, .success = true});
+          PostChunk(req, {.id = req.id, .delta = token + " ", .is_done = false, .success = true});
         }
-        PushChunk({.id = req.id, .delta = "", .is_done = true, .success = true});
-
-        LlmResponse res;
-        res.id = req.id;
-        res.kind = req.kind;
-        res.completion = text;
-        res.success = !text.empty();
-        PushResponse(res);
+        PostChunk(req, {.id = req.id, .delta = "", .is_done = true, .success = true});
+        PostResponse(req, {.id = req.id, .kind = req.kind, .completion = text, .success = !text.empty()});
       } else {
-        std::string err = response ? response->errorMsg : "Request failed";
-        PushChunk({.id = req.id, .is_done = true, .success = false, .error = err});
-        LlmResponse res;
-        res.id = req.id;
-        res.kind = req.kind;
-        res.success = false;
-        res.error = err;
-        PushResponse(res);
+        fail(response ? response->errorMsg : "Request failed");
       }
     } catch (const std::exception &e) {
-      PushChunk({.id = req.id, .is_done = true, .success = false, .error = e.what()});
-      LlmResponse res;
-      res.id = req.id;
-      res.kind = req.kind;
-      res.success = false;
-      res.error = e.what();
-      PushResponse(res);
+      fail(e.what());
+    }
+    {
+      std::lock_guard<std::mutex> lock(req_mutex);
+      in_flight = nullptr;
+      in_flight_id = 0;
     }
 #endif
   }

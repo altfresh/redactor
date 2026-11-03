@@ -728,7 +728,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (this->ai_edit.open) {
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
-        this->ai_edit.open = false;
+        this->DismissAiEdit();
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
@@ -743,12 +743,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
           this->ai_edit.open = false;
           return SDL_APP_CONTINUE;
         } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
-          auto *editor = this->GetEditor();
-          std::string fn = editor ? editor->file_target.filename : "";
-          std::string lang = "";
-          this->ai_edit.is_generating = true;
-          this->ai_edit.request_id = this->app->llm_service.RequestEdit(
-            this->ai_edit.input.buf, this->ai_edit.original_code, fn, lang);
+          this->SendAiEdit();
           return SDL_APP_CONTINUE;
         }
         // Nothing to send yet (empty, or a request already running): the
@@ -1695,3 +1690,53 @@ ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window)
   return info;
 }
 
+
+void RedactorWindow::SendAiEdit()
+{
+  auto *editor = this->GetEditor();
+  std::string fn = editor ? editor->file_target.filename : "";
+  std::string lang = "";
+  LlmService &llm = this->app->llm_service;
+  llm.Cancel(this->ai_edit.request_id);
+  this->ai_edit.proposed_code.clear();
+  this->ai_edit.show_diff_preview = false;
+  this->ai_edit.is_generating = true;
+  RedactorWindow *window = this;
+  LlmReply reply = {
+    .owner = this->lifeline.Watching(),
+    .on_chunk = [window](const LlmChunk &chunk) {
+      AiEditState &edit = window->ai_edit;
+      if (chunk.id != edit.request_id || !chunk.success) return;
+      edit.proposed_code += chunk.delta;
+      if (chunk.is_done) {
+        edit.is_generating = false;
+        edit.show_diff_preview = true;
+      }
+    },
+    .on_response = [window](const LlmResponse &resp) {
+      AiEditState &edit = window->ai_edit;
+      if (resp.id != edit.request_id) return;
+      edit.request_id = 0;
+      edit.is_generating = false;
+      if (resp.success) {
+        edit.proposed_code = resp.completion;
+        edit.show_diff_preview = true;
+      } else {
+        window->error_view.Error("AI Edit Failed", resp.error.empty() ? "Model returned no output" : resp.error);
+      }
+    },
+  };
+  this->ai_edit.request_id = llm.RequestEdit(std::move(reply), this->ai_edit.input.buf, this->ai_edit.original_code, fn, lang);
+  if (this->ai_edit.request_id == 0) {
+    this->ai_edit.is_generating = false;
+    this->error_view.Error("AI Edit Failed", "The AI assistant is off (Settings > AI Assistant)");
+  }
+}
+
+void RedactorWindow::DismissAiEdit()
+{
+  this->app->llm_service.Cancel(this->ai_edit.request_id);
+  this->ai_edit.request_id = 0;
+  this->ai_edit.is_generating = false;
+  this->ai_edit.open = false;
+}

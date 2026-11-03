@@ -907,7 +907,8 @@ void test_critical_fixes()
 
   // 4. LlmService double-stop does not crash
   {
-    LlmService service;
+    MainInbox inbox;
+    LlmService service(inbox);
     LlmConfig cfg;
     cfg.enabled = true;
     cfg.provider = "ollama";

@@ -78,8 +78,9 @@ struct RedactorApp
   // until the pool's workers are joined.
   FontCatalog font_catalog;
   // Before job_pool too: its retriever indexes the workspace on a worker
-  // (RedactorWindow::IndexWorkspaceForAi).
-  LlmService llm_service;
+  // (RedactorWindow::IndexWorkspaceForAi). Its answers come back through
+  // main_inbox, declared before it so it outlives the service's worker.
+  LlmService llm_service{main_inbox};
   AsyncJobPool job_pool{main_inbox};
   ClaudeBridge claude_bridge;
   // The agent last chosen (AgentChoice::name): new sessions start with it.
