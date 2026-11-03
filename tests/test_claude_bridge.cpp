@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "Redactor/ClaudeBridge.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/MainInbox.hpp"
 #include "cJSON.h"
 #include <cassert>
 #include <string>
@@ -10,6 +11,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <mutex>
 #include <thread>
 #if !defined(REDACTOR_WEB)
 #include <ixwebsocket/IXWebSocket.h>
@@ -17,7 +20,8 @@
 
 void test_claude_bridge()
 {
-  ClaudeBridge bridge;
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
   bridge.workspace_dir = "/Users/test/project";
 
   // 1. Test initialize method
@@ -253,7 +257,8 @@ REGISTER_TEST(test_claude_bridge_pull_request_tools);
 // lock, so Stop must not hold it then (it used to hang here).
 void test_claude_bridge_stop_with_client_connected()
 {
-  ClaudeBridge bridge;
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
   assert(bridge.Start(std::filesystem::temp_directory_path().string(), 0));
 
   ix::WebSocket client;
@@ -284,4 +289,129 @@ void test_claude_bridge_stop_with_client_connected()
   client.stop();
 }
 REGISTER_TEST(test_claude_bridge_stop_with_client_connected);
+#endif
+
+#if !defined(REDACTOR_WEB)
+// A Claude Code stand-in: connects to `bridge` with its token and keeps the
+// text messages it receives.
+struct TestClaudeClient
+{
+  ix::WebSocket ws;
+  std::mutex mtx;
+  std::vector<std::string> received;
+  std::atomic<bool> open{false};
+
+  bool Connect(ClaudeBridge &bridge)
+  {
+    ws.setUrl("ws://127.0.0.1:" + std::to_string(bridge.port));
+    ws.setExtraHeaders({{"x-claude-code-ide-authorization", bridge.token}});
+    ws.disableAutomaticReconnection();
+    ws.setOnMessageCallback([this](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Open) open.store(true);
+      if (msg->type != ix::WebSocketMessageType::Message) return;
+      std::lock_guard<std::mutex> lock(mtx);
+      received.push_back(msg->str);
+    });
+    ws.start();
+    for (int i = 0; i < 250 && !(open.load() && bridge.HasClient()); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return open.load() && bridge.HasClient();
+  }
+  size_t Count()
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    return received.size();
+  }
+  ~TestClaudeClient() { ws.stop(); }
+};
+
+static bool WaitFor(const std::function<bool()> &done, int ms = 5000)
+{
+  for (int i = 0; i < ms / 10; i++) {
+    if (done()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return done();
+}
+
+static const char *WORKSPACE_FOLDERS_CALL =
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"getWorkspaceFolders\",\"arguments\":{}}}";
+
+// A client's message waits in the MainInbox, and is handled (its tool run, its
+// answer sent) on the main thread when that is drained, not on ix's thread.
+void test_claude_bridge_messages_handled_at_main_inbox_drain()
+{
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
+  std::atomic<int> calls{0};
+  std::atomic<bool> on_main{false};
+  bridge.delegates.getWorkspaceFolders = [&]() -> std::string {
+    calls++;
+    on_main.store(inbox.IsMainThread());
+    return "{\"workspaceFolders\":[]}";
+  };
+  assert(bridge.Start(std::filesystem::temp_directory_path().string(), 0));
+  {
+    TestClaudeClient client;
+    assert(client.Connect(bridge));
+    client.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() == 1; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(calls == 0 && client.Count() == 0); // not before the drain
+
+    assert(inbox.Drain() == 1);
+    assert(calls == 1 && on_main.load());
+    assert(WaitFor([&] { return client.Count() == 1; }));
+    std::lock_guard<std::mutex> lock(client.mtx);
+    assert(client.received[0].find("\"id\":7") != std::string::npos);
+  }
+  bridge.Stop();
+}
+REGISTER_TEST(test_claude_bridge_messages_handled_at_main_inbox_drain);
+
+// What a client sent before Stop is never handled: not after Stop, and not by
+// the bridge once it's started again.
+void test_claude_bridge_messages_before_stop_dropped()
+{
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
+  std::atomic<int> calls{0};
+  bridge.delegates.getWorkspaceFolders = [&]() -> std::string {
+    calls++;
+    return "{\"workspaceFolders\":[]}";
+  };
+  std::string dir = std::filesystem::temp_directory_path().string();
+  assert(bridge.Start(dir, 0));
+  {
+    TestClaudeClient client;
+    assert(client.Connect(bridge));
+    client.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() == 1; }));
+    bridge.Stop();
+    inbox.Drain();
+    assert(calls == 0);
+  }
+  // Again, with a restart between the post and the drain.
+  assert(bridge.Start(dir, 0));
+  {
+    TestClaudeClient client;
+    assert(client.Connect(bridge));
+    client.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() >= 1; }));
+    bridge.Stop();
+    assert(bridge.Start(dir, 0));
+    inbox.Drain();
+    assert(calls == 0);
+
+    // The new session's messages do get handled.
+    TestClaudeClient fresh;
+    assert(fresh.Connect(bridge));
+    fresh.ws.sendText(WORKSPACE_FOLDERS_CALL);
+    assert(WaitFor([&] { return inbox.Pending() == 1; }));
+    assert(inbox.Drain() == 1 && calls == 1);
+  }
+  bridge.Stop();
+}
+REGISTER_TEST(test_claude_bridge_messages_before_stop_dropped);
 #endif

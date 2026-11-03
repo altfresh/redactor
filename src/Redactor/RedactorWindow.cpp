@@ -1361,7 +1361,6 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   CloseFinishedReviews(*this->app);
   AgentTick(*this);
   if (this->app->claude_bridge.running) {
-    this->app->claude_bridge.Update();
     // Building the selection copies strings every frame, so only do it while
     // a client is connected to receive the push.
     if (this->app->claude_bridge.HasClient()) {

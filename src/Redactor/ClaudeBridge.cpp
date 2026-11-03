@@ -35,7 +35,7 @@ static std::string GenerateRandomToken() {
   return ss.str();
 }
 
-ClaudeBridge::ClaudeBridge() = default;
+ClaudeBridge::ClaudeBridge(MainInbox *inbox) : inbox(inbox) {}
 
 ClaudeBridge::~ClaudeBridge() {
   Stop();
@@ -44,6 +44,10 @@ ClaudeBridge::~ClaudeBridge() {
 bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
   std::lock_guard<std::mutex> lock(mtx);
   if (running) return true;
+  if (!inbox) {
+    Doctor::LogError("ClaudeBridge: no MainInbox to hand messages to the main thread");
+    return false;
+  }
 
   this->workspace_dir = ws_dir;
   if (this->workspace_dir.empty()) {
@@ -120,11 +124,14 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
     }
   }
 
-  server->setOnConnectionCallback([this](std::weak_ptr<ix::WebSocket> weak_ws,
+  // What this session's callbacks post with: Stop cancels it, so whatever
+  // they posted and is still waiting is dropped.
+  this->session = CancelToken();
+  server->setOnConnectionCallback([this, inbox = this->inbox, session = this->session](std::weak_ptr<ix::WebSocket> weak_ws,
                                          std::shared_ptr<ix::ConnectionState>) {
     auto ws = weak_ws.lock();
     if (!ws) return;
-    ws->setOnMessageCallback([this, weak_ws](const ix::WebSocketMessagePtr &msg) {
+    ws->setOnMessageCallback([this, inbox, session, weak_ws](const ix::WebSocketMessagePtr &msg) {
       auto ws_conn = weak_ws.lock();
       if (!ws_conn) return;
       if (msg->type == ix::WebSocketMessageType::Open) {
@@ -152,8 +159,7 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
         this->has_last_selection = false;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
         Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
-        std::lock_guard<std::mutex> inbox_lock(this->inbox_mtx);
-        this->inbox.push_back({weak_ws, msg->str});
+        inbox->Post(session, [this, weak_ws, raw = msg->str] { this->HandleMessage(weak_ws, raw); });
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("ClaudeBridge: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
@@ -180,6 +186,9 @@ void ClaudeBridge::Stop() {
     std::lock_guard<std::mutex> lock(mtx);
     if (!running) return;
     this->running = false;
+    // Before the server stops: what its threads post from here on, and
+    // what they posted and is still waiting, is never handled.
+    session.Cancel();
 #if !defined(REDACTOR_WEB)
     active_client.reset();
 #endif
@@ -197,10 +206,6 @@ void ClaudeBridge::Stop() {
     std::lock_guard<std::mutex> lock(mtx);
     has_last_selection = false;
   }
-  {
-    std::lock_guard<std::mutex> inbox_lock(inbox_mtx);
-    inbox.clear();
-  }
 
   if (!lockfile_path.empty()) {
     std::remove(lockfile_path.c_str());
@@ -210,30 +215,22 @@ void ClaudeBridge::Stop() {
   Doctor::LogInfo("ClaudeBridge: Stopped Claude IDE server");
 }
 
-void ClaudeBridge::Update() {
-  std::vector<InboxMessage> pending;
-  {
-    std::lock_guard<std::mutex> lock(inbox_mtx);
-    pending.swap(inbox);
-  }
-  for (auto &m : pending) {
-    std::function<void(const std::string &)> send_later;
 #if !defined(REDACTOR_WEB)
-    send_later = [client = m.client](const std::string &response) {
-      Doctor::LogInfo("ClaudeBridge: deferred message out: %s", response.c_str());
-      if (auto c = client.lock()) c->sendText(response);
-    };
-#endif
-    std::string response = HandleJsonRpc(m.raw, send_later);
-    if (response.empty()) continue;
-    Doctor::LogInfo("ClaudeBridge: message out: %s", response.c_str());
-#if !defined(REDACTOR_WEB)
-    if (auto client = m.client.lock()) {
-      client->sendText(response);
-    }
-#endif
-  }
+void ClaudeBridge::HandleMessage(const std::weak_ptr<ix::WebSocket> &client, const std::string &raw) {
+  inbox->AssertMainThread();
+  // A deferred tool's reply runs on the main thread too (openDiff once the
+  // user decides, the PR tools from the job pool's done callback);
+  // sendText is safe from any thread anyway.
+  auto send_later = [client](const std::string &response) {
+    Doctor::LogInfo("ClaudeBridge: deferred message out: %s", response.c_str());
+    if (auto c = client.lock()) c->sendText(response);
+  };
+  std::string response = HandleJsonRpc(raw, send_later);
+  if (response.empty()) return;
+  Doctor::LogInfo("ClaudeBridge: message out: %s", response.c_str());
+  if (auto c = client.lock()) c->sendText(response);
 }
+#endif
 
 static std::string _CbStrArg(cJSON *args, const char *key) {
   cJSON *item = args ? cJSON_GetObjectItem(args, key) : nullptr;

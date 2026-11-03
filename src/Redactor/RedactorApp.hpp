@@ -81,7 +81,7 @@ struct RedactorApp
   // (RedactorWindow::IndexWorkspaceForAi).
   LlmService llm_service;
   AsyncJobPool job_pool{main_inbox};
-  ClaudeBridge claude_bridge;
+  ClaudeBridge claude_bridge{&main_inbox};  // its messages are handled at main_inbox's Drain
   // The agent last chosen (AgentChoice::name): new sessions start with it.
   // The sessions themselves live on each window (agent_views).
   std::string agent_choice;
