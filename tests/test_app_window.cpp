@@ -4,8 +4,10 @@
 #include "test_git_repo.hpp"
 #include "Services/Command.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <set>
+#include <thread>
 
 namespace {
 
@@ -930,3 +932,25 @@ void test_app_main_inbox_drains_once_per_frame()
   t.app->main_inbox.Close(); // drops the waiting `again`, which refers to these locals
 }
 REGISTER_TEST(test_app_main_inbox_drains_once_per_frame);
+
+// A job-pool completion runs on the main thread, once, with two windows open
+// (it used to be drained by every window's Frame).
+void test_app_job_completion_runs_once_with_two_windows()
+{
+  TestApp t;
+  t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  assert(t.app->windows.size() == 2);
+  struct Job { std::atomic<bool> worked{false}; int completions = 0; std::thread::id ran_on; };
+  RefCnt<Job> job = RefCnt<Job>::Make();
+  t.app->job_pool.Enqueue([job] { job->worked = true; },
+                          [job] {
+                            job->completions++;
+                            job->ran_on = std::this_thread::get_id();
+                          });
+  assert(t.FramesUntil([&] { return job->completions > 0; }));
+  t.Frames(3);
+  assert(job->worked && job->completions == 1);
+  assert(job->ran_on == std::this_thread::get_id());
+}
+REGISTER_TEST(test_app_job_completion_runs_once_with_two_windows);

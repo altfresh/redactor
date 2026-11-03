@@ -81,7 +81,7 @@ struct RedactorApp
   // Before job_pool too: its retriever indexes the workspace on a worker
   // (RedactorWindow::IndexWorkspaceForAi).
   LlmService llm_service;
-  AsyncJobPool job_pool;
+  AsyncJobPool job_pool{main_inbox};
   ClaudeBridge claude_bridge;
   // The agent last chosen (AgentChoice::name): new sessions start with it.
   // The sessions themselves live on each window (agent_views).

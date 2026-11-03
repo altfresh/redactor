@@ -2,7 +2,7 @@
 #include "Threads.hpp"
 #include <algorithm>
 
-AsyncJobPool::AsyncJobPool(size_t thread_count)
+AsyncJobPool::AsyncJobPool(MainInbox &inbox, size_t thread_count) : inbox(inbox)
 {
 #ifdef REDACTOR_NO_THREADS
   // No workers: Enqueue runs tasks inline.
@@ -65,14 +65,10 @@ void AsyncJobPool::Enqueue(Task task, std::function<void()> on_complete_main_thr
   if (!task) return;
 
 #ifdef REDACTOR_NO_THREADS
-  // Run the task right here. The completion callback still goes through
-  // ProcessMainThreadCallbacks, so it fires at the same point in the frame
-  // as it does when a worker thread finishes the task.
+  // Run the task right here. The completion still goes through the inbox,
+  // so it runs at the same point in the frame as when a worker finishes it.
   task();
-  if (on_complete_main_thread) {
-    std::lock_guard<std::mutex> lock(main_thread_mutex);
-    main_thread_callbacks.push(std::move(on_complete_main_thread));
-  }
+  if (on_complete_main_thread) inbox.Post(std::move(on_complete_main_thread));
   return;
 #endif
 
@@ -81,33 +77,15 @@ void AsyncJobPool::Enqueue(Task task, std::function<void()> on_complete_main_thr
     if (stop) return;
 
     if (on_complete_main_thread) {
-      task_queue.push([this, work = std::move(task), cb = std::move(on_complete_main_thread)]() {
+      task_queue.push([this, work = std::move(task), cb = std::move(on_complete_main_thread)]() mutable {
         work();
-        std::lock_guard<std::mutex> main_lock(this->main_thread_mutex);
-        this->main_thread_callbacks.push(cb);
+        this->inbox.Post(std::move(cb));
       });
     } else {
       task_queue.push(std::move(task));
     }
   }
   cv.notify_one();
-}
-
-void AsyncJobPool::ProcessMainThreadCallbacks()
-{
-  std::queue<std::function<void()>> callbacks_to_run;
-  {
-    std::lock_guard<std::mutex> lock(main_thread_mutex);
-    callbacks_to_run.swap(main_thread_callbacks);
-  }
-
-  while (!callbacks_to_run.empty()) {
-    auto cb = std::move(callbacks_to_run.front());
-    callbacks_to_run.pop();
-    if (cb) {
-      cb();
-    }
-  }
 }
 
 size_t AsyncJobPool::PendingTasks()

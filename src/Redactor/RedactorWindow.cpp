@@ -1245,7 +1245,6 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   s_tooltip_regs.clear();
   // Ensure editor creation during this frame uses this window's ResourcePack
   this->app->editor_controller.SetResources(this->res.pack);
-  this->app->job_pool.ProcessMainThreadCallbacks();
   this->pr_view.Tick(*this);
   this->app->ext_host.PumpGithub(this);
   this->PollGitInfo();
