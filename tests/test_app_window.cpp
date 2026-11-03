@@ -909,3 +909,24 @@ void test_app_search_in_files_opens_result()
 }
 REGISTER_TEST(test_app_search_in_files_opens_result);
 
+
+// The app's inbox is drained once a frame, however many windows are open:
+// a task that posts itself again runs once per frame, not once per window.
+void test_app_main_inbox_drains_once_per_frame()
+{
+  TestApp t;
+  t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  assert(t.app->windows.size() == 2);
+  int runs = 0;
+  std::function<void()> again;
+  again = [&] {
+    runs++;
+    t.app->main_inbox.Post(again);
+  };
+  t.app->main_inbox.Post(again);
+  t.Frames(5);
+  assert(runs == 5);
+  t.app->main_inbox.Close(); // drops the waiting `again`, which refers to these locals
+}
+REGISTER_TEST(test_app_main_inbox_drains_once_per_frame);

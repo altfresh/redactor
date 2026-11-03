@@ -3,6 +3,7 @@
 #include "Acp/AcpClient.hpp"
 #include "Basics/AsyncJobPool.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/MainInbox.hpp"
 #include "Basics/Types.hpp"
 #include "DAP/DapService.hpp"
 #include "Ext/Extension.hpp"
@@ -50,6 +51,16 @@ struct FontCatalog
 // Global application state shared across all windows
 struct RedactorApp
 {
+  // Where background work hands its results to the main thread: drained
+  // once a frame at the top of Iterate, before any window's Frame, so no
+  // window is "current" then (editor_controller still has the last frame's
+  // ResourcePack): a task that needs a window looks it up itself. Closed
+  // first thing in ~RedactorApp, so nothing posted runs once teardown has
+  // begun. First member: it's destroyed last, after the job pool's workers
+  // and the remote client's socket thread, which may still Post to it.
+  // No wake hook: SDL's callback loop iterates every vsync, it never sleeps.
+  MainInbox main_inbox;
+
   // Shared services and resources
   // The shipped settings (Paths::DefaultConfigFile) with the user's own
   // (Paths::UserConfigFile) over them.

@@ -616,6 +616,9 @@ void RedactorApp::DrainRemoteTerminals()
 
 RedactorApp::~RedactorApp()
 {
+  // What's still waiting would run against what's being torn down; posts
+  // from threads that haven't stopped yet go nowhere from here on.
+  this->main_inbox.Close();
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
   Editor::apply_default_settings = nullptr;
