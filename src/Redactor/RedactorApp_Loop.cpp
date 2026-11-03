@@ -149,6 +149,9 @@ auto RedactorApp::Iterate() -> SDL_AppResult
   // Requests the editors raised (close, split, open, a save that made a file).
   this->DrainEditorEvents();
 
+  // Output and exits of remote terminals, received on the socket's thread.
+  this->DrainRemoteTerminals();
+
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is
   // safe because we re-index into the (possibly reallocated) vector.

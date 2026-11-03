@@ -6,6 +6,14 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+#if !defined(REDACTOR_WEB)
+#include <ixwebsocket/IXWebSocket.h>
+#endif
 
 void test_claude_bridge()
 {
@@ -238,3 +246,42 @@ void test_claude_bridge_pull_request_tools()
   assert(bad.find("required") != std::string::npos && planned.size() == 1);
 }
 REGISTER_TEST(test_claude_bridge_pull_request_tools);
+
+#if !defined(REDACTOR_WEB)
+// Stop with a client still connected: stopping the server joins the
+// connection threads, and a closing connection's callback takes the bridge's
+// lock, so Stop must not hold it then (it used to hang here).
+void test_claude_bridge_stop_with_client_connected()
+{
+  ClaudeBridge bridge;
+  assert(bridge.Start(std::filesystem::temp_directory_path().string(), 0));
+
+  ix::WebSocket client;
+  client.setUrl("ws://127.0.0.1:" + std::to_string(bridge.port));
+  client.setExtraHeaders({{"x-claude-code-ide-authorization", bridge.token}});
+  client.disableAutomaticReconnection();
+  client.setOnMessageCallback([](const ix::WebSocketMessagePtr &) {});
+  client.start();
+  for (int i = 0; i < 250 && !bridge.HasClient(); i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(bridge.HasClient());
+
+  std::atomic<bool> stopped{false};
+  std::thread stopper([&] {
+    bridge.Stop();
+    stopped.store(true);
+  });
+  for (int i = 0; i < 250 && !stopped.load(); i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  if (!stopped.load()) {
+    printf("ClaudeBridge::Stop hung with a client connected\n");
+    std::_Exit(1); // the stopper can't be joined
+  }
+  stopper.join();
+  assert(!bridge.running && !bridge.HasClient());
+  client.stop();
+}
+REGISTER_TEST(test_claude_bridge_stop_with_client_connected);
+#endif

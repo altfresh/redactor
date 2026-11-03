@@ -64,6 +64,8 @@ struct RemoteClient
 
   std::unordered_map<std::string, TrackedLspSession> active_lsp_sessions; // keyed by path
   std::unordered_map<std::string, TrackedTermSession> active_term_sessions; // keyed by session_id
+  // Guards the two maps above: RecoverSessions reads them on the socket's thread.
+  std::mutex sessions_mtx;
 
   TermOutputFn on_term_output;
   TermExitFn on_term_exit;
@@ -109,8 +111,13 @@ struct RemoteClient
   // Incoming message handler (called from WebSocket thread or direct tests)
   void HandleIncomingMessage(const std::string &raw_json);
 
-  // Session recovery after reconnect
+  // Session recovery after reconnect. Called on the socket's thread, so it
+  // only sends the attaches (see Send) and never waits for their answers.
   void RecoverSessions();
+
+  // A request whose answer nobody waits for: sent, and the response dropped.
+  // Safe on the socket's thread, unlike Call. False if not connected.
+  bool Send(const std::string &method, cJSON *params = nullptr);
 
   // --- Subsystem RPC Helpers ---
 
@@ -194,4 +201,5 @@ struct RemoteClient
 private:
   void SetState(RemoteConnectionState new_state);
   std::string BuildRequestJson(UZ id, const std::string &method, cJSON *params);
+  bool SendSessionRequest(const std::string &method, const std::string &session_id);
 };

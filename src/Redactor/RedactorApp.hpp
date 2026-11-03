@@ -25,6 +25,7 @@
 #include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
 #include <functional>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -66,6 +67,9 @@ struct RedactorApp
   // Before job_pool: a scan still running when the app closes writes to it
   // until the pool's workers are joined.
   FontCatalog font_catalog;
+  // Before job_pool too: its retriever indexes the workspace on a worker
+  // (RedactorWindow::IndexWorkspaceForAi).
+  LlmService llm_service;
   AsyncJobPool job_pool;
   ClaudeBridge claude_bridge;
   // The agent last chosen (AgentChoice::name): new sessions start with it.
@@ -73,7 +77,6 @@ struct RedactorApp
   std::string agent_choice;
   // Config picks (model, mode, effort) by "agent/option id": a new session of that agent starts with them.
   std::map<std::string, std::string> agent_option_prefs;
-  LlmService llm_service;
   DapService dap;
   HighlightScopes hl;
   // What editors spellcheck against (Editor::spell_checker): the system
@@ -124,6 +127,23 @@ struct RedactorApp
     pick_save_path = SystemPickSavePath;
 
   // Remote editing support
+  // Remote terminal output and exits. RemoteClient reports them on its
+  // socket's thread; they wait here (under remote_term_mtx) until
+  // DrainRemoteTerminals hands them to the terminals on the main thread.
+  struct RemoteTermEvent
+  {
+    std::string session_id;
+    std::string bytes;
+    bool exited = false;
+    int exit_code = 0;
+  };
+  std::mutex remote_term_mtx;
+  std::vector<RemoteTermEvent> remote_term_events;
+  // Any thread.
+  void PostRemoteTermOutput(const std::string &session_id, const std::string &bytes);
+  void PostRemoteTermExit(const std::string &session_id, int exit_code);
+  // Main thread, once a frame (Iterate).
+  void DrainRemoteTerminals();
   Box<RemoteClient> remote_client;
   Box<RemoteVfs> remote_vfs;
   bool ConnectRemote(const std::string &url);

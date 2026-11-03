@@ -1400,6 +1400,29 @@ void test_async_job_pool()
 }
 REGISTER_TEST(test_async_job_pool);
 
+// Destroying the pool waits for the running task but drops the queued ones:
+// their captures may already be gone with the pool's owner.
+void test_async_job_pool_drops_queued_tasks()
+{
+#ifdef REDACTOR_NO_THREADS
+  TestSkip("no worker threads");
+#endif
+  std::atomic<bool> started{false}, finished{false}, queued_ran{false};
+  {
+    AsyncJobPool pool(1);
+    pool.Enqueue([&] {
+      started = true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      finished = true;
+    });
+    pool.Enqueue([&] { queued_ran = true; });
+    while (!started) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  assert(finished);
+  assert(!queued_ran);
+}
+REGISTER_TEST(test_async_job_pool_drops_queued_tasks);
+
 #define REQUIRE(cond) do { if (!(cond)) { throw std::runtime_error(std::string("Assertion failed: ") + #cond + " at " + __FILE__ + ":" + std::to_string(__LINE__)); } } while(0)
 
 void test_embedding_engine()

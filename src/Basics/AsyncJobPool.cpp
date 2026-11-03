@@ -25,7 +25,9 @@ AsyncJobPool::AsyncJobPool(size_t thread_count)
             return this->stop || !this->task_queue.empty();
           });
 
-          if (this->stop && this->task_queue.empty()) {
+          // Stopping drops the tasks not yet started: what they'd use may
+          // already be going away with the pool's owner.
+          if (this->stop) {
             return;
           }
 
@@ -43,9 +45,11 @@ AsyncJobPool::AsyncJobPool(size_t thread_count)
 
 AsyncJobPool::~AsyncJobPool()
 {
+  std::queue<Task> dropped; // freed after the lock is released
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
     stop = true;
+    dropped.swap(task_queue);
   }
   cv.notify_all();
 
