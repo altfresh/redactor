@@ -153,9 +153,6 @@ auto RedactorApp::Iterate() -> SDL_AppResult
   // windows. Tasks find their own window: none is current here.
   this->main_inbox.Drain();
 
-  // Output and exits of remote terminals, received on the socket's thread.
-  this->DrainRemoteTerminals();
-
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is
   // safe because we re-index into the (possibly reallocated) vector.

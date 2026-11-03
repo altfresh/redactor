@@ -466,7 +466,7 @@ void test_app_remote_terminal_events_wait_for_the_frame()
   assert(_Screen(term).find("HELLO") != std::string::npos);
   assert(_Screen(term).find("NOT MINE") == std::string::npos);
   assert(term.is_process_exited && term.exit_code == 3);
-  assert(t.app->remote_term_events.empty());
+  assert(t.app->main_inbox.Pending() == 0);
 
   w.terminals.pop_back();
 }

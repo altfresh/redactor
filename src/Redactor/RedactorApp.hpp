@@ -26,7 +26,6 @@
 #include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
 #include <functional>
-#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -139,22 +138,10 @@ struct RedactorApp
 
   // Remote editing support
   // Remote terminal output and exits. RemoteClient reports them on its
-  // socket's thread; they wait here (under remote_term_mtx) until
-  // DrainRemoteTerminals hands them to the terminals on the main thread.
-  struct RemoteTermEvent
-  {
-    std::string session_id;
-    std::string bytes;
-    bool exited = false;
-    int exit_code = 0;
-  };
-  std::mutex remote_term_mtx;
-  std::vector<RemoteTermEvent> remote_term_events;
-  // Any thread.
+  // socket's thread; these post them to main_inbox, which hands them to the
+  // terminals with that session id on the main thread. Any thread.
   void PostRemoteTermOutput(const std::string &session_id, const std::string &bytes);
   void PostRemoteTermExit(const std::string &session_id, int exit_code);
-  // Main thread, once a frame (Iterate).
-  void DrainRemoteTerminals();
   Box<RemoteClient> remote_client;
   Box<RemoteVfs> remote_vfs;
   bool ConnectRemote(const std::string &url);
