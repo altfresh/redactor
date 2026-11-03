@@ -754,6 +754,8 @@ void test_app_llm_answers_reach_their_window()
   second.ai_edit.original_code = "int x;";
   second.SendAiEdit();
   assert(second.ai_edit.request_id != 0 && second.ai_edit.is_generating);
+  // After some text: with nothing before the cursor there's no prompt.
+  editor->cursor_a = editor->cursor_b = {0, 6};
   editor->ghost.Ask();
   editor->last_edit_time = 0;
 
