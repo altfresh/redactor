@@ -68,9 +68,9 @@ Open:
 3. **Plugin capabilities.** Tasks and SQLite plugins get the consent prompt git and GitHub plugins
    have. WASM host calls are checked against manifest permissions (`"editor"` for `editor_*`,
    `"ui"` for `ui_*` and toasts). Done in #578.
-4. **SQLite twice.** Keep `extensions/sqlite` for now. The native `workbench.action.sqlite.*`
-   commands are thin wrappers over its Umka script, so removing it needs those rewritten in C++
-   first. The C++ `SqlExtension` is removed (#580).
+4. **SQLite twice.** Resolved: keep `extensions/sqlite`. The native `workbench.action.sqlite.*`
+   commands are thin wrappers over its Umka script. Porting that to C++ is not planned. The C++
+   `SqlExtension` is removed (#580).
 5. **Validate on load.** Clamp out-of-range values (unknown choices to the default), warn in the log
    and a toast. This is what the code does.
 6. **Script argument strictness.** Strict: missing or wrong-typed arguments raise an error in every
@@ -100,8 +100,7 @@ registrations.
   by the manifest (decision 3).
 - Next: move Git and GitHub's own grant maps and consent popups onto `ConsentGate` too, so there is
   one prompt path. S-M.
-- Then: decision 4 is partly done (`SqlExtension` removed, #580). The rest is rewriting the
-  SQLite commands natively, then removing `extensions/sqlite`. L.
+- Done: decision 4. `SqlExtension` removed (#580); `extensions/sqlite` stays.
 
 ### 3. Editor
 - Done: `DebouncedRequest` and `DiskSync.cpp` (#503), image view as a nullable `Box` (#504), table
