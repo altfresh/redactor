@@ -2123,6 +2123,47 @@ void test_replace_lines_and_read_only()
 }
 REGISTER_TEST(test_replace_lines_and_read_only);
 
+// IsEditable() (not a diff, not read-only) gates every line edit alike.
+void test_is_editable_gates_line_edits()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  assert(ed.IsEditable());
+
+  auto run_edits = [](Editor &e) {
+    e.cursor_a = e.cursor_b = {0, 0};
+    e.DuplicateLines(true);
+    e.InsertLine(true);
+    e.IndentLines();
+    e.OutdentLines();
+    e.JoinLines();
+    e.DeleteLines();
+  };
+
+  // Editable: the edits change the text.
+  ed.buffer.Insert({0, 0}, "a\nb");
+  run_edits(ed);
+  assert(EditorText(ed) != "a\nb");
+
+  // Read-only: the same calls leave it alone.
+  ed.LoadReadOnly(nullptr, "Docs", "a\nb");
+  assert(!ed.IsEditable());
+  run_edits(ed);
+  assert(EditorText(ed) == "a\nb");
+
+  // A diff view is not editable either.
+  Editor diff(lsp, hl, res, registry);
+  diff.buffer.Insert({0, 0}, "a\nb");
+  diff.is_diff = true;
+  assert(!diff.IsEditable());
+  run_edits(diff);
+  assert(EditorText(diff) == "a\nb");
+}
+REGISTER_TEST(test_is_editable_gates_line_edits);
+
 // Scrolling a freshly laid-out tab that was asked to centre on its cursor.
 void test_set_rect_centers_pending_cursor()
 {

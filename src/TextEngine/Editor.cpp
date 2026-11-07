@@ -516,7 +516,7 @@ static void _EdShiftBookmarks(Editor &editor, const TxtAction &edit)
 static
 auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 {
-  if (editor.is_diff || editor.read_only) {
+  if (!editor.IsEditable()) {
     return;
   }
 
@@ -2752,7 +2752,7 @@ void Editor::MoveLineDown() {
 
 void Editor::DuplicateLines(bool below)
 {
-  if (this->is_diff || this->read_only) return;
+  if (!this->IsEditable()) return;
   if (!extra_cursors.empty()) CollapseToSingleCursor();
   auto [first, last] = _EdSelectedLines(*this);
   std::vector<std::string> lines;
@@ -2774,7 +2774,7 @@ void Editor::DuplicateLines(bool below)
 
 void Editor::DeleteLines()
 {
-  if (this->is_diff || this->read_only) return;
+  if (!this->IsEditable()) return;
   if (!extra_cursors.empty()) CollapseToSingleCursor();
   auto [first, last] = _EdSelectedLines(*this);
   I32 column = cursor_a.column;
@@ -2808,7 +2808,7 @@ struct _EdJoin
 
 void Editor::JoinLines()
 {
-  if (this->is_diff || this->read_only) return;
+  if (!this->IsEditable()) return;
   // Each cursor's lines (a range needs two), merged where they share one.
   std::vector<CursorPair> cursors = GetAllCursors();
   std::vector<std::pair<I32, I32>> ranges;
@@ -2877,7 +2877,7 @@ void Editor::JoinLines()
 
 void Editor::InsertLine(bool below)
 {
-  if (this->is_diff || this->read_only) return;
+  if (!this->IsEditable()) return;
   if (!extra_cursors.empty()) CollapseToSingleCursor();
   I32 line = cursor_a.line;
   const std::string &text = buffer.lines[line].data;
@@ -2896,7 +2896,7 @@ void Editor::InsertLine(bool below)
 
 void Editor::IndentLines()
 {
-  if (this->is_diff || this->read_only) return;
+  if (!this->IsEditable()) return;
   if (!extra_cursors.empty()) CollapseToSingleCursor();
   bool had_selection = !buffer.CursorsEqual(cursor_a, cursor_b);
   auto [first, last] = _EdSelectedLines(*this);
@@ -2921,7 +2921,7 @@ void Editor::IndentLines()
 
 void Editor::OutdentLines()
 {
-  if (this->is_diff || this->read_only) return;
+  if (!this->IsEditable()) return;
   if (!extra_cursors.empty()) CollapseToSingleCursor();
   _EdUntab(*this);
 }
@@ -3130,7 +3130,7 @@ bool Editor::JumpToHunk(bool forward)
 
 bool Editor::ResolveAllHunks(HunkChoice choice)
 {
-  if (is_diff || read_only || (review && review->finished)) return false;
+  if (!IsEditable() || (review && review->finished)) return false;
   auto &hunks = Hunks();
   if (hunks.empty()) return false;
   _EdStage(*this);
@@ -3146,7 +3146,7 @@ bool Editor::ResolveAllHunks(HunkChoice choice)
 
 void Editor::ReplaceLines(I32 from, I32 to, std::string_view text)
 {
-  if (is_diff || read_only) return;
+  if (!IsEditable()) return;
   BufferRange range = buffer.SanitizeRange({{from, 0}, {to, 0}});
   _EdStage(*this);
   if (range.from != range.to) {
@@ -3189,7 +3189,7 @@ void Editor::LoadReadOnly(ExtensionAPI *ext, std::string_view display_name, std:
 
 bool Editor::OpenMergeView(ExtensionRegistry &ext_registry)
 {
-  if (merge_view || is_diff || read_only || Hunks().empty()) return false;
+  if (merge_view || !IsEditable() || Hunks().empty()) return false;
   Rect full = rect;
   merge_view = Box<MergeView>::Make(*this, ext_registry);
   if (!merge_view) return false;
@@ -3507,7 +3507,7 @@ bool Editor::SaveFormatted()
 
 void Editor::ApplySaveTransforms(const SaveOptions &options)
 {
-  if (this->read_only || this->is_diff) return;
+  if (!this->IsEditable()) return;
 
   // The ranges to cut, then the break to add, all worked out from the text as
   // it is now.
