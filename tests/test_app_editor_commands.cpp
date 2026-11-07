@@ -519,3 +519,61 @@ void test_app_editor_commands_navigate_back_and_forward()
   assert(w.GetEditor()->file_target.filename == (t.workspace / "b.txt").string());
 }
 REGISTER_TEST(test_app_editor_commands_navigate_back_and_forward);
+
+// Replace after the text changed under the find bar's matches (an edit, an
+// undo, a reload) works on fresh matches: it never writes at a stale position.
+void test_app_editor_commands_replace_after_edit_uses_fresh_matches()
+{
+  TestApp t({{"a.txt", "foo a\nfoo b\nfoo c\n"}}, "a.txt");
+  Editor *ed = _OpenText(t, "foo a\nfoo b\nfoo c\n");
+  RedactorWindow &w = t.Window();
+  w.ShowFind(true);
+  w.search.buf.buf = "foo";
+  w.search.replace_buf.buf = "X";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+  w.search.match_index = 2;
+
+  // Delete the first line: the third match now points past the end.
+  ed->cursor_b = {0, 0};
+  ed->cursor_a = {1, 0};
+  ed->Remove();
+  assert(TestApp::Text(*ed) == "foo b\nfoo c\n");
+
+  w.ReplaceCurrentMatch();
+  std::string text = TestApp::Text(*ed);
+  assert(text == "X b\nfoo c\n" || text == "foo b\nX c\n");
+
+  // Replace all after another edit: only real matches are touched.
+  ed->cursor_b = ed->cursor_a = {0, 0};
+  ed->Insert("foo foo ");
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*ed).find("foo") == std::string::npos);
+}
+REGISTER_TEST(test_app_editor_commands_replace_after_edit_uses_fresh_matches);
+
+// Replace acts on the match alone, even with extra cursors in the editor.
+void test_app_editor_commands_replace_ignores_extra_cursors()
+{
+  TestApp t({{"a.txt", "foo bar\nbaz qux\n"}}, "a.txt");
+  Editor *ed = _OpenText(t, "foo bar\nbaz qux\n");
+  RedactorWindow &w = t.Window();
+  w.ShowFind(true);
+  w.search.buf.buf = "foo";
+  w.search.replace_buf.buf = "X";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 1);
+
+  ed->extra_cursors.push_back({{1, 4}, {1, 4}});
+  w.ReplaceCurrentMatch();
+  assert(TestApp::Text(*ed) == "X bar\nbaz qux\n");
+
+  w.search.buf.buf = "ba";
+  w.search.replace_buf.buf = "Y";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 2);
+  ed->extra_cursors.push_back({{0, 0}, {0, 0}});
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "X Yr\nYz qux\n");
+}
+REGISTER_TEST(test_app_editor_commands_replace_ignores_extra_cursors);
