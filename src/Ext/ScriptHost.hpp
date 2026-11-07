@@ -5,6 +5,7 @@
 #include <functional>
 #include "Basics/RefCnt.hpp"
 #include "LSP/LspClient.hpp"
+#include <string>
 #include <vector>
 
 struct RedactorWindow;
@@ -21,7 +22,26 @@ struct TaskHost;
 // their own files (ScriptHost.hpp for the Umka modules) and call into this.
 namespace ScriptHost {
 
+// The argument rule every runtime applies to host functions (decision 6, strict): a missing
+// or wrong-typed argument is an error, with no coercion between text and numbers. An
+// argument a function documents as optional may be left out, but if given it must still
+// have the right type. Lua and QuickJS check at call time and report through ArgError;
+// Umka and WASM get the types from their signatures, so only the value rules below apply.
+enum class ArgType { INTEGER, NUMBER, TEXT };
 
+// "argument 2 must be an integer, got nil". `got` names what was passed ("nil", "string"...).
+inline std::string ArgError(int index_1based, ArgType expected, const char *got)
+{
+  const char *what = expected == ArgType::INTEGER ? "an integer" : expected == ArgType::NUMBER ? "a number" : "a string";
+  return "argument " + std::to_string(index_1based) + " must be " + what + ", got " + (got ? got : "nil");
+}
+
+// max_count (the -n of git log) must be positive; 0 or less must not reach `git log -n`.
+// Returns the error text, or nullptr when the value is fine.
+inline const char *MaxCountError(long long max_count)
+{
+  return max_count > 0 ? nullptr : "max_count must be positive";
+}
 
 
 

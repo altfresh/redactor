@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <climits>
 #include <cstdlib>
 
 extern "C" {
@@ -20,6 +21,62 @@ extern "C" {
 }
 
 namespace LuaHostApi {
+
+// Strict arguments (ScriptHost::ArgError): no coercion between text and numbers, and a
+// missing argument is an error. The Opt forms accept a missing or nil argument only.
+static void ScriptArgFail(lua_State *L, int i, ScriptHost::ArgType expected)
+{
+  const char *got = lua_isnone(L, i) ? "no value" : luaL_typename(L, i);
+  luaL_error(L, "%s", ScriptHost::ArgError(i, expected, got).c_str());
+}
+
+static lua_Integer ScriptArgInt(lua_State *L, int i)
+{
+  if (lua_type(L, i) == LUA_TNUMBER) {
+    int ok = 0;
+    lua_Integer v = lua_tointegerx(L, i, &ok);
+    if (ok) return v;
+  }
+  ScriptArgFail(L, i, ScriptHost::ArgType::INTEGER);
+  return 0;
+}
+
+static lua_Number ScriptArgNum(lua_State *L, int i)
+{
+  if (lua_type(L, i) == LUA_TNUMBER) return lua_tonumber(L, i);
+  ScriptArgFail(L, i, ScriptHost::ArgType::NUMBER);
+  return 0;
+}
+
+static const char *ScriptArgStr(lua_State *L, int i)
+{
+  if (lua_type(L, i) == LUA_TSTRING) return lua_tostring(L, i);
+  ScriptArgFail(L, i, ScriptHost::ArgType::TEXT);
+  return "";
+}
+
+static lua_Integer ScriptOptInt(lua_State *L, int i, lua_Integer def)
+{
+  return lua_isnoneornil(L, i) ? def : ScriptArgInt(L, i);
+}
+
+static lua_Number ScriptOptNum(lua_State *L, int i, lua_Number def)
+{
+  return lua_isnoneornil(L, i) ? def : ScriptArgNum(L, i);
+}
+
+static const char *ScriptOptStr(lua_State *L, int i, const char *def)
+{
+  return lua_isnoneornil(L, i) ? def : ScriptArgStr(L, i);
+}
+
+// max_count of the git log functions: an integer, and positive.
+static int ScriptArgMaxCount(lua_State *L, int i)
+{
+  lua_Integer n = ScriptArgInt(L, i);
+  if (const char *err = ScriptHost::MaxCountError(n)) luaL_error(L, "%s", err);
+  return n > INT_MAX ? INT_MAX : (int)n;
+}
 
 // What the host functions work on during a call (see LuaHostApi::CallState).
 static CallState g_call;
@@ -61,15 +118,15 @@ void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<ScriptH
 
 static int Lua_LogMessage(lua_State *L)
 {
-  const char *msg = luaL_optstring(L, 1, "");
+  const char *msg = ScriptOptStr(L, 1, "");
   Doctor::LogInfo("[LuaPlugin] %s", msg);
   return 0;
 }
 
 static int Lua_NotifyInfo(lua_State *L)
 {
-  const char *title = luaL_optstring(L, 1, "");
-  const char *msg = luaL_optstring(L, 2, "");
+  const char *title = ScriptOptStr(L, 1, "");
+  const char *msg = ScriptOptStr(L, 2, "");
   Doctor::LogInfo("[LuaPlugin] %s: %s", title, msg);
   ExtNotify::Send(ExtNotify::Level::INFO, title, msg);
   return 0;
@@ -77,8 +134,8 @@ static int Lua_NotifyInfo(lua_State *L)
 
 static int Lua_NotifyWarning(lua_State *L)
 {
-  const char *title = luaL_optstring(L, 1, "");
-  const char *msg = luaL_optstring(L, 2, "");
+  const char *title = ScriptOptStr(L, 1, "");
+  const char *msg = ScriptOptStr(L, 2, "");
   Doctor::LogWarning("[LuaPlugin] %s: %s", title, msg);
   ExtNotify::Send(ExtNotify::Level::WARN, title, msg);
   return 0;
@@ -86,8 +143,8 @@ static int Lua_NotifyWarning(lua_State *L)
 
 static int Lua_NotifyError(lua_State *L)
 {
-  const char *title = luaL_optstring(L, 1, "");
-  const char *msg = luaL_optstring(L, 2, "");
+  const char *title = ScriptOptStr(L, 1, "");
+  const char *msg = ScriptOptStr(L, 2, "");
   Doctor::LogError("[LuaPlugin] %s: %s", title, msg);
   ExtNotify::Send(ExtNotify::Level::FAILED, title, msg);
   return 0;
@@ -136,7 +193,7 @@ static int Lua_GetLineCount(lua_State *L)
 
 static int Lua_GetLine(lua_State *L)
 {
-  int line = (int)luaL_checkinteger(L, 1);
+  int line = (int)ScriptArgInt(L, 1);
   Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf && line >= 0 && line < (int)buf->lines.size()) {
     lua_pushlstring(L, buf->lines[line].data.data(), buf->lines[line].data.size());
@@ -182,9 +239,9 @@ static int Lua_GetSelectionText(lua_State *L)
 
 static int Lua_InsertText(lua_State *L)
 {
-  int line = (int)luaL_checkinteger(L, 1);
-  int col = (int)luaL_checkinteger(L, 2);
-  const char *text = luaL_checkstring(L, 3);
+  int line = (int)ScriptArgInt(L, 1);
+  int col = (int)ScriptArgInt(L, 2);
+  const char *text = ScriptArgStr(L, 3);
   Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf) {
     BufferCurs pos{line, col};
@@ -198,10 +255,10 @@ static int Lua_InsertText(lua_State *L)
 
 static int Lua_Remove(lua_State *L)
 {
-  int from_line = (int)luaL_checkinteger(L, 1);
-  int from_col = (int)luaL_checkinteger(L, 2);
-  int to_line = (int)luaL_checkinteger(L, 3);
-  int to_col = (int)luaL_checkinteger(L, 4);
+  int from_line = (int)ScriptArgInt(L, 1);
+  int from_col = (int)ScriptArgInt(L, 2);
+  int to_line = (int)ScriptArgInt(L, 3);
+  int to_col = (int)ScriptArgInt(L, 4);
   Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf) {
     ScriptHost::ApplyEdits({{{from_line, from_col}, {to_line, to_col}, ""}});
@@ -214,7 +271,7 @@ static int Lua_Remove(lua_State *L)
 
 static int Lua_ReplaceSelection(lua_State *L)
 {
-  const char *text = luaL_checkstring(L, 1);
+  const char *text = ScriptArgStr(L, 1);
   Buffer *buf = ScriptHost::GetActiveBuffer();
   BufferCurs a = ScriptHost::GetCursorA(), b = ScriptHost::GetCursorB();
   bool has = buf && !Buffer::CursorsEqual(a, b);
@@ -227,22 +284,22 @@ static int Lua_ReplaceSelection(lua_State *L)
 
 static int Lua_OpenFile(lua_State *L)
 {
-  const char *path = luaL_checkstring(L, 1);
+  const char *path = ScriptArgStr(L, 1);
   ScriptHost::RequestOpenFile(path ? path : "");
   return 0;
 }
 
 static int Lua_NewBuffer(lua_State *L)
 {
-  const char *content = luaL_checkstring(L, 1);
+  const char *content = ScriptArgStr(L, 1);
   ScriptHost::RequestNewBuffer(content ? content : "");
   return 0;
 }
 
 static int Lua_OpenDiff(lua_State *L)
 {
-  const char *title = luaL_checkstring(L, 1);
-  const char *patch = luaL_checkstring(L, 2);
+  const char *title = ScriptArgStr(L, 1);
+  const char *patch = ScriptArgStr(L, 2);
   ScriptHost::RequestOpenDiff(title ? title : "", patch ? patch : "");
   return 0;
 }
@@ -275,8 +332,8 @@ static int Lua_Save(lua_State *L)
 
 static int Lua_SetCursor(lua_State *L)
 {
-  int line = (int)luaL_checkinteger(L, 1);
-  int col = (int)luaL_checkinteger(L, 2);
+  int line = (int)ScriptArgInt(L, 1);
+  int col = (int)ScriptArgInt(L, 2);
   bool ok = ScriptHost::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -284,10 +341,10 @@ static int Lua_SetCursor(lua_State *L)
 
 static int Lua_SetSelection(lua_State *L)
 {
-  int from_line = (int)luaL_checkinteger(L, 1);
-  int from_col = (int)luaL_checkinteger(L, 2);
-  int to_line = (int)luaL_checkinteger(L, 3);
-  int to_col = (int)luaL_checkinteger(L, 4);
+  int from_line = (int)ScriptArgInt(L, 1);
+  int from_col = (int)ScriptArgInt(L, 2);
+  int to_line = (int)ScriptArgInt(L, 3);
+  int to_col = (int)ScriptArgInt(L, 4);
   bool ok = ScriptHost::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -295,8 +352,8 @@ static int Lua_SetSelection(lua_State *L)
 
 static int Lua_OpenTable(lua_State *L)
 {
-  const char *title = luaL_checkstring(L, 1);
-  const char *csv = luaL_checkstring(L, 2);
+  const char *title = ScriptArgStr(L, 1);
+  const char *csv = ScriptArgStr(L, 2);
   bool ok = ScriptHost::RequestOpenTable(title ? title : "", csv ? csv : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -739,7 +796,7 @@ static int Lua_UiButton(lua_State *L)
     return 1;
   }
   int top = lua_gettop(L);
-  const char *arg1 = luaL_optstring(L, 1, "");
+  const char *arg1 = ScriptOptStr(L, 1, "");
   const char *id = arg1;
   const char *label = arg1;
   int fn_idx = -1;
@@ -832,7 +889,7 @@ static int Lua_UiColumn(lua_State *L)
 // own folder, for a preview); without it only absolute paths show.
 static int Lua_UiMarkdown(lua_State *L)
 {
-  const char *source = luaL_optstring(L, 1, "");
+  const char *source = ScriptOptStr(L, 1, "");
   std::string base;
   if (lua_istable(L, 2)) {
     lua_getfield(L, 2, "base");
@@ -859,9 +916,9 @@ static int Lua_UiTextInput(lua_State *L)
     lua_pushvalue(L, 1);
     return 1;
   }
-  const char *id = luaL_optstring(L, 1, "");
-  const char *ph = luaL_optstring(L, 2, "");
-  const char *val = luaL_optstring(L, 3, "");
+  const char *id = ScriptOptStr(L, 1, "");
+  const char *ph = ScriptOptStr(L, 2, "");
+  const char *val = ScriptOptStr(L, 3, "");
 
   lua_newtable(L);
   lua_pushstring(L, "textInput");
@@ -882,8 +939,8 @@ static int Lua_UiTextInput(lua_State *L)
 
 static int Lua_UiGap(lua_State *L)
 {
-  double w = luaL_optnumber(L, 1, 0.0);
-  double h = luaL_optnumber(L, 2, 0.0);
+  double w = ScriptOptNum(L, 1, 0.0);
+  double h = ScriptOptNum(L, 2, 0.0);
   lua_newtable(L);
   lua_pushstring(L, "gap");
   lua_setfield(L, -2, "kind");
@@ -896,7 +953,7 @@ static int Lua_UiGap(lua_State *L)
 
 static int Lua_UiSpacer(lua_State *L)
 {
-  double flex = luaL_optnumber(L, 1, 1.0);
+  double flex = ScriptOptNum(L, 1, 1.0);
   lua_newtable(L);
   lua_pushstring(L, "spacer");
   lua_setfield(L, -2, "kind");
@@ -921,7 +978,7 @@ static int Lua_UiModal(lua_State *L)
 
 static int Lua_NewText(lua_State *L)
 {
-  const char *content = luaL_optstring(L, 1, "");
+  const char *content = ScriptOptStr(L, 1, "");
   DeclarativeWidget w = DeclarativeWidget::Text(content);
   lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
@@ -929,8 +986,8 @@ static int Lua_NewText(lua_State *L)
 
 static int Lua_NewButton(lua_State *L)
 {
-  const char *id = luaL_optstring(L, 1, "");
-  const char *label = luaL_optstring(L, 2, "");
+  const char *id = ScriptOptStr(L, 1, "");
+  const char *label = ScriptOptStr(L, 2, "");
   DeclarativeWidget w = DeclarativeWidget::Button(id, label);
   lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
@@ -938,9 +995,9 @@ static int Lua_NewButton(lua_State *L)
 
 static int Lua_NewTextInput(lua_State *L)
 {
-  const char *id = luaL_optstring(L, 1, "");
-  const char *placeholder = luaL_optstring(L, 2, "");
-  const char *value = luaL_optstring(L, 3, "");
+  const char *id = ScriptOptStr(L, 1, "");
+  const char *placeholder = ScriptOptStr(L, 2, "");
+  const char *value = ScriptOptStr(L, 3, "");
   DeclarativeWidget w = DeclarativeWidget::TextInput(id, placeholder, value);
   lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
@@ -948,8 +1005,8 @@ static int Lua_NewTextInput(lua_State *L)
 
 static int Lua_NewGap(lua_State *L)
 {
-  double width = luaL_checknumber(L, 1);
-  double height = luaL_checknumber(L, 2);
+  double width = ScriptArgNum(L, 1);
+  double height = ScriptArgNum(L, 2);
   DeclarativeWidget w = DeclarativeWidget::Gap((float)width, (float)height);
   lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
@@ -978,7 +1035,7 @@ static int Lua_NewColumn(lua_State *L)
 
 static int Lua_NewModal(lua_State *L)
 {
-  const char *id = luaL_optstring(L, 1, "modal");
+  const char *id = ScriptOptStr(L, 1, "modal");
   WidgetStyle style;
   style.background_color = 0x2a2e42FF;
   style.border_color = 0x3b4261FF;
@@ -991,8 +1048,8 @@ static int Lua_NewModal(lua_State *L)
 
 static int Lua_AddChild(lua_State *L)
 {
-  int parent = (int)luaL_checkinteger(L, 1);
-  int child = (int)luaL_checkinteger(L, 2);
+  int parent = (int)ScriptArgInt(L, 1);
+  int child = (int)ScriptArgInt(L, 2);
   if (ScriptHost::ValidHandle(parent) && ScriptHost::ValidHandle(child)) {
     DeclarativeWidget *p = ScriptHost::GetWidget(parent);
     DeclarativeWidget *c = ScriptHost::GetWidget(child);
@@ -1005,7 +1062,7 @@ static int Lua_AddChild(lua_State *L)
 
 static int Lua_ShowModal(lua_State *L)
 {
-  const char *on_result = luaL_optstring(L, 2, "");
+  const char *on_result = ScriptOptStr(L, 2, "");
   RedactorWindow *win = ScriptHost::GetActiveWindow();
 
   if (lua_isinteger(L, 1)) {
@@ -1058,7 +1115,7 @@ static int Lua_CloseModal(lua_State */*L*/)
 
 static int Lua_GetZoom(lua_State *L)
 {
-  const char *target = luaL_optstring(L, 1, "global");
+  const char *target = ScriptOptStr(L, 1, "global");
   double factor = ScriptHost::QueryZoom(target);
   lua_pushnumber(L, factor);
   return 1;
@@ -1066,8 +1123,8 @@ static int Lua_GetZoom(lua_State *L)
 
 static int Lua_SetZoom(lua_State *L)
 {
-  const char *target = luaL_optstring(L, 1, "global");
-  double factor = luaL_checknumber(L, 2);
+  const char *target = ScriptOptStr(L, 1, "global");
+  double factor = ScriptArgNum(L, 2);
   bool ok = ScriptHost::ApplyZoom(target, factor);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -1075,7 +1132,7 @@ static int Lua_SetZoom(lua_State *L)
 
 static int Lua_ZoomIn(lua_State *L)
 {
-  const char *target = luaL_optstring(L, 1, "global");
+  const char *target = ScriptOptStr(L, 1, "global");
   double factor = ScriptHost::QueryZoom(target);
   bool ok = ScriptHost::ApplyZoom(target, factor + 0.1);
   lua_pushboolean(L, ok ? 1 : 0);
@@ -1084,7 +1141,7 @@ static int Lua_ZoomIn(lua_State *L)
 
 static int Lua_ZoomOut(lua_State *L)
 {
-  const char *target = luaL_optstring(L, 1, "global");
+  const char *target = ScriptOptStr(L, 1, "global");
   double factor = ScriptHost::QueryZoom(target);
   bool ok = ScriptHost::ApplyZoom(target, factor - 0.1);
   lua_pushboolean(L, ok ? 1 : 0);
@@ -1093,7 +1150,7 @@ static int Lua_ZoomOut(lua_State *L)
 
 static int Lua_ZoomReset(lua_State *L)
 {
-  const char *target = luaL_optstring(L, 1, "global");
+  const char *target = ScriptOptStr(L, 1, "global");
   bool ok = ScriptHost::ApplyZoom(target, 1.0);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -1101,7 +1158,7 @@ static int Lua_ZoomReset(lua_State *L)
 
 static int Lua_UiGetText(lua_State *L)
 {
-  const char *id = luaL_checkstring(L, 1);
+  const char *id = ScriptArgStr(L, 1);
   std::string text = ScriptHost::GetDeclarativeInputText(id ? id : "");
   lua_pushstring(L, text.c_str());
   return 1;
@@ -1109,8 +1166,8 @@ static int Lua_UiGetText(lua_State *L)
 
 static int Lua_UiSetText(lua_State *L)
 {
-  const char *id = luaL_checkstring(L, 1);
-  const char *text = luaL_optstring(L, 2, "");
+  const char *id = ScriptArgStr(L, 1);
+  const char *text = ScriptOptStr(L, 2, "");
   bool ok = ScriptHost::SetDeclarativeInputText(id ? id : "", text ? text : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -1186,7 +1243,7 @@ static int Lua_GitPermitted(lua_State *L)
 
 static int Lua_GitGetStatus(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
+  int req_id = (int)ScriptArgInt(L, 1);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1197,7 +1254,7 @@ static int Lua_GitGetStatus(lua_State *L)
 
 static int Lua_GitGetBranches(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
+  int req_id = (int)ScriptArgInt(L, 1);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1208,9 +1265,9 @@ static int Lua_GitGetBranches(lua_State *L)
 
 static int Lua_GitGetCommits(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  int max_count = (int)luaL_optinteger(L, 2, 20);
-  const char *ref = luaL_optstring(L, 3, "HEAD");
+  int req_id = (int)ScriptArgInt(L, 1);
+  int max_count = ScriptArgMaxCount(L, 2);
+  const char *ref = ScriptArgStr(L, 3);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1221,7 +1278,7 @@ static int Lua_GitGetCommits(lua_State *L)
 
 static int Lua_GitGetStashes(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
+  int req_id = (int)ScriptArgInt(L, 1);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1232,8 +1289,8 @@ static int Lua_GitGetStashes(lua_State *L)
 
 static int Lua_GitGetDiff(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *path = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *path = ScriptArgStr(L, 2);
   bool staged = lua_toboolean(L, 3) != 0;
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
@@ -1245,8 +1302,8 @@ static int Lua_GitGetDiff(lua_State *L)
 
 static int Lua_GitStageFile(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *path = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *path = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1257,8 +1314,8 @@ static int Lua_GitStageFile(lua_State *L)
 
 static int Lua_GitUnstageFile(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *path = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *path = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1269,8 +1326,8 @@ static int Lua_GitUnstageFile(lua_State *L)
 
 static int Lua_GitDiscardFile(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *path = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *path = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1282,7 +1339,7 @@ static int Lua_GitDiscardFile(lua_State *L)
 // Synchronous: opens a repository file in the editor now (no answer to wait for).
 static int Lua_GitOpenFile(lua_State *L)
 {
-  const char *rel = luaL_checkstring(L, 1);
+  const char *rel = ScriptArgStr(L, 1);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1294,8 +1351,8 @@ static int Lua_GitOpenFile(lua_State *L)
 
 static int Lua_GitShowCommit(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *ref = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *ref = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1306,9 +1363,9 @@ static int Lua_GitShowCommit(lua_State *L)
 
 static int Lua_GitGetFileHistory(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *path = luaL_checkstring(L, 2);
-  int max_count = (int)luaL_optinteger(L, 3, 20);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *path = ScriptArgStr(L, 2);
+  int max_count = ScriptArgMaxCount(L, 3);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1319,9 +1376,9 @@ static int Lua_GitGetFileHistory(lua_State *L)
 
 static int Lua_GitShowCommitFile(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *hash = luaL_checkstring(L, 2);
-  const char *path = luaL_checkstring(L, 3);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *hash = ScriptArgStr(L, 2);
+  const char *path = ScriptArgStr(L, 3);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1333,7 +1390,7 @@ static int Lua_GitShowCommitFile(lua_State *L)
 // Synchronous, like openFile, and jumps to the file's first change or conflict.
 static int Lua_GitOpenConflict(lua_State *L)
 {
-  const char *rel = luaL_checkstring(L, 1);
+  const char *rel = ScriptArgStr(L, 1);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1356,7 +1413,7 @@ static int Lua_GitActiveFile(lua_State *L)
 
 static int Lua_GitStageAll(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
+  int req_id = (int)ScriptArgInt(L, 1);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1367,8 +1424,8 @@ static int Lua_GitStageAll(lua_State *L)
 
 static int Lua_GitCommit(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *msg = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *msg = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1379,8 +1436,8 @@ static int Lua_GitCommit(lua_State *L)
 
 static int Lua_GitSwitchBranch(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *branch = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *branch = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1391,8 +1448,8 @@ static int Lua_GitSwitchBranch(lua_State *L)
 
 static int Lua_GitCreateBranch(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *branch = luaL_checkstring(L, 2);
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *branch = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1403,8 +1460,8 @@ static int Lua_GitCreateBranch(lua_State *L)
 
 static int Lua_GitStash(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *msg = luaL_optstring(L, 2, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *msg = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1415,8 +1472,8 @@ static int Lua_GitStash(lua_State *L)
 
 static int Lua_GitStashPop(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *stash_ref = luaL_optstring(L, 2, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *stash_ref = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1427,8 +1484,8 @@ static int Lua_GitStashPop(lua_State *L)
 
 static int Lua_GitStashDrop(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *stash_ref = luaL_optstring(L, 2, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *stash_ref = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1439,8 +1496,8 @@ static int Lua_GitStashDrop(lua_State *L)
 
 static int Lua_GitFetch(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *rem = luaL_optstring(L, 2, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *rem = ScriptArgStr(L, 2);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1451,9 +1508,9 @@ static int Lua_GitFetch(lua_State *L)
 
 static int Lua_GitPull(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *rem = luaL_optstring(L, 2, "");
-  const char *branch = luaL_optstring(L, 3, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *rem = ScriptArgStr(L, 2);
+  const char *branch = ScriptArgStr(L, 3);
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1464,9 +1521,9 @@ static int Lua_GitPull(lua_State *L)
 
 static int Lua_GitPush(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  const char *rem = luaL_optstring(L, 2, "");
-  const char *branch = luaL_optstring(L, 3, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  const char *rem = ScriptArgStr(L, 2);
+  const char *branch = ScriptArgStr(L, 3);
   bool up = lua_toboolean(L, 4) != 0;
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
@@ -1484,7 +1541,7 @@ static void PushLuaString(lua_State *L, const std::string &s)
 
 static int Lua_GitParseStatus(lua_State *L)
 {
-  GitStatusPayload status = ParseGitStatusText(luaL_optstring(L, 1, ""));
+  GitStatusPayload status = ParseGitStatusText(ScriptArgStr(L, 1));
   lua_newtable(L);
   if (status.has_branch) {
     PushLuaString(L, status.branch);
@@ -1514,7 +1571,7 @@ static int Lua_GitParseStatus(lua_State *L)
 
 static int Lua_GitParseBranches(lua_State *L)
 {
-  GitBranchesPayload parsed = ParseGitBranchesText(luaL_optstring(L, 1, ""));
+  GitBranchesPayload parsed = ParseGitBranchesText(ScriptArgStr(L, 1));
   lua_newtable(L);
   if (parsed.has_current) {
     PushLuaString(L, parsed.current);
@@ -1531,7 +1588,7 @@ static int Lua_GitParseBranches(lua_State *L)
 
 static int Lua_GitParseCommits(lua_State *L)
 {
-  std::vector<GitCommitRow> commits = ParseGitCommitsText(luaL_optstring(L, 1, ""));
+  std::vector<GitCommitRow> commits = ParseGitCommitsText(ScriptArgStr(L, 1));
   lua_newtable(L);
   for (size_t i = 0; i < commits.size(); i++) {
     const GitCommitRow &c = commits[i];
@@ -1555,7 +1612,7 @@ static int Lua_GitParseCommits(lua_State *L)
 
 static int Lua_GitParseStashes(lua_State *L)
 {
-  std::vector<GitStashRow> stashes = ParseGitStashesText(luaL_optstring(L, 1, ""));
+  std::vector<GitStashRow> stashes = ParseGitStashesText(ScriptArgStr(L, 1));
   lua_newtable(L);
   for (size_t i = 0; i < stashes.size(); i++) {
     const GitStashRow &s = stashes[i];
@@ -1680,7 +1737,7 @@ static int Lua_GithubPermitted(lua_State *L)
 
 static int Lua_GithubListPulls(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
+  int req_id = (int)ScriptArgInt(L, 1);
   GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1694,7 +1751,7 @@ static int Lua_GithubListPulls(lua_State *L)
 
 static int Lua_GithubListIssues(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
+  int req_id = (int)ScriptArgInt(L, 1);
   GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1708,9 +1765,9 @@ static int Lua_GithubListIssues(lua_State *L)
 
 static int Lua_GithubPlanMerge(lua_State *L)
 {
-  int req_id = (int)luaL_checkinteger(L, 1);
-  int upto = (int)luaL_checkinteger(L, 2);
-  const char *method = luaL_optstring(L, 3, "");
+  int req_id = (int)ScriptArgInt(L, 1);
+  int upto = (int)ScriptArgInt(L, 2);
+  const char *method = ScriptOptStr(L, 3, "");
   GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -1727,7 +1784,7 @@ static int Lua_GithubPlanMerge(lua_State *L)
 // Parsers for the payloads of onGithubResult (shared with Umka and JS: ParseGithub*Text).
 static int Lua_GithubParsePulls(lua_State *L)
 {
-  GithubPullsPayload parsed = ParseGithubPullsText(luaL_optstring(L, 1, ""));
+  GithubPullsPayload parsed = ParseGithubPullsText(ScriptArgStr(L, 1));
   lua_newtable(L);
   if (parsed.has_repo) {
     PushLuaString(L, parsed.repo);
@@ -1753,7 +1810,7 @@ static int Lua_GithubParsePulls(lua_State *L)
 
 static int Lua_GithubParseIssues(lua_State *L)
 {
-  GithubIssuesPayload parsed = ParseGithubIssuesText(luaL_optstring(L, 1, ""));
+  GithubIssuesPayload parsed = ParseGithubIssuesText(ScriptArgStr(L, 1));
   lua_newtable(L);
   if (parsed.has_repo) {
     PushLuaString(L, parsed.repo);
@@ -1789,7 +1846,7 @@ static int Lua_GithubParseIssues(lua_State *L)
 
 static int Lua_GithubParsePlan(lua_State *L)
 {
-  std::vector<std::string> steps = ParseGithubPlanText(luaL_optstring(L, 1, ""));
+  std::vector<std::string> steps = ParseGithubPlanText(ScriptArgStr(L, 1));
   lua_newtable(L);
   for (size_t i = 0; i < steps.size(); i++) {
     PushLuaString(L, steps[i]);
@@ -1861,7 +1918,7 @@ static int Lua_WorkspaceGetOpenFiles(lua_State *L)
 
 static int Lua_WorkspaceFindFiles(lua_State *L)
 {
-  const char *pattern = luaL_optstring(L, 1, "");
+  const char *pattern = ScriptOptStr(L, 1, "");
   std::vector<std::string> files = ScriptHost::FindWorkspaceFiles(pattern ? pattern : "");
   lua_createtable(L, (int)files.size(), 0);
   for (size_t i = 0; i < files.size(); ++i) {
@@ -1899,9 +1956,9 @@ bool RegisterWorkspaceModule(LuaRunner &runner)
 
 static int Lua_WindowSetStatusBarItem(lua_State *L)
 {
-  const char *id = luaL_checkstring(L, 1);
-  const char *text = luaL_checkstring(L, 2);
-  const char *cmd = luaL_optstring(L, 3, "");
+  const char *id = ScriptArgStr(L, 1);
+  const char *text = ScriptArgStr(L, 2);
+  const char *cmd = ScriptOptStr(L, 3, "");
   bool ok = ScriptHost::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -1909,9 +1966,9 @@ static int Lua_WindowSetStatusBarItem(lua_State *L)
 
 static int Lua_WindowSetStatusBarButton(lua_State *L)
 {
-  const char *id = luaL_checkstring(L, 1);
-  const char *text = luaL_checkstring(L, 2);
-  const char *cmd = luaL_optstring(L, 3, "");
+  const char *id = ScriptArgStr(L, 1);
+  const char *text = ScriptArgStr(L, 2);
+  const char *cmd = ScriptOptStr(L, 3, "");
   bool ok = ScriptHost::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -1919,7 +1976,7 @@ static int Lua_WindowSetStatusBarButton(lua_State *L)
 
 static int Lua_WindowGetStatusBarItem(lua_State *L)
 {
-  const char *id = luaL_checkstring(L, 1);
+  const char *id = ScriptArgStr(L, 1);
   std::string text = ScriptHost::GetStatusBarItem(id ? id : "");
   lua_pushlstring(L, text.data(), text.size());
   return 1;
@@ -1927,7 +1984,7 @@ static int Lua_WindowGetStatusBarItem(lua_State *L)
 
 static int Lua_WindowRemoveStatusBarItem(lua_State *L)
 {
-  const char *id = luaL_checkstring(L, 1);
+  const char *id = ScriptArgStr(L, 1);
   bool ok = ScriptHost::RemoveStatusBarItem(id ? id : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -1953,8 +2010,8 @@ static int Lua_WindowIsFocused(lua_State *L)
 
 static int Lua_WindowShowActionPrompt(lua_State *L)
 {
-  const char *title = luaL_optstring(L, 1, "Action Required");
-  const char *message = luaL_optstring(L, 2, "");
+  const char *title = ScriptOptStr(L, 1, "Action Required");
+  const char *message = ScriptOptStr(L, 2, "");
 
   std::vector<std::string> actions;
   if (lua_istable(L, 3)) {
@@ -2120,7 +2177,7 @@ bool RegisterWindowModule(LuaRunner &runner)
 
 static int Lua_DiagnosticsSet(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::string collection_id = "default";
   int table_idx = 2;
 
@@ -2264,8 +2321,8 @@ static int Lua_DiagnosticsClear(lua_State *L)
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
   }
-  const char *file_path = luaL_optstring(L, 1, "");
-  const char *collection_id = luaL_optstring(L, 2, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
+  const char *collection_id = ScriptOptStr(L, 2, "");
   bool ok = ScriptHost::ClearDiagnostics(file_path, collection_id);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -2280,8 +2337,8 @@ static int Lua_DiagnosticsClearAll(lua_State *L)
 
 static int Lua_DiagnosticsGet(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
-  const char *collection_id = luaL_optstring(L, 2, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
+  const char *collection_id = ScriptOptStr(L, 2, "");
   std::vector<LspDiagnostic> diags = ScriptHost::GetDiagnostics(file_path, collection_id);
 
   lua_createtable(L, (int)diags.size(), 0);
@@ -2360,7 +2417,7 @@ bool RegisterDiagnosticsModule(LuaRunner &runner)
 
 static int Lua_StorageReadText(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
+  const char *key = ScriptArgStr(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->Has(Capability::STORAGE);
@@ -2380,8 +2437,8 @@ static int Lua_StorageReadText(lua_State *L)
 
 static int Lua_StorageWriteText(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
-  const char *text = luaL_checkstring(L, 2);
+  const char *key = ScriptArgStr(L, 1);
+  const char *text = ScriptArgStr(L, 2);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->Has(Capability::STORAGE);
@@ -2392,7 +2449,7 @@ static int Lua_StorageWriteText(lua_State *L)
 
 static int Lua_StorageDeleteKey(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
+  const char *key = ScriptArgStr(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->Has(Capability::STORAGE);
@@ -2403,7 +2460,7 @@ static int Lua_StorageDeleteKey(lua_State *L)
 
 static int Lua_StorageHasKey(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
+  const char *key = ScriptArgStr(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->Has(Capability::STORAGE);
@@ -2466,7 +2523,7 @@ bool RegisterStorageModule(LuaRunner &runner)
 
 static int Lua_ConfigGet(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
+  const char *key = ScriptArgStr(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   RedactorWindow *win = ScriptHost::GetActiveWindow();
@@ -2510,7 +2567,7 @@ static int Lua_ConfigGet(lua_State *L)
 
 static int Lua_ConfigSet(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
+  const char *key = ScriptArgStr(L, 1);
   std::string val_str;
   if (lua_isboolean(L, 2)) {
     val_str = lua_toboolean(L, 2) ? "true" : "false";
@@ -2534,7 +2591,7 @@ static int Lua_ConfigSet(lua_State *L)
 
 static int Lua_ConfigHas(lua_State *L)
 {
-  const char *key = luaL_checkstring(L, 1);
+  const char *key = ScriptArgStr(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool ok = ScriptHost::ConfigHas(plugin_name, key ? key : "", ScriptHost::GetActiveWindow());
@@ -2588,7 +2645,7 @@ static int Lua_TasksSpawn(lua_State *L)
   }
 
   ScriptTaskSpec spec;
-  const char *cmd = luaL_checkstring(L, 1);
+  const char *cmd = ScriptArgStr(L, 1);
   spec.command = cmd ? cmd : "";
 
   if (lua_istable(L, 2)) {
@@ -2625,7 +2682,7 @@ static int Lua_TasksExecute(lua_State *L)
   }
 
   ScriptTaskSpec spec;
-  const char *cmd = luaL_checkstring(L, 1);
+  const char *cmd = ScriptArgStr(L, 1);
   spec.command = cmd ? cmd : "";
 
   int cb_idx = -1;
@@ -2677,7 +2734,7 @@ static int Lua_TasksExecute(lua_State *L)
 
 static int Lua_TasksCancel(lua_State *L)
 {
-  int task_id = (int)luaL_checkinteger(L, 1);
+  int task_id = (int)ScriptArgInt(L, 1);
   TaskHost *host = ScriptHost::GetTaskHost();
   bool ok = host && host->Cancel(task_id);
   lua_pushboolean(L, ok);
@@ -2686,7 +2743,7 @@ static int Lua_TasksCancel(lua_State *L)
 
 static int Lua_TasksIsRunning(lua_State *L)
 {
-  int task_id = (int)luaL_checkinteger(L, 1);
+  int task_id = (int)ScriptArgInt(L, 1);
   TaskHost *host = ScriptHost::GetTaskHost();
   bool ok = host && host->IsRunning(task_id);
   lua_pushboolean(L, ok);
@@ -2803,7 +2860,7 @@ static int Lua_DecorationsPermitted(lua_State *L)
 
 static int Lua_DecorationsSet(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::string collection_id = "default";
   int table_idx = 2;
 
@@ -2834,7 +2891,7 @@ static int Lua_DecorationsSet(lua_State *L)
             lua_getfield(L, -1, "start_line");
           }
         }
-        d.line = (int)luaL_optinteger(L, -1, 0);
+        d.line = (int)ScriptOptInt(L, -1, 0);
         lua_pop(L, 1);
 
         // column / col
@@ -2851,7 +2908,7 @@ static int Lua_DecorationsSet(lua_State *L)
             }
           }
         }
-        d.column = (int)luaL_optinteger(L, -1, 0);
+        d.column = (int)ScriptOptInt(L, -1, 0);
         lua_pop(L, 1);
 
         // kind
@@ -2923,8 +2980,8 @@ static int Lua_DecorationsClear(lua_State *L)
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
   }
-  const char *file_path = luaL_optstring(L, 1, "");
-  const char *collection_id = luaL_optstring(L, 2, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
+  const char *collection_id = ScriptOptStr(L, 2, "");
   bool ok = ScriptHost::ClearDecorations(file_path, collection_id);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -2932,7 +2989,7 @@ static int Lua_DecorationsClear(lua_State *L)
 
 static int Lua_DecorationsClearAll(lua_State *L)
 {
-  const char *collection_id = luaL_optstring(L, 1, "");
+  const char *collection_id = ScriptOptStr(L, 1, "");
   bool ok = ScriptHost::ClearAllDecorations(collection_id);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
@@ -2940,8 +2997,8 @@ static int Lua_DecorationsClearAll(lua_State *L)
 
 static int Lua_DecorationsGet(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
-  const char *collection_id = luaL_optstring(L, 2, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
+  const char *collection_id = ScriptOptStr(L, 2, "");
   std::vector<Decoration> decs = ScriptHost::GetDecorations(file_path, collection_id);
 
   lua_createtable(L, (int)decs.size(), 0);
@@ -2968,7 +3025,7 @@ static int Lua_DecorationsGet(lua_State *L)
 
 static int Lua_DecorationsGetAll(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::vector<Decoration> decs = ScriptHost::GetDecorations(file_path, "");
 
   lua_createtable(L, (int)decs.size(), 0);
@@ -2995,7 +3052,7 @@ static int Lua_DecorationsGetAll(lua_State *L)
 
 static int Lua_DecorationsSetLineBackground(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::string col = "default";
   int line = 0;
   uint32_t color = 0;
@@ -3004,8 +3061,8 @@ static int Lua_DecorationsSetLineBackground(lua_State *L)
     line = (int)lua_tointeger(L, 2);
     color = Lua_ExtractColor(L, 3, 0);
   } else {
-    col = luaL_optstring(L, 2, "default");
-    line = (int)luaL_checkinteger(L, 3);
+    col = ScriptOptStr(L, 2, "default");
+    line = (int)ScriptArgInt(L, 3);
     color = Lua_ExtractColor(L, 4, 0);
   }
 
@@ -3020,7 +3077,7 @@ static int Lua_DecorationsSetLineBackground(lua_State *L)
 
 static int Lua_DecorationsSetGutterIcon(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::string col = "default";
   int line = 0;
   const char *icon = "";
@@ -3028,12 +3085,12 @@ static int Lua_DecorationsSetGutterIcon(lua_State *L)
 
   if (lua_isnumber(L, 2)) {
     line = (int)lua_tointeger(L, 2);
-    icon = luaL_optstring(L, 3, "");
+    icon = ScriptOptStr(L, 3, "");
     color = Lua_ExtractColor(L, 4, 0xFFFFFFFF);
   } else {
-    col = luaL_optstring(L, 2, "default");
-    line = (int)luaL_checkinteger(L, 3);
-    icon = luaL_optstring(L, 4, "");
+    col = ScriptOptStr(L, 2, "default");
+    line = (int)ScriptArgInt(L, 3);
+    icon = ScriptOptStr(L, 4, "");
     color = Lua_ExtractColor(L, 5, 0xFFFFFFFF);
   }
 
@@ -3049,7 +3106,7 @@ static int Lua_DecorationsSetGutterIcon(lua_State *L)
 
 static int Lua_DecorationsSetEolText(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::string col = "default";
   int line = 0;
   const char *text = "";
@@ -3057,12 +3114,12 @@ static int Lua_DecorationsSetEolText(lua_State *L)
 
   if (lua_isnumber(L, 2)) {
     line = (int)lua_tointeger(L, 2);
-    text = luaL_optstring(L, 3, "");
+    text = ScriptOptStr(L, 3, "");
     color = Lua_ExtractColor(L, 4, 0);
   } else {
-    col = luaL_optstring(L, 2, "default");
-    line = (int)luaL_checkinteger(L, 3);
-    text = luaL_optstring(L, 4, "");
+    col = ScriptOptStr(L, 2, "default");
+    line = (int)ScriptArgInt(L, 3);
+    text = ScriptOptStr(L, 4, "");
     color = Lua_ExtractColor(L, 5, 0);
   }
 
@@ -3078,7 +3135,7 @@ static int Lua_DecorationsSetEolText(lua_State *L)
 
 static int Lua_DecorationsSetInlayHint(lua_State *L)
 {
-  const char *file_path = luaL_optstring(L, 1, "");
+  const char *file_path = ScriptOptStr(L, 1, "");
   std::string col = "default";
   int line = 0;
   int column = 0;
@@ -3088,15 +3145,15 @@ static int Lua_DecorationsSetInlayHint(lua_State *L)
 
   if (lua_isnumber(L, 2)) {
     line = (int)lua_tointeger(L, 2);
-    column = (int)luaL_optinteger(L, 3, 0);
-    text = luaL_optstring(L, 4, "");
+    column = (int)ScriptOptInt(L, 3, 0);
+    text = ScriptOptStr(L, 4, "");
     color = Lua_ExtractColor(L, 5, 0);
     background = Lua_ExtractColor(L, 6, 0);
   } else {
-    col = luaL_optstring(L, 2, "default");
-    line = (int)luaL_checkinteger(L, 3);
-    column = (int)luaL_optinteger(L, 4, 0);
-    text = luaL_optstring(L, 5, "");
+    col = ScriptOptStr(L, 2, "default");
+    line = (int)ScriptArgInt(L, 3);
+    column = (int)ScriptOptInt(L, 4, 0);
+    text = ScriptOptStr(L, 5, "");
     color = Lua_ExtractColor(L, 6, 0);
     background = Lua_ExtractColor(L, 7, 0);
   }
@@ -3340,7 +3397,7 @@ static bool SqliteCallerPermitted(lua_State *L)
 // (never a handle, so it reads as closed) for one another plugin opened.
 static int SqliteCallerHandle(lua_State *L, int arg)
 {
-  int handle = (int)luaL_checkinteger(L, arg);
+  int handle = (int)ScriptArgInt(L, arg);
   RefCnt<LuaRunner> runner = GetCurrentRunner(L);
   return runner ? SqliteHostApi::OwnHandle(runner.get(), handle) : 0;
 }
@@ -3362,7 +3419,7 @@ static int Lua_SqliteOpen(lua_State *L)
     lua_pushstring(L, SqliteHostApi::Refusal(access));
     return 2;
   }
-  const char *path = luaL_checkstring(L, 1);
+  const char *path = ScriptArgStr(L, 1);
   std::string ws = ScriptHost::GetWorkspaceRoot();
   std::string err;
   int handle = SqliteHostApi::Open(runner.get(), path ? path : "", ws, err);
@@ -3411,7 +3468,7 @@ static int Lua_SqliteExecute(lua_State *L)
     return 1;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *sql = luaL_checkstring(L, 2);
+  const char *sql = ScriptArgStr(L, 2);
   sqlite3 *db = SqliteHostApi::GetDb(handle);
   if (!db) {
     lua_createtable(L, 0, 4);
@@ -3465,7 +3522,7 @@ static int Lua_SqliteQuery(lua_State *L)
     return 1;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *sql = luaL_checkstring(L, 2);
+  const char *sql = ScriptArgStr(L, 2);
   sqlite3 *db = SqliteHostApi::GetDb(handle);
   if (!db) {
     lua_createtable(L, 0, 3);
@@ -3535,7 +3592,7 @@ static int Lua_SqliteQueryObjects(lua_State *L)
     return 1;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *sql = luaL_checkstring(L, 2);
+  const char *sql = ScriptArgStr(L, 2);
   sqlite3 *db = SqliteHostApi::GetDb(handle);
   if (!db) {
     lua_newtable(L);
@@ -3593,7 +3650,7 @@ static int Lua_SqliteQueryJson(lua_State *L)
     return 2;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *sql = luaL_checkstring(L, 2);
+  const char *sql = ScriptArgStr(L, 2);
   std::string err;
   std::string json = SqliteHostApi::QueryJson(handle, sql ? sql : "", err);
   lua_pushstring(L, json.c_str());
@@ -3627,7 +3684,7 @@ static int Lua_SqliteSchema(lua_State *L)
     return 1;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *table = luaL_checkstring(L, 2);
+  const char *table = ScriptArgStr(L, 2);
   std::string ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
   lua_pushstring(L, ddl.c_str());
   return 1;
@@ -3640,7 +3697,7 @@ static int Lua_SqliteTableInfo(lua_State *L)
     return 1;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *table = luaL_checkstring(L, 2);
+  const char *table = ScriptArgStr(L, 2);
   std::vector<SqliteColumnDef> cols = SqliteHostApi::GetTableColumns(handle, table ? table : "");
   lua_createtable(L, (int)cols.size(), 0);
   for (size_t i = 0; i < cols.size(); i++) {
@@ -3665,7 +3722,7 @@ static int Lua_SqliteQueryCsv(lua_State *L)
     return 4;
   }
   int handle = SqliteCallerHandle(L, 1);
-  const char *sql = luaL_checkstring(L, 2);
+  const char *sql = ScriptArgStr(L, 2);
   std::string err;
   int rows = 0;
   int cols = 0;

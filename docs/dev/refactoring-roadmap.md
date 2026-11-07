@@ -70,7 +70,10 @@ Open:
 5. **Validate on load.** Clamp out-of-range values (unknown choices to the default), warn in the log
    and a toast. This is what the code does.
 6. **Script argument strictness.** Strict: missing or wrong-typed arguments raise an error in every
-   runtime, and `max_count` must be positive. Not implemented yet; part of batch 2.
+   runtime, and `max_count` must be positive. Done: the rule lives in `ScriptHost` (`ArgError`,
+   `MaxCountError`); Lua and QuickJS check at call time (no text/number coercion, git and parse
+   arguments required), Umka's signatures reject missing or wrong-typed arguments at compile
+   time and `git.um` raises on a bad `max_count`. A raised error ends that Umka program.
 
 ## Tracks
 
