@@ -250,8 +250,8 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
     }
   };
 
-  client->on_variables_response = [this](int /*ref*/, std::vector<DapVariable> v_list) {
-    variables.insert(variables.end(), std::make_move_iterator(v_list.begin()), std::make_move_iterator(v_list.end()));
+  client->on_variables_response = [this](int ref, std::vector<DapVariable> v_list) {
+    ApplyVariables(ref, std::move(v_list));
   };
 
   // A refused request shows in the debugger console. A refused evaluate also
@@ -405,6 +405,36 @@ void DapService::Pause()
   }
   if (client && state == DapSessionState::RUNNING) {
     client->Pause(active_thread_id);
+  }
+}
+
+void DapService::ApplyVariables(int ref, std::vector<DapVariable> list)
+{
+  for (const DapScope &scope : scopes) {
+    if (scope.variables_reference == ref) {
+      variables.insert(variables.end(), std::make_move_iterator(list.begin()), std::make_move_iterator(list.end()));
+      return;
+    }
+  }
+  for (UZ i = 0; i < variables.size(); i++) {
+    if (variables[i].variables_reference != ref || !variables[i].expanded) continue;
+    for (DapVariable &v : list) v.depth = variables[i].depth + 1;
+    variables.insert(variables.begin() + (std::ptrdiff_t)i + 1, std::make_move_iterator(list.begin()), std::make_move_iterator(list.end()));
+    return;
+  }
+}
+
+void DapService::ToggleVariable(UZ index)
+{
+  if (index >= variables.size() || variables[index].variables_reference <= 0) return;
+  if (variables[index].expanded) {
+    UZ end = index + 1;
+    while (end < variables.size() && variables[end].depth > variables[index].depth) end++;
+    variables.erase(variables.begin() + (std::ptrdiff_t)index + 1, variables.begin() + (std::ptrdiff_t)end);
+    variables[index].expanded = false;
+  } else {
+    variables[index].expanded = true;
+    if (client) client->RequestVariables(variables[index].variables_reference);
   }
 }
 

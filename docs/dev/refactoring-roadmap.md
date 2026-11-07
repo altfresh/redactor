@@ -53,7 +53,6 @@ Open:
 - A sequence prefix (Ctrl+K; vim's Ctrl+W; emacs's Ctrl+X) is taken by `Keymap::Feed` before any
   `when` runs, so in a field handled after the shortcuts (REPL, agent prompt, outline filter) the
   prefix never reaches it: emacs's Ctrl+X doesn't cut there.
-- `DapService` puts every variables response into one flat list, so nested variables can't be shown.
 - Tests that fail now and then under full-suite load and pass alone:
   `test_whitespace_and_guides_together`, `test_app_connect_frames_read_local_project`,
   `test_app_editor_commands_ghost_text`.

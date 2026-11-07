@@ -998,15 +998,26 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetPadding(6, 2);
         ui.MediaText(sfont, "VARIABLES", 0xAAAAAAFF);
       ui.End();
-      for (const auto &var : window.app->dap.variables) {
+      int toggle_var = -1;
+      for (UZ vi = 0; vi < window.app->dap.variables.size(); vi++) {
+        const DapVariable &var = window.app->dap.variables[vi];
+        bool has_children = var.variables_reference > 0;
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.SetPadding(8, 2);
-          std::string v_text = var.name + " = " + var.value;
+          ui.SetPadding(8 + 12 * var.depth, 2);
+          if (has_children) {
+            ui.SetID(TempStringBuf::Fmt("dap_var_%d", (int)vi));
+            ui.SetInteractive(true);
+            ui.SetPointerCursor();
+            if (ui.IsHovered()) ui.SetColor(0x334466FF);
+            if (ui.IsClicked()) toggle_var = (int)vi;  // applied after the loop: it changes the list
+          }
+          std::string v_text = std::string(has_children ? (var.expanded ? "v " : "> ") : "  ") + var.name + " = " + var.value;
           if (!var.type.empty()) v_text += " (" + var.type + ")";
           ui.MediaText(sfont, v_text, 0x9ECE6AFF);
         ui.End();
       }
+      if (toggle_var >= 0) window.app->dap.ToggleVariable((UZ)toggle_var);
     }
 
     // Breakpoints Section
