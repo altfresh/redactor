@@ -4,6 +4,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include "AsyncHostQueue.hpp"
+#include "Capability.hpp"
 #include "Services/GitService.hpp"
 #include "UmkaRunner.hpp"
 
@@ -101,7 +102,7 @@ struct GitResult
 
 struct GitHost
 {
-  enum class Grant { UNASKED, ASKING, GRANTED, DENIED };
+  using Grant = ConsentGate::Grant;
 
   // Function hooks for git operations so tests can mock them; default to GitService calls.
   using DetectRepoFn = std::function<std::optional<std::string>(std::string_view search_path)>;
@@ -162,10 +163,9 @@ struct GitHost
   std::function<std::string(void *window)> active_file;
   // Opens an absolute path in the window's editor and jumps to its first change or conflict.
   std::function<void(void *window, const std::string &abs_path)> open_conflict;
-  // Shows the user "plugin X wants to access Git"; answer comes back through Answer().
-  std::function<void(void *window, const std::string &plugin)> ask_consent;
-  // Plugins that ship with the app: granted without asking (they still need the manifest permission).
-  std::set<std::string> trusted_plugins;
+  // The user's consent, asked at a plugin's first Git request (see ConsentGate). Null: nobody
+  // can be asked and every request is refused.
+  ConsentGate *consent = nullptr;
 
   GitHost();
   ~GitHost();
@@ -186,6 +186,7 @@ struct GitHost
   // Relative, with no ".." part: safe to join onto the repository root.
   static bool IsInsideRepo(std::string_view rel_path);
   bool Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest request);
+  // The user's answer to the consent prompt: what waited for it starts, or is refused.
   void Answer(const std::string &plugin, bool granted);
   // The plugin was reloaded: answers still on their way are for the old script.
   void Reload(const std::string &plugin);
@@ -215,8 +216,8 @@ private:
   // Answers come back on the main thread, from the pool's completion callback.
   Queue queue{"Git", AnswerThread::MAIN_THREAD};
   std::vector<Pending> waiting_for_consent;
-  std::unordered_map<std::string, Grant> grants;
 
+  void Dispatch(Pending pending);
   void Start(Pending pending);
 };
 

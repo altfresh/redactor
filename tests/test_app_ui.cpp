@@ -826,18 +826,19 @@ void test_app_ui_git_consent_popup()
 
   assert(t.Command("gitDeny.status"));
   t.Frames(2);
-  assert(w.git_consent.open && w.git_consent.plugin == "git-deny");
+  assert(w.capability_consents.size() == 1 && w.capability_consents[0].plugin == "git-deny" &&
+         w.capability_consents[0].cap == Capability::GIT);
   t.Key(SDLK_RETURN);  // "Deny" is selected by default
   t.Frames(2);
-  assert(!w.git_consent.open && git.GrantOf("git-deny") == GitHost::Grant::DENIED);
+  assert(w.capability_consents.empty() && git.GrantOf("git-deny") == GitHost::Grant::DENIED);
 
   assert(t.Command("gitAllow.status"));
   t.Frames(2);
-  assert(w.git_consent.open && w.git_consent.plugin == "git-allow");
+  assert(w.capability_consents.size() == 1 && w.capability_consents[0].plugin == "git-allow");
   w.popup_nav.selected = 0;  // "Allow"
   t.Key(SDLK_RETURN);
   t.Frames(2);
-  assert(!w.git_consent.open && git.GrantOf("git-allow") == GitHost::Grant::GRANTED);
+  assert(w.capability_consents.empty() && git.GrantOf("git-allow") == GitHost::Grant::GRANTED);
 }
 REGISTER_TEST(test_app_ui_git_consent_popup);
 

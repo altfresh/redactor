@@ -789,9 +789,11 @@ void ExtHost::ForgetWindow(void *window)
 
 void ExtHost::AnswerConsent(const std::string &plugin, Capability cap, bool granted)
 {
-  if (cap == Capability::TASKS) {
-    tasks.Answer(plugin, granted);
-    return;
+  switch (cap) {
+  case Capability::TASKS: tasks.Answer(plugin, granted); return;
+  case Capability::GIT: git.Answer(plugin, granted); return;
+  case Capability::GITHUB: github.Answer(plugin, granted); return;
+  default: break;
   }
   if (consent.Answer(plugin, cap, granted)) {
     Doctor::At("Proc").Info("plugin '%s' %s permission to use %s", plugin.c_str(),

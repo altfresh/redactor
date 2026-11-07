@@ -97,8 +97,8 @@ registrations.
 - Done: a `Capability` enum parsed once in `ParseManifest` (`Ext/Capability.hpp`); every host asks
   `runner.Has(Capability::X)`. Tasks and SQLite use the shared `ConsentGate`; WASM imports are gated
   by the manifest (decision 3).
-- Next: move Git and GitHub's own grant maps and consent popups onto `ConsentGate` too, so there is
-  one prompt path. S-M.
+- Done: Git and GitHub use `ConsentGate` too (own grant maps and popups removed): one prompt path
+  for all four capabilities.
 - Done: decision 4. `SqlExtension` removed (#580); `extensions/sqlite` stays.
 
 ### 3. Editor

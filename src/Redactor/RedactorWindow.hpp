@@ -93,17 +93,7 @@ struct RedactorWindow
   AgentView &ActiveAgentView();
   AgentView *FindAgentView(U64 id);
   PrView pr_view;
-  // A plugin asking to use GitHub for the first time this session (see GithubHost).
-  struct GithubConsent {
-    bool open = false;
-    std::string plugin;
-  } github_consent;
-  // A plugin asking to use Git for the first time this session (see GitHost).
-  struct GitConsent {
-    bool open = false;
-    std::string plugin;
-  } git_consent;
-  // Plugins asking to run tasks or use SQLite for the first time this session (see ConsentGate),
+  // Plugins asking to use Git, GitHub, tasks or SQLite for the first time this session (see ConsentGate),
   // shown one at a time, oldest first.
   struct CapabilityConsent {
     std::string plugin;

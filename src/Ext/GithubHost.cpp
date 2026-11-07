@@ -113,8 +113,7 @@ auto GithubIssuesText(const PrRepo &repo, const std::vector<IssueInfo> &issues) 
 
 auto GithubHost::GrantOf(const std::string &plugin) const -> Grant
 {
-  auto it = grants.find(plugin);
-  return it == grants.end() ? Grant::UNASKED : it->second;
+  return consent ? consent->GrantOf(plugin, Capability::GITHUB) : Grant::UNASKED;
 }
 
 bool GithubHost::Permitted(const UmkaRunner &runner) const
@@ -128,29 +127,7 @@ bool GithubHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GithubRe
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
 
-  switch (GrantOf(pending.plugin)) {
-  case Grant::GRANTED:
-    Start(std::move(pending));
-    break;
-  case Grant::DENIED: {
-    int id = pending.request.req_id;
-    queue.Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use GitHub"});
-    break;
-  }
-  case Grant::UNASKED:
-    if (!ask_consent) {
-      int id = pending.request.req_id;
-      queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
-      break;
-    }
-    grants[pending.plugin] = Grant::ASKING;
-    waiting_for_consent.push_back(pending);
-    ask_consent(window, pending.plugin);
-    break;
-  case Grant::ASKING:
-    waiting_for_consent.push_back(std::move(pending));
-    break;
-  }
+  Dispatch(std::move(pending));
   return true;
 }
 
@@ -165,36 +142,42 @@ bool GithubHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GithubReq
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
 
+  Dispatch(std::move(pending));
+  return true;
+}
+
+static const char *const kGithubRefused = "The user did not allow this plugin to use GitHub";
+
+void GithubHost::Dispatch(Pending pending)
+{
+  int id = pending.request.req_id;
   switch (GrantOf(pending.plugin)) {
   case Grant::GRANTED:
     Start(std::move(pending));
     break;
-  case Grant::DENIED: {
-    int id = pending.request.req_id;
-    queue.Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use GitHub"});
-    break;
-  }
-  case Grant::UNASKED:
-    if (!ask_consent) {
-      int id = pending.request.req_id;
-      queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
-      break;
-    }
-    grants[pending.plugin] = Grant::ASKING;
-    waiting_for_consent.push_back(pending);
-    ask_consent(window, pending.plugin);
+  case Grant::DENIED:
+    queue.Finish(std::move(pending), {"denied", id, kGithubRefused});
     break;
   case Grant::ASKING:
     waiting_for_consent.push_back(std::move(pending));
     break;
+  case Grant::UNASKED: {
+    bool parked = false;
+    if (consent) {
+      consent->Request(pending.window, pending.plugin, Capability::GITHUB, [&] {
+        waiting_for_consent.push_back(pending);
+        parked = true;
+      });
+    }
+    if (!parked) queue.Finish(std::move(pending), {"denied", id, "No way to ask the user"});
+    break;
   }
-  return true;
+  }
 }
 
 void GithubHost::Answer(const std::string &plugin, bool granted)
 {
-  if (GrantOf(plugin) != Grant::ASKING) return;
-  grants[plugin] = granted ? Grant::GRANTED : Grant::DENIED;
+  if (!consent || !consent->Answer(plugin, Capability::GITHUB, granted)) return;
   Doctor::At("Proc").Info("plugin '%s' %s access to GitHub", plugin.c_str(), granted ? "was given" : "was refused");
 
   std::vector<Pending> mine;
@@ -208,7 +191,7 @@ void GithubHost::Answer(const std::string &plugin, bool granted)
   }
   for (Pending &pending : mine) {
     if (granted) Start(std::move(pending));
-    else queue.Finish(pending, {"denied", pending.request.req_id, "The user did not allow this plugin to use GitHub"});
+    else queue.Finish(pending, {"denied", pending.request.req_id, kGithubRefused});
   }
 }
 
@@ -220,13 +203,14 @@ void GithubHost::Reload(const std::string &plugin)
 void GithubHost::ForgetWindow(void *window)
 {
   queue.ForgetWindow(window);
+  // A plugin whose prompt was in that window asks again in the next one.
+  std::vector<std::string> dropped;
+  for (const Pending &p : waiting_for_consent) if (p.window == window) dropped.push_back(p.plugin);
   std::erase_if(waiting_for_consent, [&](const Pending &p) { return p.window == window; });
-  // A question put to a window that's gone will never be answered.
-  for (auto &[plugin, grant] : grants) {
-    if (grant != Grant::ASKING) continue;
+  for (const std::string &plugin : dropped) {
     bool still_waiting = false;
     for (const Pending &p : waiting_for_consent) still_waiting |= p.plugin == plugin;
-    if (!still_waiting) grant = Grant::UNASKED;
+    if (!still_waiting && consent) consent->Withdraw(plugin, Capability::GITHUB);
   }
 }
 

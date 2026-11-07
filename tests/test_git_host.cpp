@@ -111,6 +111,7 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
 struct GitFixture
 {
   GitHost host;
+  ConsentGate consent;
   std::vector<std::string> asked;
   std::vector<std::string> buffers;
   std::vector<std::pair<std::string, std::string>> diffs; // (title, patch) from editor::openDiff
@@ -121,7 +122,8 @@ struct GitFixture
   GitFixture()
   {
     host.cwd_of = [](void *) { return std::string("."); };
-    host.ask_consent = [this](void *, const std::string &plugin) { asked.push_back(plugin); };
+    host.consent = &consent;
+    consent.ask = [this](void *, const std::string &plugin, Capability) { asked.push_back(plugin); };
     host.detect_repo = [](std::string_view) { return std::optional<std::string>("/fake/repo"); };
 
     host.get_branches = [](std::string_view, std::string &cur) {
@@ -333,7 +335,7 @@ void test_git_host_consent_workflow()
   GitFixture fix;
   auto runner = fix.MakeRunner("git-plugin", {"git"});
 
-  // 1. Submit when unasked triggers ask_consent
+  // 1. Submit when unasked asks the shared ConsentGate
   fix.Call(runner, "callGetStatus", &fix.window_a);
   assert(fix.buffers.back() == "status queued");
   assert(fix.asked.size() == 1 && fix.asked[0] == "git-plugin");
@@ -355,10 +357,40 @@ void test_git_host_consent_workflow()
 }
 REGISTER_TEST(test_git_host_consent_workflow);
 
+// Git rides the same gate as tasks and SQLite: the gate holds the grant, asks with the GIT
+// capability, and an answer through the gate releases the request.
+void test_git_host_uses_shared_consent_gate()
+{
+  GitFixture fix;
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+  Capability asked_cap = Capability::COUNT;
+  fix.consent.ask = [&](void *, const std::string &, Capability cap) { asked_cap = cap; };
+
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  assert(asked_cap == Capability::GIT);
+  assert(fix.consent.GrantOf("git-plugin", Capability::GIT) == ConsentGate::Grant::ASKING);
+  assert(fix.consent.GrantOf("git-plugin", Capability::GITHUB) == ConsentGate::Grant::UNASKED);
+
+  fix.host.Answer("git-plugin", true);
+  assert(fix.consent.GrantOf("git-plugin", Capability::GIT) == ConsentGate::Grant::GRANTED);
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::GRANTED);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back().rfind("status|101|", 0) == 0);
+
+  // No gate at all: nobody can be asked, so the request is refused.
+  GitFixture bare;
+  bare.host.consent = nullptr;
+  auto other = bare.MakeRunner("bare-plugin", {"git"});
+  bare.Call(other, "callGetStatus", &bare.window_a);
+  assert(bare.Pump(&bare.window_a) == 1);
+  assert(bare.buffers.back().rfind("denied|101|", 0) == 0);
+}
+REGISTER_TEST(test_git_host_uses_shared_consent_gate);
+
 void test_git_host_trusted_plugin_skips_consent()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("git-plugin");
+  fix.consent.trusted.insert("git-plugin");
   auto runner = fix.MakeRunner("git-plugin", {"git"});
 
   fix.Call(runner, "callGetStatus", &fix.window_a);
@@ -379,7 +411,7 @@ REGISTER_TEST(test_git_host_trusted_plugin_skips_consent);
 void test_git_host_discard_and_show_commit()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("git-plugin");
+  fix.consent.trusted.insert("git-plugin");
   std::vector<std::string> discarded;
   fix.host.discard_file = [&](std::string_view, std::string_view p) { discarded.emplace_back(p); return true; };
   fix.host.get_commit_diff = [](std::string_view, std::string_view h) { return "commit " + std::string(h); };
@@ -411,7 +443,7 @@ REGISTER_TEST(test_git_host_discard_and_show_commit);
 void test_git_host_open_file_resolves_against_the_repo()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("git-plugin");
+  fix.consent.trusted.insert("git-plugin");
   auto runner = fix.MakeRunner("git-plugin", {"git"}, R"(
 import (
   "editor.um"
@@ -846,7 +878,7 @@ REGISTER_TEST(test_lua_git_host_availability_and_permission);
 void test_lua_git_open_file_and_editor_open_diff()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("lua-git");
+  fix.consent.trusted.insert("lua-git");
   static const char *SCRIPT = R"(
     local git = require("redactor.git")
     local editor = require("redactor.editor")
@@ -1090,7 +1122,7 @@ REGISTER_TEST(test_lua_git_host_reload);
 void test_git_host_file_history_and_commit_file_diff()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("git-plugin");
+  fix.consent.trusted.insert("git-plugin");
   auto runner = fix.MakeRunner("git-plugin", {"git"}, R"(
 import (
   "editor.um"
@@ -1122,7 +1154,7 @@ REGISTER_TEST(test_git_host_file_history_and_commit_file_diff);
 void test_git_host_active_file_and_open_conflict()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("git-plugin");
+  fix.consent.trusted.insert("git-plugin");
   std::vector<void *> active_windows;
   std::vector<std::string> conflicts;
   fix.host.active_file = [&](void *w) { active_windows.push_back(w); return std::string("src/main.cpp"); };
@@ -1214,7 +1246,7 @@ REGISTER_TEST(test_git_host_changed_notification);
 void test_lua_git_file_history_active_file_and_conflict()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("lua-git");
+  fix.consent.trusted.insert("lua-git");
   std::vector<std::string> conflicts;
   fix.host.active_file = [](void *) { return std::string("src/main.cpp"); };
   fix.host.open_conflict = [&](void *, const std::string &abs) { conflicts.push_back(abs); };

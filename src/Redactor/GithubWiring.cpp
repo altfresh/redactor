@@ -16,7 +16,7 @@ void WireGithubHost(RedactorApp &app) {
         }
         return ".";
     };
-    // Tasks and SQLite ask the user at first use, in one prompt. The bundled plugins that need
+    // Tasks, SQLite, Git and GitHub ask the user at first use, in one prompt. The bundled plugins that need
     // them (the SQLite workbench, the Umka course) ship with Redactor, so they aren't asked.
     app.ext_host.consent.trusted = {"sqlite", "umka-lessons"};
     app.ext_host.consent.ask = [&app](void *w, const std::string &plugin, Capability cap) {
@@ -29,6 +29,7 @@ void WireGithubHost(RedactorApp &app) {
         window->popup_nav.selected = 1; // Deny
     };
     app.ext_host.tasks.consent = &app.ext_host.consent;
+    app.ext_host.github.consent = &app.ext_host.consent;
     SqliteHostApi::consent = &app.ext_host.consent;
     app.ext_host.tasks.pool = &app.job_pool;
     app.ext_host.tasks.umka_cli = Paths::BundledTool("umka");
@@ -44,14 +45,4 @@ void WireGithubHost(RedactorApp &app) {
         }
         return "";
     });
-    app.ext_host.github.ask_consent = [&app](void *w, const std::string &plugin) {
-        RedactorWindow *window = (RedactorWindow *)w;
-        if (!window) { // nowhere to ask: that's a no
-            app.ext_host.github.Answer(plugin, false);
-            return;
-        }
-        window->github_consent.open = true;
-        window->github_consent.plugin = plugin;
-        window->popup_nav.selected = 1; // Deny
-    };
 }

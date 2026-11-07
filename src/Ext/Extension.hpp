@@ -189,8 +189,7 @@ struct ExtHost
   CommandRegistry *command_registry = nullptr;
   // A window is closing: the host answers waiting for it are dropped.
   void ForgetWindow(void *window);
-  // The user's answer to a ConsentGate prompt for tasks or SQLite (Git and GitHub have their own
-  // prompts and Answer functions): what waited for it goes ahead or is refused.
+  // The user's answer to a ConsentGate prompt: what waited for it goes ahead or is refused.
   void AnswerConsent(const std::string &plugin, Capability cap, bool granted);
 
   // Delivers the GitHub answers waiting for `window` to the plugins that asked,
