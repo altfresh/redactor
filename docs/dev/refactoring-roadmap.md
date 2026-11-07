@@ -43,15 +43,13 @@ Fixed:
   editor, Ctrl+Enter ran the SQLite query, and plugin shortcuts (Ctrl+/ comment toggle, Ctrl+Shift+U
   and Ctrl+Alt+L case transform, Ctrl+Enter `sqlite.runQuery`) changed the editor's text; Ctrl+Shift+U
   did that from the terminal too. (#525)
+- Text fields didn't keep the keys they don't use: Ctrl+L (or Ctrl+Alt+L) with the find box open still
+  reached the editor behind it. The `InputLayer` table's last layer takes them.
 - `std::tolower` on a signed `char` in the picker matchers (UB for bytes >= 0x80). (#493)
 - The LSP and ACP clients had no request timeouts: a hung server kept pending entries forever.
   Requests now have per-method deadlines and come back once as `timed_out`. (Track 6)
 
 Open:
-- Text fields don't keep the keys they don't use. Opening the find box or clicking the REPL leaves
-  the editor focused, so a key that neither the field nor a shortcut takes (Ctrl+L, or Ctrl+Alt+L
-  now that its plugin shortcut is gated) still reaches the editor's own key handling behind it.
-  Belongs to the `InputLayer` stage below.
 - A sequence prefix (Ctrl+K; vim's Ctrl+W; emacs's Ctrl+X) is taken by `Keymap::Feed` before any
   `when` runs, so in a field handled after the shortcuts (REPL, agent prompt, outline filter) the
   prefix never reaches it: emacs's Ctrl+X doesn't cut there.
@@ -120,9 +118,10 @@ registrations.
 - Done: the `when` gate audit of every shortcut-bound command, all presets and the bundled plugins'
   (#518 for the merge keys, then #525), pinned by
   `test_app_editor_commands_gated_keys_with_field_focused`.
-- Next: an explicit, ordered `InputLayer` table over the existing `Handle*` functions in
-  `RedactorWindow::Event` (about 150 lines). The window and mouse pre-passes stay outside it; the AI
-  edit block splits into a modal half and a filter half. M.
+- Done: an ordered `InputLayer` table (`RedactorWindow::InputLayers()`) over the `Handle*`
+  functions; the window and mouse pre-passes stay in `Event`, the AI edit block is a modal and a
+  prompt layer. A last layer takes the keys a focused field didn't use, so they no longer reach the
+  editor behind it. Pinned by `test_app_input_layers_order_and_leftover_keys`.
 - Then: typed facades on `CommandContext` (`ctx.Editor()` first, 49 uses), one command group at a
   time. M per group.
 - Then: the terminal-only Ctrl+Shift+T/W and Ctrl+PgUp/PgDn keys move into the command registry. S.

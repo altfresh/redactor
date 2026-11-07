@@ -19,6 +19,7 @@
 #include "SDL3/SDL_timer.h"
 #include <algorithm>
 #include <filesystem>
+#include <span>
 #include <string_view>
 
 void RedactorWindow::HandleTouchFinger(SDL_Event &event)
@@ -725,286 +726,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
-  if (this->ai_edit.open) {
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_ESCAPE) {
-        this->DismissAiEdit();
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        if (this->ai_edit.show_diff_preview) {
-          this->AcceptAiEdit();
-          return SDL_APP_CONTINUE;
-        } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
-          this->SendAiEdit();
-          return SDL_APP_CONTINUE;
-        }
-        // Nothing to send yet (empty, or a request already running): the
-        // Enter stays in the prompt instead of reaching the editor behind it.
-        return SDL_APP_CONTINUE;
-      }
-    }
-    if (this->ai_edit.input.focused) {
-      if (this->ai_edit.input.HandleEvent(event)) {
-        return SDL_APP_CONTINUE;
-      }
-    }
-  }
+  if (this->HandleInputLayers(event)) return SDL_APP_CONTINUE;
 
-  if (HandlePopupEvent(event)) return SDL_APP_CONTINUE;
-  if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
-  if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
-  if (HandleSymbolPickerEvent(event)) return SDL_APP_CONTINUE;
-  if (HandlePluginQuickPickEvent(event)) return SDL_APP_CONTINUE;
-  if (HandleColorPickerEvent(event)) return SDL_APP_CONTINUE;
-
-  if (HandleFileRenameEvent(event)) return SDL_APP_CONTINUE;
-
-  if (HandleFileCreateEvent(event)) return SDL_APP_CONTINUE;
-
-  if (HandleFilePickerEvent(event)) return SDL_APP_CONTINUE;
-
-  if (HandleSearchEvent(event)) return SDL_APP_CONTINUE;
-
-  if (HandleLspRenameEvent(event)) return SDL_APP_CONTINUE;
-
-  if (WebTabHandleEvent(*this, event)) return SDL_APP_CONTINUE;
-
-  if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
-
-  // The Agent panel's open picker: Escape, Enter, Tab and the arrows are its
-  // (it keeps the other keys from the editor in AgentHandleEvent).
-  if (AgentHandlePickerKey(*this, event)) return SDL_APP_CONTINUE;
-
-  // Shortcuts: after the popups and modal inputs above (which keep the keys
-  // they use, like Escape and Enter), before the editor and the text fields
-  // below. The commands on the editor's text check it has the keyboard.
-  if (event.type == SDL_EVENT_KEY_DOWN && this->DispatchKey(event.key)) {
-    this->drop_text_input = true;
-    return SDL_APP_CONTINUE;
-  }
-
-  // Route events to DAP REPL input when focused
-  if (this->dap_repl_input.focused) {
-    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
-      if (!this->dap_repl_input.buf.empty()) {
-        std::string expr = this->dap_repl_input.buf;
-        this->dap_repl_input.buf.clear();
-        this->dap_repl_input.cursor = 0;
-        this->app->dap.console_output.push_back("> " + expr);
-        if (this->app->dap.state == DapSessionState::PAUSED) {
-          this->app->dap.EvaluateExpression(expr, [this](const std::string &result) {
-            this->app->dap.console_output.push_back("= " + result);
-          });
-        } else {
-          this->app->dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
-        }
-      }
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-      this->dap_repl_input.focused = false;
-      if (this->GetEditor()) this->GetEditor()->is_focused = true;
-      return SDL_APP_CONTINUE;
-    }
-    if (this->dap_repl_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to DAP debug-target input when focused
-  if (this->dap_target_input.focused) {
-    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_ESCAPE)) {
-      this->dap_target_input.focused = false;
-      if (this->GetEditor()) this->GetEditor()->is_focused = true;
-      return SDL_APP_CONTINUE;
-    }
-    if (this->dap_target_input.HandleEvent(event)) {
-      this->app->dap.cpp_debug_target = this->dap_target_input.buf;
-      this->app->crash_recovery.SetSessionState("dap.cpp_target", this->dap_target_input.buf);
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to the Agent panel's prompt when focused
-  if (AgentHandleEvent(*this, event)) {
-    return SDL_APP_CONTINUE;
-  }
-
-  // Settings' text fields: the font list's filter, the shell command, the
-  // word delimiters
-  if (this->SettingsInputHasKeys() && this->settings_view.HandleEvent(*this, event)) {
-    return SDL_APP_CONTINUE;
-  }
-
-  // The Keyboard Shortcuts view's filter
-  if (this->KeybindingsFilterHasKeys()) {
-    if (this->keybindings_view.filter_input.HandleEvent(event)) return SDL_APP_CONTINUE;
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-      this->keybindings_view.filter_input.focused = false;
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to outline filter input when focused
-  if (this->outline.filter.focused) {
-    if (this->outline.filter.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-      this->outline.filter.focused = false;
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to search input when focused
-  if (this->search_view.query_input.focused) {
-    if (this->search_view.query_input.HandleEvent(event)) {
-      if (this->search_view.path_input.buf.empty()) {
-        Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
-        if (buf) this->search_view.SearchInBuffer(*buf);
-      }
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_DOWN) {
-        if (!this->search_view.results.empty()) {
-          this->search_view.selected_result = (this->search_view.selected_result + 1) % (int)this->search_view.results.size();
-        }
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_UP) {
-        if (!this->search_view.results.empty()) {
-          this->search_view.selected_result = (this->search_view.selected_result > 0)
-            ? this->search_view.selected_result - 1
-            : (int)this->search_view.results.size() - 1;
-        }
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_RETURN) {
-        if (this->search_view.selected_result >= 0 && this->search_view.selected_result < (int)this->search_view.results.size()) {
-          auto &result = this->search_view.results[this->search_view.selected_result];
-          this->search_view.query_input.focused = false;
-          if (!result.file.empty()) {
-            TryOpenFile(*this, result.file);
-          }
-          Editor *editor = this->GetEditor();
-          if (editor) {
-            int line0 = result.line - 1;
-            editor->cursor_a = {line0, result.column};
-            editor->cursor_b = {line0, result.column + (int)this->search_view.query_input.buf.size()};
-            editor->CenterScrollToCursor();
-            editor->Focus();
-          }
-        } else {
-          if (this->search_view.kind == SearchKind::SEMANTIC) {
-            this->search_view.ExecuteSemantic(this->app->llm_service.retriever);
-          } else {
-            Buffer *buf = nullptr;
-            if (this->GetEditor()) {
-              buf = &this->GetEditor()->buffer;
-            }
-            this->search_view.Execute(buf);
-          }
-        }
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_TAB) {
-        this->search_view.query_input.focused = false;
-        this->search_view.path_input.focused = true;
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        this->search_view.query_input.focused = false;
-        return SDL_APP_CONTINUE;
-      }
-    }
-  }
-
-  // Route events to search path input when focused
-  if (this->search_view.path_input.focused) {
-    if (this->search_view.path_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_RETURN) {
-        Buffer *buf = nullptr;
-        if (this->GetEditor()) {
-          buf = &this->GetEditor()->buffer;
-        }
-        this->search_view.Execute(buf);
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_TAB) {
-        this->search_view.path_input.focused = false;
-        this->search_view.query_input.focused = true;
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        this->search_view.path_input.focused = false;
-        return SDL_APP_CONTINUE;
-      }
-    }
-  }
-
-  // Route events to the replace-in-files field when focused
-  if (this->search_view.replace_input.focused) {
-    if (this->search_view.replace_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-      this->search_view.replace_input.focused = false;
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to plugin modal text inputs when focused
-  if (this->plugin_modal.open) {
-    if (this->plugin_modal.ui_state.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to plugin sidebar panel text inputs when focused
-  if (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL) {
-    if (this->app->ext_host.HandlePanelInputEvent(this->plugin_panel, event)) {
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to roadmap inputs when focused
-  if (this->roadmap_view.HasFocusedInput()) {
-    if (this->roadmap_view.HandleInputEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RETURN) {
-      if (this->roadmap_view.new_feature_input.focused && !this->roadmap_view.new_feature_input.buf.empty()) {
-        std::string ms_id = (this->roadmap_view.milestone_filter == "__unassigned__") ? "" : this->roadmap_view.milestone_filter;
-        this->roadmap_view.AddFeature(this->roadmap_view.new_feature_input.buf, ms_id);
-        this->roadmap_view.new_feature_input.buf.clear();
-        this->roadmap_view.new_feature_input.cursor = 0;
-        this->roadmap_view.SaveToFile();
-      } else if (this->roadmap_view.new_tag_input.focused && !this->roadmap_view.new_tag_input.buf.empty()) {
-        if (!this->roadmap_view.selected_feature_id.empty()) {
-          this->roadmap_view.AddTag(this->roadmap_view.selected_feature_id, this->roadmap_view.new_tag_input.buf);
-          this->roadmap_view.new_tag_input.buf.clear();
-          this->roadmap_view.new_tag_input.cursor = 0;
-          this->roadmap_view.SaveToFile();
-        }
-      } else if (this->roadmap_view.new_link_input.focused && !this->roadmap_view.new_link_input.buf.empty()) {
-        if (!this->roadmap_view.selected_feature_id.empty()) {
-          SourceLink sl = SourceLink::Parse(this->roadmap_view.new_link_input.buf);
-          if (!sl.file.empty()) {
-            this->roadmap_view.AddSourceLink(this->roadmap_view.selected_feature_id, sl.file, sl.line);
-            this->roadmap_view.new_link_input.buf.clear();
-            this->roadmap_view.new_link_input.cursor = 0;
-            this->roadmap_view.SaveToFile();
-          }
-        }
-      }
-      return SDL_APP_CONTINUE;
-    }
-  }
 
   // Minimap click/drag handling
   bool minimap_handled = false;
@@ -1150,6 +873,353 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   return SDL_APP_CONTINUE;
+}
+
+
+bool RedactorWindow::HandleAiEditModalEvent(SDL_Event &event)
+{
+  if (this->ai_edit.open && event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->DismissAiEdit();
+        return true;
+      }
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->ai_edit.show_diff_preview) {
+          this->AcceptAiEdit();
+          return true;
+        } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
+          this->SendAiEdit();
+          return true;
+        }
+        // Nothing to send yet (empty, or a request already running): the
+        // Enter stays in the prompt instead of reaching the editor behind it.
+        return true;
+      }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleAiEditPromptEvent(SDL_Event &event)
+{
+  if (this->ai_edit.open && this->ai_edit.input.focused) {
+    if (this->ai_edit.input.HandleEvent(event)) return true;
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleShortcutEvent(SDL_Event &event)
+{
+  if (event.type == SDL_EVENT_KEY_DOWN && this->DispatchKey(event.key)) {
+    this->drop_text_input = true;
+    return true;
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleDapReplEvent(SDL_Event &event)
+{
+  if (this->dap_repl_input.focused) {
+    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+      if (!this->dap_repl_input.buf.empty()) {
+        std::string expr = this->dap_repl_input.buf;
+        this->dap_repl_input.buf.clear();
+        this->dap_repl_input.cursor = 0;
+        this->app->dap.console_output.push_back("> " + expr);
+        if (this->app->dap.state == DapSessionState::PAUSED) {
+          this->app->dap.EvaluateExpression(expr, [this](const std::string &result) {
+            this->app->dap.console_output.push_back("= " + result);
+          });
+        } else {
+          this->app->dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
+        }
+      }
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->dap_repl_input.focused = false;
+      if (this->GetEditor()) this->GetEditor()->is_focused = true;
+      return true;
+    }
+    if (this->dap_repl_input.HandleEvent(event)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleDapTargetEvent(SDL_Event &event)
+{
+  if (this->dap_target_input.focused) {
+    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_ESCAPE)) {
+      this->dap_target_input.focused = false;
+      if (this->GetEditor()) this->GetEditor()->is_focused = true;
+      return true;
+    }
+    if (this->dap_target_input.HandleEvent(event)) {
+      this->app->dap.cpp_debug_target = this->dap_target_input.buf;
+      this->app->crash_recovery.SetSessionState("dap.cpp_target", this->dap_target_input.buf);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleSettingsFieldEvent(SDL_Event &event)
+{
+  if (this->SettingsInputHasKeys() && this->settings_view.HandleEvent(*this, event)) return true;
+  return false;
+}
+
+bool RedactorWindow::HandleKeybindingsFilterEvent(SDL_Event &event)
+{
+  if (this->KeybindingsFilterHasKeys()) {
+    if (this->keybindings_view.filter_input.HandleEvent(event)) return true;
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->keybindings_view.filter_input.focused = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleOutlineFilterEvent(SDL_Event &event)
+{
+  if (this->outline.filter.focused) {
+    if (this->outline.filter.HandleEvent(event)) {
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->outline.filter.focused = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleSearchQueryEvent(SDL_Event &event)
+{
+  if (this->search_view.query_input.focused) {
+    if (this->search_view.query_input.HandleEvent(event)) {
+      if (this->search_view.path_input.buf.empty()) {
+        Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
+        if (buf) this->search_view.SearchInBuffer(*buf);
+      }
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_DOWN) {
+        if (!this->search_view.results.empty()) {
+          this->search_view.selected_result = (this->search_view.selected_result + 1) % (int)this->search_view.results.size();
+        }
+        return true;
+      }
+      if (event.key.key == SDLK_UP) {
+        if (!this->search_view.results.empty()) {
+          this->search_view.selected_result = (this->search_view.selected_result > 0)
+            ? this->search_view.selected_result - 1
+            : (int)this->search_view.results.size() - 1;
+        }
+        return true;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        if (this->search_view.selected_result >= 0 && this->search_view.selected_result < (int)this->search_view.results.size()) {
+          auto &result = this->search_view.results[this->search_view.selected_result];
+          this->search_view.query_input.focused = false;
+          if (!result.file.empty()) {
+            TryOpenFile(*this, result.file);
+          }
+          Editor *editor = this->GetEditor();
+          if (editor) {
+            int line0 = result.line - 1;
+            editor->cursor_a = {line0, result.column};
+            editor->cursor_b = {line0, result.column + (int)this->search_view.query_input.buf.size()};
+            editor->CenterScrollToCursor();
+            editor->Focus();
+          }
+        } else {
+          if (this->search_view.kind == SearchKind::SEMANTIC) {
+            this->search_view.ExecuteSemantic(this->app->llm_service.retriever);
+          } else {
+            Buffer *buf = nullptr;
+            if (this->GetEditor()) {
+              buf = &this->GetEditor()->buffer;
+            }
+            this->search_view.Execute(buf);
+          }
+        }
+        return true;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.query_input.focused = false;
+        this->search_view.path_input.focused = true;
+        return true;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.query_input.focused = false;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleSearchPathEvent(SDL_Event &event)
+{
+  if (this->search_view.path_input.focused) {
+    if (this->search_view.path_input.HandleEvent(event)) {
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_RETURN) {
+        Buffer *buf = nullptr;
+        if (this->GetEditor()) {
+          buf = &this->GetEditor()->buffer;
+        }
+        this->search_view.Execute(buf);
+        return true;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.path_input.focused = false;
+        this->search_view.query_input.focused = true;
+        return true;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.path_input.focused = false;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleSearchReplaceEvent(SDL_Event &event)
+{
+  if (this->search_view.replace_input.focused) {
+    if (this->search_view.replace_input.HandleEvent(event)) {
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->search_view.replace_input.focused = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandlePluginModalEvent(SDL_Event &event)
+{
+  if (this->plugin_modal.open) {
+    if (this->plugin_modal.ui_state.HandleEvent(event)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandlePluginPanelEvent(SDL_Event &event)
+{
+  if (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL) {
+    if (this->app->ext_host.HandlePanelInputEvent(this->plugin_panel, event)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleRoadmapInputEvent(SDL_Event &event)
+{
+  if (this->roadmap_view.HasFocusedInput()) {
+    if (this->roadmap_view.HandleInputEvent(event)) {
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RETURN) {
+      if (this->roadmap_view.new_feature_input.focused && !this->roadmap_view.new_feature_input.buf.empty()) {
+        std::string ms_id = (this->roadmap_view.milestone_filter == "__unassigned__") ? "" : this->roadmap_view.milestone_filter;
+        this->roadmap_view.AddFeature(this->roadmap_view.new_feature_input.buf, ms_id);
+        this->roadmap_view.new_feature_input.buf.clear();
+        this->roadmap_view.new_feature_input.cursor = 0;
+        this->roadmap_view.SaveToFile();
+      } else if (this->roadmap_view.new_tag_input.focused && !this->roadmap_view.new_tag_input.buf.empty()) {
+        if (!this->roadmap_view.selected_feature_id.empty()) {
+          this->roadmap_view.AddTag(this->roadmap_view.selected_feature_id, this->roadmap_view.new_tag_input.buf);
+          this->roadmap_view.new_tag_input.buf.clear();
+          this->roadmap_view.new_tag_input.cursor = 0;
+          this->roadmap_view.SaveToFile();
+        }
+      } else if (this->roadmap_view.new_link_input.focused && !this->roadmap_view.new_link_input.buf.empty()) {
+        if (!this->roadmap_view.selected_feature_id.empty()) {
+          SourceLink sl = SourceLink::Parse(this->roadmap_view.new_link_input.buf);
+          if (!sl.file.empty()) {
+            this->roadmap_view.AddSourceLink(this->roadmap_view.selected_feature_id, sl.file, sl.line);
+            this->roadmap_view.new_link_input.buf.clear();
+            this->roadmap_view.new_link_input.cursor = 0;
+            this->roadmap_view.SaveToFile();
+          }
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+// The keys-and-clicks path after the window and mouse pre-passes in Event(),
+// first to last: the first layer that takes an event ends it. Popups and modal
+// inputs come first (they keep Escape and Enter), then the shortcuts, then the
+// text fields (which keep the keys they use), and last the swallow of any key a
+// focused field didn't use, so it doesn't reach the editor behind it.
+std::span<const RedactorWindow::InputLayer> RedactorWindow::InputLayers()
+{
+  static const InputLayer layers[] = {
+
+    {"ai-edit-modal", [](RedactorWindow &w, SDL_Event &e) { return w.HandleAiEditModalEvent(e); }},
+    {"ai-edit-prompt", [](RedactorWindow &w, SDL_Event &e) { return w.HandleAiEditPromptEvent(e); }},
+    {"popup", [](RedactorWindow &w, SDL_Event &e) { return w.HandlePopupEvent(e); }},
+    {"action-menu", [](RedactorWindow &w, SDL_Event &e) { return w.HandleActionMenuEvent(e); }},
+    {"file-switcher", [](RedactorWindow &w, SDL_Event &e) { return w.HandleFileSwitcherEvent(e); }},
+    {"symbol-picker", [](RedactorWindow &w, SDL_Event &e) { return w.HandleSymbolPickerEvent(e); }},
+    {"plugin-quick-pick", [](RedactorWindow &w, SDL_Event &e) { return w.HandlePluginQuickPickEvent(e); }},
+    {"color-picker", [](RedactorWindow &w, SDL_Event &e) { return w.HandleColorPickerEvent(e); }},
+    {"file-rename", [](RedactorWindow &w, SDL_Event &e) { return w.HandleFileRenameEvent(e); }},
+    {"file-create", [](RedactorWindow &w, SDL_Event &e) { return w.HandleFileCreateEvent(e); }},
+    {"file-picker", [](RedactorWindow &w, SDL_Event &e) { return w.HandleFilePickerEvent(e); }},
+    {"find", [](RedactorWindow &w, SDL_Event &e) { return w.HandleSearchEvent(e); }},
+    {"lsp-rename", [](RedactorWindow &w, SDL_Event &e) { return w.HandleLspRenameEvent(e); }},
+    {"web-tab", [](RedactorWindow &w, SDL_Event &e) { return WebTabHandleEvent(w, e); }},
+    {"lsp-code-actions", [](RedactorWindow &w, SDL_Event &e) { return w.HandleLspCodeActionsEvent(e); }},
+    {"agent-picker", [](RedactorWindow &w, SDL_Event &e) { return AgentHandlePickerKey(w, e); }},
+    {"shortcuts", [](RedactorWindow &w, SDL_Event &e) { return w.HandleShortcutEvent(e); }},
+    {"dap-repl", [](RedactorWindow &w, SDL_Event &e) { return w.HandleDapReplEvent(e); }},
+    {"dap-target", [](RedactorWindow &w, SDL_Event &e) { return w.HandleDapTargetEvent(e); }},
+    {"agent-prompt", [](RedactorWindow &w, SDL_Event &e) { return AgentHandleEvent(w, e); }},
+    {"settings-field", [](RedactorWindow &w, SDL_Event &e) { return w.HandleSettingsFieldEvent(e); }},
+    {"keybindings-filter", [](RedactorWindow &w, SDL_Event &e) { return w.HandleKeybindingsFilterEvent(e); }},
+    {"outline-filter", [](RedactorWindow &w, SDL_Event &e) { return w.HandleOutlineFilterEvent(e); }},
+    {"search-query", [](RedactorWindow &w, SDL_Event &e) { return w.HandleSearchQueryEvent(e); }},
+    {"search-path", [](RedactorWindow &w, SDL_Event &e) { return w.HandleSearchPathEvent(e); }},
+    {"search-replace", [](RedactorWindow &w, SDL_Event &e) { return w.HandleSearchReplaceEvent(e); }},
+    {"plugin-modal", [](RedactorWindow &w, SDL_Event &e) { return w.HandlePluginModalEvent(e); }},
+    {"plugin-panel", [](RedactorWindow &w, SDL_Event &e) { return w.HandlePluginPanelEvent(e); }},
+    {"roadmap-inputs", [](RedactorWindow &w, SDL_Event &e) { return w.HandleRoadmapInputEvent(e); }},
+    {"field-leftover-keys", [](RedactorWindow &w, SDL_Event &e) { return w.HandleFieldLeftoverKeys(e); }},
+  };
+  return layers;
+}
+
+// A key (or text) that a focused field didn't use ends here: it must not reach
+// the editor's own key handling (Ctrl+L, select line) or the terminal behind it.
+bool RedactorWindow::HandleFieldLeftoverKeys(SDL_Event &event)
+{
+  if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP && event.type != SDL_EVENT_TEXT_INPUT) return false;
+  return this->TextFieldHasKeys() || this->roadmap_view.HasFocusedInput();
+}
+
+bool RedactorWindow::HandleInputLayers(SDL_Event &event)
+{
+  for (const InputLayer &layer : InputLayers()) {
+    if (layer.handle(*this, event)) return true;
+  }
+  return false;
 }
 
 

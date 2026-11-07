@@ -40,6 +40,7 @@
 #include "UI/Focus.hpp"
 #include "UI/TextInput.hpp"
 #include "Basics/Box.hpp"
+#include <span>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -647,6 +648,33 @@ struct RedactorWindow
   bool HandleFileCreateEvent(SDL_Event &event);
   bool HandleLspRenameEvent(SDL_Event &event);
   bool HandleLspCodeActionsEvent(SDL_Event &event);
+  bool HandleAiEditModalEvent(SDL_Event &event);
+  bool HandleAiEditPromptEvent(SDL_Event &event);
+  bool HandleShortcutEvent(SDL_Event &event);
+  bool HandleDapReplEvent(SDL_Event &event);
+  bool HandleDapTargetEvent(SDL_Event &event);
+  bool HandleSettingsFieldEvent(SDL_Event &event);
+  bool HandleKeybindingsFilterEvent(SDL_Event &event);
+  bool HandleOutlineFilterEvent(SDL_Event &event);
+  bool HandleSearchQueryEvent(SDL_Event &event);
+  bool HandleSearchPathEvent(SDL_Event &event);
+  bool HandleSearchReplaceEvent(SDL_Event &event);
+  bool HandlePluginModalEvent(SDL_Event &event);
+  bool HandlePluginPanelEvent(SDL_Event &event);
+  bool HandleRoadmapInputEvent(SDL_Event &event);
+  // A key or text a focused field didn't use: taken, so the editor behind doesn't get it.
+  bool HandleFieldLeftoverKeys(SDL_Event &event);
+
+  // The ordered table behind Event()'s keyboard and click path: popups and
+  // modal inputs, the shortcuts, the text fields, the leftover keys. The first
+  // layer to take an event ends it.
+  struct InputLayer
+  {
+    const char *name;
+    bool (*handle)(RedactorWindow &, SDL_Event &);
+  };
+  static std::span<const InputLayer> InputLayers();
+  bool HandleInputLayers(SDL_Event &event);
 
   // AI index (delegate to app)
   void IndexWorkspaceForAi(const std::string &root_path);
