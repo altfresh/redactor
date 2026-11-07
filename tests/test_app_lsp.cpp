@@ -18,14 +18,14 @@ const char *kSource =
 
 // Points the user config at the fake server for .fake files. Before the app
 // starts: it reads its language servers then.
-void _UseFakeServer()
+void _UseFakeServer(const std::string &extra_args = "")
 {
   if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake language server");
   fs::path script = fs::path(__FILE__).parent_path() / "fake_lsp_server.py";
   fs::path config = Paths::UserConfigFile();
   fs::create_directories(config.parent_path());
   std::ofstream(config) << "[lsp.fake]\n"
-                        << "command = [\"python3\", \"-I\", \"" << script.string() << "\"]\n"
+                        << "command = [\"python3\", \"-I\", \"" << script.string() << "\"" << extra_args << "]\n"
                         << "extensions = [\".fake\"]\n"
                         << "language_id = \"fake\"\n";
 }
@@ -229,3 +229,43 @@ void test_app_lsp_symbols_and_inlay_hints()
   assert(t.FramesUntil([&] { return t.ActiveEditor()->cursor_a.line == 4; }, 1000));
 }
 REGISTER_TEST(test_app_lsp_symbols_and_inlay_hints);
+
+// The server crashing (on a hover, here): a toast says so, once, and a new
+// one is started, which gets the open file and diagnoses it again.
+void test_app_lsp_server_exit_restarts()
+{
+  _UseFakeServer(", \"--exit-on\", \"textDocument/hover\"");
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  LspClient *lsp = editor->GetLSP();
+  assert(lsp);
+  // Counted on their way to the toasts, which merge repeats and run out.
+  int notices = 0;
+  auto show = t.app->lsp_service->on_notice;
+  t.app->lsp_service->on_notice = [&notices, show](const std::string &text, bool failed) {
+    notices++;
+    show(text, failed);
+  };
+  int owner = 0;
+  bool hovered = false, hover_value = true;
+  lsp->SendReqHover({.text_document_uri = editor->file_target.filename, .cursor_line = 0, .cursor_column = 4}, &owner,
+                    [&](std::optional<LspHoverInfo> info) { hovered = true; hover_value = info.has_value(); });
+  assert(t.FramesUntil([&] { return hovered; }, 3000));
+  assert(!hover_value);
+  assert(notices == 1);
+  bool toasted = false;
+  for (const Toast &toast : t.Window().toasts.toasts) {
+    toasted |= toast.level == Toast::Level::WARN && toast.text.find("exited (code 3); restarting it") != std::string::npos;
+  }
+  assert(toasted);
+
+  // RESTART_DELAY_MS later, by the real clock.
+  bool restarted = t.FramesUntil([&] {
+    const std::vector<LspDiagnostic> *diags = editor->GetDiagnostics();
+    return lsp->state == LspState::INIT_DONE && diags && !diags->empty();
+  }, 5000);
+  assert(restarted);
+  assert(editor->GetLSP() == lsp);
+  assert(notices == 1);
+}
+REGISTER_TEST(test_app_lsp_server_exit_restarts);

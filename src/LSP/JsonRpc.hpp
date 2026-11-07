@@ -82,6 +82,9 @@ struct JsonRpcShared
   std::atomic<bool> thread_done{false}; // the I/O thread has ended its process and is returning
   std::atomic<bool> is_command_valid;
   std::atomic<bool> has_exited{false}; // the process ended (crashed, or quit on its own)
+  // How it ended, once has_exited (set before it): its exit code, or minus
+  // the signal that killed it (SDL_WaitProcess's convention).
+  std::atomic<int> exit_code{0};
   JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH;
   MsgQue msg_in;
   MsgQue msg_out;
@@ -208,4 +211,6 @@ struct JsonRpc
   // The time deadlines are measured in (clock, else SDL_GetTicks), in ms.
   auto Now() const -> U64;
   auto HasExited() const -> bool { return shared && shared->has_exited; }
+  // See JsonRpcShared::exit_code; 0 until HasExited.
+  auto ExitCode() const -> int { return shared ? shared->exit_code.load() : 0; }
 };

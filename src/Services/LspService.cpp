@@ -1,5 +1,7 @@
 #include "LspService.hpp"
 #include "Services/RemoteClient.hpp"
+#include "Doctor/Doctor.hpp"
+#include "SDL3/SDL_timer.h"
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -284,6 +286,7 @@ auto LspService::GetClient(const std::string &path) -> LspClient*
   if (cached->second.key.empty()) return nullptr;
   auto it = this->_clients.find(cached->second.key);
   if (it == this->_clients.end()) return nullptr;
+  if (!this->_Revive(it->first, *it->second, true)) return nullptr;
   it->second->language_id = cached->second.language_id;
   return it->second.get();
 }
@@ -300,5 +303,76 @@ auto LspService::Update() -> void
 {
   for (auto &pair : _clients) {
     pair.second->Update();
+    this->_Revive(pair.first, *pair.second, false);
   }
+}
+
+auto LspService::_Now() const -> U64
+{
+  return this->clock ? this->clock() : (U64)SDL_GetTicks();
+}
+
+auto LspService::_Revive(const std::string &key, LspClient &client, bool in_use) -> bool
+{
+  if (client.state != LspState::EXITED) return true;
+  Restarts &restarts = this->_restarts[key];
+  if (restarts.gave_up) return false;
+  U64 now = this->_Now();
+  if (restarts.due == 0) {
+    // Just exited: its restart is planned, or it has had enough of them.
+    std::erase_if(restarts.times, [now](U64 at) { return at + RESTART_WINDOW_MS <= now; });
+    if (restarts.times.size() >= RESTART_MAX) {
+      restarts.gave_up = true;
+      std::string text = client.status + ", after " + std::to_string(RESTART_MAX) +
+                         " restarts in a few minutes; not restarting it again";
+      Doctor::At("LSP").Error("LSP: %s", text.c_str());
+      if (this->on_notice) this->on_notice(text, true);
+      return false;
+    }
+    restarts.due = now + (RESTART_DELAY_MS << restarts.times.size());
+    std::string text = client.status + (client.json_rpc.shared->is_command_valid ? "; restarting it" : "; trying again");
+    Doctor::At("LSP").Warning("LSP: %s", text.c_str());
+    if (this->on_notice) this->on_notice(text, false);
+  }
+  if (now < restarts.due || (!in_use && client.texts.empty())) return true;
+  restarts.due = 0;
+  restarts.times.push_back(now);
+  this->_Restart(client);
+  return true;
+}
+
+auto LspService::_Restart(LspClient &client) -> void
+{
+  client.Update(); // every pending request has had its answer (a failure)
+
+  // A new client in the old one's place: editors, RedactorServer's sessions
+  // and the remote bridges hold its address.
+  LspClient fresh(client.json_rpc.shared->args, client.root);
+  fresh.name = client.name;
+  fresh.apply_edit = std::move(client.apply_edit);
+  fresh.json_rpc.raw_tap = std::move(client.json_rpc.raw_tap);
+  fresh.progress_ended = client.progress_ended; // counted on by whoever waits for work to end
+  std::unordered_map<std::string, std::vector<std::string>> texts = std::move(client.texts);
+  std::string language_id = client.language_id;
+  client = std::move(fresh);
+  Doctor::At("LSP").Info("LSP: restarted %s, reopening %zu documents", client.name.c_str(), texts.size());
+
+  // The new server knows nothing of the documents open on the old one: they
+  // open again, with the text the old one had, which is the editors' (every
+  // edit since was sent to it as well).
+  for (const auto &[uri, lines] : texts) {
+    std::string text;
+    for (UZ i = 0; i < lines.size(); i++) {
+      if (i > 0) text += '\n';
+      text += lines[i];
+    }
+    std::string path = UriToPath(uri);
+    client.language_id = language_id;
+    if (const LspLaunch *launch = this->GetLaunch(path)) {
+      auto id = launch->lang_ids.find(std::filesystem::path(path).extension().string());
+      if (id != launch->lang_ids.end()) client.language_id = id->second;
+    }
+    client.SendOpenFile({.path = path, .file = text});
+  }
+  client.language_id = language_id;
 }

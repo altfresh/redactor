@@ -14,12 +14,15 @@
 # Opening or changing a document publishes a diagnostic per "TODO".
 # `--hang METHOD` (repeatable) never answers requests of METHOD, like a hung
 # server, for testing request timeouts.
+# `--exit-on METHOD` (repeatable) exits with code 3 on getting METHOD, without
+# answering, like a server crashing, for testing restarts.
 import json
 import re
 import sys
 
 docs = {}
 HANG = {sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i] == "--hang"}
+EXIT_ON = {sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i] == "--exit-on"}
 
 
 def send(msg):
@@ -161,6 +164,8 @@ while True:
     method, params = msg.get("method"), msg.get("params") or {}
     if method == "exit":
         break
+    if method in EXIT_ON:
+        sys.exit(3)
     if method == "textDocument/didOpen":
         doc = params["textDocument"]
         docs[doc["uri"]] = doc["text"]

@@ -390,7 +390,13 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
     int exit_code = 0;
     if (!rpc->has_exited && SDL_WaitProcess(proc, false, &exit_code)) {
-      drain_stderr(); // its last words, before anyone is told it's gone
+      // Its last words, before anyone is told it's gone: what it wrote
+      // between the read above and its exit would be lost otherwise.
+      while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) {
+        rpc->msg_out.Send({packet_data.data(), packet_data.size()});
+      }
+      drain_stderr();
+      rpc->exit_code = exit_code;
       rpc->has_exited = true;
       _RPCAt().Info("JsonRpc: process exited with code %d", exit_code);
     }

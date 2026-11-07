@@ -1880,8 +1880,63 @@ LspClient::LspClient(RefCnt<std::vector<std::string>> args, const std::string &r
 }
 
 
+// The server is gone: says why, once, with the last of its stderr (which
+// usually says more), and gives up on everything it was sent.
+static void _MarkExited(LspClient &client)
+{
+  JsonRpc &rpc = client.json_rpc;
+  int code = rpc.ExitCode();
+  std::string name = client.name.empty() ? "the language server" : client.name;
+  if (!rpc.shared->is_command_valid) {
+    client.status = name + " couldn't be started";
+  } else if (code < 0) {
+    client.status = name + " was killed (signal " + std::to_string(-code) + ")";
+  } else {
+    client.status = name + " exited (code " + std::to_string(code) + ")";
+  }
+  client.state = LspState::EXITED;
+  _LSPAt().Error("LSP: %s", client.status.c_str());
+  // Its work in progress (indexing...) ended with it.
+  client.progress_ended += client.progress.size();
+  client.progress.clear();
+
+  std::vector<std::string> lines;
+  rpc.shared->TakeStderr(lines);
+  constexpr UZ STDERR_TAIL = 20;
+  for (UZ i = lines.size() > STDERR_TAIL ? lines.size() - STDERR_TAIL : 0; i < lines.size(); i++) {
+    _LSPAt().Error("LSP: %s stderr: %s", name.c_str(), lines[i].c_str());
+  }
+
+  // No answer is coming to anything sent. What was held back for the
+  // initialize answer (Lock) never will be sent: drop it, and stop holding
+  // back what comes after, so it doesn't pile up.
+  rpc.ids.clear();
+  rpc.pending.clear();
+  rpc.is_locked = false;
+}
+
+// A dead server's requests: each gets its on_result(nullptr) once, as for an
+// error, rather than waiting forever (or for its timeout).
+static void _FailRequests(LspClient &client)
+{
+  if (client.requests.empty()) return;
+  // Out of the table first: an on_result may send requests of its own,
+  // which fail on the next Update.
+  std::unordered_map<UZ, LspPendingRequest> failed = std::move(client.requests);
+  client.requests.clear();
+  client.json_rpc.ids.clear();
+  for (auto &[id, request] : failed) {
+    _LSPAt().Info("LSP: %s failed: %s", request.method.c_str(), client.status.c_str());
+    request.on_result(nullptr);
+  }
+}
+
 auto LspClient::Update() -> void
 {
+  // Checked before reading: the I/O thread passes on all the server wrote
+  // before it marks it exited, so the loop below sees its last answers.
+  bool just_exited = this->state != LspState::EXITED && this->json_rpc.HasExited();
+
   JsonRpcMsg rpc_msg;
   while (this->json_rpc.Recv(rpc_msg)) {
     _LSPAt().Info("LSP: Received RPC message: %s", rpc_msg.method.c_str());
@@ -1936,6 +1991,13 @@ auto LspClient::Update() -> void
       _PositionsFromServer(result, request.uri, lines);
     }
     request.on_result(result);
+  }
+
+  if (just_exited) {
+    _MarkExited(*this);
+  }
+  if (this->state == LspState::EXITED) {
+    _FailRequests(*this);
   }
 }
 
