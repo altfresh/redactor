@@ -71,6 +71,7 @@ struct ReplaceOutcome
   size_t files = 0;                    // changed
   size_t matches = 0;
   std::vector<std::string> skipped;    // changed since the preview, or not writable
+  std::vector<std::string> failed;     // the subset of skipped whose write failed; left as they were
 };
 
 // Applies the plan. A file open in an editor is changed in the editor, as one

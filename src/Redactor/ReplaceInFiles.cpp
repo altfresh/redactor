@@ -139,6 +139,7 @@ auto ApplyReplacePlan(const ReplacePlan &plan, const std::function<Editor *(cons
       std::string replaced = _RfApply(file, plan.replacement);
       if (!FS::WriteRawFile(file.path, {(const U8 *)replaced.data(), replaced.size()})) {
         outcome.skipped.push_back(file.path);
+        outcome.failed.push_back(file.path);
         continue;
       }
     }
