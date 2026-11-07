@@ -236,7 +236,7 @@ The WASM/browser build (`build-web/redactor.wasm`) can't touch the real
 filesystem, spawn processes, or open ptys/sockets the way the native build
 can. Today that's handled by disabling the affected subsystems outright:
 
-- `LSP/JsonRpc.cpp` — `JsonRpcThreadHandler` logs `"JsonRpc: Disabled in
+- `Rpc/JsonRpc.cpp` — `JsonRpcThreadHandler` logs `"JsonRpc: Disabled in
   WebAssembly environment"` and returns immediately under `__EMSCRIPTEN__`.
 - `Services/GitService.cpp` — `RunGit` is a no-op stub under
   `__EMSCRIPTEN__` (no `spawn`/`SDL_Process` available).
@@ -321,7 +321,7 @@ stack:
   the lockfile so a browser tab and the daemon can find each other without
   the user copy-pasting anything), mismatch closes the connection the same
   way (`close(4001, "Unauthorized token")`).
-- **Framing/encoding**: JSON-RPC 2.0 over `cJSON`, matching `LSP/JsonRpc.*`
+- **Framing/encoding**: JSON-RPC 2.0 over `cJSON`, matching `Rpc/JsonRpc.*`
   and `LSP/JsonWriter.*` conventions already used for the LSP client.
 - **Payload ownership**: keep following `JsonRpcMsg`'s existing pattern —
   `RefCnt<JsonDocument> doc` — for anything handed across a thread/queue

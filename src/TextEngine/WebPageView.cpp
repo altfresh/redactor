@@ -1,7 +1,7 @@
 #include "WebPageView.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Gfx/ResourcePack.hpp"
-#include "LSP/JsonRpc.hpp"
+#include "Rpc/JsonRpc.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include <filesystem>

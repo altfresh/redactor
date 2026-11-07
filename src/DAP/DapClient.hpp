@@ -2,7 +2,7 @@
 
 #include "DapTypes.hpp"
 #include "Basics/Box.hpp"
-#include "LSP/JsonRpc.hpp"
+#include "Rpc/JsonRpc.hpp"
 #include "cJSON.h"
 #include <functional>
 #include <string>

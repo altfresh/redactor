@@ -4,7 +4,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include "Basics/FS.hpp"
-#include "LSP/JsonRpc.hpp"
+#include "Rpc/JsonRpc.hpp"
 #include "LSP/LspClient.hpp"
 #include "cJSON.h"
 
