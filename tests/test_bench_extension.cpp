@@ -1,4 +1,5 @@
 #include "benchmark_runner.hpp"
+#include "test_common.hpp"
 #include "Ext/SqliteHostApi.hpp"
 #include "Ext/LuaRunner.hpp"
 #include "Ext/LuaHostApi.hpp"
@@ -120,7 +121,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Lua_RawMatrix, 15, 2)
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "bench_lua_matrix";
-  runner->permissions = {"sqlite"};
+  runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
   runner->Init("bench.lua");
   runner->RegisterHostModules();
   LuaHostApi::SetActiveRunner(runner);
@@ -173,7 +174,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Lua_Objects, 15, 2)
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "bench_lua_objects";
-  runner->permissions = {"sqlite"};
+  runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
   runner->Init("bench.lua");
   runner->RegisterHostModules();
   LuaHostApi::SetActiveRunner(runner);
@@ -225,7 +226,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Json, 15, 2)
 {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_json";
-  runner->permissions = {"sqlite"};
+  runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
   ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
@@ -278,7 +279,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Csv, 15, 2)
 {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_csv";
-  runner->permissions = {"sqlite"};
+  runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
   ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
@@ -490,7 +491,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Schema_Introspect_Lua, 15, 2)
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "bench_lua_schema";
-  runner->permissions = {"sqlite"};
+  runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
   runner->Init("bench.lua");
   runner->RegisterHostModules();
   LuaHostApi::SetActiveRunner(runner);
@@ -539,7 +540,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Schema_Introspect_Umka, 15, 2)
 {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_schema";
-  runner->permissions = {"sqlite"};
+  runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
   ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(

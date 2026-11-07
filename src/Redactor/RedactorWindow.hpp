@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Ext/Capability.hpp"
 #include "Basics/CmdBuf.hpp"
 #include "Basics/Lifeline.hpp"
 #include "Basics/Owned.hpp"
@@ -101,6 +102,13 @@ struct RedactorWindow
     bool open = false;
     std::string plugin;
   } git_consent;
+  // Plugins asking to run tasks or use SQLite for the first time this session (see ConsentGate),
+  // shown one at a time, oldest first.
+  struct CapabilityConsent {
+    std::string plugin;
+    Capability cap;
+  };
+  std::vector<CapabilityConsent> capability_consents;
   AiEditState ai_edit;
   // Sends ai_edit's instruction to the model; the answer fills it in (at a
   // later MainInbox drain) if this window is still open then.

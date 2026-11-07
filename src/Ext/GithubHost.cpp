@@ -119,12 +119,12 @@ auto GithubHost::GrantOf(const std::string &plugin) const -> Grant
 
 bool GithubHost::Permitted(const UmkaRunner &runner) const
 {
-  return Available() && runner.HasPermission("github") && GrantOf(runner.plugin_name) != Grant::DENIED;
+  return Available() && runner.Has(Capability::GITHUB) && GrantOf(runner.plugin_name) != Grant::DENIED;
 }
 
 bool GithubHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GithubRequest request)
 {
-  if (!runner || !Available() || !runner->HasPermission("github")) return false;
+  if (!runner || !Available() || !runner->Has(Capability::GITHUB)) return false;
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
 
@@ -156,12 +156,12 @@ bool GithubHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GithubRe
 
 bool GithubHost::Permitted(const LuaRunner &runner) const
 {
-  return Available() && runner.HasPermission("github") && GrantOf(runner.plugin_name) != Grant::DENIED;
+  return Available() && runner.Has(Capability::GITHUB) && GrantOf(runner.plugin_name) != Grant::DENIED;
 }
 
 bool GithubHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GithubRequest request)
 {
-  if (!runner || !Available() || !runner->HasPermission("github")) return false;
+  if (!runner || !Available() || !runner->Has(Capability::GITHUB)) return false;
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
 

@@ -9,6 +9,7 @@
 #include <functional>
 #include <filesystem>
 #include "Basics/RefCnt.hpp"
+#include "Capability.hpp"
 #include "WasmRunner.hpp"
 #include "GithubHost.hpp"
 #include "GitHost.hpp"
@@ -62,9 +63,10 @@ struct PluginManifest
   std::string author = "";
   std::string main_script = "";
   bool enabled = true;
-  // What the plugin asks to be allowed beyond editing text ("github"). Only
-  // names the host knows are acted on; the user is asked before first use.
-  std::vector<std::string> permissions;
+  // What the plugin asks to be allowed beyond editing text (`permissions = [...]`), parsed
+  // once. Names the host doesn't know are dropped with a warning. Git, GitHub, tasks and
+  // SQLite also need the user's consent at first use (see ConsentGate).
+  CapabilitySet capabilities;
   std::vector<PluginCommand> commands;
   std::vector<PluginPanel> panels;
   std::vector<PluginConfigItem> configuration;
@@ -95,6 +97,9 @@ struct ExtHost
   std::unordered_map<std::string, RefCnt<QuickJsRunner>> js_runners;
 #endif
   WasmRunner wasm_runner;
+  // The user's answers to "plugin X wants to use <capability>", for the capabilities that ask
+  // (tasks and SQLite use this one; Git and GitHub keep their own queues of waiting requests).
+  ConsentGate consent;
   // What github.um reaches (see GithubHost.hpp); the app fills in its hooks.
   GithubHost github;
   // What git.um reaches (see GitHost.hpp); the app fills in its hooks.
@@ -184,6 +189,9 @@ struct ExtHost
   CommandRegistry *command_registry = nullptr;
   // A window is closing: the host answers waiting for it are dropped.
   void ForgetWindow(void *window);
+  // The user's answer to a ConsentGate prompt for tasks or SQLite (Git and GitHub have their own
+  // prompts and Answer functions): what waited for it goes ahead or is refused.
+  void AnswerConsent(const std::string &plugin, Capability cap, bool granted);
 
   // Delivers the GitHub answers waiting for `window` to the plugins that asked,
   // as calls to their `onGithubResult`. Once per frame, main thread.

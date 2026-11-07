@@ -95,7 +95,7 @@ struct GhFixture
   {
     RefCnt<UmkaRunner> runner = RefCnt<UmkaRunner>::Make();
     runner->plugin_name = name;
-    runner->permissions = std::move(permissions);
+    runner->capabilities = CapsOf(permissions);
     assert(runner->Init("main.um", script));
     assert(UmkaHostApi::RegisterAllHostModules(*runner));
     assert(runner->Compile());
@@ -149,7 +149,7 @@ struct GhFixture
     RefCnt<LuaRunner> runner = RefCnt<LuaRunner>::Make();
     runner->self_ref = runner;
     runner->plugin_name = name;
-    runner->permissions = std::move(permissions);
+    runner->capabilities = CapsOf(permissions);
     assert(runner->Init(name));
     assert(runner->RegisterHostModules());
     assert(runner->LoadScript("main.lua", script));
@@ -178,15 +178,16 @@ struct GhFixture
 void test_github_manifest_permissions()
 {
   auto manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\nmain = \"main.um\"\npermissions = [\"github\", \"later\"]\n");
-  assert(manifest && manifest->permissions == (std::vector<std::string>{"github", "later"}));
+  // A name the host doesn't know ("later") is dropped when the manifest is parsed.
+  assert(manifest && manifest->capabilities == CapsOf({"github"}));
   manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\n");
-  assert(manifest && manifest->permissions.empty());
+  assert(manifest && manifest->capabilities.Empty());
   manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\npermissions = []\n");
-  assert(manifest && manifest->permissions.empty());
+  assert(manifest && manifest->capabilities.Empty());
 
   UmkaRunner runner;
-  runner.permissions = {"github"};
-  assert(runner.HasPermission("github") && !runner.HasPermission("Github") && !runner.HasPermission("fs"));
+  runner.capabilities = CapsOf({"github"});
+  assert(runner.Has(Capability::GITHUB) && !runner.Has(Capability::TASKS) && !runner.Has(Capability::FILES));
 }
 REGISTER_TEST(test_github_manifest_permissions);
 
@@ -421,11 +422,11 @@ void test_pr_stack_extension_in_both_modes()
   if (!script || !toml) TestSkip("not run from the repository root");
   auto manifest = ExtHost::ParseManifest(*toml);
   assert(manifest);
-  if (manifest->permissions != std::vector<std::string>{"github"}) TestSkip("pr-stack doesn't read GitHub in this version");
+  if (manifest->capabilities != CapsOf({"github"})) TestSkip("pr-stack doesn't read GitHub in this version");
 
   // with GitHub: the plan arrives after the user agrees
   GhFixture fx;
-  auto runner = fx.MakeRunner("pr-stack", manifest->permissions, script->c_str());
+  auto runner = fx.MakeRunner("pr-stack", CapNames(manifest->capabilities), script->c_str());
   fx.Call(runner, "planMerge", &fx.window_a);
   assert(fx.buffers.empty() && fx.asked == std::vector<std::string>{"pr-stack"});
   fx.host.Answer("pr-stack", true);
@@ -436,7 +437,7 @@ void test_pr_stack_extension_in_both_modes()
 
   // refused: told how to paste instead, then it falls back to the pasted text
   GhFixture refused;
-  auto again = refused.MakeRunner("pr-stack", manifest->permissions, script->c_str());
+  auto again = refused.MakeRunner("pr-stack", CapNames(manifest->capabilities), script->c_str());
   refused.Call(again, "planMerge", &refused.window_a);
   refused.host.Answer("pr-stack", false);
   assert(refused.Pump(&refused.window_a) == 1 && refused.buffers.empty());
@@ -562,12 +563,12 @@ void test_github_issues_extension()
   if (!script || !toml) TestSkip("not run from the repository root");
   auto manifest = ExtHost::ParseManifest(*toml);
   assert(manifest);
-  assert(manifest->permissions == std::vector<std::string>{"github"});
+  assert(manifest->capabilities == CapsOf({"github"}));
   assert(manifest->panels.size() == 1 && manifest->panels[0].id == "issues");
   assert(manifest->panels[0].render_fn == "renderIssues");
 
   GhFixture fx;
-  auto runner = fx.MakeRunner("github-issues", manifest->permissions, script->c_str());
+  auto runner = fx.MakeRunner("github-issues", CapNames(manifest->capabilities), script->c_str());
 
   // Refresh asks the user first, then the answer is held until they agree.
   fx.Enter(runner, &fx.window_a);
@@ -789,6 +790,7 @@ void test_reload_hosts_drops_old_script_answers()
   TaskRequest task;
   task.command = "echo";
   task.args = {"hi"};
+  AllowTasks(host.tasks, host.consent);
   assert(host.tasks.Submit(runner, window, task) > 0);
 
   host.ReloadHosts("p");

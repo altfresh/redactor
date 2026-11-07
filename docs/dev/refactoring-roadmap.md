@@ -48,7 +48,6 @@ Fixed:
   Requests now have per-method deadlines and come back once as `timed_out`. (Track 6)
 
 Open:
-- WASM host calls (`editor_insert_text`, `ui_*`) aren't checked against manifest permissions.
 - Text fields don't keep the keys they don't use. Opening the find box or clicking the REPL leaves
   the editor focused, so a key that neither the field nor a shortcut takes (Ctrl+L, or Ctrl+Alt+L
   now that its plugin shortcut is gated) still reaches the editor's own key handling behind it.
@@ -69,8 +68,9 @@ Open:
    for many views that must stay valid in one scope.
 2. **One core library.** Building `REDACTOR_CORE_SOURCES` once would save a full core compile per
    clean build, but unit_tests' `-UNDEBUG` would then turn on 23 asserts in the release app.
-3. **Plugin capabilities.** Should tasks and SQLite plugins get the consent prompt git and GitHub
-   plugins get? Should WASM plugins be held to their manifest at all?
+3. **Plugin capabilities.** Resolved: tasks and SQLite plugins get the consent prompt git and GitHub
+   plugins get, and WASM plugins are held to their manifest (`"editor"` for the `editor_*` imports,
+   `"ui"` for `ui_*` and toasts; a call without it is denied and logged).
 4. **SQLite twice.** Native `workbench.action.sqlite.*` commands and `extensions/sqlite` both exist.
    `SqlExtension` is only used by a test.
 5. **Validate on load.** For now: keep the file, clamp out-of-range values (unknown choices to the
@@ -98,8 +98,11 @@ registrations.
   One `ExtHost::ActivatePlugin(ext, reload)` for load and reload; the WASM, Umka, Lua and
   JavaScript branches in `Extension.cpp` are rows of a `PluginRuntime` table (extension, label,
   start function returning an entry caller).
-- Next: a `Capability` enum parsed once in `ParseManifest`, and one gate instead of four permission
-  styles (decision 3). M.
+- Done: a `Capability` enum parsed once in `ParseManifest` (`Ext/Capability.hpp`); every host asks
+  `runner.Has(Capability::X)`. Tasks and SQLite use the shared `ConsentGate`; WASM imports are gated
+  by the manifest (decision 3).
+- Next: move Git and GitHub's own grant maps and consent popups onto `ConsentGate` too, so there is
+  one prompt path. S-M.
 - Then: settle SQLite (decision 4). S.
 
 ### 3. Editor

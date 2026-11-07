@@ -48,14 +48,47 @@ namespace {
   }
 }
 
+static bool _Permitted(bool declared, const std::string &plugin)
+{
+  return declared && SqliteHostApi::consent &&
+         SqliteHostApi::consent->GrantOf(plugin, Capability::SQLITE) != ConsentGate::Grant::DENIED;
+}
+
+static SqliteHostApi::Access _Authorize(bool declared, const std::string &plugin, void *window)
+{
+  using Access = SqliteHostApi::Access;
+  if (!_Permitted(declared, plugin)) return Access::REFUSED;
+  switch (SqliteHostApi::consent->Request(window, plugin, Capability::SQLITE)) {
+  case ConsentGate::Grant::GRANTED: return Access::ALLOWED;
+  case ConsentGate::Grant::DENIED: return Access::REFUSED;
+  default: return Access::ASKING;
+  }
+}
+
 bool SqliteHostApi::Permitted(const UmkaRunner &runner)
 {
-  return runner.HasPermission("sqlite") || runner.HasPermission("database");
+  return _Permitted(runner.Has(Capability::SQLITE), runner.plugin_name);
 }
 
 bool SqliteHostApi::Permitted(const LuaRunner &runner)
 {
-  return runner.HasPermission("sqlite") || runner.HasPermission("database");
+  return _Permitted(runner.Has(Capability::SQLITE), runner.plugin_name);
+}
+
+SqliteHostApi::Access SqliteHostApi::Authorize(const UmkaRunner &runner, void *window)
+{
+  return _Authorize(runner.Has(Capability::SQLITE), runner.plugin_name, window);
+}
+
+SqliteHostApi::Access SqliteHostApi::Authorize(const LuaRunner &runner, void *window)
+{
+  return _Authorize(runner.Has(Capability::SQLITE), runner.plugin_name, window);
+}
+
+const char *SqliteHostApi::Refusal(Access access)
+{
+  if (access == Access::ASKING) return "Waiting for the user to allow this plugin to use SQLite; try again after they answer";
+  return "Permission denied: 'sqlite' or 'database' permission required, and the user must allow it";
 }
 
 int SqliteHostApi::Open(void *runner_ptr, const std::string &path, const std::string &workspace_root, std::string &err_out)

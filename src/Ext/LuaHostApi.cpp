@@ -1349,7 +1349,7 @@ static int Lua_GitActiveFile(lua_State *L)
   GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   RedactorWindow *win = ScriptHost::GetActiveWindow();
-  std::string path = (git && runner && runner->HasPermission("git")) ? git->ActiveRepoFile(runner->plugin_name, win) : "";
+  std::string path = (git && runner && runner->Has(Capability::GIT)) ? git->ActiveRepoFile(runner->plugin_name, win) : "";
   lua_pushlstring(L, path.data(), path.size());
   return 1;
 }
@@ -2363,7 +2363,7 @@ static int Lua_StorageReadText(lua_State *L)
   const char *key = luaL_checkstring(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   RedactorWindow *win = ScriptHost::GetActiveWindow();
   if (!ScriptHost::StorageHasKey(plugin_name, has_perm, key ? key : "", win)) {
     if (lua_gettop(L) >= 2) {
@@ -2384,7 +2384,7 @@ static int Lua_StorageWriteText(lua_State *L)
   const char *text = luaL_checkstring(L, 2);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   bool ok = ScriptHost::StorageWriteText(plugin_name, has_perm, key ? key : "", text ? text : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
@@ -2395,7 +2395,7 @@ static int Lua_StorageDeleteKey(lua_State *L)
   const char *key = luaL_checkstring(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   bool ok = ScriptHost::StorageDeleteKey(plugin_name, has_perm, key ? key : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
@@ -2406,7 +2406,7 @@ static int Lua_StorageHasKey(lua_State *L)
   const char *key = luaL_checkstring(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   bool ok = ScriptHost::StorageHasKey(plugin_name, has_perm, key ? key : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
@@ -2416,7 +2416,7 @@ static int Lua_StorageListKeys(lua_State *L)
 {
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   std::vector<std::string> keys = ScriptHost::StorageListKeys(plugin_name, has_perm, ScriptHost::GetActiveWindow());
   lua_createtable(L, (int)keys.size(), 0);
   for (size_t i = 0; i < keys.size(); ++i) {
@@ -3354,10 +3354,12 @@ static int Lua_SqlitePermitted(lua_State *L)
 static int Lua_SqliteOpen(lua_State *L)
 {
   RefCnt<LuaRunner> runner = GetCurrentRunner(L);
-  if (!runner || !SqliteHostApi::Permitted(*runner)) {
-    Doctor::LogWarning("sqlite: Lua plugin '%s' does not have 'sqlite' permission", runner ? runner->plugin_name.c_str() : "unknown");
+  SqliteHostApi::Access access = runner ? SqliteHostApi::Authorize(*runner, ScriptHost::GetActiveWindow())
+                                        : SqliteHostApi::Access::REFUSED;
+  if (access != SqliteHostApi::Access::ALLOWED) {
+    Doctor::LogWarning("sqlite: Lua plugin '%s' was not allowed to open a database", runner ? runner->plugin_name.c_str() : "unknown");
     lua_pushinteger(L, -1);
-    lua_pushstring(L, "Permission denied: 'sqlite' or 'database' permission required");
+    lua_pushstring(L, SqliteHostApi::Refusal(access));
     return 2;
   }
   const char *path = luaL_checkstring(L, 1);

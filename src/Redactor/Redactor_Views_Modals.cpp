@@ -518,6 +518,26 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
+    if (!window.capability_consents.empty()) {
+      const RedactorWindow::CapabilityConsent ask = window.capability_consents.front();
+      const bool tasks = ask.cap == Capability::TASKS;
+      int choice = Popup{
+        .icon = PopupIcon::WARNING,
+        .title = tasks ? "Allow running programs?" : "Allow SQLite access?",
+        .msg = tasks ? "The plugin \"" + ask.plugin + "\" wants to run programs on this computer\n"
+                       "(commands and scripts, in this project's folder).\n"
+                       "The permission lasts until Redactor is closed."
+                     : "The plugin \"" + ask.plugin + "\" wants to open and change SQLite database\n"
+                       "files. The permission lasts until Redactor is closed.",
+        .options = {"Allow", "Deny"},
+      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel);
+      if (choice == 0 || choice == 1) {
+        window.capability_consents.erase(window.capability_consents.begin());
+        window.popup_nav.selected = 1;
+        window.app->ext_host.AnswerConsent(ask.plugin, ask.cap, choice == 0);
+      }
+    }
+
     if (window.unsaved.changes) {
       switch (Popup{
         .icon = PopupIcon::WARNING,

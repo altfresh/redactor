@@ -6,6 +6,45 @@
 #include <functional>
 #include <cassert>
 #include <chrono>
+#include "Ext/Capability.hpp"
+#include "Ext/SqliteHostApi.hpp"
+#include "Ext/TaskHost.hpp"
+
+// A plugin's capabilities from the names its manifest would list (aliases work; unknown names
+// are dropped, as ParseManifest does), and the other way round.
+inline CapabilitySet CapsOf(const std::vector<std::string> &names)
+{
+  CapabilitySet caps;
+  for (const std::string &name : names) {
+    if (std::optional<Capability> cap = ParseCapability(name)) caps.Add(*cap);
+  }
+  return caps;
+}
+
+// Plugins may open SQLite databases: the user's "Allow" is given as soon as it is asked for.
+// For tests that aren't about consent. The gate lives for the whole run.
+inline void AllowSqlite()
+{
+  static ConsentGate gate;
+  gate.ask = [](void *, const std::string &plugin, Capability cap) { gate.Answer(plugin, cap, true); };
+  SqliteHostApi::consent = &gate;
+}
+
+// The same for tasks: `host` is told "Allow" as soon as the prompt would show.
+inline void AllowTasks(TaskHost &host, ConsentGate &gate)
+{
+  gate.ask = [&host](void *, const std::string &plugin, Capability) { host.Answer(plugin, true); };
+  host.consent = &gate;
+}
+
+inline std::vector<std::string> CapNames(CapabilitySet caps)
+{
+  std::vector<std::string> names;
+  for (int i = 0; i < (int)Capability::COUNT; i++) {
+    if (caps.Has((Capability)i)) names.push_back(CapabilityName((Capability)i));
+  }
+  return names;
+}
 
 struct TestCase
 {

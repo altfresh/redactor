@@ -168,7 +168,7 @@ auto GitHost::GrantOf(const std::string &plugin) const -> Grant
 
 bool GitHost::Permitted(const UmkaRunner &runner) const
 {
-  return Available() && runner.HasPermission("git") && GrantOf(runner.plugin_name) != Grant::DENIED;
+  return Available() && runner.Has(Capability::GIT) && GrantOf(runner.plugin_name) != Grant::DENIED;
 }
 
 bool GitHost::IsInsideRepo(std::string_view rel_path)
@@ -209,7 +209,7 @@ std::string GitHost::ActiveRepoFile(const std::string &plugin, void *window) con
 
 bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest request)
 {
-  if (!runner || !Available() || !runner->HasPermission("git")) return false;
+  if (!runner || !Available() || !runner->Has(Capability::GIT)) return false;
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
   umka_askers[pending.plugin] = runner;
@@ -242,12 +242,12 @@ bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest 
 
 bool GitHost::Permitted(const LuaRunner &runner) const
 {
-  return Available() && runner.HasPermission("git") && GrantOf(runner.plugin_name) != Grant::DENIED;
+  return Available() && runner.Has(Capability::GIT) && GrantOf(runner.plugin_name) != Grant::DENIED;
 }
 
 bool GitHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest request)
 {
-  if (!runner || !Available() || !runner->HasPermission("git")) return false;
+  if (!runner || !Available() || !runner->Has(Capability::GIT)) return false;
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
   lua_askers[pending.plugin] = runner;

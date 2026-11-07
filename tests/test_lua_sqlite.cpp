@@ -21,7 +21,7 @@ auto _SqliteRunner(const std::string &name, std::vector<std::string> permissions
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = name;
-  runner->permissions = std::move(permissions);
+  runner->capabilities = CapsOf(permissions); AllowSqlite();
   assert(runner->Init(name + ".lua"));
   assert(runner->RegisterHostModules());
   return runner;

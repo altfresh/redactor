@@ -297,7 +297,7 @@ void test_wasm_runner_lifecycle()
   WasmRunner runner;
 
   // Loading invalid data should return false
-  assert(!runner.LoadPlugin((TestTempDir("wasm_bad") / "nonexistent_plugin.wasm").string(), "bad_plugin"));
+  assert(!runner.LoadPlugin((TestTempDir("wasm_bad") / "nonexistent_plugin.wasm").string(), "bad_plugin", {}));
   assert(runner.plugins.empty());
 
   // CallFunction on non-existent plugin should return false
@@ -2128,7 +2128,7 @@ void test_plugin_manifest_panels()
     "[[panels]]\nid = \"nameless\"\nrender = \"renderNone\"\n"
     "[[panels]]\nid = \"plain\"\ntitle = \"Plain\"\nrender = \"renderPlain\"\n");
   assert(manifest);
-  assert(manifest->permissions.size() == 1 && manifest->permissions[0] == "storage");
+  assert(manifest->capabilities == CapsOf({"storage"}));
   assert(manifest->panels.size() == 2);
   assert(manifest->panels[0].id == "board");
   assert(manifest->panels[0].title == "Kanban");
@@ -3694,7 +3694,7 @@ void test_umka_storage_module()
 
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "test_plugin";
-  runner->permissions = {"storage"};
+  runner->capabilities = CapsOf({"storage"});
   ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
@@ -3849,7 +3849,7 @@ void test_lua_storage_module()
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   assert(runner->Init("lua_plugin"));
-  runner->permissions = {"storage"};
+  runner->capabilities = CapsOf({"storage"});
   assert(runner->RegisterHostModules());
   LuaHostApi::SetActiveRunner(runner);
 
@@ -4287,13 +4287,15 @@ void test_umka_tasks_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
   ScriptHost::SetTaskHost(&task_host);
   ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   // 1. Untrusted runner without "tasks" permission
   auto no_perm_runner = RefCnt<UmkaRunner>::Make();
   no_perm_runner->plugin_name = "untrusted_plugin";
-  no_perm_runner->permissions = {};
+  no_perm_runner->capabilities = CapsOf({});
   ScriptHost::SetActiveRunner(no_perm_runner);
 
   std::string no_perm_script = R"(
@@ -4324,7 +4326,7 @@ fn runNoPerm*() {
   // 2. Permitted runner
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "task_plugin";
-  runner->permissions = {"tasks"};
+  runner->capabilities = CapsOf({"tasks"});
   ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
@@ -4393,6 +4395,8 @@ void test_umka_tasks_stdin_and_bundled_umka()
   namespace fs = std::filesystem;
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
   task_host.umka_cli = Paths::BundledTool("umka");
   assert(!task_host.umka_cli.empty());  // built next to the test binary (CMake: umka-cli)
   ScriptHost::SetTaskHost(&task_host);
@@ -4409,7 +4413,7 @@ void test_umka_tasks_stdin_and_bundled_umka()
 
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "stdin_plugin";
-  runner->permissions = {"tasks"};
+  runner->capabilities = CapsOf({"tasks"});
   ScriptHost::SetActiveRunner(runner);
 
   fs::path dir = fs::temp_directory_path() / "test_tasks_stdin";
@@ -4502,11 +4506,13 @@ void test_umka_tasks_time_limit()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
   ScriptHost::SetTaskHost(&task_host);
   ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "limit_plugin";
-  runner->permissions = {"tasks"};
+  runner->capabilities = CapsOf({"tasks"});
   ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"UM(
@@ -4589,7 +4595,7 @@ fn run*(outside: str) {
   auto run_with = [&](std::vector<std::string> permissions) {
     auto runner = RefCnt<UmkaRunner>::Make();
     runner->plugin_name = "reader";
-    runner->permissions = permissions;
+    runner->capabilities = CapsOf(permissions);
     ScriptHost::SetActiveRunner(runner);
     assert(runner->Init("main.um", script));
     assert(UmkaHostApi::RegisterWorkspaceModule(*runner));
@@ -4669,7 +4675,7 @@ fn run*(dir: str) {
   auto run_with = [&](std::vector<std::string> permissions) {
     auto runner = RefCnt<UmkaRunner>::Make();
     runner->plugin_name = "courses";
-    runner->permissions = permissions;
+    runner->capabilities = CapsOf(permissions);
     ScriptHost::SetActiveRunner(runner);
     assert(runner->Init("main.um", script));
     assert(UmkaHostApi::RegisterWorkspaceModule(*runner));
@@ -4837,6 +4843,8 @@ void test_lua_tasks_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
   ScriptHost::SetTaskHost(&task_host);
   ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
@@ -4844,7 +4852,7 @@ void test_lua_tasks_module()
   auto no_perm = RefCnt<LuaRunner>::Make();
   no_perm->self_ref = no_perm;
   no_perm->plugin_name = "untrusted_lua";
-  no_perm->permissions = {};
+  no_perm->capabilities = CapsOf({});
   assert(no_perm->Init("no_perm.lua"));
   assert(no_perm->RegisterHostModules());
   LuaHostApi::SetActiveRunner(no_perm);
@@ -4865,7 +4873,7 @@ void test_lua_tasks_module()
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "lua_task_plugin";
-  runner->permissions = {"tasks"};
+  runner->capabilities = CapsOf({"tasks"});
   assert(runner->Init("tasks.lua"));
   assert(runner->RegisterHostModules());
   LuaHostApi::SetActiveRunner(runner);
@@ -4958,12 +4966,14 @@ void test_script_task_timeout_default_and_cap()
   // The Lua binding passes timeout_ms = 0 through the same builder: the task
   // still runs to completion under the default deadline.
   TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
   ScriptHost::SetTaskHost(&task_host);
   ScriptHost::SetActiveWindow(reinterpret_cast<RedactorWindow *>(0x1), {}, {}, {}, {});
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "lua_task_timeout_zero";
-  runner->permissions = {"tasks"};
+  runner->capabilities = CapsOf({"tasks"});
   assert(runner->Init("timeout_zero.lua"));
   assert(runner->RegisterHostModules());
   LuaHostApi::SetActiveRunner(runner);
@@ -4988,6 +4998,8 @@ void test_lua_async_process_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
   ScriptHost::SetTaskHost(&task_host);
   ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
@@ -4995,7 +5007,7 @@ void test_lua_async_process_module()
   auto no_perm = RefCnt<LuaRunner>::Make();
   no_perm->self_ref = no_perm;
   no_perm->plugin_name = "async_untrusted";
-  no_perm->permissions = {};
+  no_perm->capabilities = CapsOf({});
   assert(no_perm->Init("async_no_perm.lua"));
   assert(no_perm->RegisterHostModules());
   LuaHostApi::SetActiveRunner(no_perm);
@@ -5018,7 +5030,7 @@ void test_lua_async_process_module()
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "async_plugin";
-  runner->permissions = {"tasks"};
+  runner->capabilities = CapsOf({"tasks"});
   assert(runner->Init("async.lua"));
   assert(runner->RegisterHostModules());
   LuaHostApi::SetActiveRunner(runner);
@@ -5512,7 +5524,7 @@ void test_umka_sqlite_module()
   // 1. Permission check: runner without "sqlite" permission
   {
     UmkaRunner unpermitted;
-    unpermitted.permissions = {};
+    unpermitted.capabilities = CapsOf({});
     std::string unpermitted_script = R"(
       import "sqlite.um"
       fn runTest*(): bool {
@@ -5530,7 +5542,7 @@ void test_umka_sqlite_module()
   // 2. Permitted runner
   {
     UmkaRunner runner;
-    runner.permissions = {"sqlite"};
+    runner.capabilities = CapsOf({"sqlite"}); AllowSqlite();
     std::string script = R"(
       import (
         "sqlite.um"
@@ -5630,7 +5642,7 @@ void test_lua_sqlite_module()
     auto unpermitted = RefCnt<LuaRunner>::Make();
     unpermitted->self_ref = unpermitted;
     unpermitted->plugin_name = "test_unpermitted_sqlite";
-    unpermitted->permissions = {};
+    unpermitted->capabilities = CapsOf({});
     assert(unpermitted->Init("unpermitted.lua"));
     assert(unpermitted->RegisterHostModules());
     LuaHostApi::SetActiveRunner(unpermitted);
@@ -5657,7 +5669,7 @@ void test_lua_sqlite_module()
     auto runner = RefCnt<LuaRunner>::Make();
     runner->self_ref = runner;
     runner->plugin_name = "test_lua_sqlite";
-    runner->permissions = {"sqlite"};
+    runner->capabilities = CapsOf({"sqlite"}); AllowSqlite();
     assert(runner->Init("sqlite_test.lua"));
     assert(runner->RegisterHostModules());
     LuaHostApi::SetActiveRunner(runner);
@@ -5838,8 +5850,8 @@ void test_sqlite_extension_manifest()
   assert(manifest->main_script == "main.um");
 
   // Permissions: sqlite, storage
-  assert(std::find(manifest->permissions.begin(), manifest->permissions.end(), "sqlite") != manifest->permissions.end());
-  assert(std::find(manifest->permissions.begin(), manifest->permissions.end(), "storage") != manifest->permissions.end());
+  assert(manifest->capabilities.Has(Capability::SQLITE));
+  assert(manifest->capabilities.Has(Capability::STORAGE));
 
   // Panels
   assert(manifest->panels.size() == 1);
@@ -5870,7 +5882,7 @@ void test_sqlite_extension_apis_and_query_csv()
   // Test Umka query and getTableColumns APIs
   UmkaRunner runner;
   runner.plugin_name = "test_sqlite_apis";
-  runner.permissions = {"sqlite"};
+  runner.capabilities = CapsOf({"sqlite"}); AllowSqlite();
   ScriptHost::SetActiveRunner(RefCnt<UmkaRunner>::Make());
 
   std::string script = R"(
@@ -5925,7 +5937,7 @@ void test_sqlite_extension_full_workflow()
 {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "sqlite";
-  runner->permissions = {"sqlite", "storage"};
+  runner->capabilities = CapsOf({"sqlite", "storage"}); AllowSqlite();
   ScriptHost::SetActiveRunner(runner);
 
   std::string main_script_content = FS::ReadRawFileString("extensions/sqlite/main.um").value_or("");
@@ -6031,8 +6043,8 @@ void test_wasm_probe_plugin_edits_the_editor()
 {
   std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
   WasmRunner runner;
-  assert(runner.LoadPlugin(probe, "probe"));
-  assert(!runner.LoadPlugin("/no/such/plugin.wasm", "missing"));
+  assert(runner.LoadPlugin(probe, "probe", CapsOf({"editor", "ui"})));
+  assert(!runner.LoadPlugin("/no/such/plugin.wasm", "missing", {}));
 
   Buffer buf;
   buf.Insert({0, 0}, "first\nsecond\nthird");
@@ -6056,11 +6068,54 @@ void test_wasm_probe_plugin_edits_the_editor()
 }
 REGISTER_TEST(test_wasm_probe_plugin_edits_the_editor);
 
+// The WASM imports are held to the manifest: without "editor" the editor_* imports do nothing
+// and return their failure value, without "ui" no widget is built.
+void test_wasm_imports_need_manifest_capabilities()
+{
+  std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
+  WasmRunner runner;
+  assert(runner.LoadPlugin(probe, "nothing", {}));
+  assert(runner.LoadPlugin(probe, "ui_only", CapsOf({"ui"})));
+  assert(runner.LoadPlugin(probe, "editor_only", CapsOf({"editor"})));
+
+  Buffer buf;
+  buf.Insert({0, 0}, "first\nsecond\nthird");
+  TestEditorFixture fx{&buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(fx);
+  const std::string original = "first\nsecond\nthird";
+
+  // The call itself runs; the editor imports inside it are refused, so nothing is inserted.
+  assert(runner.CallFunction("nothing", "insert_line_count"));
+  assert(runner.CallFunction("ui_only", "insert_line_count"));
+  assert(runner.CallFunction("ui_only", "copy_line_one_to_top"));
+  assert(buf.GetRange(buf.GetWholeRange()) == original);
+  // With "editor" the same export edits.
+  assert(runner.CallFunction("editor_only", "insert_line_count"));
+  assert(buf.GetRange(buf.GetWholeRange()) == "3" + original);
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
+
+  // No "ui": no widgets, so the panel has no root. With it, the panel builds.
+  for (const char *plugin : {"nothing", "editor_only"}) {
+    ScriptHost::SetCurrentPanel("probe.panel");
+    runner.CallFunction(plugin, "build_panel");
+    DeclarativeWidget root;
+    assert(!ScriptHost::TakePanelRoot(root));
+    ScriptHost::SetCurrentPanel("");
+  }
+  ScriptHost::SetCurrentPanel("probe.panel");
+  assert(runner.CallFunction("ui_only", "build_panel"));
+  DeclarativeWidget root;
+  assert(ScriptHost::TakePanelRoot(root));
+  ScriptHost::SetCurrentPanel("");
+  assert(root.kind == WidgetKind::COLUMN);
+}
+REGISTER_TEST(test_wasm_imports_need_manifest_capabilities);
+
 void test_wasm_probe_plugin_builds_a_panel()
 {
   std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
   WasmRunner runner;
-  assert(runner.LoadPlugin(probe, "probe"));
+  assert(runner.LoadPlugin(probe, "probe", CapsOf({"editor", "ui"})));
 
   // The root goes to the panel being rendered.
   ScriptHost::SetCurrentPanel("probe.panel");
@@ -6093,6 +6148,7 @@ version = "1.0.0"
 description = "WASM panel probe"
 author = "test"
 main = "redactor_probe.wasm"
+permissions = ["editor", "ui"]
 
 [[panels]]
 id = "preview"
@@ -6134,6 +6190,7 @@ version = "1.0.0"
 description = "WASM event and modal probe"
 author = "test"
 main = "redactor_probe.wasm"
+permissions = ["editor", "ui"]
 
 [[panels]]
 id = "preview"
@@ -6147,7 +6204,7 @@ void test_wasm_export_calls_take_strings()
 {
   std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
   WasmRunner runner;
-  assert(runner.LoadPlugin(probe, "probe"));
+  assert(runner.LoadPlugin(probe, "probe", CapsOf({"editor", "ui"})));
   assert(runner.HasFunction("probe", "on_panel_event"));
   assert(!runner.HasFunction("probe", "no_such_export"));
 
@@ -6234,3 +6291,135 @@ void test_wasm_modal_result_reaches_callback()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_wasm_modal_result_reaches_callback);
+
+// ---- Capabilities and consent ----
+
+void test_capabilities_parse_once_from_the_manifest()
+{
+  auto manifest = ExtHost::ParseManifest(
+    "[plugin]\nname = \"p\"\npermissions = [\"process\", \"database\", \"git\", \"nonsense\"]\n");
+  assert(manifest);
+  // The old aliases are the same capabilities; an unknown name is dropped.
+  assert(manifest->capabilities == (CapabilitySet{Capability::TASKS, Capability::SQLITE, Capability::GIT}));
+  assert(!manifest->capabilities.Has(Capability::GITHUB));
+  assert(!ParseCapability("Git") && !ParseCapability(""));
+  for (int i = 0; i < (int)Capability::COUNT; i++) {
+    assert(ParseCapability(CapabilityName((Capability)i)) == (Capability)i);
+  }
+}
+REGISTER_TEST(test_capabilities_parse_once_from_the_manifest);
+
+void test_tasks_ask_the_user_before_the_first_task()
+{
+  void *win = reinterpret_cast<void *>(0x1);
+  TaskHost host;
+  ConsentGate gate;
+  host.consent = &gate;
+  gate.trusted.insert("shipped");
+  std::vector<std::string> asked;
+  gate.ask = [&](void *, const std::string &plugin, Capability cap) {
+    asked.push_back(plugin + ":" + CapabilityName(cap));
+  };
+  auto make = [](const char *name, std::vector<std::string> perms) {
+    auto runner = RefCnt<UmkaRunner>::Make();
+    runner->plugin_name = name;
+    runner->capabilities = CapsOf(perms);
+    return runner;
+  };
+  std::map<int, TaskResult> results;
+  auto pump = [&] { host.Pump(win, [&](const RefCnt<UmkaRunner> &, const TaskResult &r) { results[r.task_id] = r; }); };
+  TaskRequest request;
+  request.command = "echo";
+  request.args = {"hi"};
+
+  // Not declared: refused outright, the user isn't bothered.
+  auto undeclared = make("undeclared", {});
+  assert(host.Submit(undeclared, win, request) == 0 && asked.empty());
+
+  // First task of a declared plugin: the user is asked once, and the task waits for the answer.
+  auto asker = make("asker", {"tasks"});
+  int first = host.Submit(asker, win, request);
+  int second = host.Submit(asker, win, request);
+  assert(first > 0 && second > 0 && asked == std::vector<std::string>{"asker:tasks"});
+  pump();
+  assert(results.empty());
+
+  // "Deny": both are answered as refused, and later tasks are refused (no id) without another prompt.
+  host.Answer("asker", false);
+  assert(host.Submit(asker, win, request) == 0);
+  pump();
+  assert(results.size() == 2 && asked.size() == 1);
+  for (int id : {first, second}) {
+    assert(results[id].exit_code == -1 && results[id].output.find("did not allow") != std::string::npos);
+  }
+  assert(!host.Permitted(*asker));
+
+  // "Allow": what waited runs.
+  results.clear();
+  auto friendly = make("friendly", {"tasks"});
+  int waiting = host.Submit(friendly, win, request);
+  assert(asked.size() == 2);
+  host.Answer("friendly", true);
+  pump();
+  assert(results.size() == 1 && results[waiting].exit_code == 0 && results[waiting].output.find("hi") != std::string::npos);
+
+  // A plugin that ships with the app isn't asked.
+  results.clear();
+  auto shipped_runner = make("shipped", {"process"});
+  int shipped = host.Submit(shipped_runner, win, request);
+  pump();
+  assert(asked.size() == 2 && results[shipped].exit_code == 0);
+
+  // With nobody to show the prompt to, the plugin is refused.
+  results.clear();
+  gate.ask = [&](void *, const std::string &plugin, Capability) { host.Answer(plugin, false); };
+  auto nowhere_runner = make("nowhere", {"tasks"});
+  int nowhere = host.Submit(nowhere_runner, win, request);
+  pump();
+  assert(results[nowhere].exit_code == -1);
+}
+REGISTER_TEST(test_tasks_ask_the_user_before_the_first_task);
+
+void test_sqlite_asks_the_user_before_the_first_open()
+{
+  void *win = reinterpret_cast<void *>(0x1);
+  ConsentGate gate;
+  ConsentGate *previous = SqliteHostApi::consent;
+  SqliteHostApi::consent = &gate;
+  std::vector<std::string> asked;
+  gate.ask = [&](void *, const std::string &plugin, Capability) { asked.push_back(plugin); };
+
+  UmkaRunner undeclared;
+  undeclared.plugin_name = "undeclared";
+  assert(SqliteHostApi::Authorize(undeclared, win) == SqliteHostApi::Access::REFUSED && asked.empty());
+
+  UmkaRunner db;
+  db.plugin_name = "db";
+  db.capabilities = CapsOf({"database"});
+  // The call is synchronous, so the first one starts the prompt and is turned away.
+  assert(SqliteHostApi::Authorize(db, win) == SqliteHostApi::Access::ASKING);
+  assert(SqliteHostApi::Authorize(db, win) == SqliteHostApi::Access::ASKING && asked.size() == 1);
+  assert(SqliteHostApi::Permitted(db));
+  gate.Answer("db", Capability::SQLITE, true);
+  assert(SqliteHostApi::Authorize(db, win) == SqliteHostApi::Access::ALLOWED);
+
+  LuaRunner lua;
+  lua.plugin_name = "lua-db";
+  lua.capabilities = CapsOf({"sqlite"});
+  assert(SqliteHostApi::Authorize(lua, win) == SqliteHostApi::Access::ASKING);
+  gate.Answer("lua-db", Capability::SQLITE, false);
+  assert(SqliteHostApi::Authorize(lua, win) == SqliteHostApi::Access::REFUSED && !SqliteHostApi::Permitted(lua));
+
+  // A window that closed while asking: the next one asks again.
+  UmkaRunner late;
+  late.plugin_name = "late";
+  late.capabilities = CapsOf({"sqlite"});
+  assert(SqliteHostApi::Authorize(late, win) == SqliteHostApi::Access::ASKING);
+  gate.Withdraw("late", Capability::SQLITE);
+  assert(SqliteHostApi::Authorize(late, win) == SqliteHostApi::Access::ASKING && asked.size() == 4);
+
+  SqliteHostApi::consent = nullptr;
+  assert(!SqliteHostApi::Permitted(db) && SqliteHostApi::Authorize(db, win) == SqliteHostApi::Access::REFUSED);
+  SqliteHostApi::consent = previous;
+}
+REGISTER_TEST(test_sqlite_asks_the_user_before_the_first_open);

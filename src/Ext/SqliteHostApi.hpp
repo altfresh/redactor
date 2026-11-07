@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/RefCnt.hpp"
+#include "Capability.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/Owned.hpp"
 #include "sqlite3.h"
@@ -61,8 +62,22 @@ struct SqliteColumnDef {
 };
 
 struct SqliteHostApi {
+  // The user's consent, set by the app. Null: nobody can be asked, so nothing is allowed.
+  static inline ConsentGate *consent = nullptr;
+
+  // Declared in the manifest and not refused by the user. The handle functions check this: a
+  // plugin only has handles after Authorize let it open one.
   static bool Permitted(const UmkaRunner &runner);
   static bool Permitted(const LuaRunner &runner);
+
+  // What open() asks first. The calls are synchronous, so the first one that finds the user
+  // unasked starts the prompt and is turned away (ASKING); the plugin can try again after the
+  // answer. REFUSED: not declared, or the user said no.
+  enum class Access { ALLOWED, ASKING, REFUSED };
+  static Access Authorize(const UmkaRunner &runner, void *window);
+  static Access Authorize(const LuaRunner &runner, void *window);
+  // The error text for an Access other than ALLOWED.
+  static const char *Refusal(Access access);
 
   // Opens or creates a SQLite database. Relative paths resolve against workspace_root.
   // Returns handle > 0 on success, or -1 on error.

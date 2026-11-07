@@ -1,4 +1,5 @@
 #pragma once
+#include "Capability.hpp"
 #include "umka_api.h"
 #include <string>
 #include <vector>
@@ -33,11 +34,8 @@ struct UmkaRunner {
   // set by ExtHost before the host modules are registered. Host functions that
   // reach outside the editor look here, never at anything the script says.
   std::string plugin_name;
-  std::vector<std::string> permissions;
-  bool HasPermission(const std::string &name) const {
-    for (const std::string &p : permissions) if (p == name) return true;
-    return false;
-  }
+  CapabilitySet capabilities;
+  bool Has(Capability cap) const { return capabilities.Has(cap); }
   bool compiled = false;
   bool compile_attempted = false;
   std::string last_error;
