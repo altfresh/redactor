@@ -6,6 +6,7 @@
 #include "UmkaExtension.cpp"
 #include "WasmRunner.cpp"
 #include "UmkaRunner.cpp"
+#include "ScriptHost.cpp"
 #include "UmkaHostApi.cpp"
 #include "UmkaDataApi.cpp"
 #include "GithubHost.cpp"

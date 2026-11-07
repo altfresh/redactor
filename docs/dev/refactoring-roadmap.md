@@ -81,8 +81,10 @@ registrations.
 - Done: shared task request builder (#491), shared git request builders (#492), shared git and
   GitHub payload parsers (`ParseGit*Text`, `ParseGithub*Text`), which Umka and JS now have too.
 - Done: the shared statics moved out of `UmkaHostApi` into `ScriptHost`; Lua, QuickJS and WASM no
-  longer include the Umka binding header. The definitions still sit in `UmkaHostApi.cpp`.
-- Next: move those definitions into their own `ScriptHost.cpp`. S.
+  longer include the Umka binding header.
+- Done: the `ScriptHost` definitions live in `src/Ext/ScriptHost.cpp`; `UmkaHostApi.cpp` keeps only
+  the Umka trampolines and module registrations. The state both sides use (`g_call`, the open-diff,
+  open-folder and course-dir hooks, `CursorA/B`) is declared in `ScriptHostInternal.hpp`.
 - Then: route WASM's editor and UI hosts through the same layer. The manifest gate is in place
   (track 2). M.
 
