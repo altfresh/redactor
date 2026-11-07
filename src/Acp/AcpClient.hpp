@@ -9,7 +9,7 @@
 #include "Basics/Box.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
-#include "LSP/JsonRpc.hpp"
+#include "Rpc/JsonRpc.hpp"
 #include "UsageHistory.hpp"
 #include <chrono>
 #include <deque>

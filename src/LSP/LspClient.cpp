@@ -1,7 +1,7 @@
 #include "LSP/LspClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "LSP/JsonReader.hpp"
-#include "LSP/JsonRpc.hpp"
+#include "Rpc/JsonRpc.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <algorithm>

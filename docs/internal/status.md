@@ -457,7 +457,7 @@ Remaining before a public release:
 |------|-------|----------|
 | Tree-sitter | Whole-document re-highlight per edit | `src/Ext/Treesitter.cpp` (#146) |
 | LSP client | One result slot per request kind, no request-id matching | `src/LSP/LspClient.cpp` (#147) |
-| LSP I/O | Message headers are read one byte at a time, polling with `SDL_Delay(1)` | `src/LSP/JsonRpc.cpp` |
+| LSP I/O | Message headers are read one byte at a time, polling with `SDL_Delay(1)` | `src/Rpc/JsonRpc.cpp` |
 | Text engine | Cursor/point to screen mapping scans all wrap rows linearly; rows are ordered, so binary search would do | `src/TextEngine/TextEngine.cpp` |
 | Large files | `RedactorWindow.cpp` (~3.4k lines), `Redactor_Views.cpp` (~3.0k), `Editor.cpp` (~2.5k) | #148 |
 | Shortcuts | `Shortcut`/`ShortcutView` registry is display-only and duplicates the command registry's `default_shortcut` | `src/Redactor/Shortcut.cpp` |

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "LSP/ErrCtx.hpp"
-#include "LSP/JsonRpc.hpp"
+#include "Rpc/JsonRpc.hpp"
 #include <functional>
 #include <optional>
 #include <unordered_map>
