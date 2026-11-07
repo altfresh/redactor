@@ -280,6 +280,41 @@ void test_app_input_layers_order_and_leftover_keys()
 }
 REGISTER_TEST(test_app_input_layers_order_and_leftover_keys);
 
+// A chord that only starts a sequence (emacs's Ctrl+X) is a focused text
+// field's own key: Ctrl+X cuts in the REPL line instead of waiting for a second
+// key. With the editor focused it still starts the sequence.
+void test_app_sequence_prefix_reaches_focused_field()
+{
+  const std::string text = "hello world\nsecond line\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  Editor *ed = _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+  t.app->config.keybindings["workbench.action.saveFile"] = "Ctrl+X Ctrl+S";
+  assert(w.Keys().pending.empty());
+
+  w.dap_repl_input.focused = true;
+  w.dap_repl_input.buf = "abc";
+  w.dap_repl_input.sel_start = 0;
+  w.dap_repl_input.cursor = 3;
+  assert(w.TextFieldHasKeys());
+  SDL_SetModState(SDL_KMOD_CTRL); // TextInput reads the modifiers from SDL itself
+  t.Key(SDLK_X, SDL_KMOD_CTRL);
+  SDL_SetModState(SDL_KMOD_NONE);
+  t.Frames(2);
+  assert(w.dap_repl_input.buf.empty());
+  assert(w.Keys().pending.empty());
+  assert(TestApp::Text(*ed) == text);
+
+  // Editor focused: the prefix waits for its second key.
+  w.dap_repl_input.focused = false;
+  ed->is_focused = true;
+  assert(!w.TextFieldHasKeys());
+  t.Key(SDLK_X, SDL_KMOD_CTRL);
+  t.Frames(2);
+  assert(w.Keys().pending.size() == 1);
+}
+REGISTER_TEST(test_app_sequence_prefix_reaches_focused_field);
+
 #if REDACTOR_QUICKJS
 // The find bar's whole-word and regex toggles narrow the matches, an invalid
 // pattern says so, and Replace All uses the groups of a regex match (#460).
