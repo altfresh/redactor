@@ -474,61 +474,39 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
 
     window.pr_view.dialog.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel);
 
-    if (window.github_consent.open) {
-      switch (Popup{
-        .icon = PopupIcon::WARNING,
-        .title = "Allow GitHub access?",
-        .msg = "The plugin \"" + window.github_consent.plugin + "\" wants to read this project's open pull\n"
-               "requests and issues from GitHub, using the gh tool. It can't run other commands\n"
-               "or merge anything. The permission lasts until Redactor is closed.",
-        .options = {"Allow", "Deny"},
-      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
-      case 0:
-        window.github_consent.open = false;
-        window.popup_nav.selected = 1;
-        window.app->ext_host.github.Answer(window.github_consent.plugin, true);
-        break;
-      case 1:
-        window.github_consent.open = false;
-        window.popup_nav.selected = 1;
-        window.app->ext_host.github.Answer(window.github_consent.plugin, false);
-        break;
-      }
-    }
-
-    if (window.git_consent.open) {
-      switch (Popup{
-        .icon = PopupIcon::WARNING,
-        .title = "Allow Git access?",
-        .msg = "The plugin \"" + window.git_consent.plugin + "\" wants to access this project's Git\n"
-               "repository to view status, stage, commit, or manage branches and stashes.\n"
-               "The permission lasts until Redactor is closed.",
-        .options = {"Allow", "Deny"},
-      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
-      case 0:
-        window.git_consent.open = false;
-        window.popup_nav.selected = 1;
-        window.app->ext_host.git.Answer(window.git_consent.plugin, true);
-        break;
-      case 1:
-        window.git_consent.open = false;
-        window.popup_nav.selected = 1;
-        window.app->ext_host.git.Answer(window.git_consent.plugin, false);
-        break;
-      }
-    }
-
     if (!window.capability_consents.empty()) {
       const RedactorWindow::CapabilityConsent ask = window.capability_consents.front();
-      const bool tasks = ask.cap == Capability::TASKS;
+      const std::string who = "The plugin \"" + ask.plugin + "\" wants to ";
+      std::string title, msg;
+      switch (ask.cap) {
+      case Capability::GITHUB:
+        title = "Allow GitHub access?";
+        msg = who + "read this project's open pull\n"
+              "requests and issues from GitHub, using the gh tool. It can't run other commands\n"
+              "or merge anything. The permission lasts until Redactor is closed.";
+        break;
+      case Capability::GIT:
+        title = "Allow Git access?";
+        msg = who + "access this project's Git\n"
+              "repository to view status, stage, commit, or manage branches and stashes.\n"
+              "The permission lasts until Redactor is closed.";
+        break;
+      case Capability::TASKS:
+        title = "Allow running programs?";
+        msg = who + "run programs on this computer\n"
+              "(commands and scripts, in this project's folder).\n"
+              "The permission lasts until Redactor is closed.";
+        break;
+      default:
+        title = "Allow SQLite access?";
+        msg = who + "open and change SQLite database\n"
+              "files. The permission lasts until Redactor is closed.";
+        break;
+      }
       int choice = Popup{
         .icon = PopupIcon::WARNING,
-        .title = tasks ? "Allow running programs?" : "Allow SQLite access?",
-        .msg = tasks ? "The plugin \"" + ask.plugin + "\" wants to run programs on this computer\n"
-                       "(commands and scripts, in this project's folder).\n"
-                       "The permission lasts until Redactor is closed."
-                     : "The plugin \"" + ask.plugin + "\" wants to open and change SQLite database\n"
-                       "files. The permission lasts until Redactor is closed.",
+        .title = title,
+        .msg = msg,
         .options = {"Allow", "Deny"},
       }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel);
       if (choice == 0 || choice == 1) {

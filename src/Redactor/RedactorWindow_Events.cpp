@@ -1444,7 +1444,7 @@ bool RedactorWindow::DispatchKey(const SDL_KeyboardEvent &key)
 
 bool RedactorWindow::IsPopupOpen() const
 {
-  return this->pr_view.dialog.Open() || this->github_consent.open || this->git_consent.open || !this->capability_consents.empty() || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open || this->save_conflict;
+  return this->pr_view.dialog.Open() || !this->capability_consents.empty() || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open || this->save_conflict;
 }
 
 

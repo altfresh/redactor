@@ -53,6 +53,7 @@ fn onGithubResult*(kind: str, reqId: int, payload: str) {
 struct GhFixture
 {
   GithubHost host;
+  ConsentGate consent;
   PrConfig cfg;
   int reads = 0;
   std::vector<std::string> asked;  // plugins the user was asked about
@@ -63,7 +64,8 @@ struct GhFixture
   {
     host.config = &cfg;
     host.cwd_of = [](void *) { return std::string("."); };
-    host.ask_consent = [this](void *, const std::string &plugin) { asked.push_back(plugin); };
+    host.consent = &consent;
+    consent.ask = [this](void *, const std::string &plugin, Capability) { asked.push_back(plugin); };
     host.read = [this](const PrConfig &, const std::string &, PrRepo &repo, std::vector<PrInfo> &prs) {
       reads++;
       repo = {"o/r", "main"};
@@ -242,7 +244,7 @@ void test_github_denied_runs_nothing()
 
   // nobody to ask counts as no
   GhFixture quiet;
-  quiet.host.ask_consent = nullptr;
+  quiet.consent.ask = nullptr;
   auto other = quiet.MakeRunner("q", {"github"});
   quiet.Call(other, "startList", &quiet.window_a);
   assert(quiet.reads == 0 && quiet.Pump(&quiet.window_a) == 1 && quiet.buffers.back().rfind("denied|", 0) == 0);
@@ -767,7 +769,8 @@ void test_reload_hosts_drops_old_script_answers()
   host.github.config = &fx.cfg;
   host.github.read = fx.host.read;
   host.github.cwd_of = fx.host.cwd_of;
-  host.github.ask_consent = fx.host.ask_consent;
+  host.github.consent = &host.consent;
+  host.consent.ask = fx.consent.ask;
 
   int window_storage = 0;
   void *window = &window_storage;

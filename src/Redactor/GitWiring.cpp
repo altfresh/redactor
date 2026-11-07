@@ -8,8 +8,10 @@
 // from the app, and how the user is asked.
 void WireGitHost(RedactorApp &app)
 {
-  // The Source Control panel ships with Redactor, so it isn't asked about.
-  app.ext_host.git.trusted_plugins = {"git"};
+  // The Source Control panel ships with Redactor, so it isn't asked about (the prompt itself
+  // is the shared ConsentGate's, wired in WireGithubHost).
+  app.ext_host.consent.trusted.insert("git");
+  app.ext_host.git.consent = &app.ext_host.consent;
   app.ext_host.git.pool = &app.job_pool;
   // The window's open folder; none without one (git is then refused there).
   app.ext_host.git.cwd_of = [](void *w) -> std::string {
@@ -34,15 +36,5 @@ void WireGitHost(RedactorApp &app)
     if (!window) return;
     TryOpenFile(*window, abs_path);
     if (Editor *editor = window->GetEditor()) editor->JumpToHunk(true);
-  };
-  app.ext_host.git.ask_consent = [&app](void *w, const std::string &plugin) {
-    RedactorWindow *window = (RedactorWindow *)w;
-    if (!window) {
-      app.ext_host.git.Answer(plugin, false);
-      return;
-    }
-    window->git_consent.open = true;
-    window->git_consent.plugin = plugin;
-    window->popup_nav.selected = 1; // Default to Deny
   };
 }

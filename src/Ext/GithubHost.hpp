@@ -4,6 +4,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include "AsyncHostQueue.hpp"
+#include "Capability.hpp"
 #include "Services/GhCli.hpp"
 #include "UmkaRunner.hpp"
 
@@ -48,7 +49,7 @@ struct GithubResult
 struct GithubHost
 {
   using Reader = std::function<PrError(const PrConfig &, const std::string &cwd, PrRepo &, std::vector<PrInfo> &)>;
-  enum class Grant { UNASKED, ASKING, GRANTED, DENIED };
+  using Grant = ConsentGate::Grant;
 
   using IssueReader = std::function<PrError(const PrConfig &, const std::string &cwd, PrRepo &, std::vector<IssueInfo> &)>;
 
@@ -58,9 +59,9 @@ struct GithubHost
   const PrConfig *config = nullptr;
   AsyncJobPool *pool = nullptr; // null: run the reads inline (tests)
   std::function<std::string(void *window)> cwd_of;
-  // Shows the user "plugin X wants to read this project's pull requests and issues"; the answer
-  // comes back through Answer(). Left null, nobody is asking and nothing runs.
-  std::function<void(void *window, const std::string &plugin)> ask_consent;
+  // The user's consent, asked at a plugin's first GitHub request (see ConsentGate). Null: nobody
+  // can be asked and every request is refused.
+  ConsentGate *consent = nullptr;
 
   GithubHost();
   ~GithubHost();
@@ -73,6 +74,7 @@ struct GithubHost
   // False when the plugin hasn't declared the permission (nothing is queued).
   bool Submit(const RefCnt<UmkaRunner> &runner, void *window, GithubRequest request);
   bool Submit(const RefCnt<LuaRunner> &runner, void *window, GithubRequest request);
+  // The user's answer to the consent prompt: what waited for it starts, or is refused.
   void Answer(const std::string &plugin, bool granted);
   // The plugin was reloaded: answers still on their way are for the old script.
   void Reload(const std::string &plugin);
@@ -92,8 +94,8 @@ private:
   // Answers come back on the main thread, from the pool's completion callback.
   Queue queue{"GitHub", AnswerThread::MAIN_THREAD};
   std::vector<Pending> waiting_for_consent;
-  std::unordered_map<std::string, Grant> grants;
 
+  void Dispatch(Pending pending);
   void Start(Pending pending);
 };
 
