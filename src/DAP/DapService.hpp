@@ -52,6 +52,8 @@ struct DapService {
   std::vector<DapThread> threads;
   std::vector<DapStackFrame> stack_frames;
   std::vector<DapScope> scopes;
+  // Pre-order tree flattened for display: a variable's children follow it,
+  // one level deeper (DapVariable::depth).
   std::vector<DapVariable> variables;
   std::vector<std::string> console_output;
 
@@ -91,6 +93,13 @@ struct DapService {
 
   // Inspection
   void SelectStackFrame(int frame_id);
+  // Expands the variable at index (asks the adapter for its children) or
+  // collapses it. Does nothing for a variable without children.
+  void ToggleVariable(UZ index);
+  // A variables reply for `ref`: a scope's variables go at the top level, a
+  // variable's children right below it. Replies for something collapsed or
+  // gone since the request are dropped.
+  void ApplyVariables(int ref, std::vector<DapVariable> list);
   void EvaluateExpression(const std::string &expr, std::function<void(const std::string &)> on_result);
 
   // Frame update

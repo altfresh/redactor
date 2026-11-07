@@ -265,6 +265,46 @@ void test_dap_gutter_and_visual_integration()
 }
 REGISTER_TEST(test_dap_gutter_and_visual_integration);
 
+void test_dap_nested_variables_show_under_their_parent()
+{
+  DapService dap;
+  dap.scopes.push_back(DapScope{.name = "Locals", .variables_reference = 10});
+  dap.ApplyVariables(10, {
+    DapVariable{.name = "pt", .value = "{...}", .type = "Point", .variables_reference = 20},
+    DapVariable{.name = "n", .value = "3", .type = "int"},
+  });
+  assert(dap.variables.size() == 2);
+
+  // Expanding pt: its children come back for ref 20 and go right below it.
+  dap.ToggleVariable(0);
+  dap.ApplyVariables(20, {
+    DapVariable{.name = "x", .value = "1", .type = "int"},
+    DapVariable{.name = "inner", .value = "{...}", .type = "Inner", .variables_reference = 30},
+  });
+  assert(dap.variables.size() == 4);
+  assert(dap.variables[0].name == "pt" && dap.variables[0].depth == 0);
+  assert(dap.variables[1].name == "x" && dap.variables[1].depth == 1);
+  assert(dap.variables[2].name == "inner" && dap.variables[2].depth == 1);
+  assert(dap.variables[3].name == "n" && dap.variables[3].depth == 0);
+
+  // A second level goes below inner, not at the end.
+  dap.ToggleVariable(2);
+  dap.ApplyVariables(30, {DapVariable{.name = "deep", .value = "7", .type = "int"}});
+  assert(dap.variables.size() == 5);
+  assert(dap.variables[3].name == "deep" && dap.variables[3].depth == 2);
+  assert(dap.variables[4].name == "n");
+
+  // Collapsing pt hides all its descendants.
+  dap.ToggleVariable(0);
+  assert(dap.variables.size() == 2);
+  assert(!dap.variables[0].expanded && dap.variables[1].name == "n");
+
+  // A reply for a variable collapsed in the meantime is dropped.
+  dap.ApplyVariables(20, {DapVariable{.name = "late", .value = "0"}});
+  assert(dap.variables.size() == 2);
+}
+REGISTER_TEST(test_dap_nested_variables_show_under_their_parent);
+
 void test_dap_debug_console_and_hover_inspection()
 {
   DapService dap;

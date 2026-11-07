@@ -44,6 +44,10 @@ struct DapVariable {
   std::string value;
   std::string type;
   int variables_reference = 0;
+  // Nesting level in DapService::variables (0 = straight from a scope), and
+  // whether the children below it are shown.
+  int depth = 0;
+  bool expanded = false;
 };
 
 struct DapStoppedEvent {
