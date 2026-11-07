@@ -279,7 +279,7 @@ void test_lessons_start_the_bundled_course()
              "mode": "exact", "input": "", "expected": "Hello Umka!", "hint": "printf prints a line."}])JSON");
   WriteFile(base / "bundled" / "umka" / "exercises" / "01_hello.um", kHelloStarter);
   WriteFile(base / "bundled" / "umka" / "solutions" / "01_hello.um", kHelloSolved);
-  UmkaHostApi::SetCourseDirs((base / "bundled").string(), (base / "courses").string());
+  ScriptHost::SetCourseDirs((base / "bundled").string(), (base / "courses").string());
 
   {
     TestApp t({{"readme.txt", "no course here\n"}});
@@ -318,7 +318,7 @@ void test_lessons_start_the_bundled_course()
     assert(TestApp::ReadFile(base / "courses" / "umka" / "exercises" / "01_hello.um") == kHelloSolved);
   }
 
-  UmkaHostApi::SetCourseDirs("", "");
+  ScriptHost::SetCourseDirs("", "");
   fs::remove_all(base);
 }
 REGISTER_TEST(test_lessons_start_the_bundled_course);

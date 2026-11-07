@@ -666,7 +666,7 @@ void PutAccessoryBar(RedactorWindow &window, UiBuilder &ui)
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 {
   bool has_editor = window.GetEditor() && !window.GetEditor()->IsSpecialTab();
-  auto plugin_items = UmkaHostApi::GetStatusBarItems();
+  auto plugin_items = ScriptHost::GetStatusBarItems();
   if (!has_editor && plugin_items.empty()) return;
 
   StatusBar status_bar(ui);

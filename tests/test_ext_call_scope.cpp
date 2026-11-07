@@ -18,32 +18,32 @@ void test_ext_call_scope_nests()
   t.Frames(2);
   ExtHost &host = t.app->ext_host;
 
-  assert(UmkaHostApi::GetActiveWindow() == nullptr);
+  assert(ScriptHost::GetActiveWindow() == nullptr);
   {
     ExtHost::CallScope outer(host, first);
-    assert(UmkaHostApi::GetActiveWindow() == first);
-    assert(UmkaHostApi::GetActiveBuffer() == &editor->buffer);
+    assert(ScriptHost::GetActiveWindow() == first);
+    assert(ScriptHost::GetActiveBuffer() == &editor->buffer);
     DeclarativeWidget label;
     label.kind = WidgetKind::TEXT;
     label.text = "built by the outer call";
-    int handle = UmkaHostApi::PushWidget(label);
-    assert(UmkaHostApi::ValidHandle(handle));
+    int handle = ScriptHost::PushWidget(label);
+    assert(ScriptHost::ValidHandle(handle));
 
     {
       ExtHost::CallScope inner(host, second);
-      assert(UmkaHostApi::GetActiveWindow() == second);
-      assert(UmkaHostApi::GetActiveBuffer() != &editor->buffer);
-      assert(!UmkaHostApi::ValidHandle(handle));  // the inner call's widgets are its own
+      assert(ScriptHost::GetActiveWindow() == second);
+      assert(ScriptHost::GetActiveBuffer() != &editor->buffer);
+      assert(!ScriptHost::ValidHandle(handle));  // the inner call's widgets are its own
     }
 
-    assert(UmkaHostApi::GetActiveWindow() == first);
-    assert(UmkaHostApi::GetActiveBuffer() == &editor->buffer);
-    assert(UmkaHostApi::ValidHandle(handle));
-    assert(UmkaHostApi::GetWidget(handle)->text == "built by the outer call");
+    assert(ScriptHost::GetActiveWindow() == first);
+    assert(ScriptHost::GetActiveBuffer() == &editor->buffer);
+    assert(ScriptHost::ValidHandle(handle));
+    assert(ScriptHost::GetWidget(handle)->text == "built by the outer call");
   }
   // Nothing outlives the outermost call.
-  assert(UmkaHostApi::GetActiveWindow() == nullptr);
-  assert(UmkaHostApi::GetActiveBuffer() == nullptr);
+  assert(ScriptHost::GetActiveWindow() == nullptr);
+  assert(ScriptHost::GetActiveBuffer() == nullptr);
   assert(!LuaHostApi::GetActiveRunner().Lock());
 }
 REGISTER_TEST(test_ext_call_scope_nests);
@@ -56,19 +56,19 @@ void test_ext_call_scope_binds_its_hosts()
   ExtHost outer_host;
   {
     ExtHost::CallScope outer(outer_host, nullptr);
-    assert(UmkaHostApi::GetGitHost() == &outer_host.git);
+    assert(ScriptHost::GetGitHost() == &outer_host.git);
     {
       ExtHost inner_host;
       ExtHost::CallScope inner(inner_host, nullptr);
-      assert(UmkaHostApi::GetGitHost() == &inner_host.git);
+      assert(ScriptHost::GetGitHost() == &inner_host.git);
     }
-    assert(UmkaHostApi::GetGitHost() == &outer_host.git);
+    assert(ScriptHost::GetGitHost() == &outer_host.git);
   }
-  assert(UmkaHostApi::GetGitHost() == nullptr);
+  assert(ScriptHost::GetGitHost() == nullptr);
   {
     ExtHost made_and_gone;
   }
-  assert(UmkaHostApi::GetGitHost() == nullptr);
+  assert(ScriptHost::GetGitHost() == nullptr);
 }
 REGISTER_TEST(test_ext_call_scope_binds_its_hosts);
 
@@ -107,12 +107,12 @@ void test_ext_panel_closure_sees_editor()
   Editor *editor = t.ActiveEditor();
   SDL_FRect panel = w.layout.sidebar_panel_rect;
   assert(panel.w > 0 && panel.h > 0);
-  for (float y = panel.y + 2; y < panel.y + panel.h && UmkaHostApi::GetStatusBarItem("probe_seen").empty(); y += 6) {
+  for (float y = panel.y + 2; y < panel.y + panel.h && ScriptHost::GetStatusBarItem("probe_seen").empty(); y += 6) {
     t.Click(panel.x + 30, y);
   }
-  printf("probe_seen = %s\n", UmkaHostApi::GetStatusBarItem("probe_seen").c_str());
+  printf("probe_seen = %s\n", ScriptHost::GetStatusBarItem("probe_seen").c_str());
   assert(t.ActiveEditor() == editor);
-  assert(UmkaHostApi::GetStatusBarItem("probe_seen") == "[hello\n]");
+  assert(ScriptHost::GetStatusBarItem("probe_seen") == "[hello\n]");
 }
 REGISTER_TEST(test_ext_panel_closure_sees_editor);
 

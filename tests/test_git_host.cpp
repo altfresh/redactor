@@ -205,16 +205,16 @@ struct GitFixture
     host.pull_fn = [](std::string_view, std::string_view, std::string_view) { return std::pair{true, "Already up to date."}; };
     host.push_fn = [](std::string_view, std::string_view, std::string_view, bool) { return std::pair{true, "Everything up-to-date"}; };
 
-    UmkaHostApi::SetGitHost(&host);
-    UmkaHostApi::SetOpenDiffFn([this](RedactorWindow *, std::string title, std::string patch) {
+    ScriptHost::SetGitHost(&host);
+    ScriptHost::SetOpenDiffFn([this](RedactorWindow *, std::string title, std::string patch) {
       diffs.emplace_back(std::move(title), std::move(patch));
     });
   }
 
   ~GitFixture()
   {
-    UmkaHostApi::SetGitHost(nullptr);
-    UmkaHostApi::SetOpenDiffFn(nullptr);
+    ScriptHost::SetGitHost(nullptr);
+    ScriptHost::SetOpenDiffFn(nullptr);
   }
 
   auto MakeRunner(const std::string &name, std::vector<std::string> permissions, const char *script = GIT_SCRIPT)
@@ -238,15 +238,15 @@ struct GitFixture
 
   void Enter(const RefCnt<UmkaRunner> &runner, void *window)
   {
-    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+    ScriptHost::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
       [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
-    UmkaHostApi::SetActiveRunner(runner);
+    ScriptHost::SetActiveRunner(runner);
   }
 
   void Leave()
   {
-    UmkaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetActiveRunner({});
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
 
   auto MakeLuaRunner(const std::string &name, std::vector<std::string> permissions, const std::string &script)
@@ -270,7 +270,7 @@ struct GitFixture
 
   void EnterLua(const RefCnt<LuaRunner> &runner, void *window)
   {
-    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+    ScriptHost::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
       [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
     LuaHostApi::SetActiveRunner(runner);
   }
@@ -278,7 +278,7 @@ struct GitFixture
   void LeaveLua()
   {
     LuaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
 
   int Pump(void *window)
@@ -426,10 +426,10 @@ fn open*(path: str) {
 }
 )");
   std::vector<std::string> opened;
-  UmkaHostApi::SetActiveWindow((RedactorWindow *)&fix.window_a, nullptr, nullptr,
+  ScriptHost::SetActiveWindow((RedactorWindow *)&fix.window_a, nullptr, nullptr,
     [&](RedactorWindow *, std::string p) { opened.push_back(p); },
     [&](RedactorWindow *, std::string c) { fix.buffers.push_back(c); });
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
   assert(runner->CallEntryWithStrArgs("open", {"src/a.cpp"}));
   assert(runner->CallEntryWithStrArgs("open", {"../x"}));
   assert(runner->CallEntryWithStrArgs("open", {"/etc/passwd"}));
@@ -448,9 +448,9 @@ import (
 fn open*() { git::openFile("a.txt") }
 )");
   opened.clear();
-  UmkaHostApi::SetActiveWindow((RedactorWindow *)&other.window_a, nullptr, nullptr,
+  ScriptHost::SetActiveWindow((RedactorWindow *)&other.window_a, nullptr, nullptr,
     [&](RedactorWindow *, std::string p) { opened.push_back(p); }, nullptr);
-  UmkaHostApi::SetActiveRunner(stranger);
+  ScriptHost::SetActiveRunner(stranger);
   assert(stranger->CallEntryWithStrArgs("open", {}));
   other.Leave();
   assert(opened.empty());
@@ -657,9 +657,9 @@ void test_git_extension()
 
   // 1. Opening the panel loads status by itself, which triggers the consent request
   fx.Enter(runner, &fx.window_a);
-  UmkaHostApi::SetCurrentPanel("git/git");
+  ScriptHost::SetCurrentPanel("git/git");
   assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
-  UmkaHostApi::SetCurrentPanel("");
+  ScriptHost::SetCurrentPanel("");
   fx.Leave();
   assert(fx.asked == std::vector<std::string>{"git"});
 
@@ -669,11 +669,11 @@ void test_git_extension()
 
   // 3. Render panel with status view (already loaded: no second request)
   fx.Enter(runner, &fx.window_a);
-  UmkaHostApi::SetCurrentPanel("git/git");
+  ScriptHost::SetCurrentPanel("git/git");
   assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
   DeclarativeWidget root;
-  assert(UmkaHostApi::TakePanelRoot(root));
-  UmkaHostApi::SetCurrentPanel("");
+  assert(ScriptHost::TakePanelRoot(root));
+  ScriptHost::SetCurrentPanel("");
   fx.Leave();
 
   // Root should be a column with header and commit form and staged/unstaged
@@ -697,10 +697,10 @@ void test_git_extension()
 
   // Render branches view
   fx.Enter(runner, &fx.window_a);
-  UmkaHostApi::SetCurrentPanel("git/git");
+  ScriptHost::SetCurrentPanel("git/git");
   assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
-  assert(UmkaHostApi::TakePanelRoot(root));
-  UmkaHostApi::SetCurrentPanel("");
+  assert(ScriptHost::TakePanelRoot(root));
+  ScriptHost::SetCurrentPanel("");
   fx.Leave();
 
   // 6. A diff request opens the diff viewer, in a tab named for the file
@@ -726,7 +726,7 @@ void test_git_extension()
     std::string p = (panel == "git" || panel == "git/git") ? "git" : panel;
     return std::pair{p, id};
   };
-  UmkaHostApi::SetPanelTextAccessors(
+  ScriptHost::SetPanelTextAccessors(
     [&](const std::string &panel, const std::string &id) {
       return panel_text_store[norm(panel, id)];
     },
@@ -738,9 +738,9 @@ void test_git_extension()
 
   panel_text_store[norm("git", "commit_msg")] = "feat: initial commit";
   fx.Enter(runner, &fx.window_a);
-  UmkaHostApi::SetCurrentPanel("git/git");
+  ScriptHost::SetCurrentPanel("git/git");
   assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "commit"}));
-  UmkaHostApi::SetCurrentPanel("");
+  ScriptHost::SetCurrentPanel("");
   fx.Leave();
 
   assert(fx.Pump(&fx.window_a) == 1); // commit result delivered -> clears input and triggers refresh
@@ -762,10 +762,10 @@ void test_git_extension()
 
   // Render stashes view
   fx.Enter(runner, &fx.window_a);
-  UmkaHostApi::SetCurrentPanel("git/git");
+  ScriptHost::SetCurrentPanel("git/git");
   assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
-  assert(UmkaHostApi::TakePanelRoot(root));
-  UmkaHostApi::SetCurrentPanel("");
+  assert(ScriptHost::TakePanelRoot(root));
+  ScriptHost::SetCurrentPanel("");
   fx.Leave();
 
   // Pop stash
@@ -794,7 +794,7 @@ void test_git_extension()
   assert(fx.Pump(&fx.window_a) == 1); // push delivered -> triggers refresh
   assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
 
-  UmkaHostApi::SetPanelTextAccessors(nullptr, nullptr);
+  ScriptHost::SetPanelTextAccessors(nullptr, nullptr);
 }
 REGISTER_TEST(test_git_extension);
 
@@ -858,13 +858,13 @@ void test_lua_git_open_file_and_editor_open_diff()
   )";
   std::vector<std::string> opened;
   auto run = [&](const RefCnt<LuaRunner> &runner, const char *fn) {
-    UmkaHostApi::SetActiveWindow((RedactorWindow *)&fix.window_a, nullptr, nullptr,
+    ScriptHost::SetActiveWindow((RedactorWindow *)&fix.window_a, nullptr, nullptr,
       [&](RedactorWindow *, std::string p) { opened.push_back(p); },
       [&](RedactorWindow *, std::string c) { fix.buffers.push_back(c); });
     LuaHostApi::SetActiveRunner(runner);
     assert(runner->CallEntry(fn));
     LuaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   };
 
   auto trusted = fix.MakeLuaRunner("lua-git", {"git"}, SCRIPT);

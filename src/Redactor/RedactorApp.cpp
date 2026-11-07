@@ -256,7 +256,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->app->ext_host.DispatchWasmModalResult(w, plugin, on_result_fn, id, value);
     };
   };
-  this->ext_host.show_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+  this->ext_host.show_plugin_quick_pick = [](RedactorWindow *w, std::vector<ScriptHost::QuickPickItem> items,
       std::string placeholder, WeakRef<UmkaRunner> runner, std::string on_result_fn) {
     if (!w) return;
     if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
@@ -278,14 +278,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
     }
     w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
-      UmkaHostApi::QuickPickItem host_item;
+      ScriptHost::QuickPickItem host_item;
       if (item) {
         host_item = {item->id, item->label, item->description};
       }
       w->app->ext_host.DispatchPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
     };
   };
-  this->ext_host.show_lua_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+  this->ext_host.show_lua_plugin_quick_pick = [](RedactorWindow *w, std::vector<ScriptHost::QuickPickItem> items,
       std::string placeholder, WeakRef<LuaRunner> runner, std::string on_result_fn) {
     if (!w) return;
     if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
@@ -307,7 +307,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
     }
     w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
-      UmkaHostApi::QuickPickItem host_item;
+      ScriptHost::QuickPickItem host_item;
       if (item) {
         host_item = {item->id, item->label, item->description};
       }
@@ -395,10 +395,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
     if (!w || !w->sdl_window) return false;
     return SDL_GetKeyboardFocus() == w->sdl_window;
   };
-  UmkaHostApi::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
+  ScriptHost::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
     if (w) OpenDiffFromText(*w, patch, title);
   });
-  UmkaHostApi::SetModalTextAccessors(
+  ScriptHost::SetModalTextAccessors(
     [](RedactorWindow *w, const std::string &id) -> std::string {
       return w ? w->plugin_modal.ui_state.GetText(id) : "";
     },
@@ -408,7 +408,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
       return true;
     }
   );
-  UmkaHostApi::SetDiagnosticsChangedFn([this](const std::string &file_path) {
+  ScriptHost::SetDiagnosticsChangedFn([this](const std::string &file_path) {
     if (file_path.empty()) {
       for (auto &ed : this->editor_controller.editors) {
         if (ed) ed->ClearPluginDiagnostics();
@@ -416,12 +416,12 @@ RedactorApp::RedactorApp(std::span<char*> args)
     } else {
       for (auto &ed : this->editor_controller.editors) {
         if (ed && ed->file_target.is_file && ed->IsFile(file_path)) {
-          ed->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(file_path));
+          ed->SetPluginDiagnostics(ScriptHost::GetDiagnostics(file_path));
         }
       }
     }
   });
-  UmkaHostApi::SetDecorationsChangedFn([this](const std::string &file_path) {
+  ScriptHost::SetDecorationsChangedFn([this](const std::string &file_path) {
     if (file_path.empty()) {
       for (auto &ed : this->editor_controller.editors) {
         if (ed) ed->ClearPluginDecorations();
@@ -429,7 +429,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
     } else {
       for (auto &ed : this->editor_controller.editors) {
         if (ed && ed->file_target.is_file && ed->IsFile(file_path)) {
-          ed->SetPluginDecorations(UmkaHostApi::GetDecorations(file_path));
+          ed->SetPluginDecorations(ScriptHost::GetDecorations(file_path));
         }
       }
     }

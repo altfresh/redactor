@@ -103,7 +103,7 @@ struct ExtHost
   TaskHost tasks;
 
   // Resolves the active editor for a command invocation, so plugin
-  // commands' editor.* host API calls (see UmkaHostApi) see the right
+  // commands' editor.* host API calls (see ScriptHost) see the right
   // buffer. Set by RedactorApp at startup — left null in contexts (e.g.
   // unit tests) that never construct a real RedactorWindow, in which
   // case editor.* calls just see no active buffer. Not called directly
@@ -118,16 +118,16 @@ struct ExtHost
   std::function<bool(RedactorWindow*)> field_has_keys;
 
   // Actually shows a widget tree as a modal dialog on a window — set by
-  // RedactorApp at startup, invoked by UmkaHostApi's ui::showModal
-  // (via UmkaHostApi::SetActiveWindow) when a plugin command calls it.
+  // RedactorApp at startup, invoked by ScriptHost's ui::showModal
+  // (via ScriptHost::SetActiveWindow) when a plugin command calls it.
   // Left null in contexts without a real window (e.g. unit tests), in
   // which case ui::showModal just reports it couldn't show anything.
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_plugin_modal;
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_lua_plugin_modal;
   // A WASM plugin's modal: its result goes to the plugin's export named by the string.
   std::function<void(RedactorWindow*, DeclarativeWidget, std::string, std::string)> show_wasm_plugin_modal;
-  std::function<void(RedactorWindow*, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_plugin_quick_pick;
-  std::function<void(RedactorWindow*, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_lua_plugin_quick_pick;
+  std::function<void(RedactorWindow*, std::vector<ScriptHost::QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_plugin_quick_pick;
+  std::function<void(RedactorWindow*, std::vector<ScriptHost::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_lua_plugin_quick_pick;
   std::function<void(RedactorWindow*)> close_plugin_modal;
   std::function<void(RedactorWindow*, std::string)> open_file_fn;
   std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
@@ -167,10 +167,10 @@ struct ExtHost
       const std::string &on_result_fn, const std::string &id, const std::string &value);
 
   void DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
-      const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item);
+      const std::string &on_result_fn, const ScriptHost::QuickPickItem *item);
 
   void DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
-      const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item);
+      const std::string &on_result_fn, const ScriptHost::QuickPickItem *item);
 
   // A plugin was reloaded: the host answers its old script asked for are dropped
   // (github, git and tasks). Call it on every reload, for every language.
@@ -195,7 +195,7 @@ struct ExtHost
   // Delivers the task answers waiting for `window` to the plugins that asked,
   // as calls to their `onTaskResult` (and Lua callbacks). Once per frame, main thread.
   void PumpTasks(RedactorWindow *window);
-  void DispatchDocumentEvent(UmkaHostApi::DocumentEventKind kind, const std::string &path);
+  void DispatchDocumentEvent(ScriptHost::DocumentEventKind kind, const std::string &path);
   // Runs a plugin callback with the context a command has on `window` (its active editor,
   // hooks and runner), and clears it after. Used by the delivery of plugin answers.
   void CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call);
@@ -216,7 +216,7 @@ struct ExtHost
     CallScope &operator=(const CallScope &) = delete;
 
   private:
-    UmkaHostApi::CallState umka;
+    ScriptHost::CallState umka;
     LuaHostApi::CallState lua;
   };
 
@@ -243,7 +243,7 @@ struct ExtHost
   // Every panel is drawn again the next time it is on screen: for what a panel
   // can show that no event of its own announces, such as the project folder.
   void InvalidatePanels() { for (auto &[key, state] : panels) state.needs_render = true; }
-  uint64_t seen_document_events = 0; // see UmkaHostApi::DocumentEventCount
+  uint64_t seen_document_events = 0; // see ScriptHost::DocumentEventCount
   bool HandlePanelInputEvent(const std::string &panel_key, SDL_Event &event);
   bool HasPanelFocus(const std::string &panel_key) const;
   std::string GetPanelInputText(const std::string &panel_key, const std::string &input_id) const;

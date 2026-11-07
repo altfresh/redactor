@@ -26,10 +26,10 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
   if (path.empty()) {
     auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry);
     editor->on_document_changed = [](const std::string &p) {
-      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, p);
+      ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE, p);
     };
     editor->on_document_saved = [](const std::string &p) {
-      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, p);
+      ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_SAVE, p);
     };
     editors.push_back(std::move(editor));
   } else {
@@ -62,17 +62,17 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
         }
       }
       editor->on_document_changed = [](const std::string &p) {
-        UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, p);
+        ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE, p);
       };
       editor->on_document_saved = [](const std::string &p) {
-        UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, p);
+        ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_SAVE, p);
       };
-      editor->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(std::string(path)));
-      editor->SetPluginDecorations(UmkaHostApi::GetDecorations(std::string(path)));
+      editor->SetPluginDiagnostics(ScriptHost::GetDiagnostics(std::string(path)));
+      editor->SetPluginDecorations(ScriptHost::GetDecorations(std::string(path)));
       editor->Focus();
       std::string path_str = std::string(path);
       editors.push_back(std::move(editor));
-      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, path_str);
+      ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_OPEN, path_str);
     } catch(const std::exception &e) {
       Doctor::LogError("Failed to open %s: %s", std::string(path).c_str(), e.what());
     }

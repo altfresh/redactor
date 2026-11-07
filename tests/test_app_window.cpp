@@ -992,7 +992,7 @@ void test_app_panel_click_runs_once_in_the_active_window()
 
   t.Send(_WindowEvent(t, SDL_EVENT_WINDOW_FOCUS_GAINED, 1));
   assert(t.app->ActiveWindow() == second_window);
-  UmkaHostApi::QueuePanelEvent("clicks/x", "go");
+  ScriptHost::QueuePanelEvent("clicks/x", "go");
   t.Frames(3);
   assert(TestApp::Text(*second) == "clicked other\n");
   assert(TestApp::Text(*first) == "hello\n");

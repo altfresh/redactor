@@ -1,6 +1,6 @@
 #pragma once
 #include "LuaRunner.hpp"
-#include "UmkaHostApi.hpp"
+#include "ScriptHost.hpp"
 #include <functional>
 #include <string>
 
@@ -13,14 +13,14 @@ void SetActiveRunner(WeakRef<LuaRunner> runner);
 WeakRef<LuaRunner> GetActiveRunner();
 
 void SetShowModalFn(std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_modal);
-void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick);
+void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<ScriptHost::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick);
 
-// What the three setters above bind, swapped per call like UmkaHostApi::CallState.
+// What the three setters above bind, swapped per call like ScriptHost::CallState.
 struct CallState
 {
   WeakRef<LuaRunner> active_runner;
   std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_modal_fn;
-  std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick_fn;
+  std::function<void(RedactorWindow *, std::vector<ScriptHost::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick_fn;
 };
 CallState SwapCallState(CallState next);
 

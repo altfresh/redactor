@@ -61,7 +61,7 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
              event.type == SDL_EVENT_TEXT_INPUT) {
     // Plugins' events.on_key listeners see each key press first; they never consume it.
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-      UmkaHostApi::DispatchKeyEvent(KeyChordName(event.key));
+      ScriptHost::DispatchKeyEvent(KeyChordName(event.key));
     }
     // Keyboard events - dispatch directly to target windowID, falling back to keyboard focus
     RedactorWindow *window = nullptr;

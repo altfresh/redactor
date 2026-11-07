@@ -364,13 +364,13 @@ void test_app_ui_plugin_quick_pick()
   t.Type("tests");
   t.Frames(2);
   t.Key(SDLK_RETURN);
-  assert(t.FramesUntil([&] { return !UmkaHostApi::GetStatusBarItem("picked").empty(); }));
-  assert(UmkaHostApi::GetStatusBarItem("picked") == "test");
+  assert(t.FramesUntil([&] { return !ScriptHost::GetStatusBarItem("picked").empty(); }));
+  assert(ScriptHost::GetStatusBarItem("picked") == "test");
 
   assert(t.Command("pickProbe.pick"));
   t.Frames(2);
   t.Key(SDLK_ESCAPE);
-  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("picked") == "cancelled"; }));
+  assert(t.FramesUntil([&] { return ScriptHost::GetStatusBarItem("picked") == "cancelled"; }));
 }
 REGISTER_TEST(test_app_ui_plugin_quick_pick);
 
@@ -736,8 +736,8 @@ void test_app_ui_plugin_modal_buttons()
   _ClickTopmost(t);
   t.Frames(2);
   assert(!w.plugin_modal.open);
-  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("answer") == "No"; }));
-  assert(UmkaHostApi::GetStatusBarItem("clicked") == "No");
+  assert(t.FramesUntil([&] { return ScriptHost::GetStatusBarItem("answer") == "No"; }));
+  assert(ScriptHost::GetStatusBarItem("clicked") == "No");
 
   // The other button: "Yes" is drawn just under "No".
   assert(t.Command("modalProbe.ask"));
@@ -748,8 +748,8 @@ void test_app_ui_plugin_modal_buttons()
   t.Click(buttons[buttons.size() - 2].first, buttons[buttons.size() - 2].second);
   t.Frames(2);
   assert(!w.plugin_modal.open);
-  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("answer") == "Yes"; }));
-  assert(UmkaHostApi::GetStatusBarItem("clicked") == "Yes");
+  assert(t.FramesUntil([&] { return ScriptHost::GetStatusBarItem("answer") == "Yes"; }));
+  assert(ScriptHost::GetStatusBarItem("clicked") == "Yes");
 }
 REGISTER_TEST(test_app_ui_plugin_modal_buttons);
 
@@ -782,8 +782,8 @@ void test_app_ui_plugin_quick_pick_filter()
   t.Frames(2);
   assert(w.plugin_quick_pick.open && w.plugin_quick_pick.item_count == 1);
   t.Key(SDLK_RETURN);
-  assert(t.FramesUntil([&] { return !UmkaHostApi::GetStatusBarItem("filtered").empty(); }));
-  assert(UmkaHostApi::GetStatusBarItem("filtered") == "build");
+  assert(t.FramesUntil([&] { return !ScriptHost::GetStatusBarItem("filtered").empty(); }));
+  assert(ScriptHost::GetStatusBarItem("filtered") == "build");
 
   assert(t.Command("filterProbe.pick"));
   t.Frames(2);
@@ -793,7 +793,7 @@ void test_app_ui_plugin_quick_pick_filter()
   t.Key(SDLK_RETURN);
   assert(w.plugin_quick_pick.open);
   t.Key(SDLK_ESCAPE);
-  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("filtered") == "cancelled"; }));
+  assert(t.FramesUntil([&] { return ScriptHost::GetStatusBarItem("filtered") == "cancelled"; }));
 }
 REGISTER_TEST(test_app_ui_plugin_quick_pick_filter);
 

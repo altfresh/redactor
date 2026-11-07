@@ -226,7 +226,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Json, 15, 2)
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_json";
   runner->permissions = {"sqlite"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
     import "sqlite.um"
@@ -265,7 +265,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Json, 15, 2)
   }
 
   runner->CallEntry("teardown");
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveRunner({});
 
   double total_sec = state.TotalSeconds();
   if (total_sec > 0.0) {
@@ -279,7 +279,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Csv, 15, 2)
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_csv";
   runner->permissions = {"sqlite"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
     import "sqlite.um"
@@ -318,7 +318,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Csv, 15, 2)
   }
 
   runner->CallEntry("teardown");
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveRunner({});
 
   double total_sec = state.TotalSeconds();
   if (total_sec > 0.0) {
@@ -364,10 +364,10 @@ BENCHMARK_WITH_CONFIG(TableView_OpenTable_Lua, 15, 2)
   LuaHostApi::SetActiveRunner(runner);
 
   RedactorWindow *fake_win = (RedactorWindow *)0x1000;
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   // Hook openTable callback
-  UmkaHostApi::SetOpenTableFn([](RedactorWindow*, std::string, std::string) {
+  ScriptHost::SetOpenTableFn([](RedactorWindow*, std::string, std::string) {
     return true;
   });
 
@@ -389,8 +389,8 @@ BENCHMARK_WITH_CONFIG(TableView_OpenTable_Lua, 15, 2)
     runner->CallEntry("runOpenTable");
   }
 
-  UmkaHostApi::SetOpenTableFn(nullptr);
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetOpenTableFn(nullptr);
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   LuaHostApi::SetActiveRunner({});
 
   double total_sec = state.TotalSeconds();
@@ -404,12 +404,12 @@ BENCHMARK_WITH_CONFIG(TableView_OpenTable_Umka, 15, 2)
 {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_table";
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   RedactorWindow *fake_win = (RedactorWindow *)0x1000;
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
-  UmkaHostApi::SetOpenTableFn([](RedactorWindow*, std::string, std::string) {
+  ScriptHost::SetOpenTableFn([](RedactorWindow*, std::string, std::string) {
     return true;
   });
 
@@ -433,9 +433,9 @@ BENCHMARK_WITH_CONFIG(TableView_OpenTable_Umka, 15, 2)
     runner->CallEntry("runOpenTable");
   }
 
-  UmkaHostApi::SetOpenTableFn(nullptr);
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetOpenTableFn(nullptr);
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveRunner({});
 
   double total_sec = state.TotalSeconds();
   if (total_sec > 0.0) {
@@ -540,7 +540,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Schema_Introspect_Umka, 15, 2)
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "bench_umka_schema";
   runner->permissions = {"sqlite"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
     import "sqlite.um"
@@ -576,7 +576,7 @@ BENCHMARK_WITH_CONFIG(Sqlite_Schema_Introspect_Umka, 15, 2)
   }
 
   runner->CallEntry("teardown");
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveRunner({});
 
   double total_sec = state.TotalSeconds();
   if (total_sec > 0.0) {

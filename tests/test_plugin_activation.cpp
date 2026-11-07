@@ -92,17 +92,17 @@ std::string RunOnBuffer(ExtHost &host, const std::string &plugin)
   Buffer buf;
   buf.Insert({0, 0}, "x");
   BufferCurs cur{0, 0};
-  UmkaHostApi::SetActiveEditor(&buf,
+  ScriptHost::SetActiveEditor(&buf,
       [&] { return cur; },
       [&] { return cur; },
-      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+      [&](std::vector<ScriptHost::BufferEdit> edits) {
         for (auto &e : edits) {
           BufferCurs at = Buffer::CursorsEqual(e.from, e.to) ? e.from : buf.Remove({e.from, e.to});
           cur = buf.Insert(at, e.new_text);
         }
       });
   bool ok = host.ExecuteCommand(plugin + ".run");
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   return ok ? buf.GetRange(buf.GetWholeRange()) : "<failed>";
 }
 
@@ -114,7 +114,7 @@ void AssertActive(ExtHost &host, const CommandRegistry &registry, const RuntimeC
   assert(ext->is_enabled && !ext->load_failed);
   assert(registry.Get(c.plugin + ".run") != nullptr);
   assert(host.script_bindings.count(c.plugin + ".run") == 1);
-  assert(UmkaHostApi::GetManifestConfigDefault(c.plugin, "greeting") == "hi");
+  assert(ScriptHost::GetManifestConfigDefault(c.plugin, "greeting") == "hi");
   assert(RunOnBuffer(host, c.plugin) == c.tag + "x");
 }
 

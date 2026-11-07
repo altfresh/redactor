@@ -40,7 +40,7 @@ const std::set<std::string> kAllowedForward = {
   // Extension host APIs hand scripts the window they run in.
   "src/Ext/Extension.hpp -> Redactor::RedactorWindow",
   "src/Ext/LuaHostApi.hpp -> Redactor::RedactorWindow",
-  "src/Ext/UmkaHostApi.hpp -> Redactor::RedactorWindow",
+  "src/Ext/ScriptHost.hpp -> Redactor::RedactorWindow",
   // Commands get the window they act on.
   "src/Services/Command.hpp -> Redactor::RedactorWindow",
 };

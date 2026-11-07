@@ -64,7 +64,7 @@ bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path)
 
   // Try the full-featured SQLite extension first
   if (SelectSqlitePanel(window)) {
-    auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+    auto runner = ScriptHost::GetUmkaRunner("sqlite");
     if (runner && runner->IsAlive() && window.app) {
       window.app->ext_host.CallUmkaOnWindow(&window, runner, [&]() {
         if (!path.empty() && runner->HasEntry("connect")) {

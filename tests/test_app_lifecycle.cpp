@@ -367,7 +367,7 @@ void test_app_ext_host_plugin_modal_and_quick_pick()
   t.app->ext_host.close_plugin_modal(w);
   assert(!w->plugin_modal.open);
 
-  std::vector<UmkaHostApi::QuickPickItem> items = {{"one", "One", "first"}, {"two", "Two", ""}};
+  std::vector<ScriptHost::QuickPickItem> items = {{"one", "One", "first"}, {"two", "Two", ""}};
   t.app->ext_host.show_plugin_quick_pick(w, items, "Pick one", WeakRef<UmkaRunner>{}, "onPick");
   assert(w->plugin_quick_pick.open);
   assert(w->plugin_quick_pick.item_count == 2);
