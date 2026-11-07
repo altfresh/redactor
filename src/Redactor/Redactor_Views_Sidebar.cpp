@@ -12,6 +12,7 @@
 #include <cmath>
 #include <filesystem>
 #include "Basics/Clipboard.hpp"
+#include "Basics/StringSearch.hpp"
 #include "Ext/UmkaHostApi.hpp"
 #include "Ext/UmkaRunner.hpp"
 #include "Doctor/Doctor.hpp"
@@ -1170,18 +1171,6 @@ void PutOutlineView(RedactorWindow &window, UiBuilder &ui)
     std::string filter_str = window.outline.filter.buf;
     for (char &c : filter_str) c = (char)std::tolower((unsigned char)c);
 
-    auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
-      if (needle.empty()) return true;
-      size_t i = 0;
-      for (char c : text) {
-        if (std::tolower((unsigned char)c) == (unsigned char)needle[i]) {
-          i++;
-          if (i == needle.size()) return true;
-        }
-      }
-      return false;
-    };
-
     auto get_symbol_color = [](int kind) -> Rgba {
       switch (kind) {
         case 5:  // Class
@@ -1222,7 +1211,7 @@ void PutOutlineView(RedactorWindow &window, UiBuilder &ui)
       bool is_collapsed = window.outline.collapsed.count(key) > 0;
 
       if (!filter_str.empty()) {
-        if (!fuzzy_match(filter_str, sym.name)) {
+        if (!FuzzyMatch(filter_str, sym.name)) {
           continue;
         }
       }

@@ -12,6 +12,7 @@
 #include "Redactor/AgentFeature.hpp"
 #include "Redactor/Toasts.hpp"
 #include "Redactor/ColorPicker.hpp"
+#include "Redactor/PickerNav.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/DropdownMenu.hpp"
 #include "Redactor/FileTree.hpp"
@@ -173,13 +174,7 @@ struct RedactorWindow
   MenuBarState menu_bar;
 
   // Modals and menus
-  struct ActionMenuState {
-    bool open = false;
-    IZ selected = 0;
-    IZ item_count = 0;
-    bool execute = false;
-    bool hovered = false;
-    TextInput search;
+  struct ActionMenuState : PickerState {
     // Reused every frame: the commands matching the search (see PutActionMenu).
     std::vector<const Command *> matching;
     // The rows' labels, rebuilt only when `matching` or the registry or
@@ -212,40 +207,22 @@ struct RedactorWindow
     std::string description;
   };
 
-  struct PluginQuickPickState {
-    bool open = false;
-    IZ selected = 0;
-    IZ item_count = 0;
-    bool execute = false;
-    bool hovered = false;
-    TextInput search;
+  struct PluginQuickPickState : PickerState {
     std::string placeholder;
     std::vector<PluginQuickPickItem> items;
     std::function<void(const PluginQuickPickItem *)> on_select;
   } plugin_quick_pick;
 
 
-  struct FileSwitcherState {
-    bool open = false;
-    IZ selected = 0;
-    IZ item_count = 0;
-    bool execute = false;
-    bool hovered = false;
-    TextInput search;
+  struct FileSwitcherState : PickerState {
     std::vector<std::string> indexed_files;
   } file_switcher;
 
   // Go to Symbol in Editor (documentSymbol, fetched once and filtered
   // locally) or in Workspace (workspace/symbol, re-queried as the user
   // types). source_path is the file whose language server is asked.
-  struct SymbolPickerState {
-    bool open = false;
+  struct SymbolPickerState : PickerState {
     bool workspace = false;
-    IZ selected = 0;
-    IZ item_count = 0;
-    bool execute = false;
-    bool hovered = false;
-    TextInput search;
     std::string source_path;
     bool has_server = false;
     bool loading = false;

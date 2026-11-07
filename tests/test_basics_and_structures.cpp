@@ -2017,6 +2017,8 @@ void test_fuzzy_match()
   assert(!FuzzyMatch("wsf", "file_switcher"));  // order matters
   assert(!FuzzyMatch("zzz", "alpha.txt"));
   assert(!FuzzyMatch("a", ""));
+  assert(FuzzyMatch("pnt", "Point"));  // the sidebar outline filter: lowercased query, mixed-case symbol
+  assert(!FuzzyMatch("tpn", "Point"));
   assert(FuzzyMatch("ab", "A_B"));  // text is case-folded; the needle is already lowercase
 }
 void test_toast_queue()
