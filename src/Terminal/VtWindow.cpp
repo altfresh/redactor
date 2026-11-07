@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include "Basics/Base64.hpp"
+#include "Basics/Utf8.hpp"
 
 #ifndef REDACTOR_VERSION
 #define REDACTOR_VERSION "dev"
@@ -68,15 +69,6 @@ static void _VtScrollRegionDown(VtWindow &self, int count = 1) {
   if (w <= 0 || self.scroll_top > self.scroll_bottom) return;
   count = Math::Clamp<int>(count, 1, (int)(self.scroll_bottom - self.scroll_top + 1));
   self.screen.ScrollDown(self.scroll_top, self.scroll_bottom, count);
-}
-
-static
-Rune _DecodeUtf8(const U8 *buf, int len)
-{
-  if (len == 1) return buf[0];
-  if (len == 2) return ((buf[0] & 0x1F) << 6)  | (buf[1] & 0x3F);
-  if (len == 3) return ((buf[0] & 0x0F) << 12) | ((buf[1] & 0x3F) << 6)  | (buf[2] & 0x3F);
-  return         ((buf[0] & 0x07) << 18) | ((buf[1] & 0x3F) << 12) | ((buf[2] & 0x3F) << 6) | (buf[3] & 0x3F);
 }
 
 // Marks that join the character before them into one cluster: combining
@@ -325,27 +317,10 @@ auto VtWindow::BaseRune(Rune rune) const -> Rune
 
 auto VtWindow::AppendUtf8(Rune rune, std::string &out) const -> void
 {
-  auto put = [&](U32 r) {
-    if (r < 0x80) {
-      out += (char)r;
-    } else if (r < 0x800) {
-      out += (char)(0xC0 | (r >> 6));
-      out += (char)(0x80 | (r & 0x3F));
-    } else if (r < 0x10000) {
-      out += (char)(0xE0 | (r >> 12));
-      out += (char)(0x80 | ((r >> 6) & 0x3F));
-      out += (char)(0x80 | (r & 0x3F));
-    } else {
-      out += (char)(0xF0 | (r >> 18));
-      out += (char)(0x80 | ((r >> 12) & 0x3F));
-      out += (char)(0x80 | ((r >> 6) & 0x3F));
-      out += (char)(0x80 | (r & 0x3F));
-    }
-  };
   if (rune >= CLUSTER_BASE && (UZ)(rune - CLUSTER_BASE) < clusters.size()) {
-    for (char32_t c : clusters[(UZ)(rune - CLUSTER_BASE)]) put((U32)c);
+    for (char32_t c : clusters[(UZ)(rune - CLUSTER_BASE)]) Utf8::Append(out, (U32)c);
   } else {
-    put((U32)rune);
+    Utf8::Append(out, (U32)rune);
   }
 }
 
@@ -919,7 +894,9 @@ void _VtFeed(VtWindow &self, U8 byte)
       if ((byte & 0xC0) == 0x80) { // continuation byte
         self.utf8_buf[self.utf8_pos++] = byte;
         if (self.utf8_pos == self.utf8_len) {
-          Rune r = _DecodeUtf8(self.utf8_buf, self.utf8_len);
+          const char *p = (const char *)self.utf8_buf;
+          UZ n = (UZ)self.utf8_len;
+          Rune r = Utf8::NextCStr(&p, &n);
           _VtPrintRune(self, r);
           self.utf8_pos = 0;
           self.utf8_len = 0;

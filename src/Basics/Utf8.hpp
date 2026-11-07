@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 #include "Basics/Types.hpp"
 
@@ -110,6 +111,26 @@ static inline UZ ByteOfGlyph(std::string_view s, UZ glyphs)
   UZ byte = 0;
   for (UZ g = 0; g < glyphs && byte < s.size(); g++) byte += GlyphLengthIn(s.data() + byte, s.size() - byte);
   return byte;
+}
+
+// Appends r to out as UTF-8 (1-4 bytes; no check for surrogates or > U+10FFFF).
+static inline void Append(std::string &out, U32 r)
+{
+  if (r < 0x80) {
+    out += (char)r;
+  } else if (r < 0x800) {
+    out += (char)(0xC0 | (r >> 6));
+    out += (char)(0x80 | (r & 0x3F));
+  } else if (r < 0x10000) {
+    out += (char)(0xE0 | (r >> 12));
+    out += (char)(0x80 | ((r >> 6) & 0x3F));
+    out += (char)(0x80 | (r & 0x3F));
+  } else {
+    out += (char)(0xF0 | (r >> 18));
+    out += (char)(0x80 | ((r >> 12) & 0x3F));
+    out += (char)(0x80 | ((r >> 6) & 0x3F));
+    out += (char)(0x80 | (r & 0x3F));
+  }
 }
 
 }
