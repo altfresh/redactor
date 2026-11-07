@@ -298,9 +298,9 @@ void test_markdown_image_layout()
 {
   MdDoc doc = MdParse("intro\n\n![big](big.png)\n\n![small](small.png)\n\n![tall](tall.png)\n\n![gone](gone.png)\n");
   MdImageSize sizes = [](std::string_view src) -> std::optional<MdImageExtent> {
-    if (src == "big.png") return MdImageExtent{800, 200};
-    if (src == "small.png") return MdImageExtent{50, 20};
-    if (src == "tall.png") return MdImageExtent{100, 1000};
+    if (src == "big.png") return MdImageExtent{800, 200, {}};
+    if (src == "small.png") return MdImageExtent{50, 20, {}};
+    if (src == "tall.png") return MdImageExtent{100, 1000, {}};
     return std::nullopt;
   };
   MdLayoutStyle style;

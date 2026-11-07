@@ -145,6 +145,10 @@ if(NOT EMSCRIPTEN)
   set(USE_WS_TEST OFF CACHE BOOL "" FORCE)
   set(USE_ZLIB OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(ixwebsocket)
+if(TARGET ixwebsocket)
+  # Vendored upstream code: its unused-parameter warnings are not ours to fix.
+  target_compile_options(ixwebsocket PRIVATE -Wno-unused-parameter)
+endif()
 endif()
 
 # SDL3, SDL3_ttf, SDL3_image: use Emscripten ports or system/vendored packages
@@ -301,6 +305,10 @@ if(REDACTOR_QUICKJS)
   # Its VERSION file would shadow <version> on case-insensitive file systems (macOS),
   # so consumers see the folder only for "quickjs.h"-style includes.
   target_include_directories(quickjs PRIVATE vendored/quickjs)
+  # Vendored upstream code: the const-discarding warning is not ours to fix.
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(quickjs PRIVATE -Wno-discarded-qualifiers)
+  endif()
   if(MSVC)
     target_include_directories(quickjs INTERFACE vendored/quickjs)
   else()
@@ -401,6 +409,10 @@ set(TREE_SITTER_GRAMMARS
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)
+# Vendored upstream code: the const-discarding warning is not ours to fix.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(toml PRIVATE -Wno-discarded-qualifiers)
+endif()
 
 add_library(md4c STATIC
   vendored/md4c/src/md4c.c
@@ -414,7 +426,7 @@ if(APPLE AND NOT CMAKE_PREFIX_PATH)
 endif()
 find_package(SQLite3 QUIET)
 if(SQLite3_FOUND AND NOT EMSCRIPTEN)
-  add_library(sqlite3 ALIAS SQLite::SQLite3)
+  add_library(sqlite3 ALIAS SQLite3::SQLite3)
 else()
   include(FetchContent)
   FetchContent_Declare(

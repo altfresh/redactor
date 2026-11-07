@@ -211,7 +211,7 @@ auto HexView::StatusText() -> std::string
   return text;
 }
 
-auto HexView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void
+auto HexView::Draw(Editor &editor, Rect area, GfxBuilder &gfx, ResourcePack &res) -> void
 {
   (void)editor;
 
@@ -219,16 +219,16 @@ auto HexView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res
   if (++this->poll_counter % 60 == 0 && FS::IsBackendLocal()) {
     std::optional<std::filesystem::file_time_type> mod = FS::GetFileModTime(this->file_path);
     if (mod && *mod != this->last_mod_time) {
-      U64 cursor = this->cursor, anchor = this->anchor, top = this->top_row;
+      U64 saved_cursor = this->cursor, saved_anchor = this->anchor, top = this->top_row;
       this->Open(this->file_path);
       U64 last = this->file_size ? this->file_size - 1 : 0;
-      this->cursor = std::min(cursor, last);
-      this->anchor = std::min(anchor, last);
+      this->cursor = std::min(saved_cursor, last);
+      this->anchor = std::min(saved_anchor, last);
       this->top_row = top;
     }
   }
 
-  this->view = view;
+  this->view = area;
   {
     ScopedFontPhase render_phase(res, FontPhase::RENDER);
     Vector2f size = GetTextSize(res, "font.code", "0123456789abcdef");
@@ -239,18 +239,18 @@ auto HexView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res
 
   const Rgba bg = Th(0x1E1E1EFF), dim = Th(0x777777FF), text = Th(0xD4D4D4FF), ascii = Th(0xB5CEA8FF);
   const Rgba sel_fill = Th(0x264F78FF), cursor_line = Th(0x5E9BFFFF);
-  gfx.AddRect(bg, view);
+  gfx.AddRect(bg, area);
   if (!this->loaded) {
-    gfx.AddText("font.ui", this->error_msg.empty() ? "Could not read file" : this->error_msg, 0xF7768EFF, {view.x + 20, view.y + 40, 0, 0});
+    gfx.AddText("font.ui", this->error_msg.empty() ? "Could not read file" : this->error_msg, 0xF7768EFF, {area.x + 20, area.y + 40, 0, 0});
     return;
   }
 
-  gfx.BeginClip(view);
-  F32 x0 = view.x + HEX_PAD, y = view.y + HEX_PAD / 2;
+  gfx.BeginClip(area);
+  F32 x0 = area.x + HEX_PAD, y = area.y + HEX_PAD / 2;
   UZ head_digits = _HexOffsetDigits(this->top_row * BYTES_PER_ROW);
   std::string header = std::string("Offset") + std::string(head_digits - 4, ' ') + "00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  ASCII";
   gfx.AddText("font.code", header, dim, {x0, y, 0, 0});
-  gfx.AddRect(Th(0x333333FF), {view.x, y + this->row_h - 2, view.w, 1});
+  gfx.AddRect(Th(0x333333FF), {area.x, y + this->row_h - 2, area.w, 1});
 
   if (!this->file_size) {
     gfx.AddText("font.ui", "Empty file", dim, {x0, y + this->row_h * 1.5f, 0, 0});
@@ -290,10 +290,10 @@ auto HexView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res
   // Where the view is in the file: a thumb on the right (not draggable).
   U64 rows = this->RowCount(), visible = std::max<U64>(this->VisibleRows(), 1);
   if (rows > visible) {
-    F32 track_y = y + this->row_h, track_h = view.y + view.h - track_y;
+    F32 track_y = y + this->row_h, track_h = area.y + area.h - track_y;
     F32 thumb_h = std::max(16.0f, track_h * (F32)((double)visible / (double)rows));
     F32 thumb_y = track_y + (track_h - thumb_h) * (F32)((double)this->top_row / (double)(rows - visible));
-    gfx.AddRect(Th(0x79797966), {view.x + view.w - 8, thumb_y, 6, thumb_h});
+    gfx.AddRect(Th(0x79797966), {area.x + area.w - 8, thumb_y, 6, thumb_h});
   }
   gfx.EndClip();
 }

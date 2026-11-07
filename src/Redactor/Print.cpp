@@ -367,10 +367,10 @@ void SystemPickSavePath(RedactorWindow &window, std::string suggested_name, std:
   _SavePathPick *pick = Box<_SavePathPick>::Make(_SavePathPick{std::move(done), ""}).Release();
   auto picked = [](void *userdata, const char *const *filelist, int /*filter*/) {
     // SDL calls this once per dialog, maybe on another thread.
-    auto *pick = (_SavePathPick *)userdata;
-    if (filelist && filelist[0]) pick->path = filelist[0];
-    if (!SDL_RunOnMainThread(_SavePathPicked, pick, false)) {
-      Box<_SavePathPick> dropped(pick);
+    auto *picking = (_SavePathPick *)userdata;
+    if (filelist && filelist[0]) picking->path = filelist[0];
+    if (!SDL_RunOnMainThread(_SavePathPicked, picking, false)) {
+      Box<_SavePathPick> dropped(picking);
     }
   };
   SDL_ShowSaveFileDialog(picked, pick, window.sdl_window, filters, 1, suggested_name.c_str());

@@ -599,8 +599,8 @@ auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
 {
   // The theme's colours, then the preset's, then [colors] over both.
   const TerminalTheme *preset = nullptr;
-  for (const TerminalTheme &theme : TerminalThemes()) {
-    if (theme.id == this->terminal_theme) preset = &theme;
+  for (const TerminalTheme &candidate : TerminalThemes()) {
+    if (candidate.id == this->terminal_theme) preset = &candidate;
   }
   auto lookup = [&](const std::string &k) -> std::optional<Rgba> {
     if (auto it = this->color_overrides.find(k); it != this->color_overrides.end()) return it->second;

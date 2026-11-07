@@ -515,7 +515,7 @@ struct FakeLlmEndpoint
   std::atomic<int> requests{0}; // read in full
   std::thread thread;
 
-  explicit FakeLlmEndpoint(bool hold, std::string reply = "ok") : hold(hold), reply(std::move(reply))
+  explicit FakeLlmEndpoint(bool hold_, std::string reply_ = "ok") : hold(hold_), reply(std::move(reply_))
   {
     this->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     assert(this->listen_fd >= 0);
