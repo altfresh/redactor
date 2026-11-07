@@ -8,6 +8,12 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <thread>
+#include "Basics/AsyncJobPool.hpp"
+#include "Basics/MainInbox.hpp"
 
 void test_search_view()
 {
@@ -336,3 +342,176 @@ void test_search_skips_symlinks()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_search_skips_symlinks);
+
+// Drains `inbox` until `done` or a timeout; true if done.
+static bool DrainUntil(MainInbox &inbox, const std::function<bool()> &done)
+{
+  for (int i = 0; i < 2000; i++) {
+    inbox.Drain();
+    if (done()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return false;
+}
+
+// With a job pool, a folder search runs on a worker and its results arrive at
+// the inbox's Drain; "searching" shows meanwhile.
+void test_search_runs_on_job_pool()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor search async";
+  fs::remove_all(root);
+  WriteTestFile(root / "a.txt", "alpha needle\n");
+  WriteTestFile(root / "b.txt", "beta needle\n");
+
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 2);
+  SearchView sv;
+  sv.pool = &pool;
+  sv.path_input.buf = root.string();
+  sv.query_input.buf = "needle";
+  sv.Execute(nullptr);
+  assert(sv.searching);                       // nothing ran on this thread
+  assert(sv.results.empty());
+  assert(sv.ResultsSummary() == "Searching...");
+  assert(DrainUntil(inbox, [&] { return !sv.searching; }));
+  assert(sv.results.size() == 2 && !sv.truncated);
+  assert(sv.ResultsSummary() == "2 results");
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_search_runs_on_job_pool);
+
+// A newer query replaces the one before: what the old one finds is never shown.
+void test_search_superseded_query_is_dropped()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor search superseded";
+  fs::remove_all(root);
+  WriteTestFile(root / "a.txt", "one here\ntwo here\n");
+
+  // A stale delivery, as a slow worker would make one.
+  {
+    SearchView sv;
+    U64 old_gen = sv.search_generation;
+    sv.Supersede();
+    assert(sv.search_generation != old_gen);
+    sv.searching = true;
+    sv.DeliverPathResults(old_gen, {SearchResult{"x", 1, 0, "stale"}}, false);
+    assert(sv.results.empty() && sv.searching);
+    sv.DeliverPathResults(sv.search_generation, {SearchResult{"y", 1, 0, "fresh"}}, false);
+    assert(sv.results.size() == 1 && !sv.searching);
+  }
+
+  // Two queries back to back: only the second one's results ever show.
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
+  std::atomic<bool> gate{false};
+  pool.Enqueue([&] { while (!gate.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1)); });
+  SearchView sv;
+  sv.pool = &pool;
+  sv.path_input.buf = root.string();
+  sv.query_input.buf = "one";
+  sv.Execute(nullptr);
+  sv.query_input.buf = "two";
+  sv.Execute(nullptr);
+  gate = true;
+  bool saw_old = false;
+  assert(DrainUntil(inbox, [&] {
+    for (const SearchResult &r : sv.results) saw_old |= r.text == "one here";
+    return !sv.searching;
+  }));
+  pool.Stop();
+  inbox.Drain();
+  assert(!saw_old);
+  assert(sv.results.size() == 1 && sv.results[0].text == "two here");
+
+  // Typing in the buffer (no folder) also supersedes a folder search in flight.
+  Buffer buf;
+  buf.Insert({0, 0}, "two in the buffer");
+  AsyncJobPool pool2(inbox, 1);
+  sv.pool = &pool2;
+  sv.Execute(nullptr);
+  sv.path_input.buf.clear();
+  sv.SearchInBuffer(buf);
+  pool2.Stop();
+  inbox.Drain();
+  assert(!sv.searching);
+  assert(sv.results.size() == 1 && sv.results[0].file.empty());
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_search_superseded_query_is_dropped);
+
+// The 500-result cap says so when it cuts results off, and not when it didn't.
+void test_search_truncated_indicator()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor search truncated";
+  fs::remove_all(root);
+  std::string exactly;
+  for (int i = 0; i < 500; i++) exactly += "needle\n";
+  WriteTestFile(root / "many.txt", exactly);
+
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
+  SearchView sv;
+  sv.pool = &pool;
+  sv.path_input.buf = root.string();
+  sv.query_input.buf = "needle";
+  sv.Execute(nullptr);
+  assert(DrainUntil(inbox, [&] { return !sv.searching; }));
+  assert(sv.results.size() == 500 && !sv.truncated);       // fits exactly: nothing cut
+  assert(sv.ResultsSummary().find("truncated") == std::string::npos);
+
+  WriteTestFile(root / "many.txt", exactly + "needle\n");
+  sv.Execute(nullptr);
+  assert(DrainUntil(inbox, [&] { return !sv.searching; }));
+  assert(sv.results.size() == 500 && sv.truncated);
+  assert(sv.ResultsSummary().find("500") != std::string::npos);
+  assert(sv.ResultsSummary().find("truncated") != std::string::npos);
+
+  // The same without a pool.
+  SearchView sync;
+  sync.path_input.buf = root.string();
+  sync.query_input.buf = "needle";
+  sync.Execute(nullptr);
+  assert(sync.results.size() == 500 && sync.truncated);
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_search_truncated_indicator);
+
+// Previewing a replacement reads the files on a worker; an edit of the query
+// before it lands drops it, and Apply still waits for the finished preview.
+void test_replace_preview_runs_on_job_pool()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor search preview async";
+  fs::remove_all(root);
+  WriteTestFile(root / "a.txt", "foo one\nfoo two\n");
+
+  MainInbox inbox;
+  AsyncJobPool pool(inbox, 1);
+  auto open_text = [](const std::string &, std::string &, U64 &) { return false; };
+  SearchView sv;
+  sv.pool = &pool;
+  sv.path_input.buf = root.string();
+  sv.query_input.buf = "foo";
+  sv.replace_input.buf = "bar";
+  sv.PreviewReplace(open_text);
+  assert(sv.preview_pending && !sv.previewing);
+  assert(DrainUntil(inbox, [&] { return !sv.preview_pending; }));
+  assert(sv.previewing && sv.replace_plan.matches == 2);
+
+  // Cancelled while pending: the plan never shows up.
+  sv.CancelPreview();
+  sv.PreviewReplace(open_text);
+  sv.CancelPreview();
+  pool.Stop();
+  inbox.Drain();
+  assert(!sv.previewing && !sv.preview_pending && sv.replace_plan.files.empty());
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_replace_preview_runs_on_job_pool);

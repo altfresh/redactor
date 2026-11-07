@@ -652,6 +652,8 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         if (ui.IsClicked()) {
           sv.path_input.buf.clear();
           sv.path_input.cursor = 0;
+          sv.Supersede();
+          sv.truncated = false;
           sv.results.clear();
           sv.selected_result = -1;
         }
@@ -672,16 +674,34 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         }
         return nullptr;
       };
-      OpenTextFn open_text = [&editor_for](const std::string &path, std::string &text, U64 &revision) {
-        Editor *editor = editor_for(path);
-        if (!editor) return false;
-        text = editor->buffer.GetRange(editor->buffer.GetWholeRange());
-        revision = editor->buffer.revision;
-        return true;
+      // The text of the open editors as of now: the preview reads the files on
+      // a worker, which must not reach into the editors.
+      struct OpenSnapshot {
+        struct Doc { std::filesystem::path path; std::string text; U64 revision; };
+        std::vector<Doc> docs;
+      };
+      auto make_open_text = [&window]() -> OpenTextFn {
+        RefCnt<OpenSnapshot> snapshot = RefCnt<OpenSnapshot>::Make();
+        for (auto &editor : window.app->editor_controller.editors) {
+          if (!editor->file_target.is_file) continue;
+          snapshot->docs.push_back({std::filesystem::path(editor->file_target.filename).lexically_normal(),
+                                    editor->buffer.GetRange(editor->buffer.GetWholeRange()), editor->buffer.revision});
+        }
+        return [snapshot](const std::string &path, std::string &text, U64 &revision) {
+          std::filesystem::path wanted = std::filesystem::path(path).lexically_normal();
+          for (const OpenSnapshot::Doc &doc : snapshot->docs) {
+            if (doc.path != wanted) continue;
+            text = doc.text;
+            revision = doc.revision;
+            return true;
+          }
+          return false;
+        };
       };
       // A preview is for the query, folder and replacement it was made with.
-      if (sv.previewing && (sv.query_input.buf != sv.preview_query || sv.path_input.buf != sv.preview_path ||
-                            sv.replace_input.buf != sv.replace_plan.replacement)) {
+      if ((sv.previewing || sv.preview_pending) &&
+          (sv.query_input.buf != sv.preview_query || sv.path_input.buf != sv.preview_path ||
+           sv.replace_input.buf != sv.preview_replacement)) {
         sv.CancelPreview();
       }
 
@@ -694,9 +714,11 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPadding(2, 2);
-        if (!sv.previewing) {
+        if (sv.preview_pending) {
+          ui.MediaText(sfont, "Planning the replacement...", 0x9ECE6AFF);
+        } else if (!sv.previewing) {
           if (PutTextBtn(ui, "Preview Replace", "btn_replace_preview")) {
-            sv.PreviewReplace(open_text);
+            sv.PreviewReplace(make_open_text());
           }
         } else {
           size_t files = sv.replace_plan.files.size();
@@ -728,16 +750,11 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
     // Results count
     {
-      TempStringBuf count_text;
-      if (sv.results.size() > 100) {
-        snprintf(count_text.data, sizeof(count_text.data), "%zu results (showing 100)", sv.results.size());
-      } else {
-        snprintf(count_text.data, sizeof(count_text.data), "%zu results", sv.results.size());
-      }
+      std::string count_text = sv.ResultsSummary();
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPadding(4, 2);
-        ui.MediaText(sfont, count_text.data, 0x999999FF);
+        ui.MediaText(sfont, count_text, 0x999999FF);
       ui.End();
     }
 

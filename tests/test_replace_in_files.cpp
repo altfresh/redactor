@@ -171,6 +171,8 @@ void test_replace_in_files_panel_flow()
   SearchView &sv = w.search_view;
   auto open_text = [](const std::string &, std::string &, U64 &) { return false; };
   auto editor_for = [](const std::string &) -> Editor * { return nullptr; };
+  // The window's search view works on the job pool: wait for the searches and previews to land.
+  auto settle = [&] { assert(t.FramesUntil([&] { return !sv.searching && !sv.preview_pending; }, 1000)); };
 
   // No folder (current-file search): nothing to preview. The command had
   // filled in the project folder.
@@ -179,12 +181,15 @@ void test_replace_in_files_panel_flow()
   sv.query_input.buf = "foo";
   sv.replace_input.buf = "bar";
   sv.PreviewReplace(open_text);
+  settle();
   assert(!sv.previewing);
   sv.path_input.buf = t.workspace.string();
   sv.Execute(nullptr);
+  settle();
   assert(sv.results.size() == 3);
 
   sv.PreviewReplace(open_text);
+  settle();
   assert(sv.previewing && sv.replace_plan.matches == 3 && sv.replace_plan.files.size() == 2);
   t.Frames(2);
   assert(sv.previewing);  // drawn with its inputs unchanged: stays
@@ -194,6 +199,7 @@ void test_replace_in_files_panel_flow()
   t.Frames(2);
   assert(!sv.previewing && sv.replace_plan.files.empty());
   sv.PreviewReplace(open_text);
+  settle();
   assert(sv.previewing);
   sv.query_input.buf = "fo";
   t.Frames(2);
@@ -203,7 +209,9 @@ void test_replace_in_files_panel_flow()
   sv.query_input.buf = "foo";
   sv.replace_input.buf = "bar";
   sv.Execute(nullptr);
+  settle();
   sv.PreviewReplace(open_text);
+  settle();
   assert(sv.previewing);
   sv.ApplyReplace(editor_for, nullptr);
   assert(!sv.previewing && sv.results.empty());
@@ -215,8 +223,10 @@ void test_replace_in_files_panel_flow()
   // Nothing found: a status, no preview. A new search clears the status.
   sv.query_input.buf = "zzz";
   sv.PreviewReplace(open_text);
+  settle();
   assert(!sv.previewing && sv.replace_status == "Nothing to replace.");
   sv.Execute(nullptr);
+  settle();
   assert(sv.replace_status.empty());
 
   // Applying with no preview does nothing.
