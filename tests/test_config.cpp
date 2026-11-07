@@ -5,6 +5,7 @@
 #include "Basics/FS.hpp"
 #include "Basics/TomlValue.hpp"
 #include "Redactor/Config.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
@@ -15,8 +16,8 @@
 
 // The number of fields of an aggregate: the most initializers `T{...}` takes.
 // A field added to Config (or one of its tables) changes the count, and the
-// static_asserts below send whoever added it here, to give it a Load, a Save
-// and a line in _EveryFieldChanged. (Outside the anonymous namespace: its
+// static_asserts below send whoever added it here, to give it a row in
+// Config.cpp's field tables and a line in _EveryFieldChanged. (Outside the anonymous namespace: its
 // conversion is only named in unevaluated code, never defined.)
 struct ConfigTestAnyField
 {
@@ -38,11 +39,11 @@ constexpr size_t _FieldCount()
   else return N;
 }
 
-static_assert(_FieldCount<Config>() == 38, "a Config field was added or removed: update Load, Save and test_config.cpp");
-static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: update Load, Save and test_config.cpp");
-static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: update Load, Save and test_config.cpp");
-static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: update Load, Save and test_config.cpp");
-static_assert(_FieldCount<LspServerConfig>() == 7, "an LspServerConfig field was added or removed: update Load, Save and test_config.cpp");
+static_assert(_FieldCount<Config>() == 38, "a Config field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
+static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
+static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
+static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
+static_assert(_FieldCount<LspServerConfig>() == 7, "an LspServerConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 
 // Text a hand-written or saved value may hold: quotes, a Windows path, line
 // breaks (an agent template is a whole prompt), a tab and UTF-8.
@@ -375,7 +376,10 @@ void test_config_clamp_to_valid()
   for (const auto &p : problems) printf("  %s\n", p.c_str());
   assert(problems.size() == 9);
   assert(problems[0] == "ui_scale must be between 0.25 and 5 (was 9, using 5)");
-  assert(problems[1].find("editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"") == 0);
+  // Messages come in the field table's order (the order Save writes), not a fixed one.
+  assert(std::any_of(problems.begin(), problems.end(), [](const Config::Error &p) {
+    return p.find("editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"") == 0;
+  }));
   const Config d;
   assert(c.ui_scale == 5.0f);
   assert(c.editor.tab_size == 8);

@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <map>
+#include <span>
+#include <tuple>
+#include <concepts>
 
 // "#RRGGBB", or "#RRGGBBAA" for a color that's see-through.
 auto Config::ParseHex(std::string_view hex) -> std::optional<Rgba>
@@ -241,22 +244,441 @@ static auto _TomlNumber(const toml_table_t *table, const char *key) -> std::opti
   return std::nullopt;
 }
 
-// `out` replaced by the array of strings at `key`, if the table has one.
-static auto _LoadStrings(const toml_table_t *table, const char *key, std::vector<std::string> &out,
-                         const std::string &name) -> std::optional<Config::Error>
+// A TOML basic string: quoted, with quotes and backslashes (Windows paths)
+// escaped, and control characters too: a basic string can't hold a line
+// break, and one written as it is (an agent template is a whole prompt) left
+// a file that didn't load at all.
+static auto _TomlString(std::string_view text) -> std::string
 {
-  toml_array_t *array = toml_table_array(table, key);
-  if (!array) return std::nullopt;
-  out.clear();
-  for (int i = 0; i < toml_array_len(array); i++) {
-    std::optional<std::string> item = TomlString(array, i);
-    if (!item) {
-      return "expected string in " + name;
+  std::string out = "\"";
+  for (char c : text) {
+    switch (c) {
+    case '"':  out += "\\\""; break;
+    case '\\': out += "\\\\"; break;
+    case '\n': out += "\\n"; break;
+    case '\t': out += "\\t"; break;
+    case '\r': out += "\\r"; break;
+    default:
+      if ((unsigned char)c < 0x20 || c == 0x7F) {
+        char buf[8];
+        snprintf(buf, sizeof buf, "\\u%04X", (unsigned)(unsigned char)c);
+        out += buf;
+      } else {
+        out += c;
+      }
     }
-    out.push_back(*item);
   }
-  return std::nullopt;
+  return out + "\"";
 }
+
+// A TOML float: "%g" alone writes 1.0 as "1", which reads back as an integer.
+static auto _TomlFloat(double value) -> std::string
+{
+  char buf[32];
+  snprintf(buf, sizeof buf, "%g", value);
+  std::string out = buf;
+  if (out.find_first_of(".en") == std::string::npos) out += ".0";
+  return out;
+}
+
+// "%g" of a float without float noise (1.1f prints as 1.1).
+static auto _ShortNumber(double value) -> std::string
+{
+  char buf[32];
+  snprintf(buf, sizeof buf, "%g", value);
+  return buf;
+}
+
+// ---------------------------------------------------------------- field table
+//
+// One `Key` row per setting says how it is read, written and checked:
+// Load, Save and ClampToValid all walk the same rows, so a setting can't be
+// saved without being loaded. What isn't a plain value stays code beside the
+// tables: [keybindings] and [colors] (maps of any names) and [lsp.<name>]
+// (an array of tables, whose own fields are a table of rows again).
+
+// The tables leave most of an Options out.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+
+namespace ConfigFields {
+
+using Strings = std::vector<std::string>;
+using Choices = std::span<const char *const>;
+
+// What a key's table is called in the messages, and what a list says when an
+// item isn't a string ("[lsp.<name>]" says "strings").
+struct Context
+{
+  std::string prefix;
+  const char *array_error = "expected string in ";
+};
+
+struct Options
+{
+  // A value of the wrong type is an error on load (else it is ignored, and
+  // the setting keeps its value).
+  bool strict = false;
+  // What "invalid value for <key>" adds: the values that would do.
+  const char *hint = "";
+  // The range Validate holds numbers to (the nearest end, or the default for
+  // NaN), as "(low, high)".
+  std::optional<std::pair<double, double>> range;
+  // The values a string may be: an unknown one is an error on load
+  // (`choices_on_load`) and/or goes back to the default in Validate.
+  Choices choices;
+  bool choices_on_load = false;
+  bool choices_on_validate = false;
+};
+
+// A scalar of the file at `key` into `out`; false when there is none of the
+// type (or, for an unsigned, it is negative).
+static auto Read(const toml_table_t *table, const char *key, bool &out) -> bool
+{
+  toml_value_t value = toml_table_bool(table, key);
+  if (value.ok) out = value.u.b;
+  return value.ok;
+}
+static auto Read(const toml_table_t *table, const char *key, std::optional<bool> &out) -> bool
+{
+  bool value = false;
+  if (!Read(table, key, value)) return false;
+  out = value;
+  return true;
+}
+static auto Read(const toml_table_t *table, const char *key, F32 &out) -> bool
+{
+  std::optional<double> number = _TomlNumber(table, key);
+  if (number) out = (F32)*number;
+  return number.has_value();
+}
+static auto Read(const toml_table_t *table, const char *key, std::string &out) -> bool
+{
+  std::optional<std::string> text = TomlString(table, key);
+  if (text) out = *text;
+  return text.has_value();
+}
+template <std::integral T>
+static auto Read(const toml_table_t *table, const char *key, T &out) -> bool
+{
+  toml_value_t value = toml_table_int(table, key);
+  if (!value.ok || (std::is_unsigned_v<T> && value.u.i < 0)) return false;
+  out = (T)value.u.i;
+  return true;
+}
+
+// How a value is written.
+static auto Text(bool value) -> std::string { return value ? "true" : "false"; }
+static auto Text(const std::optional<bool> &value) -> std::string { return Text(value.value_or(false)); }
+static auto Text(F32 value) -> std::string { return _TomlFloat(value); }
+static auto Text(const std::string &value) -> std::string { return _TomlString(value); }
+static auto Text(const Strings &items) -> std::string
+{
+  std::string out = "[";
+  for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + _TomlString(items[i]);
+  return out + "]";
+}
+template <std::integral T>
+static auto Text(T value) -> std::string { return std::to_string(value); }
+
+// One setting of `Root` (Config, or a table inside it): its key, where it lives
+// in the struct, and how it differs from a plain value of its type.
+template <class Root, class T>
+struct Key
+{
+  using LoadFn = std::optional<Config::Error> (*)(const toml_table_t *table, const char *key, T &out);
+  using CheckFn = std::optional<Config::Error> (*)(T &value, const T &fallback);
+
+  const char *name;
+  const T &(*get)(const Root &);
+  T &(*set)(Root &);
+  Options options;
+  // Replaces the plain read, for a value that is more than its type
+  // (`key` is the setting's, without a table prefix).
+  LoadFn load;
+  // Checked by Validate after the range and choices: moves a bad value to
+  // `fallback` (Config's own default) and says what it did.
+  CheckFn check;
+
+  // `access` is `FIELD(...)`: one generic lambda, as the const and the mutable way in.
+  template <class Access>
+  Key(const char *key, Access access, Options opts = {}, LoadFn load_fn = nullptr, CheckFn check_fn = nullptr)
+    : name(key), get(access), set(access), options(opts), load(load_fn), check(check_fn) {}
+
+  auto Load(const toml_table_t *table, Root &root, const Context &context) const -> std::optional<Config::Error>
+  {
+    T &out = set(root);
+    if (load) return load(table, name, out);
+    std::string full = context.prefix + name;
+    if constexpr (std::is_same_v<T, Strings>) {
+      // An array replaces the list; a bad item is an error even when not strict.
+      toml_array_t *array = toml_table_array(table, name);
+      if (!array) return std::nullopt;
+      out.clear();
+      for (int i = 0; i < toml_array_len(array); i++) {
+        std::optional<std::string> item = TomlString(array, i);
+        if (!item) return context.array_error + full;
+        out.push_back(*item);
+      }
+      return std::nullopt;
+    } else {
+      std::string invalid = "invalid value for " + full + options.hint;
+      T value = out;
+      if (!Read(table, name, value)) {
+        if (options.strict && _HasKey(table, name)) return invalid;
+        return std::nullopt;
+      }
+      if constexpr (std::is_same_v<T, std::string>) {
+        if (options.choices_on_load && std::find(options.choices.begin(), options.choices.end(), value) == options.choices.end()) {
+          return invalid;
+        }
+      }
+      out = value;
+      return std::nullopt;
+    }
+  }
+
+  // `name = value` when the value isn't `base`'s.
+  void Save(const Root &root, const Root &base, std::string &out) const
+  {
+    const T &value = get(root);
+    if (value == get(base)) return;
+    if constexpr (std::is_same_v<T, std::optional<bool>>) {
+      if (!value) return;
+    }
+    out += std::string(name) + " = " + Text(value) + "\n";
+  }
+
+  void Validate(Root &root, const Root &defaults, const std::string &prefix, std::vector<Config::Error> &problems) const
+  {
+    T &value = set(root);
+    const T &fallback = get(defaults);
+    std::string full = prefix + name;
+    if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) {
+      if (options.range) {
+        auto [lo, hi] = *options.range;
+        if (!(value >= (T)lo && value <= (T)hi)) {
+          T was = value;
+          if constexpr (std::is_floating_point_v<T>) {
+            value = std::isnan(was) ? fallback : was < (T)lo ? (T)lo : (T)hi;
+          } else {
+            value = was < (T)lo ? (T)lo : (T)hi;
+          }
+          problems.push_back(full + " must be between " + _ShortNumber(lo) + " and " + _ShortNumber(hi) +
+                             " (was " + _ShortNumber(was) + ", using " + _ShortNumber(value) + ")");
+        }
+      }
+    }
+    if constexpr (std::is_same_v<T, std::string>) {
+      if (options.choices_on_validate &&
+          std::find(options.choices.begin(), options.choices.end(), value) == options.choices.end()) {
+        std::string list;
+        size_t i = 0;
+        for (const char *c : options.choices) {
+          list += (i == 0 ? "\"" : i + 1 == options.choices.size() ? " or \"" : ", \"") + std::string(c) + "\"";
+          i++;
+        }
+        problems.push_back(full + " must be " + list + " (was \"" + value + "\", using \"" + fallback + "\")");
+        value = fallback;
+      }
+    }
+    if (check) {
+      if (std::optional<Config::Error> problem = check(value, fallback)) problems.push_back(*problem);
+    }
+  }
+};
+
+// A struct member reached from its Root: `FIELD(c.editor.tab_size)`.
+#define FIELD(path) [](auto &c) -> auto & { return path; }
+
+static constexpr const char *COPY_ON_SELECT[] = {"off", "clipboard", "primary"};
+static constexpr const char *CURSOR_STYLES[] = {"block", "bar", "underline"};
+static constexpr const char *OPTION_AS_ALT[] = {"none", "left", "right", "both"};
+static constexpr const char *SIDEBAR_SIDES[] = {"left", "right"};
+static constexpr const char *AUTOSAVE_MODES[] = {"off", "after_delay", "on_focus_change"};
+static constexpr const char *MERGE_METHODS[] = {"squash", "merge", "rebase"};
+
+static const Options BOOL_VALUE = {.strict = true, .hint = " (true or false)"};
+
+// The saved rows, in the order Save writes them.
+static auto TopRows()
+{
+  using C = Config;
+  return std::tuple{
+    Key<C, std::string>{"theme", FIELD(c.theme)},
+    // Only the name: [keybindings] already holds the bindings, and applying the
+    // preset again would throw away the user's changes to them.
+    Key<C, std::string>{"keymap_preset", FIELD(c.keymap_preset)},
+    Key<C, F32>{"ui_scale", FIELD(c.ui_scale), {.range = std::pair{0.25, 5.0}}},
+    Key<C, Strings>{"terminal_cmd", FIELD(c.terminal_cmd)},
+    Key<C, std::string>{"terminal_copy_on_select", FIELD(c.terminal_copy_on_select),
+      {.strict = true, .hint = " (off, clipboard or primary)", .choices = COPY_ON_SELECT,
+       .choices_on_load = true, .choices_on_validate = true}},
+    Key<C, std::string>{"terminal_font", FIELD(c.terminal_font), {.strict = true}},
+    Key<C, F32>{"terminal_font_size", FIELD(c.terminal_font_size),
+      {.strict = true, .range = std::pair{(double)C::TERMINAL_FONT_SIZE_MIN, (double)C::TERMINAL_FONT_SIZE_MAX}}},
+    Key<C, F32>{"terminal_line_height", FIELD(c.terminal_line_height),
+      {.strict = true, .range = std::pair{(double)C::TERMINAL_LINE_HEIGHT_MIN, (double)C::TERMINAL_LINE_HEIGHT_MAX}}},
+    Key<C, F32>{"terminal_padding", FIELD(c.terminal_padding),
+      {.strict = true, .range = std::pair{0.0, (double)C::TERMINAL_PADDING_MAX}}},
+    Key<C, F32>{"terminal_letter_spacing", FIELD(c.terminal_letter_spacing),
+      {.strict = true, .range = std::pair{(double)C::TERMINAL_LETTER_SPACING_MIN, (double)C::TERMINAL_LETTER_SPACING_MAX}}},
+    Key<C, bool>{"terminal_bold_is_bright", FIELD(c.terminal_bold_is_bright), BOOL_VALUE},
+    // A custom read: a number (a float is cut) kept to what an I32 can
+    // sensibly hold; Validate holds it to 0..TERMINAL_SCROLLBACK_MAX.
+    Key<C, I32>{"terminal_scrollback", FIELD(c.terminal_scrollback),
+      {.strict = true, .range = std::pair{0.0, (double)C::TERMINAL_SCROLLBACK_MAX}},
+      [](const toml_table_t *table, const char *key, I32 &out) -> std::optional<Config::Error> {
+        if (std::optional<double> lines = _TomlNumber(table, key)) {
+          out = (I32)std::clamp(*lines, -1.0, 1e9);
+        } else if (_HasKey(table, key)) {
+          return "invalid value for " + std::string(key);
+        }
+        return std::nullopt;
+      }},
+    // Strings Validate checks (a choice made unknown by a later version goes
+    // back to the default there, not an error on load).
+    Key<C, std::string>{"terminal_cursor_style", FIELD(c.terminal_cursor_style),
+      {.strict = true, .choices = CURSOR_STYLES, .choices_on_validate = true}},
+    Key<C, bool>{"terminal_cursor_blink", FIELD(c.terminal_cursor_blink), BOOL_VALUE},
+    Key<C, std::string>{"terminal_theme", FIELD(c.terminal_theme), {.strict = true}, nullptr,
+      [](std::string &value, const std::string &fallback) -> std::optional<Config::Error> {
+        bool known = value.empty();
+        for (const TerminalTheme &preset : TerminalThemes()) known = known || value == preset.id;
+        if (known) return std::nullopt;
+        std::string problem = "terminal_theme must be empty or the name of a preset (was \"" + value + "\", using the theme's colours)";
+        value = fallback;
+        return problem;
+      }},
+    Key<C, std::string>{"terminal_option_as_alt", FIELD(c.terminal_option_as_alt),
+      {.strict = true, .choices = OPTION_AS_ALT, .choices_on_validate = true}},
+    Key<C, std::string>{"terminal_word_delimiters", FIELD(c.terminal_word_delimiters), {.strict = true}},
+    Key<C, bool>{"agent_enabled", FIELD(c.agent_enabled)},
+    Key<C, Strings>{"agent_cmd", FIELD(c.agent_cmd)},
+    Key<C, std::string>{"claude_acp_package", FIELD(c.claude_acp_package)},
+    Key<C, Strings>{"agent_templates", FIELD(c.agent_templates)},
+    Key<C, std::string>{"font_ui", FIELD(c.font_ui), {.strict = true}},
+    Key<C, std::string>{"font_code", FIELD(c.font_code), {.strict = true}},
+    Key<C, std::string>{"font_ui_bold", FIELD(c.font_ui_bold), {.strict = true}},
+    Key<C, std::string>{"font_ui_italic", FIELD(c.font_ui_italic), {.strict = true}},
+    Key<C, Strings>{"font_fallback", FIELD(c.font_fallback)},
+    Key<C, bool>{"vim_mode", FIELD(c.vim_mode)},
+    Key<C, std::string>{"sidebar_side", FIELD(c.sidebar_side),
+      {.strict = true, .hint = " (left or right)", .choices = SIDEBAR_SIDES, .choices_on_load = true}},
+    Key<C, Strings>{"sidebar_hidden", FIELD(c.sidebar_hidden)},
+    Key<C, Strings>{"sidebar_order", FIELD(c.sidebar_order)},
+  };
+}
+
+// [debug]
+static auto DebugRows()
+{
+  return std::tuple{Key<Config, Strings>{"enabled_contexts", FIELD(c.enabled_contexts)}};
+}
+
+// [editor]
+static auto EditorRows()
+{
+  using E = EditorConfig;
+  return std::tuple{
+    Key<E, bool>{"word_wrap", FIELD(c.word_wrap)},
+    Key<E, bool>{"auto_close_pairs", FIELD(c.auto_close_pairs)},
+    Key<E, bool>{"show_whitespace", FIELD(c.show_whitespace)},
+    Key<E, bool>{"indent_guides", FIELD(c.indent_guides)},
+    Key<E, bool>{"spellcheck", FIELD(c.spellcheck)},
+    Key<E, bool>{"line_numbers", FIELD(c.line_numbers)},
+    Key<E, bool>{"minimap", FIELD(c.minimap)},
+    Key<E, bool>{"sticky_scroll", FIELD(c.sticky_scroll)},
+    Key<E, bool>{"breadcrumbs", FIELD(c.breadcrumbs)},
+    Key<E, bool>{"font_ligatures", FIELD(c.font_ligatures)},
+    Key<E, int>{"tab_size", FIELD(c.tab_size), {.range = std::pair{1.0, 8.0}}},
+    Key<E, bool>{"format_on_save", FIELD(c.format_on_save)},
+    Key<E, bool>{"trim_trailing_whitespace", FIELD(c.trim_trailing_whitespace)},
+    Key<E, bool>{"insert_final_newline", FIELD(c.insert_final_newline)},
+    Key<E, std::string>{"autosave", FIELD(c.autosave), {.choices = AUTOSAVE_MODES, .choices_on_validate = true}},
+    Key<E, int>{"autosave_delay_ms", FIELD(c.autosave_delay_ms), {.range = std::pair{100.0, 600000.0}}},
+    Key<E, U64>{"large_file_threshold", FIELD(c.large_file_threshold)},
+    Key<E, Strings>{"file_exclude", FIELD(c.file_exclude)},
+  };
+}
+
+// [pr]
+static auto PrRows()
+{
+  using P = PrConfig;
+  return std::tuple{
+    Key<P, std::string>{"gh_path", FIELD(c.gh_path), {}, nullptr,
+      [](std::string &value, const std::string &fallback) -> std::optional<Config::Error> {
+        if (!value.empty()) return std::nullopt;
+        value = fallback;
+        return "pr.gh_path must not be empty (using \"" + fallback + "\")";
+      }},
+    Key<P, std::string>{"merge_method", FIELD(c.merge_method), {.choices = MERGE_METHODS, .choices_on_validate = true}},
+    Key<P, int>{"poll_timeout_s", FIELD(c.poll_timeout_s), {.range = std::pair{10.0, 3600.0}}},
+  };
+}
+
+// [llm]
+static auto LlmRows()
+{
+  using L = LlmConfig;
+  return std::tuple{
+    Key<L, bool>{"enabled", FIELD(c.enabled)},
+    Key<L, std::string>{"provider", FIELD(c.provider)},
+    Key<L, std::string>{"endpoint", FIELD(c.endpoint)},
+    Key<L, std::string>{"model", FIELD(c.model)},
+    Key<L, std::string>{"api_key", FIELD(c.api_key)},
+    Key<L, int>{"debounce_ms", FIELD(c.debounce_ms)},
+    Key<L, int>{"max_tokens", FIELD(c.max_tokens), {.range = std::pair{1.0, 8192.0}}},
+    Key<L, F32>{"temperature", FIELD(c.temperature), {.range = std::pair{0.0, 2.0}}},
+  };
+}
+
+// One [lsp.<name>]; the name is the table's.
+static auto LspRows()
+{
+  using S = LspServerConfig;
+  return std::tuple{
+    Key<S, bool>{"enabled", FIELD(c.enabled)},
+    Key<S, Strings>{"command", FIELD(c.command)},
+    Key<S, Strings>{"extensions", FIELD(c.extensions)},
+    Key<S, Strings>{"root_markers", FIELD(c.root_markers)},
+    Key<S, std::string>{"language_id", FIELD(c.language_id)},
+    Key<S, std::optional<bool>>{"format_on_save", FIELD(c.format_on_save)},
+  };
+}
+
+#undef FIELD
+
+// The rows of one table, each loading into `root`; the first error stops.
+template <class Root, class Rows>
+static auto LoadRows(const Rows &rows, const toml_table_t *table, Root &root, const Context &context)
+  -> std::optional<Config::Error>
+{
+  std::optional<Config::Error> error;
+  std::apply([&](const auto &...key) { ((error ? void() : void(error = key.Load(table, root, context))), ...); }, rows);
+  return error;
+}
+
+// The lines of the rows whose value isn't `base`'s.
+template <class Root, class Rows>
+static auto SaveRows(const Rows &rows, const Root &root, const Root &base) -> std::string
+{
+  std::string out;
+  std::apply([&](const auto &...key) { (key.Save(root, base, out), ...); }, rows);
+  return out;
+}
+
+template <class Root, class Rows>
+static void ValidateRows(const Rows &rows, Root &root, const Root &defaults, const std::string &prefix,
+                         std::vector<Config::Error> &problems)
+{
+  std::apply([&](const auto &...key) { (key.Validate(root, defaults, prefix, problems), ...); }, rows);
+}
+
+} // namespace ConfigFields
+
+#pragma GCC diagnostic pop
 
 auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 {
@@ -270,6 +692,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 
 auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Error>
 {
+  using namespace ConfigFields;
   Doctor::LogInfo("Loading config from: %.*s\n", (int)path.size(), path.data());
 
   auto file = FS::ReadRawFileString(path);
@@ -286,106 +709,23 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     return "toml error "+std::string(errbuf);
   }
 
-  for (auto [key, out] : {std::pair{"terminal_cmd", &into.terminal_cmd}, std::pair{"agent_cmd", &into.agent_cmd},
-                          std::pair{"sidebar_hidden", &into.sidebar_hidden},
-                          std::pair{"sidebar_order", &into.sidebar_order},
-                          std::pair{"agent_templates", &into.agent_templates},
-                          std::pair{"font_fallback", &into.font_fallback}}) {
-    if (std::optional<Error> error = _LoadStrings(toml, key, *out, key)) return error;
+  if (std::optional<Error> error = LoadRows(TopRows(), toml, into, {})) return error;
+
+  if (toml_table_t *table = toml_table_table(toml, "debug")) {
+    if (std::optional<Error> error = LoadRows(DebugRows(), table, into, {.prefix = "debug."})) return error;
+  }
+  if (toml_table_t *table = toml_table_table(toml, "editor")) {
+    if (std::optional<Error> error = LoadRows(EditorRows(), table, into.editor, {.prefix = "editor."})) return error;
+  }
+  if (toml_table_t *table = toml_table_table(toml, "pr")) {
+    if (std::optional<Error> error = LoadRows(PrRows(), table, into.pr, {.prefix = "pr."})) return error;
+  }
+  if (toml_table_t *table = toml_table_table(toml, "llm")) {
+    if (std::optional<Error> error = LoadRows(LlmRows(), table, into.llm, {.prefix = "llm."})) return error;
   }
 
-  toml_table_t *debug_table = toml_table_table(toml, "debug");
-  if (debug_table != nullptr) {
-    if (std::optional<Error> error = _LoadStrings(debug_table, "enabled_contexts", into.enabled_contexts,
-                                                  "debug.enabled_contexts")) {
-      return error;
-    }
-  }
-
-  if (std::optional<std::string> theme = TomlString(toml, "theme")) {
-    into.theme = *theme;
-  }
-
-  // Only the name: [keybindings] already holds the bindings, and applying the
-  // preset again would throw away the user's changes to them.
-  if (std::optional<std::string> preset = TomlString(toml, "keymap_preset")) {
-    into.keymap_preset = *preset;
-  }
-
-  if (std::optional<std::string> package = TomlString(toml, "claude_acp_package")) {
-    into.claude_acp_package = *package;
-  }
-
-  if (std::optional<double> ui_scale = _TomlNumber(toml, "ui_scale")) {
-    into.ui_scale = (F32)*ui_scale;
-  }
-
-  for (auto [key, out] : {std::pair{"font_ui", &into.font_ui}, std::pair{"font_code", &into.font_code},
-                          std::pair{"font_ui_bold", &into.font_ui_bold}, std::pair{"font_ui_italic", &into.font_ui_italic},
-                          std::pair{"terminal_font", &into.terminal_font}}) {
-    if (std::optional<std::string> font = TomlString(toml, key)) {
-      *out = *font;
-    } else if (_HasKey(toml, key)) {
-      return "invalid value for " + std::string(key);
-    }
-  }
-
-  for (auto [key, out] : {std::pair{"terminal_font_size", &into.terminal_font_size},
-                          std::pair{"terminal_line_height", &into.terminal_line_height},
-                          std::pair{"terminal_padding", &into.terminal_padding},
-                          std::pair{"terminal_letter_spacing", &into.terminal_letter_spacing}}) {
-    if (std::optional<double> number = _TomlNumber(toml, key)) {
-      *out = (F32)*number;
-    } else if (_HasKey(toml, key)) {
-      return "invalid value for " + std::string(key);
-    }
-  }
-
-  if (std::optional<double> lines = _TomlNumber(toml, "terminal_scrollback")) {
-    into.terminal_scrollback = (I32)std::clamp(*lines, -1.0, 1e9);
-  } else if (_HasKey(toml, "terminal_scrollback")) {
-    return "invalid value for terminal_scrollback";
-  }
-
-  for (auto [key, out] : {std::pair{"terminal_bold_is_bright", &into.terminal_bold_is_bright},
-                          std::pair{"terminal_cursor_blink", &into.terminal_cursor_blink}}) {
-    toml_value_t value = toml_table_bool(toml, key);
-    if (value.ok) {
-      *out = value.u.b;
-    } else if (_HasKey(toml, key)) {
-      return "invalid value for " + std::string(key) + " (true or false)";
-    }
-  }
-
-  // Strings checked by ClampToValid (a choice made unknown by a later
-  // version goes back to the default there, not an error here).
-  for (auto [key, out] : {std::pair{"terminal_cursor_style", &into.terminal_cursor_style},
-                          std::pair{"terminal_theme", &into.terminal_theme},
-                          std::pair{"terminal_option_as_alt", &into.terminal_option_as_alt},
-                          std::pair{"terminal_word_delimiters", &into.terminal_word_delimiters}}) {
-    if (std::optional<std::string> value = TomlString(toml, key)) {
-      *out = *value;
-    } else if (_HasKey(toml, key)) {
-      return "invalid value for " + std::string(key);
-    }
-  }
-
-  if (std::optional<std::string> cos = TomlString(toml, "terminal_copy_on_select")) {
-    if (*cos != "off" && *cos != "clipboard" && *cos != "primary") {
-      return "invalid value for terminal_copy_on_select (off, clipboard or primary)";
-    }
-    into.terminal_copy_on_select = *cos;
-  } else if (_HasKey(toml, "terminal_copy_on_select")) {
-    return "invalid value for terminal_copy_on_select (off, clipboard or primary)";
-  }
-
-  if (std::optional<std::string> side = TomlString(toml, "sidebar_side")) {
-    if (*side != "left" && *side != "right") return "invalid value for sidebar_side (left or right)";
-    into.sidebar_side = *side;
-  } else if (_HasKey(toml, "sidebar_side")) {
-    return "invalid value for sidebar_side (left or right)";
-  }
-
+  // [lsp.<name>]: each one a server, whose settings go over the one of the
+  // same name already there.
   if (toml_table_t *lsp = toml_table_table(toml, "lsp")) {
     for (int i = 0; i < toml_table_len(lsp); i++) {
       int key_len = 0;
@@ -398,119 +738,11 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
       auto it = std::find_if(into.lsp.begin(), into.lsp.end(), [&](const LspServerConfig &s) { return s.name == name; });
       LspServerConfig &server = it != into.lsp.end() ? *it : into.lsp.emplace_back();
       server.name = name;
-      for (auto [field, out] : {std::pair{"command", &server.command}, std::pair{"extensions", &server.extensions},
-                                std::pair{"root_markers", &server.root_markers}}) {
-        if (_LoadStrings(table, field, *out, field)) {
-          return "expected strings in lsp." + name + "." + field;
-        }
+      if (std::optional<Error> error = LoadRows(LspRows(), table, server,
+                                                {.prefix = "lsp." + name + ".", .array_error = "expected strings in "})) {
+        return error;
       }
-      if (std::optional<std::string> language_id = TomlString(table, "language_id")) {
-        server.language_id = *language_id;
-      }
-      toml_value_t enabled = toml_table_bool(table, "enabled");
-      if (enabled.ok) server.enabled = enabled.u.b;
-      toml_value_t format_on_save = toml_table_bool(table, "format_on_save");
-      if (format_on_save.ok) server.format_on_save = format_on_save.u.b;
     }
-  }
-
-  toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
-  if (vim_mode_val.ok) {
-    into.vim_mode = vim_mode_val.u.b;
-  }
-
-  toml_value_t agent_enabled_val = toml_table_bool(toml, "agent_enabled");
-  if (agent_enabled_val.ok) {
-    into.agent_enabled = agent_enabled_val.u.b;
-  }
-
-  toml_table_t *llm_tab = toml_table_table(toml, "llm");
-  if (llm_tab) {
-    toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
-    if (enabled.ok) into.llm.enabled = enabled.u.b;
-
-    if (std::optional<std::string> provider = TomlString(llm_tab, "provider")) into.llm.provider = *provider;
-
-    if (std::optional<std::string> endpoint = TomlString(llm_tab, "endpoint")) into.llm.endpoint = *endpoint;
-
-    if (std::optional<std::string> model = TomlString(llm_tab, "model")) into.llm.model = *model;
-
-    if (std::optional<std::string> api_key = TomlString(llm_tab, "api_key")) into.llm.api_key = *api_key;
-
-    toml_value_t debounce = toml_table_int(llm_tab, "debounce_ms");
-    if (debounce.ok) into.llm.debounce_ms = (int)debounce.u.i;
-
-    toml_value_t max_tok = toml_table_int(llm_tab, "max_tokens");
-    if (max_tok.ok) into.llm.max_tokens = (int)max_tok.u.i;
-
-    if (std::optional<double> temp = _TomlNumber(llm_tab, "temperature")) into.llm.temperature = (float)*temp;
-  }
-
-  toml_table_t *editor_tab = toml_table_table(toml, "editor");
-  if (editor_tab) {
-    toml_value_t ww = toml_table_bool(editor_tab, "word_wrap");
-    if (ww.ok) into.editor.word_wrap = ww.u.b;
-
-    toml_value_t acp = toml_table_bool(editor_tab, "auto_close_pairs");
-    if (acp.ok) into.editor.auto_close_pairs = acp.u.b;
-
-    toml_value_t sw = toml_table_bool(editor_tab, "show_whitespace");
-    if (sw.ok) into.editor.show_whitespace = sw.u.b;
-
-    toml_value_t ig = toml_table_bool(editor_tab, "indent_guides");
-    if (ig.ok) into.editor.indent_guides = ig.u.b;
-
-    toml_value_t sc = toml_table_bool(editor_tab, "spellcheck");
-    if (sc.ok) into.editor.spellcheck = sc.u.b;
-
-    toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
-    if (ln.ok) into.editor.line_numbers = ln.u.b;
-
-    toml_value_t mm = toml_table_bool(editor_tab, "minimap");
-    if (mm.ok) into.editor.minimap = mm.u.b;
-
-    toml_value_t ss = toml_table_bool(editor_tab, "sticky_scroll");
-    if (ss.ok) into.editor.sticky_scroll = ss.u.b;
-
-    toml_value_t bc = toml_table_bool(editor_tab, "breadcrumbs");
-    if (bc.ok) into.editor.breadcrumbs = bc.u.b;
-
-    toml_value_t fl = toml_table_bool(editor_tab, "font_ligatures");
-    if (fl.ok) into.editor.font_ligatures = fl.u.b;
-
-    toml_value_t ts = toml_table_int(editor_tab, "tab_size");
-    if (ts.ok) into.editor.tab_size = (int)ts.u.i;
-
-    toml_value_t fos = toml_table_bool(editor_tab, "format_on_save");
-    if (fos.ok) into.editor.format_on_save = fos.u.b;
-
-    toml_value_t ttw = toml_table_bool(editor_tab, "trim_trailing_whitespace");
-    if (ttw.ok) into.editor.trim_trailing_whitespace = ttw.u.b;
-
-    toml_value_t ifn = toml_table_bool(editor_tab, "insert_final_newline");
-    if (ifn.ok) into.editor.insert_final_newline = ifn.u.b;
-
-    if (std::optional<std::string> as = TomlString(editor_tab, "autosave")) into.editor.autosave = *as;
-
-    toml_value_t asd = toml_table_int(editor_tab, "autosave_delay_ms");
-    if (asd.ok) into.editor.autosave_delay_ms = (int)asd.u.i;
-
-    toml_value_t lft = toml_table_int(editor_tab, "large_file_threshold");
-    if (lft.ok && lft.u.i >= 0) into.editor.large_file_threshold = (U64)lft.u.i;
-
-    if (std::optional<Error> error = _LoadStrings(editor_tab, "file_exclude", into.editor.file_exclude,
-                                                  "editor.file_exclude")) {
-      return error;
-    }
-  }
-
-  toml_table_t *pr_tab = toml_table_table(toml, "pr");
-  if (pr_tab) {
-    if (std::optional<std::string> gh = TomlString(pr_tab, "gh_path")) into.pr.gh_path = *gh;
-    if (std::optional<std::string> method = TomlString(pr_tab, "merge_method")) into.pr.merge_method = *method;
-
-    toml_value_t pt = toml_table_int(pr_tab, "poll_timeout_s");
-    if (pt.ok) into.pr.poll_timeout_s = (int)pt.u.i;
   }
 
   toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
@@ -667,43 +899,6 @@ auto Config::GetHighlightScopes() -> HighlightScopes
   return result;
 }
 
-// A TOML basic string: quoted, with quotes and backslashes (Windows paths)
-// escaped, and control characters too: a basic string can't hold a line
-// break, and one written as it is (an agent template is a whole prompt) left
-// a file that didn't load at all.
-static auto _TomlString(std::string_view text) -> std::string
-{
-  std::string out = "\"";
-  for (char c : text) {
-    switch (c) {
-    case '"':  out += "\\\""; break;
-    case '\\': out += "\\\\"; break;
-    case '\n': out += "\\n"; break;
-    case '\t': out += "\\t"; break;
-    case '\r': out += "\\r"; break;
-    default:
-      if ((unsigned char)c < 0x20 || c == 0x7F) {
-        char buf[8];
-        snprintf(buf, sizeof buf, "\\u%04X", (unsigned)(unsigned char)c);
-        out += buf;
-      } else {
-        out += c;
-      }
-    }
-  }
-  return out + "\"";
-}
-
-// A TOML float: "%g" alone writes 1.0 as "1", which reads back as an integer.
-static auto _TomlFloat(double value) -> std::string
-{
-  char buf[32];
-  snprintf(buf, sizeof buf, "%g", value);
-  std::string out = buf;
-  if (out.find_first_of(".en") == std::string::npos) out += ".0";
-  return out;
-}
-
 auto Config::Save(std::string_view path) const -> bool
 {
   return Save(path, Config{});
@@ -711,21 +906,12 @@ auto Config::Save(std::string_view path) const -> bool
 
 auto Config::Save(std::string_view path, const Config &defaults) const -> bool
 {
-  auto flag = [](bool b) { return std::string(b ? "true" : "false"); };
-  auto string_array = [](const std::vector<std::string> &items) {
-    std::string out = "[";
-    for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + _TomlString(items[i]);
-    return out + "]";
-  };
+  using namespace ConfigFields;
   auto hex = [](Rgba c) {
     char buf[16];
     if ((c & 0xFF) == 0xFF) snprintf(buf, sizeof(buf), "#%06X", c >> 8);
     else snprintf(buf, sizeof(buf), "#%08X", c);
     return std::string(buf);
-  };
-  // `name = value` when the value isn't the default's.
-  auto line = [](std::string &out, const char *name, const auto &value, const auto &base, std::string text) {
-    if (value != base) out += std::string(name) + " = " + text + "\n";
   };
   // A [table] with its lines, left out when it has none.
   auto table = [](std::string &out, const std::string &name, const std::string &lines) {
@@ -737,71 +923,12 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
     "# redactor.toml Redactor comes with). Changing a setting in the app\n"
     "# rewrites this file.\n";
 
-  std::string top;
-  line(top, "theme", theme, defaults.theme, _TomlString(theme));
-  line(top, "keymap_preset", keymap_preset, defaults.keymap_preset, _TomlString(keymap_preset));
-  line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
-  line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
-  line(top, "terminal_copy_on_select", terminal_copy_on_select, defaults.terminal_copy_on_select, _TomlString(terminal_copy_on_select));
-  line(top, "terminal_font", terminal_font, defaults.terminal_font, _TomlString(terminal_font));
-  line(top, "terminal_font_size", terminal_font_size, defaults.terminal_font_size, _TomlFloat(terminal_font_size));
-  line(top, "terminal_line_height", terminal_line_height, defaults.terminal_line_height, _TomlFloat(terminal_line_height));
-  line(top, "terminal_padding", terminal_padding, defaults.terminal_padding, _TomlFloat(terminal_padding));
-  line(top, "terminal_letter_spacing", terminal_letter_spacing, defaults.terminal_letter_spacing, _TomlFloat(terminal_letter_spacing));
-  line(top, "terminal_bold_is_bright", terminal_bold_is_bright, defaults.terminal_bold_is_bright, flag(terminal_bold_is_bright));
-  line(top, "terminal_scrollback", terminal_scrollback, defaults.terminal_scrollback, std::to_string(terminal_scrollback));
-  line(top, "terminal_cursor_style", terminal_cursor_style, defaults.terminal_cursor_style, _TomlString(terminal_cursor_style));
-  line(top, "terminal_cursor_blink", terminal_cursor_blink, defaults.terminal_cursor_blink, flag(terminal_cursor_blink));
-  line(top, "terminal_theme", terminal_theme, defaults.terminal_theme, _TomlString(terminal_theme));
-  line(top, "terminal_option_as_alt", terminal_option_as_alt, defaults.terminal_option_as_alt, _TomlString(terminal_option_as_alt));
-  line(top, "terminal_word_delimiters", terminal_word_delimiters, defaults.terminal_word_delimiters, _TomlString(terminal_word_delimiters));
-  line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
-  line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
-  line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
-  line(top, "agent_templates", agent_templates, defaults.agent_templates, string_array(agent_templates));
-  line(top, "font_ui", font_ui, defaults.font_ui, _TomlString(font_ui));
-  line(top, "font_code", font_code, defaults.font_code, _TomlString(font_code));
-  line(top, "font_ui_bold", font_ui_bold, defaults.font_ui_bold, _TomlString(font_ui_bold));
-  line(top, "font_ui_italic", font_ui_italic, defaults.font_ui_italic, _TomlString(font_ui_italic));
-  line(top, "font_fallback", font_fallback, defaults.font_fallback, string_array(font_fallback));
-  line(top, "vim_mode", vim_mode, defaults.vim_mode, flag(vim_mode));
-  line(top, "sidebar_side", sidebar_side, defaults.sidebar_side, _TomlString(sidebar_side));
-  line(top, "sidebar_hidden", sidebar_hidden, defaults.sidebar_hidden, string_array(sidebar_hidden));
-  line(top, "sidebar_order", sidebar_order, defaults.sidebar_order, string_array(sidebar_order));
+  std::string top = SaveRows(TopRows(), *this, defaults);
   if (!top.empty()) toml += "\n" + top;
 
-  std::string debug;
-  line(debug, "enabled_contexts", enabled_contexts, defaults.enabled_contexts, string_array(enabled_contexts));
-  table(toml, "debug", debug);
-
-  std::string ed;
-  const EditorConfig &base_ed = defaults.editor;
-  line(ed, "word_wrap", editor.word_wrap, base_ed.word_wrap, flag(editor.word_wrap));
-  line(ed, "auto_close_pairs", editor.auto_close_pairs, base_ed.auto_close_pairs, flag(editor.auto_close_pairs));
-  line(ed, "show_whitespace", editor.show_whitespace, base_ed.show_whitespace, flag(editor.show_whitespace));
-  line(ed, "indent_guides", editor.indent_guides, base_ed.indent_guides, flag(editor.indent_guides));
-  line(ed, "spellcheck", editor.spellcheck, base_ed.spellcheck, flag(editor.spellcheck));
-  line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
-  line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
-  line(ed, "sticky_scroll", editor.sticky_scroll, base_ed.sticky_scroll, flag(editor.sticky_scroll));
-  line(ed, "breadcrumbs", editor.breadcrumbs, base_ed.breadcrumbs, flag(editor.breadcrumbs));
-  line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));
-  line(ed, "tab_size", editor.tab_size, base_ed.tab_size, std::to_string(editor.tab_size));
-  line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
-  line(ed, "trim_trailing_whitespace", editor.trim_trailing_whitespace, base_ed.trim_trailing_whitespace, flag(editor.trim_trailing_whitespace));
-  line(ed, "insert_final_newline", editor.insert_final_newline, base_ed.insert_final_newline, flag(editor.insert_final_newline));
-  line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
-  line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
-  line(ed, "large_file_threshold", editor.large_file_threshold, base_ed.large_file_threshold, std::to_string(editor.large_file_threshold));
-  line(ed, "file_exclude", editor.file_exclude, base_ed.file_exclude, string_array(editor.file_exclude));
-  table(toml, "editor", ed);
-
-  std::string prs;
-  const PrConfig &base_pr = defaults.pr;
-  line(prs, "gh_path", pr.gh_path, base_pr.gh_path, _TomlString(pr.gh_path));
-  line(prs, "merge_method", pr.merge_method, base_pr.merge_method, _TomlString(pr.merge_method));
-  line(prs, "poll_timeout_s", pr.poll_timeout_s, base_pr.poll_timeout_s, std::to_string(pr.poll_timeout_s));
-  table(toml, "pr", prs);
+  table(toml, "debug", SaveRows(DebugRows(), *this, defaults));
+  table(toml, "editor", SaveRows(EditorRows(), editor, defaults.editor));
+  table(toml, "pr", SaveRows(PrRows(), pr, defaults.pr));
 
   // Sorted, so saving twice writes the same file.
   std::string keys;
@@ -813,17 +940,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   }
   table(toml, "keybindings", keys);
 
-  std::string ai;
-  const LlmConfig &base_llm = defaults.llm;
-  line(ai, "enabled", llm.enabled, base_llm.enabled, flag(llm.enabled));
-  line(ai, "provider", llm.provider, base_llm.provider, _TomlString(llm.provider));
-  line(ai, "endpoint", llm.endpoint, base_llm.endpoint, _TomlString(llm.endpoint));
-  line(ai, "model", llm.model, base_llm.model, _TomlString(llm.model));
-  line(ai, "api_key", llm.api_key, base_llm.api_key, _TomlString(llm.api_key));
-  line(ai, "debounce_ms", llm.debounce_ms, base_llm.debounce_ms, std::to_string(llm.debounce_ms));
-  line(ai, "max_tokens", llm.max_tokens, base_llm.max_tokens, std::to_string(llm.max_tokens));
-  line(ai, "temperature", llm.temperature, base_llm.temperature, _TomlFloat(llm.temperature));
-  table(toml, "llm", ai);
+  table(toml, "llm", SaveRows(LlmRows(), llm, defaults.llm));
 
   // Only the colors changed from the theme's.
   std::string colors;
@@ -839,14 +956,11 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
     auto base = std::find_if(defaults.lsp.begin(), defaults.lsp.end(),
                              [&](const LspServerConfig &s) { return s.name == server.name; });
     if (base != defaults.lsp.end() && *base == server) continue;
-    toml += "\n[lsp." + _TomlString(server.name) + "]\n";
-    bool base_enabled = base == defaults.lsp.end() || base->enabled;
-    if (server.enabled != base_enabled) toml += "enabled = " + flag(server.enabled) + "\n";
-    if (!server.command.empty()) toml += "command = " + string_array(server.command) + "\n";
-    if (!server.extensions.empty()) toml += "extensions = " + string_array(server.extensions) + "\n";
-    if (!server.root_markers.empty()) toml += "root_markers = " + string_array(server.root_markers) + "\n";
-    if (!server.language_id.empty()) toml += "language_id = " + _TomlString(server.language_id) + "\n";
-    if (server.format_on_save) toml += "format_on_save = " + flag(*server.format_on_save) + "\n";
+    // What a server sets is what differs from a bare one, except `enabled`,
+    // which is against the default server of the same name.
+    LspServerConfig bare;
+    bare.enabled = base == defaults.lsp.end() || base->enabled;
+    toml += "\n[lsp." + _TomlString(server.name) + "]\n" + SaveRows(LspRows(), server, bare);
   }
 
   // The user's config folder may not exist yet.
@@ -922,74 +1036,14 @@ bool Config::Validate(std::string &out_error) const
   return problems.empty();
 }
 
-// "%g" of a float without float noise (1.1f prints as 1.1).
-static auto _ShortNumber(double value) -> std::string
-{
-  char buf[32];
-  snprintf(buf, sizeof buf, "%g", value);
-  return buf;
-}
-
 auto Config::ClampToValid() -> std::vector<Error>
 {
+  using namespace ConfigFields;
   std::vector<Error> problems;
   const Config defaults;
-  // `value` moved into [lo, hi]; NaN (TOML has nan) becomes the default.
-  auto range = [&](const char *name, auto &value, auto lo, auto hi, auto fallback) {
-    using T = std::remove_reference_t<decltype(value)>;
-    if (value >= (T)lo && value <= (T)hi) return;
-    T was = value;
-    if constexpr (std::is_floating_point_v<T>) {
-      value = std::isnan(was) ? (T)fallback : was < (T)lo ? (T)lo : (T)hi;
-    } else {
-      value = was < (T)lo ? (T)lo : (T)hi;
-    }
-    problems.push_back(std::string(name) + " must be between " + _ShortNumber(lo) + " and " + _ShortNumber(hi) +
-                       " (was " + _ShortNumber(was) + ", using " + _ShortNumber(value) + ")");
-  };
-  // `value` one of `choices`, else the default.
-  auto choice = [&](const char *name, std::string &value, std::initializer_list<const char *> choices,
-                    const std::string &fallback) {
-    for (const char *c : choices) if (value == c) return;
-    std::string list;
-    size_t i = 0;
-    for (const char *c : choices) {
-      list += (i == 0 ? "\"" : i + 1 == choices.size() ? " or \"" : ", \"") + std::string(c) + "\"";
-      i++;
-    }
-    problems.push_back(std::string(name) + " must be " + list + " (was \"" + value + "\", using \"" + fallback + "\")");
-    value = fallback;
-  };
-
-  range("ui_scale", ui_scale, 0.25, 5.0, defaults.ui_scale);
-  range("terminal_font_size", terminal_font_size, TERMINAL_FONT_SIZE_MIN, TERMINAL_FONT_SIZE_MAX, defaults.terminal_font_size);
-  range("terminal_line_height", terminal_line_height, TERMINAL_LINE_HEIGHT_MIN, TERMINAL_LINE_HEIGHT_MAX, defaults.terminal_line_height);
-  range("terminal_padding", terminal_padding, 0.0, TERMINAL_PADDING_MAX, defaults.terminal_padding);
-  range("terminal_letter_spacing", terminal_letter_spacing, TERMINAL_LETTER_SPACING_MIN, TERMINAL_LETTER_SPACING_MAX,
-        defaults.terminal_letter_spacing);
-  range("terminal_scrollback", terminal_scrollback, 0, TERMINAL_SCROLLBACK_MAX, defaults.terminal_scrollback);
-  choice("terminal_cursor_style", terminal_cursor_style, {"block", "bar", "underline"}, defaults.terminal_cursor_style);
-  choice("terminal_option_as_alt", terminal_option_as_alt, {"none", "left", "right", "both"}, defaults.terminal_option_as_alt);
-  {
-    bool known = terminal_theme.empty();
-    for (const TerminalTheme &preset : TerminalThemes()) known = known || terminal_theme == preset.id;
-    if (!known) {
-      problems.push_back("terminal_theme must be empty or the name of a preset (was \"" + terminal_theme + "\", using the theme's colours)");
-      terminal_theme = defaults.terminal_theme;
-    }
-  }
-  choice("editor.autosave", editor.autosave, {"off", "after_delay", "on_focus_change"}, defaults.editor.autosave);
-  range("editor.autosave_delay_ms", editor.autosave_delay_ms, 100, 600000, defaults.editor.autosave_delay_ms);
-  range("editor.tab_size", editor.tab_size, 1, 8, defaults.editor.tab_size);
-  choice("pr.merge_method", pr.merge_method, {"squash", "merge", "rebase"}, defaults.pr.merge_method);
-  choice("terminal_copy_on_select", terminal_copy_on_select, {"off", "clipboard", "primary"},
-         defaults.terminal_copy_on_select);
-  if (pr.gh_path.empty()) {
-    problems.push_back("pr.gh_path must not be empty (using \"" + defaults.pr.gh_path + "\")");
-    pr.gh_path = defaults.pr.gh_path;
-  }
-  range("pr.poll_timeout_s", pr.poll_timeout_s, 10, 3600, defaults.pr.poll_timeout_s);
-  range("llm.temperature", llm.temperature, 0.0, 2.0, defaults.llm.temperature);
-  range("llm.max_tokens", llm.max_tokens, 1, 8192, defaults.llm.max_tokens);
+  ValidateRows(TopRows(), *this, defaults, "", problems);
+  ValidateRows(EditorRows(), editor, defaults.editor, "editor.", problems);
+  ValidateRows(PrRows(), pr, defaults.pr, "pr.", problems);
+  ValidateRows(LlmRows(), llm, defaults.llm, "llm.", problems);
   return problems;
 }
