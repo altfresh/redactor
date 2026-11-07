@@ -1417,6 +1417,18 @@ bool RedactorWindow::DispatchKey(const SDL_KeyboardEvent &key)
     if (!for_terminal) return false;
   }
 
+  // A focused text field keeps a chord that would only start a sequence
+  // (emacs's Ctrl+X, Ctrl+K): that is its cut, not a wait for the next key.
+  // Single-chord shortcuts, and a sequence already under way, still run.
+  if (keys.pending.empty() && this->TextFieldHasKeys()) {
+    bool alone = false, prefix = false;
+    for (const Keymap::Binding &binding : keys.bindings) {
+      if (binding.keys[0] != *chord) continue;
+      (binding.keys.size() == 1 ? alone : prefix) = true;
+    }
+    if (prefix && !alone) return false;
+  }
+
   Keymap::Result result = keys.Feed(*chord);
   if (result.kind == Keymap::Result::Kind::PENDING) return true;
 
