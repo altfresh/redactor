@@ -159,8 +159,8 @@ JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP`.
 
 ### 7. Config as data
 - Done: `keymap_preset` saved (#496); PrConfig moved to Services (#499).
-- Next: a field table (`Key<T>` rows) that drives Load, Save and Validate, with maps and LSP arrays
-  as custom rows. M.
+- Done: a field table (`Key<Root, T>` rows in `Config.cpp`) drives Load, Save and ClampToValid;
+  [keybindings], [colors] and the [lsp.<name>] array stay code (LSP's own fields are rows).
 - Done: a round-trip test over every key (`test_config.cpp`, with field-count static_asserts);
   clamp on load (decision 5).
 - Then: narrow config views, so `AgentChoices` and `_WindowFonts` take sub-structs. S each.
