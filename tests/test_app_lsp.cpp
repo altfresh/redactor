@@ -3,6 +3,7 @@
 #include "test_app.hpp"
 #include "Basics/Paths.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace {
@@ -269,3 +270,67 @@ void test_app_lsp_server_exit_restarts()
   assert(notices == 1);
 }
 REGISTER_TEST(test_app_lsp_server_exit_restarts);
+
+// The outline's filter: what is typed picks the symbols shown, matched as a
+// case-insensitive subsequence, in file order; nothing matching shows none.
+// Rows are told apart by clicking them: each jumps to its symbol's line.
+void test_app_lsp_outline_filter()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", "fn ParseHeader()\nfn renderFrame()\nfn parse_body()\nfn Alpha()\nTODO\n"}}, "main.fake");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+  assert(t.Command("outline.focus"));
+  assert(t.FramesUntil([&] { return w.outline.symbols.size() == 4; }, 3000));
+  t.Frames(3);
+
+  // The symbols shown, top to bottom: the rows are the pointer elements in
+  // the sidebar below the tab bar and the filter. Each is clicked in turn and
+  // the line it jumps to read off the cursor (the cursor starts on the last
+  // line, which has no symbol).
+  const char *names[] = {"ParseHeader", "renderFrame", "parse_body", "Alpha"};
+  auto shown = [&] {
+    std::vector<std::pair<float, float>> centres;
+    for (const auto &[hash, el] : w.focus.elements) {
+      float x = el.rect.x + el.rect.w / 2, y = el.rect.y + el.rect.h / 2;
+      if (el.pointer_cursor && el.life_count >= 2 && el.rect.w > 0 && el.rect.h > 0 && x > 100 &&
+          x < w.layout.sidebar_edge_x && y > 100)
+        centres.push_back({x, y});
+    }
+    std::sort(centres.begin(), centres.end(), [](auto &a, auto &b) { return a.second < b.second; });
+    std::string result;
+    for (auto [x, y] : centres) {
+      _At(editor, 4, 0);
+      t.Click(x, y);
+      t.Frames(2);
+      assert(editor->cursor_a.line >= 0 && editor->cursor_a.line < 4);
+      result += std::string(result.empty() ? "" : " ") + names[editor->cursor_a.line];
+    }
+    return result;
+  };
+  auto filter = [&](const std::string &text) {
+    w.outline.filter.buf.clear();
+    w.outline.filter.cursor = 0;
+    w.outline.filter.focused = true;
+    t.Type(text);
+    assert(w.outline.filter.buf == text);
+    t.Frames(2);
+  };
+
+  assert(shown() == "ParseHeader renderFrame parse_body Alpha");
+  // A subsequence: "ae" is in all but Alpha, which has no "e" after its "a".
+  filter("ae");
+  assert(shown() == "ParseHeader renderFrame parse_body");
+  // Mixed case: the query's case doesn't matter, nor the symbol's.
+  filter("PaRsE");
+  assert(shown() == "ParseHeader parse_body");
+  filter("RF");
+  assert(shown() == "renderFrame");
+  // Nothing matches: no row at all.
+  filter("zzz");
+  assert(shown().empty());
+  // Cleared: all again.
+  filter("");
+  assert(shown() == "ParseHeader renderFrame parse_body Alpha");
+}
+REGISTER_TEST(test_app_lsp_outline_filter);
