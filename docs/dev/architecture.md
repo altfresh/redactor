@@ -47,4 +47,21 @@ Redactor supports plugins via embedded runtimes in `src/Ext/`: **Umka** (statica
 
 Redactor can run headlessly via `redactor --serve --port=9000 --workspace=/path/`. This spins up a WebSocket server (`src/Redactor/RedactorServer.cpp`) that exposes the File System, Git, LSP, DAP, and a PTY Terminal, allowing a browser-based frontend to connect and edit files remotely. Each connection gets its own `LspService`, and `RemoteClient` and `RemoteLspBridge` (`src/Services/`) handle the remote side.
 
+## 8. Threads and the Main Inbox
+
+Work that can block (file I/O, child processes, network) runs off the UI thread. `AsyncJobPool` (`src/Basics/AsyncJobPool.cpp`) runs those jobs on worker threads. Results come back to the UI thread through `MainInbox` (`src/Basics/MainInbox.cpp`), which the app polls each frame. Code that touches UI or editor state must run on the main thread, and `MainInbox::AssertMainThread()` checks this in debug builds.
+
+Several paths still have their own way back to the main thread: `MsgQue` polling, `AsyncJobPool` callbacks, `RemoteLspBridge`'s inbox, and `RemoteClient`'s blocking `Call`. Consolidating them is planned in `docs/dev/refactoring-roadmap.md` (track 6).
+
+## 9. Terminal (`src/Terminal/`)
+
+An embedded terminal emulator, separate from the editor. `VtWindow` and `TerminalUI` handle the VT state (cells, modes, scrollback) and drawing. `Teletype` is the platform layer: one class with Unix, Win32, Web and Wasm backends. Terminal tabs and selection live in the terminal UI, and the same terminal runs in the `--serve` mode through the PTY route.
+
+## 10. Build Layout
+
+- The core is one `redactor_core` object library, built from each module's sources gathered into a single `_amalgam.cpp` (a unity build). Because of this, a new `.cpp` file has to be added to its module's list, or it won't be compiled. Compiler warnings from the amalgam files point at `_amalgam.cpp` paths.
+- `redactor` is the app executable, and `unit_tests` is the test runner. Run `unit_tests --test=<name>` to run one test, or `--list` to see them all.
+- Vendored libraries are built as static libraries under `vendored/`. Warnings in vendored code are silenced per target in `CMakeLists.txt`, not by editing the sources.
+- The `build-asan`, `build-coverage` and `build-wasm` directories hold alternative configurations.
+
 ---
