@@ -2,6 +2,7 @@
 // to files open in an editor (#461).
 #include "test_app.hpp"
 #include "Redactor/ReplaceInFiles.hpp"
+#include <unistd.h>
 
 namespace {
 
@@ -223,3 +224,47 @@ void test_replace_in_files_panel_flow()
   assert(sv.replace_status.empty());
 }
 REGISTER_TEST(test_replace_in_files_panel_flow);
+
+// A write that cannot create its temporary file (read-only directory) fails and
+// leaves the original byte-identical; ApplyReplacePlan reports it as failed, and
+// the files that can be written still are.
+void test_replace_write_is_atomic_and_failure_is_reported()
+{
+  namespace fs = std::filesystem;
+  TestApp t({{"ok/a.txt", "foo a\n"}, {"locked/b.txt", "foo b\n"}});
+  fs::path locked = t.workspace / "locked";
+  const std::string original = "foo b\n";
+
+  ReplacePlan plan = BuildReplacePlan(t.workspace.string(), "foo", "bar", _NothingOpen());
+  assert(plan.files.size() == 2);
+
+  fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
+  bool can_still_write = ::access(locked.c_str(), W_OK) == 0; // running as root
+  if (!can_still_write) {
+    std::string text = "new content";
+    bool ok = FS::WriteRawFile((locked / "b.txt").string(), {(const U8 *)text.data(), text.size()});
+    assert(!ok);
+    assert(_Read(locked / "b.txt") == original);
+
+    ReplaceOutcome outcome = ApplyReplacePlan(plan, nullptr);
+    assert(outcome.files == 1 && outcome.matches == 1);
+    assert(outcome.failed.size() == 1 && _Rel(t, outcome.failed[0]) == "locked/b.txt");
+    assert(outcome.skipped.size() == 1);
+    assert(_Read(locked / "b.txt") == original);
+    assert(_Read(t.workspace / "ok" / "a.txt") == "bar a\n");
+  }
+  fs::permissions(locked, fs::perms::owner_all, fs::perm_options::replace);
+
+  // Success: content replaced, no temporary files left, permissions kept.
+  fs::path target = t.workspace / "ok" / "a.txt";
+  fs::permissions(target, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                  fs::perm_options::replace);
+  std::string text = "replaced";
+  assert(FS::WriteRawFile(target.string(), {(const U8 *)text.data(), text.size()}));
+  assert(_Read(target) == "replaced");
+  assert((fs::status(target).permissions() & fs::perms::owner_exec) != fs::perms::none);
+  size_t entries = 0;
+  for (auto &e : fs::directory_iterator(t.workspace / "ok")) { (void)e; entries++; }
+  assert(entries == 1);
+}
+REGISTER_TEST(test_replace_write_is_atomic_and_failure_is_reported);

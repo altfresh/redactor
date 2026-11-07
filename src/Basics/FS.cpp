@@ -9,8 +9,33 @@
 #include <optional>
 #include <span>
 
+#ifdef _WIN32
+#include <io.h>
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace FS
 {
+
+static int CurrentProcessId()
+{
+#ifdef _WIN32
+  return _getpid();
+#else
+  return (int)getpid();
+#endif
+}
+
+static bool SyncFile(FILE *f)
+{
+#ifdef _WIN32
+  return _commit(_fileno(f)) == 0;
+#else
+  return fsync(fileno(f)) == 0;
+#endif
+}
 
 struct LocalVFS : public IVFS
 {
@@ -132,16 +157,37 @@ struct LocalVFS : public IVFS
 
   bool WriteRawFile(std::string_view path, std::span<const U8> span) override
   {
-    std::string _path{path};
-    Owned<FILE *, [](FILE *f) { fclose(f); }> file(fopen(_path.c_str(), "wb"));
-    if (!file) {
-      return false;
+    // Atomic: the content goes to a temporary file beside the target, is
+    // flushed and synced, and only then renamed over it. Any failure removes
+    // the temporary file and leaves the target as it was.
+    namespace fs = std::filesystem;
+    static std::atomic<unsigned> s_counter{0};
+    std::error_code ec;
+    // Write through a symlink, not over it.
+    fs::path target = fs::weakly_canonical(fs::path(std::string(path)), ec);
+    if (ec) target = fs::path(std::string(path));
+    if (target.filename().empty()) return false;
+
+    fs::path tmp = target.parent_path() / ("." + target.filename().string() + ".tmp" +
+                                            std::to_string(CurrentProcessId()) + "-" +
+                                            std::to_string(s_counter.fetch_add(1)));
+    FILE *f = fopen(tmp.string().c_str(), "wb");
+    if (!f) return false;
+
+    bool ok = span.empty() || fwrite(span.data(), 1, span.size(), f) == span.size();
+    ok = ok && fflush(f) == 0;
+    ok = ok && SyncFile(f);
+    ok = (fclose(f) == 0) && ok;
+    if (ok) {
+      // Keep the existing file's permissions where possible.
+      std::error_code perm_ec;
+      fs::file_status st = fs::status(target, perm_ec);
+      if (!perm_ec && fs::is_regular_file(st)) fs::permissions(tmp, st.permissions(), perm_ec);
+      fs::rename(tmp, target, ec);
+      ok = !ec;
     }
-
-    size_t written = fwrite(span.data(), 1, span.size(), file);
-    int close_res = fclose(file.Release());
-
-    return (written == span.size()) && (close_res == 0);
+    if (!ok) fs::remove(tmp, ec);
+    return ok;
   }
 
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> override
