@@ -222,7 +222,7 @@ struct GitFixture
   {
     RefCnt<UmkaRunner> runner = RefCnt<UmkaRunner>::Make();
     runner->plugin_name = name;
-    runner->permissions = std::move(permissions);
+    runner->capabilities = CapsOf(permissions);
     assert(runner->Init("main.um", script));
     assert(UmkaHostApi::RegisterAllHostModules(*runner));
     assert(runner->Compile());
@@ -254,7 +254,7 @@ struct GitFixture
   {
     RefCnt<LuaRunner> runner = RefCnt<LuaRunner>::Make();
     runner->plugin_name = name;
-    runner->permissions = std::move(permissions);
+    runner->capabilities = CapsOf(permissions);
     assert(runner->Init(name));
     assert(runner->RegisterHostModules());
     assert(runner->LoadScript("main.lua", script));
@@ -305,11 +305,11 @@ struct GitFixture
 void test_git_manifest_permissions()
 {
   auto manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\nmain = \"main.um\"\npermissions = [\"git\", \"github\"]\n");
-  assert(manifest && (manifest->permissions == std::vector<std::string>{"git", "github"}));
+  assert(manifest && (manifest->capabilities == CapsOf({"git", "github"})));
 
   UmkaRunner runner;
-  runner.permissions = {"git"};
-  assert(runner.HasPermission("git") && !runner.HasPermission("Git") && !runner.HasPermission("fs"));
+  runner.capabilities = CapsOf({"git"});
+  assert(runner.Has(Capability::GIT) && !runner.Has(Capability::TASKS) && !runner.Has(Capability::FILES));
 }
 REGISTER_TEST(test_git_manifest_permissions);
 
@@ -648,12 +648,12 @@ void test_git_extension()
   if (!script || !toml) TestSkip("not run from the repository root");
   auto manifest = ExtHost::ParseManifest(*toml);
   assert(manifest);
-  assert(manifest->permissions == std::vector<std::string>{"git"});
+  assert(manifest->capabilities == CapsOf({"git"}));
   assert(manifest->panels.size() == 1 && manifest->panels[0].id == "git");
   assert(manifest->panels[0].render_fn == "renderGitPanel");
 
   GitFixture fx;
-  auto runner = fx.MakeRunner("git", manifest->permissions, script->c_str());
+  auto runner = fx.MakeRunner("git", CapNames(manifest->capabilities), script->c_str());
 
   // 1. Opening the panel loads status by itself, which triggers the consent request
   fx.Enter(runner, &fx.window_a);
@@ -801,8 +801,8 @@ REGISTER_TEST(test_git_extension);
 void test_lua_git_manifest_permissions()
 {
   LuaRunner runner;
-  runner.permissions = {"git"};
-  assert(runner.HasPermission("git") && !runner.HasPermission("Git") && !runner.HasPermission("github"));
+  runner.capabilities = CapsOf({"git"});
+  assert(runner.Has(Capability::GIT) && !runner.Has(Capability::GITHUB));
 }
 REGISTER_TEST(test_lua_git_manifest_permissions);
 

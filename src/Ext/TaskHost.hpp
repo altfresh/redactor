@@ -23,7 +23,8 @@ using ProcessHandle = pid_t;
 // What tasks.um / redactor.tasks gives a plugin: spawn and manage background
 // command execution without blocking the UI or frame renderer.
 //
-// A plugin must declare `permissions = ["tasks"]` (or `"process"`).
+// A plugin must declare `permissions = ["tasks"]` (or `"process"`) and, the first time it
+// submits a task in a session, the user must agree (ConsentGate).
 // Results come back on the main thread via `onTaskResult(taskId, exitCode, output)`
 // (or Lua callbacks).
 // Worker threads never touch an Umka heap or Lua state.
@@ -65,12 +66,18 @@ struct TaskHost {
   // whatever `umka` the PATH has.
   std::string umka_cli;
   std::function<std::string(void *window)> cwd_of;
+  // The user's consent, asked at a plugin's first task (see ConsentGate). Null: nobody can be
+  // asked, so tasks are refused.
+  ConsentGate *consent = nullptr;
 
   TaskHost();
   ~TaskHost();
 
+  // Declared in the manifest and not refused by the user.
   bool Permitted(const UmkaRunner &runner) const;
   bool Permitted(const LuaRunner &runner) const;
+  // The user's answer to the consent prompt: what waited for it starts, or is refused.
+  void Answer(const std::string &plugin, bool granted);
 
   int Submit(const RefCnt<UmkaRunner> &runner, void *window, TaskRequest request);
   int Submit(const RefCnt<LuaRunner> &runner, void *window, TaskRequest request, int lua_cb_ref = -1);
@@ -93,11 +100,15 @@ private:
   Queue queue{"Task", AnswerThread::WORKER};
 
   int next_task_id = 1;
+  // Tasks submitted while the user was being asked.
+  std::vector<Pending> waiting_for_consent;
 
   mutable std::mutex tasks_mutex;
   std::unordered_map<int, ProcessHandle> active_pids;
   std::unordered_map<int, bool> active_tasks;
 
 
+  // Starts the task, parks it for the user's answer, or refuses it. Returns its id.
+  int Dispatch(Pending pending);
   void Start(Pending pending);
 };

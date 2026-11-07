@@ -40,7 +40,10 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
   if (toml_array_t *perms = toml_table_array(ext_tab, "permissions")) {
     int count = toml_array_len(perms);
     for (int i = 0; i < count; i++) {
-      if (std::optional<std::string> perm = TomlString(perms, i)) manifest.permissions.push_back(*perm);
+      std::optional<std::string> perm = TomlString(perms, i);
+      if (!perm) continue;
+      if (std::optional<Capability> cap = ParseCapability(*perm)) manifest.capabilities.Add(*cap);
+      else Doctor::LogWarning("plugin '%s': unknown permission '%s' ignored", manifest.name.c_str(), perm->c_str());
     }
   }
 
@@ -250,8 +253,8 @@ EntryCaller StartWasm(ExtHost &host, const PluginManifest &manifest, const std::
     bool reload, std::string &)
 {
   // WasmRunner logs why a module didn't load.
-  bool ok = reload ? host.wasm_runner.ReloadPlugin(script_path, manifest.name)
-                   : host.wasm_runner.LoadPlugin(script_path, manifest.name);
+  bool ok = reload ? host.wasm_runner.ReloadPlugin(script_path, manifest.name, manifest.capabilities)
+                   : host.wasm_runner.LoadPlugin(script_path, manifest.name, manifest.capabilities);
   if (!ok) return {};
   RegisterWasmPanelStates(host, manifest);
   // Found by plugin name at each call, so a reloaded module is the one called.
@@ -272,7 +275,7 @@ EntryCaller StartUmka(ExtHost &host, const PluginManifest &manifest, const std::
   }
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = manifest.name;
-  runner->permissions = manifest.permissions;
+  runner->capabilities = manifest.capabilities;
   if (!runner->Init(manifest.main_script, *source) ||
       !UmkaHostApi::RegisterAllHostModules(*runner) ||
       !runner->Compile()) {
@@ -303,7 +306,7 @@ EntryCaller StartLua(ExtHost &host, const PluginManifest &manifest, const std::s
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = manifest.name;
-  runner->permissions = manifest.permissions;
+  runner->capabilities = manifest.capabilities;
   if (!runner->Init(manifest.name) ||
       !runner->RegisterHostModules() ||
       !runner->LoadScript(manifest.main_script, *source)) {
@@ -339,7 +342,7 @@ EntryCaller StartJs(ExtHost &host, const PluginManifest &manifest, const std::st
 #else
   auto runner = RefCnt<QuickJsRunner>::Make();
   runner->plugin_name = manifest.name;
-  runner->permissions = manifest.permissions;
+  runner->capabilities = manifest.capabilities;
   // The redactor.* host API goes in before the script runs, so its top level can use it.
   if (!runner->Init(manifest.name) || !runner->RegisterHostModules() ||
       !runner->LoadScript(manifest.main_script, *source)) {
@@ -782,6 +785,18 @@ void ExtHost::ForgetWindow(void *window)
   github.ForgetWindow(window);
   git.ForgetWindow(window);
   tasks.ForgetWindow(window);
+}
+
+void ExtHost::AnswerConsent(const std::string &plugin, Capability cap, bool granted)
+{
+  if (cap == Capability::TASKS) {
+    tasks.Answer(plugin, granted);
+    return;
+  }
+  if (consent.Answer(plugin, cap, granted)) {
+    Doctor::At("Proc").Info("plugin '%s' %s permission to use %s", plugin.c_str(),
+        granted ? "was given" : "was refused", CapabilityName(cap));
+  }
 }
 
 // The same editor/window context a command runs with (see ExtHost::ExecuteCommand

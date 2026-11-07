@@ -23,7 +23,7 @@ auto _SqliteRunner(const std::string &name, std::vector<std::string> permissions
 {
   RefCnt<UmkaRunner> runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = name;
-  runner->permissions = std::move(permissions);
+  runner->capabilities = CapsOf(permissions); AllowSqlite();
   std::string script = std::string("import \"sqlite.um\"\n") + UMKA_CHECK + body;
   assert(runner->Init(name + ".um", script));
   assert(UmkaHostApi::RegisterAllHostModules(*runner));

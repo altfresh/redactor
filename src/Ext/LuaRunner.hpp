@@ -1,4 +1,5 @@
 #pragma once
+#include "Capability.hpp"
 #include <chrono>
 #include <string>
 #include <vector>
@@ -24,11 +25,8 @@ extern "C" void lua_close(lua_State *L);
 struct LuaRunner {
   Owned<lua_State *, lua_close> L;
   std::string plugin_name;
-  std::vector<std::string> permissions;
-  bool HasPermission(const std::string &name) const {
-    for (const std::string &p : permissions) if (p == name) return true;
-    return false;
-  }
+  CapabilitySet capabilities;
+  bool Has(Capability cap) const { return capabilities.Has(cap); }
   std::string last_error;
   int max_script_ms = 2000;
   std::chrono::steady_clock::time_point deadline;

@@ -9,6 +9,7 @@
 #include "Ext/UmkaExtension.hpp"
 #include "Ext/Extension.hpp"
 #include "Ext/UmkaHostApi.hpp"
+#include "Ext/SqliteHostApi.hpp"
 #include "Redactor/Redactor_Views.hpp"
 #include "Gfx/FontFallback.hpp"
 #include "SDL3/SDL.h"
@@ -620,6 +621,7 @@ void RedactorApp::PostRemoteTermExit(const std::string &session_id, int exit_cod
 
 RedactorApp::~RedactorApp()
 {
+  if (SqliteHostApi::consent == &this->ext_host.consent) SqliteHostApi::consent = nullptr;
   // What's still waiting would run against what's being torn down; posts
   // from threads that haven't stopped yet go nowhere from here on.
   this->main_inbox.Close();

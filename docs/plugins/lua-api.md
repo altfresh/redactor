@@ -25,7 +25,7 @@ version = "1.0.0"
 description = "A Lua plugin"
 author = "Community"
 main = "main.lua"
-permissions = ["git"]   # required permissions, e.g. ["git", "github", "storage", "tasks", "sqlite"]
+permissions = ["git"]   # required permissions, e.g. ["git", "github", "storage", "tasks", "sqlite"]; "tasks" and "sqlite" also ask the user at first use
 
 [[commands]]
 id = "mylua.run"
@@ -745,7 +745,9 @@ return M
 ## 14. `redactor.tasks` API
 
 The tasks module allows executing external commands and processes asynchronously in the background.
-Requires `"tasks"` or `"process"` permission declared in `plugin.toml`.
+Requires `"tasks"` or `"process"` permission declared in `plugin.toml`. The first time a plugin
+starts a task in a session, Redactor asks the user to allow it (plugins that ship with the editor
+are not asked); a refusal answers what was waiting with exit code -1.
 
 Processes run in Redactor's asynchronous job pool, preventing any UI blocking. Results are safely
 marshaled and returned to the main UI thread via dedicated callbacks or the global `onTaskResult` handler.

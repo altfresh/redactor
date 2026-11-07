@@ -1,4 +1,5 @@
 #pragma once
+#include "Capability.hpp"
 
 // The QuickJS JavaScript runner (vendored/quickjs). A plugin script runs in its
 // own context with the engine's built-ins and, once RegisterHostModules has run,
@@ -18,7 +19,8 @@ struct QuickJsRunner {
   JsRuntimeOwned rt;
   JsContextOwned ctx;
   std::string plugin_name;
-  std::vector<std::string> permissions;
+  CapabilitySet capabilities;
+  bool Has(Capability cap) const { return capabilities.Has(cap); }
   std::string last_error;
   int max_script_ms = 2000;
   std::chrono::steady_clock::time_point deadline;

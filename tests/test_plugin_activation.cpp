@@ -57,7 +57,9 @@ void WriteManifest(const fs::path &root, const RuntimeCase &c)
 {
   fs::create_directories(root / c.plugin);
   std::ofstream(root / c.plugin / "plugin.toml") <<
-    "[plugin]\nname = \"" << c.plugin << "\"\nversion = \"1.0.0\"\nmain = \"" << c.main << "\"\n\n"
+    "[plugin]\nname = \"" << c.plugin << "\"\nversion = \"1.0.0\"\nmain = \"" << c.main << "\"\n"
+    // The WASM probe edits the editor and builds a panel: its imports need these.
+    << (c.label == "WASM" ? "permissions = [\"editor\", \"ui\"]\n" : "") << "\n"
     "[[commands]]\nid = \"" << c.plugin << ".run\"\ntitle = \"Run\"\nentry = \"" << c.entry << "\"\n\n"
     "[[configuration]]\nname = \"greeting\"\ntype = \"string\"\ndefault = \"hi\"\n";
   // The WASM probe has a panel to show: build_panel.

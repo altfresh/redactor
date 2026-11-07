@@ -327,12 +327,42 @@ TaskHost::~TaskHost() = default;
 
 bool TaskHost::Permitted(const UmkaRunner &runner) const
 {
-  return runner.HasPermission("tasks") || runner.HasPermission("process");
+  return runner.Has(Capability::TASKS) && consent &&
+         consent->GrantOf(runner.plugin_name, Capability::TASKS) != ConsentGate::Grant::DENIED;
 }
 
 bool TaskHost::Permitted(const LuaRunner &runner) const
 {
-  return runner.HasPermission("tasks") || runner.HasPermission("process");
+  return runner.Has(Capability::TASKS) && consent &&
+         consent->GrantOf(runner.plugin_name, Capability::TASKS) != ConsentGate::Grant::DENIED;
+}
+
+static const char *const kTasksRefused = "The user did not allow this plugin to run tasks";
+
+int TaskHost::Dispatch(Pending pending)
+{
+  int id = pending.request.task_id;
+  switch (consent->GrantOf(pending.plugin, Capability::TASKS)) {
+  case ConsentGate::Grant::GRANTED:
+    Start(std::move(pending));
+    break;
+  case ConsentGate::Grant::DENIED:
+    queue.Finish(std::move(pending), {id, -1, false, kTasksRefused});
+    break;
+  case ConsentGate::Grant::ASKING:
+    waiting_for_consent.push_back(std::move(pending));
+    break;
+  case ConsentGate::Grant::UNASKED: {
+    bool parked = false;
+    consent->Request(pending.window, pending.plugin, Capability::TASKS, [&] {
+      waiting_for_consent.push_back(pending);
+      parked = true;
+    });
+    if (!parked) queue.Finish(std::move(pending), {id, -1, false, "No way to ask the user"});
+    break;
+  }
+  }
+  return id;
 }
 
 int TaskHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, TaskRequest request)
@@ -353,9 +383,7 @@ int TaskHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, TaskRequest
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
   pending.extra = -1;
-
-  Start(std::move(pending));
-  return id;
+  return Dispatch(std::move(pending));
 }
 
 int TaskHost::Submit(const RefCnt<LuaRunner> &runner, void *window, TaskRequest request, int lua_cb_ref)
@@ -376,9 +404,27 @@ int TaskHost::Submit(const RefCnt<LuaRunner> &runner, void *window, TaskRequest 
 
   Pending pending = queue.NewPending(runner, window, std::move(request));
   pending.extra = lua_cb_ref;
+  return Dispatch(std::move(pending));
+}
 
-  Start(std::move(pending));
-  return id;
+void TaskHost::Answer(const std::string &plugin, bool granted)
+{
+  if (!consent || !consent->Answer(plugin, Capability::TASKS, granted)) return;
+  Doctor::At("Proc").Info("plugin '%s' %s permission to run tasks", plugin.c_str(), granted ? "was given" : "was refused");
+
+  std::vector<Pending> mine;
+  for (auto it = waiting_for_consent.begin(); it != waiting_for_consent.end();) {
+    if (it->plugin == plugin) {
+      mine.push_back(std::move(*it));
+      it = waiting_for_consent.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (Pending &pending : mine) {
+    if (granted) Start(std::move(pending));
+    else queue.Finish(pending, {pending.request.task_id, -1, false, kTasksRefused});
+  }
 }
 
 void TaskHost::Start(Pending pending)
@@ -428,6 +474,15 @@ void TaskHost::Reload(const std::string &plugin)
 void TaskHost::ForgetWindow(void *window)
 {
   queue.ForgetWindow(window);
+  // A plugin whose prompt was in that window asks again in the next one.
+  std::vector<std::string> dropped;
+  for (const Pending &p : waiting_for_consent) if (p.window == window) dropped.push_back(p.plugin);
+  std::erase_if(waiting_for_consent, [&](const Pending &p) { return p.window == window; });
+  for (const std::string &plugin : dropped) {
+    bool still_waiting = false;
+    for (const Pending &p : waiting_for_consent) still_waiting |= p.plugin == plugin;
+    if (!still_waiting && consent) consent->Withdraw(plugin, Capability::TASKS);
+  }
 }
 
 void TaskHost::Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua)

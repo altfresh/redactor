@@ -204,7 +204,7 @@ void Umka_WorkspaceGetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
 std::string ReadProjectText(std::string_view rel)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  if (!runner || !runner->HasPermission("files")) return "";
+  if (!runner || !runner->Has(Capability::FILES)) return "";
   std::string root = ScriptHost::GetWorkspaceRoot();
   if (root.empty() || rel.empty()) return "";
 
@@ -254,7 +254,7 @@ std::string CourseInstallDir()
 std::string InstallCourse(std::string_view name)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  if (!runner || !runner->HasPermission("files") || !FS::IsBackendLocal()) return "";
+  if (!runner || !runner->Has(Capability::FILES) || !FS::IsBackendLocal()) return "";
   if (name.empty() || name.size() > 64) return "";
   for (char c : name) {
     if (!std::isalnum((unsigned char)c) && c != '_' && c != '-') return "";
@@ -289,7 +289,7 @@ void Umka_WorkspaceOpenFolder(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string path = ParamStr(params, 0);
-  bool ok = runner && runner->HasPermission("files") && g_open_folder_fn && g_call.active_window &&
+  bool ok = runner && runner->Has(Capability::FILES) && g_open_folder_fn && g_call.active_window &&
             !path.empty() && FS::IsDir(path);
   if (ok) g_open_folder_fn(g_call.active_window, path);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
@@ -997,7 +997,7 @@ void Umka_GitActiveFile(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  std::string path = (g_call.git && runner && runner->HasPermission("git"))
+  std::string path = (g_call.git && runner && runner->Has(Capability::GIT))
     ? g_call.git->ActiveRepoFile(runner->plugin_name, g_call.active_window) : "";
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, path.c_str());
 }
@@ -1642,7 +1642,7 @@ void Umka_ReadText(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   std::string text = ScriptHost::StorageReadText(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
@@ -1651,7 +1651,7 @@ void Umka_WriteText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   bool ok = ScriptHost::StorageWriteText(plugin_name, has_perm, ParamStr(params, 0), ParamStr(params, 1), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -1660,7 +1660,7 @@ void Umka_DeleteKey(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   bool ok = ScriptHost::StorageDeleteKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -1670,7 +1670,7 @@ void Umka_StorageListKeys(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   std::vector<std::string> keys = ScriptHost::StorageListKeys(plugin_name, has_perm, g_call.active_window);
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
@@ -1685,7 +1685,7 @@ void Umka_HasKey(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool has_perm = runner && runner->HasPermission("storage");
+  bool has_perm = runner && runner->Has(Capability::STORAGE);
   bool ok = ScriptHost::StorageHasKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -2841,8 +2841,10 @@ void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   const char *path = ParamStr(params, 0);
   const char **err_ptr = (const char **)umkaGetParam(params, 1)->ptrVal;
-  if (!runner || !SqliteHostApi::Permitted(*runner)) {
-    if (err_ptr) *err_ptr = umkaMakeStr(umka, kSqlitePermissionDenied);
+  SqliteHostApi::Access access = runner ? SqliteHostApi::Authorize(*runner, g_call.active_window)
+                                        : SqliteHostApi::Access::REFUSED;
+  if (access != SqliteHostApi::Access::ALLOWED) {
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, SqliteHostApi::Refusal(access));
     umkaGetResult(params, result)->intVal = -1;
     return;
   }

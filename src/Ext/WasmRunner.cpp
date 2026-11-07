@@ -59,11 +59,41 @@ static bool WasmString(IM3Runtime runtime, uint32_t ptr, uint32_t len, std::stri
   return true;
 }
 
+// The plugin a runtime belongs to: its userdata is the WasmPlugin (see LoadPlugin).
+static WasmPlugin &PluginOf(IM3Runtime runtime)
+{
+  return *static_cast<WasmPlugin *>(m3_GetUserData(runtime));
+}
+
+static const std::string &WasmPluginName(IM3Runtime runtime)
+{
+  return PluginOf(runtime).name;
+}
+
+// The gate every import behind a capability goes through: the manifest must have declared it
+// (`permissions = ["editor"]`, `["ui"]`). A refused call does nothing, returns its failure
+// value (-1 for a read or a constructor, 0 for an edit or a link, nothing for a void import)
+// and says why in the log.
+static bool WasmAllowed(IM3Runtime runtime, Capability cap, const char *import_name)
+{
+  WasmPlugin &plugin = PluginOf(runtime);
+  if (plugin.capabilities.Has(cap)) return true;
+  Doctor::LogError("WASM plugin '%s' called %s but its manifest doesn't declare permissions = [\"%s\"]; the call was denied",
+      plugin.name.c_str(), import_name, CapabilityName(cap));
+  return false;
+}
+
+#define WASM_REQUIRE(cap, import_name, failure_value) \
+  do { if (!WasmAllowed(runtime, cap, import_name)) m3ApiReturn(failure_value); } while (0)
+#define WASM_REQUIRE_VOID(cap, import_name) \
+  do { if (!WasmAllowed(runtime, cap, import_name)) m3ApiSuccess(); } while (0)
+
 static m3ApiRawFunction(wasm_editor_get_line_count)
 {
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
+  WASM_REQUIRE(Capability::EDITOR, "editor_get_line_count", -1);
   Buffer *buf = ScriptHost::GetActiveBuffer();
   m3ApiReturn(buf ? (int32_t)buf->lines.size() : 0);
 }
@@ -73,6 +103,7 @@ static m3ApiRawFunction(wasm_editor_get_text)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::EDITOR, "editor_get_text", -1);
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, cap);
   Buffer *buf = ScriptHost::GetActiveBuffer();
@@ -91,6 +122,7 @@ static m3ApiRawFunction(wasm_editor_get_line)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::EDITOR, "editor_get_line", -1);
   m3ApiGetArg(int32_t, line);
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, cap);
@@ -111,6 +143,7 @@ static m3ApiRawFunction(wasm_editor_insert_text)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::EDITOR, "editor_insert_text", 0);
   m3ApiGetArg(int32_t, line);
   m3ApiGetArg(int32_t, col);
   m3ApiGetArg(uint32_t, ptr);
@@ -129,6 +162,7 @@ static m3ApiRawFunction(wasm_editor_insert_text)
 static m3ApiRawFunction(wasm_commands_notify_info)
 {
   (void)_ctx;
+  WASM_REQUIRE_VOID(Capability::UI, "commands_notify_info");
   m3ApiGetArg(uint32_t, title_ptr);
   m3ApiGetArg(uint32_t, title_len);
   m3ApiGetArg(uint32_t, msg_ptr);
@@ -200,6 +234,7 @@ static m3ApiRawFunction(wasm_ui_new_text)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_new_text", -1);
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, len);
   std::string text;
@@ -211,6 +246,7 @@ static m3ApiRawFunction(wasm_ui_new_markdown)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_new_markdown", -1);
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, len);
   std::string source;
@@ -222,6 +258,7 @@ static m3ApiRawFunction(wasm_ui_new_button)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_new_button", -1);
   m3ApiGetArg(uint32_t, id_ptr);
   m3ApiGetArg(uint32_t, id_len);
   m3ApiGetArg(uint32_t, label_ptr);
@@ -238,6 +275,7 @@ static m3ApiRawFunction(wasm_ui_new_column)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_new_column", -1);
   m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Column()));
 }
 
@@ -246,6 +284,7 @@ static m3ApiRawFunction(wasm_ui_new_row)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_new_row", -1);
   m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Row()));
 }
 
@@ -255,6 +294,7 @@ static m3ApiRawFunction(wasm_ui_add_child)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_add_child", 0);
   m3ApiGetArg(int32_t, parent);
   m3ApiGetArg(int32_t, child);
   DeclarativeWidget *p = ScriptHost::GetWidget(parent);
@@ -271,15 +311,10 @@ static m3ApiRawFunction(wasm_ui_set_panel_root)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_set_panel_root", 0);
   m3ApiGetArg(int32_t, handle);
   if (!ScriptHost::GetWidget(handle)) m3ApiReturn(0);
   m3ApiReturn(ScriptHost::SetPanelRoot(handle) ? 1 : 0);
-}
-
-// The plugin a runtime belongs to: its userdata is the WasmPlugin (see LoadPlugin).
-static const std::string &WasmPluginName(IM3Runtime runtime)
-{
-  return static_cast<WasmPlugin *>(m3_GetUserData(runtime))->name;
 }
 
 // ui_show_modal(handle, cb_ptr, cb_len) -> 1 if shown, 0 for a bad handle or no window.
@@ -288,6 +323,7 @@ static m3ApiRawFunction(wasm_ui_show_modal)
 {
   m3ApiReturnType(int32_t);
   (void)_ctx;
+  WASM_REQUIRE(Capability::UI, "ui_show_modal", 0);
   m3ApiGetArg(int32_t, handle);
   m3ApiGetArg(uint32_t, cb_ptr);
   m3ApiGetArg(uint32_t, cb_len);
@@ -302,11 +338,12 @@ static m3ApiRawFunction(wasm_ui_close_modal)
 {
   (void)runtime;
   (void)_ctx;
+  WASM_REQUIRE_VOID(Capability::UI, "ui_close_modal");
   ScriptHost::CloseActiveModal();
   m3ApiSuccess();
 }
 
-bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &name)
+bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &name, CapabilitySet capabilities)
 {
   auto file_data = FS::ReadRawFile(wasm_path);
   if (!file_data || file_data->empty()) {
@@ -316,6 +353,7 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
 
   auto plugin = Box<WasmPlugin>::Make();
   plugin->name = name;
+  plugin->capabilities = capabilities;
   plugin->env.Reset(m3_NewEnvironment());
   if (!plugin->env) {
     Doctor::LogError("WasmRunner: m3_NewEnvironment failed");
@@ -376,7 +414,7 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
 
 // The new module is loaded next to the old one, which is dropped only once the new one is
 // up: a reload that fails leaves the running version, as it does for script plugins.
-bool WasmRunner::ReloadPlugin(const std::string &wasm_path, const std::string &name)
+bool WasmRunner::ReloadPlugin(const std::string &wasm_path, const std::string &name, CapabilitySet capabilities)
 {
   WasmPlugin *old = nullptr;
   for (auto &p : plugins) {
@@ -385,7 +423,7 @@ bool WasmRunner::ReloadPlugin(const std::string &wasm_path, const std::string &n
       break;
     }
   }
-  if (!LoadPlugin(wasm_path, name)) return false;
+  if (!LoadPlugin(wasm_path, name, capabilities)) return false;
   if (old) std::erase_if(plugins, [old](const Box<WasmPlugin> &p) { return p.get() == old; });
   return true;
 }

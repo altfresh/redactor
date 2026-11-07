@@ -1,6 +1,7 @@
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 #include "Ext/UmkaHostApi.hpp"
+#include "Ext/SqliteHostApi.hpp"
 #include "Basics/Paths.hpp"
 
 // github.um (see Ext/GithubHost.hpp): what a plugin that asked for GitHub needs
@@ -15,6 +16,20 @@ void WireGithubHost(RedactorApp &app) {
         }
         return ".";
     };
+    // Tasks and SQLite ask the user at first use, in one prompt. The bundled plugins that need
+    // them (the SQLite workbench, the Umka course) ship with Redactor, so they aren't asked.
+    app.ext_host.consent.trusted = {"sqlite", "umka-lessons"};
+    app.ext_host.consent.ask = [&app](void *w, const std::string &plugin, Capability cap) {
+        RedactorWindow *window = (RedactorWindow *)w;
+        if (!window) { // nowhere to ask: that's a no
+            app.ext_host.AnswerConsent(plugin, cap, false);
+            return;
+        }
+        window->capability_consents.push_back({plugin, cap});
+        window->popup_nav.selected = 1; // Deny
+    };
+    app.ext_host.tasks.consent = &app.ext_host.consent;
+    SqliteHostApi::consent = &app.ext_host.consent;
     app.ext_host.tasks.pool = &app.job_pool;
     app.ext_host.tasks.umka_cli = Paths::BundledTool("umka");
     app.ext_host.tasks.cwd_of = app.ext_host.github.cwd_of;

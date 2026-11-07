@@ -1118,6 +1118,10 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 RedactorWindow::~RedactorWindow()
 {
   if (this->app) {
+    // A SQLite prompt nobody answered: the plugin asks again from another window.
+    for (const CapabilityConsent &c : this->capability_consents) {
+      if (c.cap == Capability::SQLITE) this->app->ext_host.consent.Withdraw(c.plugin, c.cap);
+    }
     this->app->ext_host.ForgetWindow(this);
   }
   if (this->app && this->app->lsp_service) {
