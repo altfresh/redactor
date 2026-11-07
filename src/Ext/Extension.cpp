@@ -464,6 +464,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       .path = entry.path,
       .is_enabled = manifest->enabled,
       .manifest = std::move(*manifest),
+      .last_modified = {},
     };
     ActivatePlugin(ext, /*reload=*/false);
     extensions.push_back(std::move(ext));

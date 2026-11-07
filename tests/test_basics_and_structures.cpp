@@ -523,6 +523,7 @@ void test_file_watcher()
   FileWatcher watcher;
   if (!watcher.Available()) TestSkip("no file watcher on this platform");
 
+#if !(defined(__linux__) && !defined(__EMSCRIPTEN__))
   auto poll_event = [&](U64 t, int timeout_ms = 500) -> bool {
     auto start = std::chrono::steady_clock::now();
     for (;;) {
@@ -534,6 +535,7 @@ void test_file_watcher()
     }
     return false;
   };
+#endif
 
   auto check_no_event = [&](U64 t) {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)

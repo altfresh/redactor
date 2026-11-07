@@ -2,7 +2,7 @@
 #include "Threads.hpp"
 #include <algorithm>
 
-AsyncJobPool::AsyncJobPool(MainInbox &inbox, size_t thread_count) : inbox(inbox)
+AsyncJobPool::AsyncJobPool(MainInbox &main_inbox, size_t thread_count) : inbox(main_inbox)
 {
 #ifdef REDACTOR_NO_THREADS
   // No workers: Enqueue runs tasks inline.

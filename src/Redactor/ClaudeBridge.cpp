@@ -35,7 +35,7 @@ static std::string GenerateRandomToken() {
   return ss.str();
 }
 
-ClaudeBridge::ClaudeBridge(MainInbox *inbox) : inbox(inbox) {}
+ClaudeBridge::ClaudeBridge(MainInbox *main_inbox) : inbox(main_inbox) {}
 
 ClaudeBridge::~ClaudeBridge() {
   Stop();

@@ -806,8 +806,8 @@ void test_acp_prompt_attachments()
   _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
 
   // A selection goes embedded (with its lines in the uri), a big file as a link.
-  AcpAttachment selection{"/work/src/a.py", 3, 5, RefCnt<const std::string>::Make("x = 1\ny = 2\nz = 3\n")};
-  AcpAttachment big_file{"/work/big.log", 0, 0};
+  AcpAttachment selection{"/work/src/a.py", 3, 5, RefCnt<const std::string>::Make("x = 1\ny = 2\nz = 3\n"), {}, {}};
+  AcpAttachment big_file{"/work/big.log", 0, 0, {}, {}, {}};
   assert(selection.Label("/work") == "src/a.py:3-5");
   assert(big_file.Label("/work") == "big.log");
   assert(client.SendPrompt("Explain", {selection, big_file}));
@@ -983,7 +983,7 @@ void test_acp_prompt_queued_during_turn()
   sent = _AcpDrainSent(client);
   int first_id = _AcpPromptId(sent);
   _AcpFree(sent);
-  AcpAttachment file{"/work/a.txt", 0, 0, RefCnt<const std::string>::Make("a\n")};
+  AcpAttachment file{"/work/a.txt", 0, 0, RefCnt<const std::string>::Make("a\n"), {}, {}};
   assert(client.SendPrompt("second", {file}));
   assert(client.state == AcpState::PROMPTING);
   assert(client.queued_prompt == "second");

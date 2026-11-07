@@ -662,11 +662,11 @@ void test_keymap_follows_reregistered_command()
 {
   TestApp t;
   const std::string id = "test.plugin.reloadedCommand";
-  t.app->commands.Register(Command{.id = id, .title = "Reloaded", .default_shortcut = "Ctrl+Alt+F9"});
+  t.app->commands.Register(Command{.id = id, .title = "Reloaded", .category = {}, .default_shortcut = "Ctrl+Alt+F9"});
   Keymap &keys = t.Window().Keys();
   assert(_Resolve(keys, "Ctrl+Alt+F9") == Ids{id});
 
-  t.app->commands.Register(Command{.id = id, .title = "Reloaded", .default_shortcut = "Ctrl+Alt+F10"});
+  t.app->commands.Register(Command{.id = id, .title = "Reloaded", .category = {}, .default_shortcut = "Ctrl+Alt+F10"});
   Keymap &again = t.Window().Keys();
   assert(_Resolve(again, "Ctrl+Alt+F10") == Ids{id});
   assert(_Resolve(again, "Ctrl+Alt+F9").empty());

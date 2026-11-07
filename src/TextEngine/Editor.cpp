@@ -2548,9 +2548,9 @@ void Editor::ToggleTableView(ResourcePack &resources)
     this->content_view = Box<ContentView>();
     this->cursor_a = this->cursor_b = at;
   } else if (!this->content_view) {  // an image or hex tab has no text to tabulate
-    auto table = Box<TableView>::Make();
-    table->Open(*this, resources);
-    this->content_view = std::move(table);
+    auto fresh = Box<TableView>::Make();
+    fresh->Open(*this, resources);
+    this->content_view = std::move(fresh);
   }
 }
 
