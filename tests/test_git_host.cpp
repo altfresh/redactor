@@ -1305,8 +1305,8 @@ REGISTER_TEST(test_lua_git_file_history_active_file_and_conflict);
 void test_script_git_arguments_are_strict()
 {
   GitFixture fix;
-  fix.host.trusted_plugins.insert("strict-lua");
-  fix.host.trusted_plugins.insert("strict-umka");
+  fix.consent.trusted.insert("strict-lua");
+  fix.consent.trusted.insert("strict-umka");
 
   static const char *LUA = R"(
     local git = require("redactor.git")
