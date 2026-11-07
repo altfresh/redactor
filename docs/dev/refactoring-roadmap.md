@@ -58,26 +58,23 @@ Open:
   `test_whitespace_and_guides_together`, `test_app_connect_frames_read_local_project`,
   `test_app_editor_commands_ghost_text`.
 
-## Decisions needed
+## Decisions (resolved 2026-11-07)
 
-1. **StrBuf vs AGENTS.md.** StrBuf allocates with `malloc` (rule 3 bans it), yet rule 5 names it the
-   type to migrate to. Either give StrBuf RAII chunk storage, or change rule 5. A rule that matches
-   the code today: `std::string` for owned text, `TempStringBuf` for short local strings, `StrBuf`
-   for many views that must stay valid in one scope.
-2. **One core library.** Building `REDACTOR_CORE_SOURCES` once would save a full core compile per
-   clean build, but unit_tests' `-UNDEBUG` would then turn on 23 asserts in the release app.
-3. **Plugin capabilities.** Resolved: tasks and SQLite plugins get the consent prompt git and GitHub
-   plugins get, and WASM plugins are held to their manifest (`"editor"` for the `editor_*` imports,
-   `"ui"` for `ui_*` and toasts; a call without it is denied and logged).
-4. **SQLite twice.** Partly done: the unused C++ `SqlExtension` (and its test block) is removed.
-   `extensions/sqlite` stays: the native `workbench.action.sqlite.*` commands and the SQLite panel are
-   thin wrappers that call into its Umka script (`sqlite.newQuery`, `sqlite.runQuery`, panel
-   `onPanelEvent`), so removing it needs those rewritten in C++ first.
-5. **Validate on load.** For now: keep the file, clamp out-of-range values (unknown choices to the
-   default), warn in the log and a toast. Rejecting the whole file is the alternative.
-6. **Script argument strictness.** Lua raises on a missing or wrong-typed git argument; Umka passes
-   `""` or 0 through. Neither checks `max_count` (0 or less reaches `git log -n`). The shared host
-   layer needs one rule.
+1. **StrBuf vs AGENTS.md.** AGENTS.md rule 5 matches the code: `std::string` for owned text,
+   `TempStringBuf` for short local strings, `StrBuf` for many views that must stay valid in one
+   scope. StrBuf keeps its `malloc` for now.
+2. **One core library.** Keep the current split. Building once would turn on the test asserts in
+   the release app.
+3. **Plugin capabilities.** Tasks and SQLite plugins get the consent prompt git and GitHub plugins
+   have. WASM host calls are checked against manifest permissions (`"editor"` for `editor_*`,
+   `"ui"` for `ui_*` and toasts). Done in #578.
+4. **SQLite twice.** Keep `extensions/sqlite` for now. The native `workbench.action.sqlite.*`
+   commands are thin wrappers over its Umka script, so removing it needs those rewritten in C++
+   first. The C++ `SqlExtension` is removed (#580).
+5. **Validate on load.** Clamp out-of-range values (unknown choices to the default), warn in the log
+   and a toast. This is what the code does.
+6. **Script argument strictness.** Strict: missing or wrong-typed arguments raise an error in every
+   runtime, and `max_count` must be positive. Not implemented yet; part of batch 2.
 
 ## Tracks
 
@@ -90,8 +87,8 @@ registrations.
 - Done: the shared statics moved out of `UmkaHostApi` into `ScriptHost`; Lua, QuickJS and WASM no
   longer include the Umka binding header. The definitions still sit in `UmkaHostApi.cpp`.
 - Next: move those definitions into their own `ScriptHost.cpp`. S.
-- Then: route WASM's editor and UI hosts through the same layer, with the manifest gate
-  (decision 3). M.
+- Then: route WASM's editor and UI hosts through the same layer. The manifest gate is in place
+  (track 2). M.
 
 ### 2. Extension lifecycle
 - Done: one reload path for the hosts (#500), failed-load handling (#501), `AsyncHostQueue` (#502).
@@ -103,7 +100,8 @@ registrations.
   by the manifest (decision 3).
 - Next: move Git and GitHub's own grant maps and consent popups onto `ConsentGate` too, so there is
   one prompt path. S-M.
-- Then: settle SQLite (decision 4). S.
+- Then: decision 4 is partly done (`SqlExtension` removed, #580). The rest is rewriting the
+  SQLite commands natively, then removing `extensions/sqlite`. L.
 
 ### 3. Editor
 - Done: `DebouncedRequest` and `DiskSync.cpp` (#503), image view as a nullable `Box` (#504), table
@@ -171,6 +169,7 @@ JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP`.
 - Next: `JoinPath` in Basics (`Extension.cpp` joins paths by hand in 7 places); UTF-8 encode and
   decode out of `VtWindow` and `TerminalUI` into Basics. S each.
 - Then: StrBuf (decision 1) and the core library (decision 2). S.
-- Hygiene: fix the load-flaky tests above, and the existing warnings in
-  `tests/test_basics_and_structures.cpp:526` (`poll_event`) and `tests/test_acp_client.cpp`
-  (missing `AcpAttachment` initializers).
+- Done: the warnings in `poll_event` and `AcpAttachment` (#575). Build warnings in project code
+  are clean; one vendored Lua linker warning (`tmpnam`) remains.
+- Open: the three load-flaky tests above. They passed in four full runs and under load, with no
+  macOS report on file.
