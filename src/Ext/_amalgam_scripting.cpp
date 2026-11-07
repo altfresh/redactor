@@ -1,4 +1,3 @@
-#include "SqlExtension.cpp"
 #include "LuaRunner.cpp"
 #include "LuaHostApi.cpp"
 #if REDACTOR_QUICKJS

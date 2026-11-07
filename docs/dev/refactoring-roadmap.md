@@ -69,8 +69,10 @@ Open:
 3. **Plugin capabilities.** Resolved: tasks and SQLite plugins get the consent prompt git and GitHub
    plugins get, and WASM plugins are held to their manifest (`"editor"` for the `editor_*` imports,
    `"ui"` for `ui_*` and toasts; a call without it is denied and logged).
-4. **SQLite twice.** Native `workbench.action.sqlite.*` commands and `extensions/sqlite` both exist.
-   `SqlExtension` is only used by a test.
+4. **SQLite twice.** Partly done: the unused C++ `SqlExtension` (and its test block) is removed.
+   `extensions/sqlite` stays: the native `workbench.action.sqlite.*` commands and the SQLite panel are
+   thin wrappers that call into its Umka script (`sqlite.newQuery`, `sqlite.runQuery`, panel
+   `onPanelEvent`), so removing it needs those rewritten in C++ first.
 5. **Validate on load.** For now: keep the file, clamp out-of-range values (unknown choices to the
    default), warn in the log and a toast. Rejecting the whole file is the alternative.
 6. **Script argument strictness.** Lua raises on a missing or wrong-typed git argument; Umka passes
