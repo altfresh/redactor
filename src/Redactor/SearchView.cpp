@@ -133,7 +133,10 @@ bool WalkSearchableFiles(const std::string &dir, const std::function<bool(const 
 
     if (entry.is_dir) {
       std::string name = FS::GetFileName(entry.path);
-      if (name == ".git" || name.starts_with("build")) continue;
+      // Skip the build output dirs the project produces ("build" and the
+      // "build-*" variants from .gitignore), not every name starting with
+      // "build" (builder/, build_tools/, buildings/ hold real sources).
+      if (name == ".git" || name == "build" || name.starts_with("build-")) continue;
       if (!WalkSearchableFiles(entry.path, visit)) return false;
     } else if (!visit(entry.path)) {
       return false;

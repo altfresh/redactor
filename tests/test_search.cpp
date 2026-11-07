@@ -77,7 +77,11 @@ void test_search_in_path()
   WriteTestFile(root / ".git" / "config", "needle in git");
   WriteTestFile(root / "build" / "out.txt", "needle in build");
   WriteTestFile(root / "build-web" / "out.txt", "needle in build-web");
+  WriteTestFile(root / "build-asan" / "out.txt", "needle in build-asan");
   WriteTestFile(root / "notbuild" / "x.txt", "needle in a dir merely containing 'build'");
+  WriteTestFile(root / "builder" / "y.txt", "needle in builder, not a build output dir");
+  WriteTestFile(root / "build_tools" / "z.txt", "needle in build_tools");
+  WriteTestFile(root / "buildings" / "w.txt", "needle in buildings");
   WriteTestFile(root / "bin.dat", std::string("needle\0binary", 13));
   WriteTestFile(root / "crlf.txt", "needle\r\nother\r\n");
   WriteTestFile(root / "long.txt", std::string(20000, 'x') + "needle" + std::string(20000, 'y') + "\nshort\n");
@@ -95,6 +99,9 @@ void test_search_in_path()
   }
   std::vector<std::string> expected = {
     "a.txt:2:0",
+    "build_tools/z.txt:1:0",
+    "builder/y.txt:1:0",
+    "buildings/w.txt:1:0",
     "crlf.txt:1:0",
     "long.txt:1:20000",
     "notbuild/x.txt:1:0",

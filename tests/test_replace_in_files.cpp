@@ -30,7 +30,7 @@ std::string _Rel(const TestApp &t, const std::string &path)
 void test_replace_plan_finds_matches_and_previews_them()
 {
   TestApp t({{"a.txt", "Foo foo\nbar\nFOO\n"}, {"sub/b.txt", "nofoo"}, {"c.txt", "bar\n"},
-             {".git/x.txt", "foo"}, {"build/y.txt", "foo"}, {"build2/z.txt", "foo"}});
+             {".git/x.txt", "foo"}, {"build/y.txt", "foo"}, {"build-asan/z.txt", "foo"}});
   // A binary file, a symlink to a file with a match, and a file with none.
   _Write(t.workspace / "bin.dat", std::string("foo\0foo", 7));
   std::filesystem::create_symlink(t.workspace / "a.txt", t.workspace / "link.txt");
