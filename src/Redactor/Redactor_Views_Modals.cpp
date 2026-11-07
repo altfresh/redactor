@@ -734,7 +734,8 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
             window.search.buf.Render(ui, "Search...", false);
             ui.InsertGap(8, 8);
 
-            // Match count
+            // Match count, of the text as it is now
+            window.RefreshSearchMatches();
             if (!window.search.matches.empty()) {
               ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)window.search.match_index + 1, (int)window.search.matches.size()), 0x88FF88FF);
             } else if (window.search.timed_out) {

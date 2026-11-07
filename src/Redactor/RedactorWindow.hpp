@@ -375,6 +375,8 @@ struct RedactorWindow
     TextInput replace_buf;
     std::vector<BufferRange> matches;
     IZ match_index = 0;
+    const Buffer *matches_buffer = nullptr;  // which buffer, and which revision of it,
+    U64 matches_revision = 0;                // `matches` were found in
   } search;
 
   // A press on a file tree row, until the mouse button is released. Moving
@@ -589,7 +591,8 @@ struct RedactorWindow
 
   // Search
   void SelectMatch(IZ index, bool center_scroll = true);
-  void UpdateSearchMatches();
+  void UpdateSearchMatches(bool select_first = true);
+  bool RefreshSearchMatches();  // when the text changed since they were found; true if it did
   void SearchNextMatch();
   void SearchPrevMatch();
   void ReplaceCurrentMatch();

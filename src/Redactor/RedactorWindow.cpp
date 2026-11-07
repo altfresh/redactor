@@ -46,6 +46,8 @@ void RedactorWindow::SelectMatch(IZ index, bool center_scroll)
   auto *editor = this->GetEditor();
   if (!editor || index < 0 || index >= (IZ)this->search.matches.size()) return;
   auto m = this->search.matches[index];
+  // Replacing writes at every cursor, so the match must be the only one.
+  editor->extra_cursors.clear();
   editor->cursor_b = m.from;
   editor->cursor_a = m.to;
   if (center_scroll) editor->CenterScrollToCursor();
@@ -80,15 +82,19 @@ struct SearchText
   }
 };
 
-void RedactorWindow::UpdateSearchMatches()
+void RedactorWindow::UpdateSearchMatches(bool select_first)
 {
   this->search.matches.clear();
+  this->search.matches_buffer = nullptr;
+  this->search.matches_revision = 0;
   this->search.match_index = 0;
   this->search.error.clear();
   this->search.timed_out = false;
 
   auto *editor = this->GetEditor();
   if (!editor || this->search.buf.buf.empty()) return;
+  this->search.matches_buffer = &editor->buffer;
+  this->search.matches_revision = editor->buffer.revision;
 
   SearchMatcher matcher = _SearchMatcher(*this);
   this->search.error = matcher.Error();
@@ -100,13 +106,30 @@ void RedactorWindow::UpdateSearchMatches()
   }
   this->search.timed_out = matcher.TimedOut();
 
-  if (!this->search.matches.empty()) {
+  if (select_first && !this->search.matches.empty()) {
     this->SelectMatch(0);
   }
 }
 
+// The matches were found in another text than the editor shows now (an edit,
+// an undo, a reload, another tab). Find them again, without moving the
+// cursor; the current match becomes the first one at or after it.
+bool RedactorWindow::RefreshSearchMatches()
+{
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.buf.buf.empty()) return false;
+  if (this->search.matches_buffer == &editor->buffer && this->search.matches_revision == editor->buffer.revision) return false;
+  this->UpdateSearchMatches(false);
+  BufferCurs at = std::min(editor->cursor_a, editor->cursor_b);
+  for (IZ i = 0; i < (IZ)this->search.matches.size(); i++) {
+    if (!(this->search.matches[i].from < at)) { this->search.match_index = i; break; }
+  }
+  return true;
+}
+
 void RedactorWindow::SearchNextMatch()
 {
+  this->RefreshSearchMatches();
   if (this->search.matches.empty()) return;
   this->search.match_index = (this->search.match_index + 1) % this->search.matches.size();
   this->SelectMatch(this->search.match_index);
@@ -114,6 +137,7 @@ void RedactorWindow::SearchNextMatch()
 
 void RedactorWindow::SearchPrevMatch()
 {
+  this->RefreshSearchMatches();
   if (this->search.matches.empty()) return;
   if (this->search.match_index == 0) {
     this->search.match_index = this->search.matches.size() - 1;
@@ -132,6 +156,7 @@ static auto _SearchReplacement(const RedactorWindow &window, const SearchMatcher
 
 void RedactorWindow::ReplaceCurrentMatch()
 {
+  this->RefreshSearchMatches();
   auto *editor = this->GetEditor();
   if (!editor || this->search.matches.empty() || this->search.match_index >= (IZ)this->search.matches.size()) return;
 
@@ -145,6 +170,7 @@ void RedactorWindow::ReplaceCurrentMatch()
 
 void RedactorWindow::ReplaceAllMatches()
 {
+  this->RefreshSearchMatches();
   auto *editor = this->GetEditor();
   if (!editor || this->search.matches.empty()) return;
 
