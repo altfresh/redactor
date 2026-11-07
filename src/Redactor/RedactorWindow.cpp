@@ -947,6 +947,8 @@ void RedactorWindow::ApplyFonts()
 RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int h)
   : app(owner)
 {
+  // Folder searches and replace previews read files on the app's job pool.
+  if (owner) this->search_view.pool = &owner->job_pool;
   this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+N"), "New");
@@ -1313,6 +1315,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       auto refs = std::move(*ed->lsp_references);
       ed->lsp_references = std::nullopt;
       if (!refs.empty()) {
+        this->search_view.Supersede();
+        this->search_view.truncated = false;
         this->search_view.results.clear();
         this->search_view.query_input.buf = "References";
         this->search_view.query_input.cursor = this->search_view.query_input.buf.size();

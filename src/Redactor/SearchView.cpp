@@ -14,8 +14,48 @@ static std::string ToLower(std::string_view str) {
   return result;
 }
 
+SearchView::SearchView()
+{
+  link = RefCnt<SearchViewLink>::Make();
+  link->view = this;
+}
+
+SearchView::~SearchView()
+{
+  link->view = nullptr;
+  search_cancel.Cancel();
+}
+
+void SearchView::Supersede()
+{
+  search_generation++;
+  search_cancel.Cancel();
+  search_cancel = CancelToken();
+  searching = false;
+}
+
+void SearchView::DeliverPathResults(U64 generation, std::vector<SearchResult> found, bool was_truncated)
+{
+  if (generation != search_generation) return;  // a newer query (or a clear) came since
+  searching = false;
+  results = std::move(found);
+  truncated = was_truncated;
+  selected_result = -1;
+}
+
+std::string SearchView::ResultsSummary() const
+{
+  if (searching) return "Searching...";
+  std::string text = std::to_string(results.size()) + " results";
+  if (results.size() > 100) text += " (showing 100)";
+  if (truncated) text += " - truncated, narrow the query";
+  return text;
+}
+
 void SearchView::SearchInBuffer(Buffer &buffer)
 {
+  Supersede();
+  truncated = false;
   results.clear();
   if (query_input.buf.empty()) return;
 
@@ -42,7 +82,9 @@ void SearchView::SearchInBuffer(Buffer &buffer)
   }
 }
 
-static constexpr size_t kMaxPathSearchResults = 500;
+// One more than the cap is collected, so that hitting the cap exactly isn't
+// taken for having cut matches off.
+static constexpr size_t kSearchFetchLimit = kMaxPathSearchResults + 1;
 
 // ASCII case-insensitive substring search. `lower_needle` must already be
 // lowercase, so the haystack never has to be copied and lowercased.
@@ -63,7 +105,7 @@ static size_t FindCaseInsensitive(std::string_view haystack, std::string_view lo
 }
 
 // Appends one SearchResult per line of `path` containing the query, stopping
-// once `results` holds kMaxPathSearchResults. Skips anything that isn't a
+// once `results` holds kSearchFetchLimit. Skips anything that isn't a
 // regular file (a FIFO would block forever in fopen) and binary files.
 static void SearchFileForQuery(const std::string &path, std::string_view lower_query, std::vector<SearchResult> &results)
 {
@@ -99,9 +141,9 @@ static void SearchFileForQuery(const std::string &path, std::string_view lower_q
   std::string line;
   char chunk[16384];
   size_t n;
-  while (results.size() < kMaxPathSearchResults && (n = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+  while (results.size() < kSearchFetchLimit && (n = fread(chunk, 1, sizeof(chunk), file)) > 0) {
     size_t start = 0;
-    while (start < n && results.size() < kMaxPathSearchResults) {
+    while (start < n && results.size() < kSearchFetchLimit) {
       char *newline = (char *)memchr(chunk + start, '\n', n - start);
       if (!newline) {
         line.append(chunk + start, n - start);
@@ -114,7 +156,7 @@ static void SearchFileForQuery(const std::string &path, std::string_view lower_q
       start = end + 1;
     }
   }
-  if (!line.empty() && results.size() < kMaxPathSearchResults) {
+  if (!line.empty() && results.size() < kSearchFetchLimit) {
     match_line(line);
   }
 
@@ -145,44 +187,114 @@ bool WalkSearchableFiles(const std::string &dir, const std::function<bool(const 
   return true;
 }
 
-static void SearchTreeForQuery(const std::string &dir, std::string_view lower_query, std::vector<SearchResult> &results)
+// The matches under `path` (a folder, or one file), at most kMaxPathSearchResults
+// of them; true if there were more. Stops early once `cancel` is cancelled.
+// Touches nothing but its arguments, so it can run on a worker.
+static bool RunPathSearch(const std::string &path, std::string_view lower_query, const CancelToken &cancel,
+                          std::vector<SearchResult> &results)
 {
-  WalkSearchableFiles(dir, [&](const std::string &path) {
-    if (results.size() >= kMaxPathSearchResults) return false;
+  if (FS::IsDir(path)) {
+    WalkSearchableFiles(path, [&](const std::string &file) {
+      if (cancel.IsCancelled() || results.size() >= kSearchFetchLimit) return false;
+      SearchFileForQuery(file, lower_query, results);
+      return true;
+    });
+  } else {
     SearchFileForQuery(path, lower_query, results);
-    return true;
-  });
+  }
+  if (results.size() <= kMaxPathSearchResults) return false;
+  results.resize(kMaxPathSearchResults);
+  return true;
 }
 
 void SearchView::SearchInPath()
 {
+  Supersede();
   results.clear();
+  truncated = false;
   if (query_input.buf.empty() || path_input.buf.empty()) return;
 
-  std::string lower_query = ToLower(query_input.buf);
-  if (FS::IsDir(path_input.buf)) {
-    SearchTreeForQuery(path_input.buf, lower_query, results);
-  } else {
-    SearchFileForQuery(path_input.buf, lower_query, results);
+  std::vector<SearchResult> found;
+  truncated = RunPathSearch(path_input.buf, ToLower(query_input.buf), CancelToken(), found);
+  results = std::move(found);
+}
+
+struct PathSearchOutcome
+{
+  std::vector<SearchResult> results;
+  bool truncated = false;
+};
+
+void SearchView::StartPathSearch()
+{
+  if (!pool || query_input.buf.empty() || path_input.buf.empty()) {
+    SearchInPath();  // nothing to wait for
+    return;
   }
+
+  Supersede();
+  results.clear();
+  truncated = false;
+  searching = true;
+
+  U64 generation = search_generation;
+  CancelToken cancel = search_cancel;
+  RefCnt<PathSearchOutcome> outcome = RefCnt<PathSearchOutcome>::Make();
+  WeakRef<SearchViewLink> weak(link);
+  std::string path = path_input.buf;
+  std::string lower_query = ToLower(query_input.buf);
+  pool->Enqueue(
+    [outcome, path, lower_query, cancel]() { outcome->truncated = RunPathSearch(path, lower_query, cancel, outcome->results); },
+    [weak, outcome, generation]() {
+      RefCnt<SearchViewLink> alive = weak.Lock();
+      if (alive && alive->view) alive->view->DeliverPathResults(generation, std::move(outcome->results), outcome->truncated);
+    });
 }
 
 void SearchView::PreviewReplace(const OpenTextFn &open_text)
 {
   CancelPreview();
   if (kind != SearchKind::TEXT || query_input.buf.empty() || path_input.buf.empty()) return;
-  replace_plan = BuildReplacePlan(path_input.buf, query_input.buf, replace_input.buf, open_text);
-  if (replace_plan.files.empty()) {
+  preview_query = query_input.buf;
+  preview_path = path_input.buf;
+  preview_replacement = replace_input.buf;
+
+  if (!pool) {
+    DeliverPreview(preview_generation, BuildReplacePlan(preview_path, preview_query, preview_replacement, open_text));
+    return;
+  }
+
+  // The files are read on a worker; the plan is shown once it lands, unless
+  // the preview was cancelled or asked for again meanwhile.
+  preview_pending = true;
+  U64 generation = preview_generation;
+  RefCnt<ReplacePlan> outcome = RefCnt<ReplacePlan>::Make();
+  WeakRef<SearchViewLink> weak(link);
+  std::string path = preview_path, query = preview_query, replacement = preview_replacement;
+  pool->Enqueue(
+    [outcome, path, query, replacement, open_text]() { *outcome = BuildReplacePlan(path, query, replacement, open_text); },
+    [weak, outcome, generation]() {
+      RefCnt<SearchViewLink> alive = weak.Lock();
+      if (alive && alive->view) alive->view->DeliverPreview(generation, std::move(*outcome));
+    });
+}
+
+void SearchView::DeliverPreview(U64 generation, ReplacePlan plan)
+{
+  if (generation != preview_generation) return;
+  preview_pending = false;
+  if (plan.files.empty()) {
     replace_status = "Nothing to replace.";
     return;
   }
+  replace_plan = std::move(plan);
   previewing = true;
-  preview_query = query_input.buf;
-  preview_path = path_input.buf;
 }
 
 void SearchView::CancelPreview()
 {
+  preview_generation++;
+  preview_pending = false;
   previewing = false;
   replace_plan = {};
   replace_status.clear();
@@ -208,7 +320,7 @@ void SearchView::Execute(Buffer *buffer)
 {
   CancelPreview();
   if (!path_input.buf.empty()) {
-    SearchInPath();
+    StartPathSearch();
   } else if (buffer) {
     SearchInBuffer(*buffer);
   }
@@ -217,6 +329,8 @@ void SearchView::Execute(Buffer *buffer)
 
 void SearchView::ExecuteSemantic(const ContextRetriever &retriever)
 {
+  Supersede();
+  truncated = false;
   results.clear();
   semantic_results.clear();
   if (query_input.buf.empty()) return;
