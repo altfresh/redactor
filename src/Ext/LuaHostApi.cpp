@@ -1,6 +1,6 @@
 #include "LuaHostApi.hpp"
 #include "Notify.hpp"
-#include "UmkaHostApi.hpp"
+#include "ScriptHost.hpp"
 #include "Doctor/Doctor.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "TextEngine/Buffer.hpp"
@@ -36,9 +36,9 @@ void SetActiveRunner(WeakRef<LuaRunner> runner)
   g_call.active_runner = runner;
   // Lets ui.getInputText / setInputText find this plugin's panel inputs outside a panel call.
   RefCnt<LuaRunner> active = g_call.active_runner.Lock();
-  UmkaHostApi::SetActiveLuaPlugin(active ? active->plugin_name : "");
+  ScriptHost::SetActiveLuaPlugin(active ? active->plugin_name : "");
   if (active && !active->plugin_name.empty()) {
-    UmkaHostApi::RegisterLuaRunner(active->plugin_name, runner);
+    ScriptHost::RegisterLuaRunner(active->plugin_name, runner);
   }
 }
 
@@ -52,7 +52,7 @@ void SetShowModalFn(std::function<void(RedactorWindow *, DeclarativeWidget, Weak
   g_call.show_modal_fn = std::move(show_modal);
 }
 
-void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick)
+void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<ScriptHost::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick)
 {
   g_call.show_quick_pick_fn = std::move(show_quick_pick);
 }
@@ -121,7 +121,7 @@ bool RegisterCommandsModule(LuaRunner &runner)
 
 static int Lua_GetText(lua_State *L)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   std::string text = buf ? buf->GetRange(buf->GetWholeRange()) : "";
   lua_pushlstring(L, text.data(), text.size());
   return 1;
@@ -129,7 +129,7 @@ static int Lua_GetText(lua_State *L)
 
 static int Lua_GetLineCount(lua_State *L)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   lua_pushinteger(L, buf ? (lua_Integer)buf->lines.size() : 0);
   return 1;
 }
@@ -137,7 +137,7 @@ static int Lua_GetLineCount(lua_State *L)
 static int Lua_GetLine(lua_State *L)
 {
   int line = (int)luaL_checkinteger(L, 1);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf && line >= 0 && line < (int)buf->lines.size()) {
     lua_pushlstring(L, buf->lines[line].data.data(), buf->lines[line].data.size());
   } else {
@@ -148,30 +148,30 @@ static int Lua_GetLine(lua_State *L)
 
 static int Lua_GetCursorLine(lua_State *L)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  lua_pushinteger(L, buf ? UmkaHostApi::GetCursorA().line : 0);
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  lua_pushinteger(L, buf ? ScriptHost::GetCursorA().line : 0);
   return 1;
 }
 
 static int Lua_GetCursorCol(lua_State *L)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  lua_pushinteger(L, buf ? UmkaHostApi::GetCursorA().column : 0);
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  lua_pushinteger(L, buf ? ScriptHost::GetCursorA().column : 0);
   return 1;
 }
 
 static int Lua_HasSelection(lua_State *L)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  bool has = buf && !Buffer::CursorsEqual(UmkaHostApi::GetCursorA(), UmkaHostApi::GetCursorB());
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  bool has = buf && !Buffer::CursorsEqual(ScriptHost::GetCursorA(), ScriptHost::GetCursorB());
   lua_pushboolean(L, has ? 1 : 0);
   return 1;
 }
 
 static int Lua_GetSelectionText(lua_State *L)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  BufferCurs a = UmkaHostApi::GetCursorA(), b = UmkaHostApi::GetCursorB();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  BufferCurs a = ScriptHost::GetCursorA(), b = ScriptHost::GetCursorB();
   std::string text;
   if (buf && !Buffer::CursorsEqual(a, b)) {
     text = buf->GetRange({std::min(a, b), std::max(a, b)});
@@ -185,10 +185,10 @@ static int Lua_InsertText(lua_State *L)
   int line = (int)luaL_checkinteger(L, 1);
   int col = (int)luaL_checkinteger(L, 2);
   const char *text = luaL_checkstring(L, 3);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf) {
     BufferCurs pos{line, col};
-    UmkaHostApi::ApplyEdits({{pos, pos, text ? text : ""}});
+    ScriptHost::ApplyEdits({{pos, pos, text ? text : ""}});
     lua_pushboolean(L, 1);
   } else {
     lua_pushboolean(L, 0);
@@ -202,9 +202,9 @@ static int Lua_Remove(lua_State *L)
   int from_col = (int)luaL_checkinteger(L, 2);
   int to_line = (int)luaL_checkinteger(L, 3);
   int to_col = (int)luaL_checkinteger(L, 4);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf) {
-    UmkaHostApi::ApplyEdits({{{from_line, from_col}, {to_line, to_col}, ""}});
+    ScriptHost::ApplyEdits({{{from_line, from_col}, {to_line, to_col}, ""}});
     lua_pushboolean(L, 1);
   } else {
     lua_pushboolean(L, 0);
@@ -215,11 +215,11 @@ static int Lua_Remove(lua_State *L)
 static int Lua_ReplaceSelection(lua_State *L)
 {
   const char *text = luaL_checkstring(L, 1);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  BufferCurs a = UmkaHostApi::GetCursorA(), b = UmkaHostApi::GetCursorB();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  BufferCurs a = ScriptHost::GetCursorA(), b = ScriptHost::GetCursorB();
   bool has = buf && !Buffer::CursorsEqual(a, b);
   if (has) {
-    UmkaHostApi::ApplyEdits({{std::min(a, b), std::max(a, b), text ? text : ""}});
+    ScriptHost::ApplyEdits({{std::min(a, b), std::max(a, b), text ? text : ""}});
   }
   lua_pushboolean(L, has ? 1 : 0);
   return 1;
@@ -228,14 +228,14 @@ static int Lua_ReplaceSelection(lua_State *L)
 static int Lua_OpenFile(lua_State *L)
 {
   const char *path = luaL_checkstring(L, 1);
-  UmkaHostApi::RequestOpenFile(path ? path : "");
+  ScriptHost::RequestOpenFile(path ? path : "");
   return 0;
 }
 
 static int Lua_NewBuffer(lua_State *L)
 {
   const char *content = luaL_checkstring(L, 1);
-  UmkaHostApi::RequestNewBuffer(content ? content : "");
+  ScriptHost::RequestNewBuffer(content ? content : "");
   return 0;
 }
 
@@ -243,33 +243,33 @@ static int Lua_OpenDiff(lua_State *L)
 {
   const char *title = luaL_checkstring(L, 1);
   const char *patch = luaL_checkstring(L, 2);
-  UmkaHostApi::RequestOpenDiff(title ? title : "", patch ? patch : "");
+  ScriptHost::RequestOpenDiff(title ? title : "", patch ? patch : "");
   return 0;
 }
 
 static int Lua_GetFilePath(lua_State *L)
 {
-  std::string path = UmkaHostApi::GetEditorFilePath();
+  std::string path = ScriptHost::GetEditorFilePath();
   lua_pushlstring(L, path.data(), path.size());
   return 1;
 }
 
 static int Lua_GetLanguage(lua_State *L)
 {
-  std::string lang = UmkaHostApi::GetEditorLanguage();
+  std::string lang = ScriptHost::GetEditorLanguage();
   lua_pushlstring(L, lang.data(), lang.size());
   return 1;
 }
 
 static int Lua_IsDirty(lua_State *L)
 {
-  lua_pushboolean(L, UmkaHostApi::GetEditorIsDirty() ? 1 : 0);
+  lua_pushboolean(L, ScriptHost::GetEditorIsDirty() ? 1 : 0);
   return 1;
 }
 
 static int Lua_Save(lua_State *L)
 {
-  lua_pushboolean(L, UmkaHostApi::SaveActiveEditor() ? 1 : 0);
+  lua_pushboolean(L, ScriptHost::SaveActiveEditor() ? 1 : 0);
   return 1;
 }
 
@@ -277,7 +277,7 @@ static int Lua_SetCursor(lua_State *L)
 {
   int line = (int)luaL_checkinteger(L, 1);
   int col = (int)luaL_checkinteger(L, 2);
-  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
+  bool ok = ScriptHost::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -288,7 +288,7 @@ static int Lua_SetSelection(lua_State *L)
   int from_col = (int)luaL_checkinteger(L, 2);
   int to_line = (int)luaL_checkinteger(L, 3);
   int to_col = (int)luaL_checkinteger(L, 4);
-  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
+  bool ok = ScriptHost::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -297,7 +297,7 @@ static int Lua_OpenTable(lua_State *L)
 {
   const char *title = luaL_checkstring(L, 1);
   const char *csv = luaL_checkstring(L, 2);
-  bool ok = UmkaHostApi::RequestOpenTable(title ? title : "", csv ? csv : "");
+  bool ok = ScriptHost::RequestOpenTable(title ? title : "", csv ? csv : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -923,7 +923,7 @@ static int Lua_NewText(lua_State *L)
 {
   const char *content = luaL_optstring(L, 1, "");
   DeclarativeWidget w = DeclarativeWidget::Text(content);
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
@@ -932,7 +932,7 @@ static int Lua_NewButton(lua_State *L)
   const char *id = luaL_optstring(L, 1, "");
   const char *label = luaL_optstring(L, 2, "");
   DeclarativeWidget w = DeclarativeWidget::Button(id, label);
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
@@ -942,7 +942,7 @@ static int Lua_NewTextInput(lua_State *L)
   const char *placeholder = luaL_optstring(L, 2, "");
   const char *value = luaL_optstring(L, 3, "");
   DeclarativeWidget w = DeclarativeWidget::TextInput(id, placeholder, value);
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
@@ -951,28 +951,28 @@ static int Lua_NewGap(lua_State *L)
   double width = luaL_checknumber(L, 1);
   double height = luaL_checknumber(L, 2);
   DeclarativeWidget w = DeclarativeWidget::Gap((float)width, (float)height);
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
 static int Lua_NewSpacer(lua_State *L)
 {
   DeclarativeWidget w = DeclarativeWidget::Spacer();
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
 static int Lua_NewRow(lua_State *L)
 {
   DeclarativeWidget w = DeclarativeWidget::Row({});
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
 static int Lua_NewColumn(lua_State *L)
 {
   DeclarativeWidget w = DeclarativeWidget::Column({});
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
@@ -985,7 +985,7 @@ static int Lua_NewModal(lua_State *L)
   style.padding_x = 16.0f;
   style.padding_y = 16.0f;
   DeclarativeWidget w = DeclarativeWidget::Modal(id, {}, style);
-  lua_pushinteger(L, UmkaHostApi::PushWidget(std::move(w)));
+  lua_pushinteger(L, ScriptHost::PushWidget(std::move(w)));
   return 1;
 }
 
@@ -993,9 +993,9 @@ static int Lua_AddChild(lua_State *L)
 {
   int parent = (int)luaL_checkinteger(L, 1);
   int child = (int)luaL_checkinteger(L, 2);
-  if (UmkaHostApi::ValidHandle(parent) && UmkaHostApi::ValidHandle(child)) {
-    DeclarativeWidget *p = UmkaHostApi::GetWidget(parent);
-    DeclarativeWidget *c = UmkaHostApi::GetWidget(child);
+  if (ScriptHost::ValidHandle(parent) && ScriptHost::ValidHandle(child)) {
+    DeclarativeWidget *p = ScriptHost::GetWidget(parent);
+    DeclarativeWidget *c = ScriptHost::GetWidget(child);
     if (p && c) {
       p->children.push_back(*c);
     }
@@ -1006,13 +1006,13 @@ static int Lua_AddChild(lua_State *L)
 static int Lua_ShowModal(lua_State *L)
 {
   const char *on_result = luaL_optstring(L, 2, "");
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
 
   if (lua_isinteger(L, 1)) {
     int handle = (int)lua_tointeger(L, 1);
-    bool ok = win && g_call.show_modal_fn && UmkaHostApi::ValidHandle(handle);
+    bool ok = win && g_call.show_modal_fn && ScriptHost::ValidHandle(handle);
     if (ok) {
-      DeclarativeWidget *w = UmkaHostApi::GetWidget(handle);
+      DeclarativeWidget *w = ScriptHost::GetWidget(handle);
       if (w) {
         g_call.show_modal_fn(win, *w, g_call.active_runner, on_result ? on_result : "");
       } else {
@@ -1052,14 +1052,14 @@ static int Lua_ShowModal(lua_State *L)
 
 static int Lua_CloseModal(lua_State */*L*/)
 {
-  UmkaHostApi::CloseActiveModal();
+  ScriptHost::CloseActiveModal();
   return 0;
 }
 
 static int Lua_GetZoom(lua_State *L)
 {
   const char *target = luaL_optstring(L, 1, "global");
-  double factor = UmkaHostApi::QueryZoom(target);
+  double factor = ScriptHost::QueryZoom(target);
   lua_pushnumber(L, factor);
   return 1;
 }
@@ -1068,7 +1068,7 @@ static int Lua_SetZoom(lua_State *L)
 {
   const char *target = luaL_optstring(L, 1, "global");
   double factor = luaL_checknumber(L, 2);
-  bool ok = UmkaHostApi::ApplyZoom(target, factor);
+  bool ok = ScriptHost::ApplyZoom(target, factor);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1076,8 +1076,8 @@ static int Lua_SetZoom(lua_State *L)
 static int Lua_ZoomIn(lua_State *L)
 {
   const char *target = luaL_optstring(L, 1, "global");
-  double factor = UmkaHostApi::QueryZoom(target);
-  bool ok = UmkaHostApi::ApplyZoom(target, factor + 0.1);
+  double factor = ScriptHost::QueryZoom(target);
+  bool ok = ScriptHost::ApplyZoom(target, factor + 0.1);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1085,8 +1085,8 @@ static int Lua_ZoomIn(lua_State *L)
 static int Lua_ZoomOut(lua_State *L)
 {
   const char *target = luaL_optstring(L, 1, "global");
-  double factor = UmkaHostApi::QueryZoom(target);
-  bool ok = UmkaHostApi::ApplyZoom(target, factor - 0.1);
+  double factor = ScriptHost::QueryZoom(target);
+  bool ok = ScriptHost::ApplyZoom(target, factor - 0.1);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1094,7 +1094,7 @@ static int Lua_ZoomOut(lua_State *L)
 static int Lua_ZoomReset(lua_State *L)
 {
   const char *target = luaL_optstring(L, 1, "global");
-  bool ok = UmkaHostApi::ApplyZoom(target, 1.0);
+  bool ok = ScriptHost::ApplyZoom(target, 1.0);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1102,7 +1102,7 @@ static int Lua_ZoomReset(lua_State *L)
 static int Lua_UiGetText(lua_State *L)
 {
   const char *id = luaL_checkstring(L, 1);
-  std::string text = UmkaHostApi::GetDeclarativeInputText(id ? id : "");
+  std::string text = ScriptHost::GetDeclarativeInputText(id ? id : "");
   lua_pushstring(L, text.c_str());
   return 1;
 }
@@ -1111,7 +1111,7 @@ static int Lua_UiSetText(lua_State *L)
 {
   const char *id = luaL_checkstring(L, 1);
   const char *text = luaL_optstring(L, 2, "");
-  bool ok = UmkaHostApi::SetDeclarativeInputText(id ? id : "", text ? text : "");
+  bool ok = ScriptHost::SetDeclarativeInputText(id ? id : "", text ? text : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1171,14 +1171,14 @@ bool RegisterUiModule(LuaRunner &runner)
 
 static int Lua_GitAvailable(lua_State *L)
 {
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   lua_pushboolean(L, git && git->Available());
   return 1;
 }
 
 static int Lua_GitPermitted(lua_State *L)
 {
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   lua_pushboolean(L, git && runner && git->Permitted(*runner));
   return 1;
@@ -1187,9 +1187,9 @@ static int Lua_GitPermitted(lua_State *L)
 static int Lua_GitGetStatus(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStatusRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
@@ -1198,9 +1198,9 @@ static int Lua_GitGetStatus(lua_State *L)
 static int Lua_GitGetBranches(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitBranchesRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
@@ -1211,9 +1211,9 @@ static int Lua_GitGetCommits(lua_State *L)
   int req_id = (int)luaL_checkinteger(L, 1);
   int max_count = (int)luaL_optinteger(L, 2, 20);
   const char *ref = luaL_optstring(L, 3, "HEAD");
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitCommitsRequest(req_id, max_count, ref));
   lua_pushboolean(L, ok);
   return 1;
@@ -1222,9 +1222,9 @@ static int Lua_GitGetCommits(lua_State *L)
 static int Lua_GitGetStashes(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStashesRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
@@ -1235,9 +1235,9 @@ static int Lua_GitGetDiff(lua_State *L)
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *path = luaL_checkstring(L, 2);
   bool staged = lua_toboolean(L, 3) != 0;
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitDiffRequest(req_id, path, staged));
   lua_pushboolean(L, ok);
   return 1;
@@ -1247,9 +1247,9 @@ static int Lua_GitStageFile(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *path = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStageFileRequest(req_id, path));
   lua_pushboolean(L, ok);
   return 1;
@@ -1259,9 +1259,9 @@ static int Lua_GitUnstageFile(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *path = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitUnstageFileRequest(req_id, path));
   lua_pushboolean(L, ok);
   return 1;
@@ -1271,9 +1271,9 @@ static int Lua_GitDiscardFile(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *path = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitDiscardFileRequest(req_id, path));
   lua_pushboolean(L, ok);
   return 1;
@@ -1283,11 +1283,11 @@ static int Lua_GitDiscardFile(lua_State *L)
 static int Lua_GitOpenFile(lua_State *L)
 {
   const char *rel = luaL_checkstring(L, 1);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   std::string path = (git && runner && win) ? git->RepoFilePath(*runner, win, rel ? rel : "") : "";
-  if (!path.empty()) UmkaHostApi::RequestOpenFile(path);
+  if (!path.empty()) ScriptHost::RequestOpenFile(path);
   lua_pushboolean(L, path.empty() ? 0 : 1);
   return 1;
 }
@@ -1296,9 +1296,9 @@ static int Lua_GitShowCommit(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *ref = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitShowCommitRequest(req_id, ref));
   lua_pushboolean(L, ok);
   return 1;
@@ -1309,9 +1309,9 @@ static int Lua_GitGetFileHistory(lua_State *L)
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *path = luaL_checkstring(L, 2);
   int max_count = (int)luaL_optinteger(L, 3, 20);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitFileHistoryRequest(req_id, path, max_count));
   lua_pushboolean(L, ok);
   return 1;
@@ -1322,9 +1322,9 @@ static int Lua_GitShowCommitFile(lua_State *L)
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *hash = luaL_checkstring(L, 2);
   const char *path = luaL_checkstring(L, 3);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitShowCommitFileRequest(req_id, hash, path));
   lua_pushboolean(L, ok);
   return 1;
@@ -1334,9 +1334,9 @@ static int Lua_GitShowCommitFile(lua_State *L)
 static int Lua_GitOpenConflict(lua_State *L)
 {
   const char *rel = luaL_checkstring(L, 1);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   std::string path = (git && runner && win && git->open_conflict) ? git->RepoFilePath(*runner, win, rel) : "";
   if (!path.empty()) git->open_conflict(win, path);
   lua_pushboolean(L, path.empty() ? 0 : 1);
@@ -1346,9 +1346,9 @@ static int Lua_GitOpenConflict(lua_State *L)
 // Synchronous and cheap: called from a panel's render. "" when no real file is active.
 static int Lua_GitActiveFile(lua_State *L)
 {
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   std::string path = (git && runner && runner->HasPermission("git")) ? git->ActiveRepoFile(runner->plugin_name, win) : "";
   lua_pushlstring(L, path.data(), path.size());
   return 1;
@@ -1357,9 +1357,9 @@ static int Lua_GitActiveFile(lua_State *L)
 static int Lua_GitStageAll(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStageAllRequest(req_id));
   lua_pushboolean(L, ok);
   return 1;
@@ -1369,9 +1369,9 @@ static int Lua_GitCommit(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *msg = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitCommitRequest(req_id, msg));
   lua_pushboolean(L, ok);
   return 1;
@@ -1381,9 +1381,9 @@ static int Lua_GitSwitchBranch(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *branch = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitSwitchBranchRequest(req_id, branch));
   lua_pushboolean(L, ok);
   return 1;
@@ -1393,9 +1393,9 @@ static int Lua_GitCreateBranch(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *branch = luaL_checkstring(L, 2);
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitCreateBranchRequest(req_id, branch));
   lua_pushboolean(L, ok);
   return 1;
@@ -1405,9 +1405,9 @@ static int Lua_GitStash(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *msg = luaL_optstring(L, 2, "");
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStashRequest(req_id, msg));
   lua_pushboolean(L, ok);
   return 1;
@@ -1417,9 +1417,9 @@ static int Lua_GitStashPop(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *stash_ref = luaL_optstring(L, 2, "");
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStashPopRequest(req_id, stash_ref));
   lua_pushboolean(L, ok);
   return 1;
@@ -1429,9 +1429,9 @@ static int Lua_GitStashDrop(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *stash_ref = luaL_optstring(L, 2, "");
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitStashDropRequest(req_id, stash_ref));
   lua_pushboolean(L, ok);
   return 1;
@@ -1441,9 +1441,9 @@ static int Lua_GitFetch(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *rem = luaL_optstring(L, 2, "");
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitFetchRequest(req_id, rem));
   lua_pushboolean(L, ok);
   return 1;
@@ -1454,9 +1454,9 @@ static int Lua_GitPull(lua_State *L)
   int req_id = (int)luaL_checkinteger(L, 1);
   const char *rem = luaL_optstring(L, 2, "");
   const char *branch = luaL_optstring(L, 3, "");
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitPullRequest(req_id, rem, branch));
   lua_pushboolean(L, ok);
   return 1;
@@ -1468,9 +1468,9 @@ static int Lua_GitPush(lua_State *L)
   const char *rem = luaL_optstring(L, 2, "");
   const char *branch = luaL_optstring(L, 3, "");
   bool up = lua_toboolean(L, 4) != 0;
-  GitHost *git = UmkaHostApi::GetGitHost();
+  GitHost *git = ScriptHost::GetGitHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   bool ok = git && runner && git->Submit(runner, win, GitPushRequest(req_id, rem, branch, up));
   lua_pushboolean(L, ok);
   return 1;
@@ -1617,13 +1617,13 @@ static int Lua_PanelSetRoot(lua_State *L)
 {
   if (lua_isinteger(L, 1)) {
     int handle = (int)lua_tointeger(L, 1);
-    lua_pushboolean(L, UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
+    lua_pushboolean(L, ScriptHost::SetPanelRoot(handle) ? 1 : 0);
     return 1;
   }
   if (lua_istable(L, 1)) {
     RefCnt<LuaRunner> runner = GetCurrentRunner(L);
     DeclarativeWidget root = ParseLuaWidget(L, 1, runner);
-    lua_pushboolean(L, UmkaHostApi::SetPanelRootWidget(std::move(root)) ? 1 : 0);
+    lua_pushboolean(L, ScriptHost::SetPanelRootWidget(std::move(root)) ? 1 : 0);
     return 1;
   }
   lua_pushboolean(L, 0);
@@ -1665,14 +1665,14 @@ bool RegisterGitModule(LuaRunner &runner)
 
 static int Lua_GithubAvailable(lua_State *L)
 {
-  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  GithubHost *gh = ScriptHost::GetGithubHost();
   lua_pushboolean(L, gh && gh->Available());
   return 1;
 }
 
 static int Lua_GithubPermitted(lua_State *L)
 {
-  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   lua_pushboolean(L, gh && runner && gh->Permitted(*runner));
   return 1;
@@ -1681,9 +1681,9 @@ static int Lua_GithubPermitted(lua_State *L)
 static int Lua_GithubListPulls(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
-  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   GithubRequest req;
   req.kind = GithubRequest::LIST;
   req.req_id = req_id;
@@ -1695,9 +1695,9 @@ static int Lua_GithubListPulls(lua_State *L)
 static int Lua_GithubListIssues(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
-  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   GithubRequest req;
   req.kind = GithubRequest::ISSUES;
   req.req_id = req_id;
@@ -1711,9 +1711,9 @@ static int Lua_GithubPlanMerge(lua_State *L)
   int req_id = (int)luaL_checkinteger(L, 1);
   int upto = (int)luaL_checkinteger(L, 2);
   const char *method = luaL_optstring(L, 3, "");
-  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  GithubHost *gh = ScriptHost::GetGithubHost();
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   GithubRequest req;
   req.kind = GithubRequest::PLAN;
   req.req_id = req_id;
@@ -1836,21 +1836,21 @@ bool RegisterGitHubModule(LuaRunner &runner)
 
 static int Lua_WorkspaceGetRoot(lua_State *L)
 {
-  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::string root = ScriptHost::GetWorkspaceRoot();
   lua_pushlstring(L, root.data(), root.size());
   return 1;
 }
 
 static int Lua_WorkspaceGetActiveFile(lua_State *L)
 {
-  std::string file = UmkaHostApi::GetWorkspaceActiveFile();
+  std::string file = ScriptHost::GetWorkspaceActiveFile();
   lua_pushlstring(L, file.data(), file.size());
   return 1;
 }
 
 static int Lua_WorkspaceGetOpenFiles(lua_State *L)
 {
-  std::vector<std::string> files = UmkaHostApi::GetWorkspaceOpenFiles();
+  std::vector<std::string> files = ScriptHost::GetWorkspaceOpenFiles();
   lua_createtable(L, (int)files.size(), 0);
   for (size_t i = 0; i < files.size(); ++i) {
     lua_pushlstring(L, files[i].data(), files[i].size());
@@ -1862,7 +1862,7 @@ static int Lua_WorkspaceGetOpenFiles(lua_State *L)
 static int Lua_WorkspaceFindFiles(lua_State *L)
 {
   const char *pattern = luaL_optstring(L, 1, "");
-  std::vector<std::string> files = UmkaHostApi::FindWorkspaceFiles(pattern ? pattern : "");
+  std::vector<std::string> files = ScriptHost::FindWorkspaceFiles(pattern ? pattern : "");
   lua_createtable(L, (int)files.size(), 0);
   for (size_t i = 0; i < files.size(); ++i) {
     lua_pushlstring(L, files[i].data(), files[i].size());
@@ -1902,7 +1902,7 @@ static int Lua_WindowSetStatusBarItem(lua_State *L)
   const char *id = luaL_checkstring(L, 1);
   const char *text = luaL_checkstring(L, 2);
   const char *cmd = luaL_optstring(L, 3, "");
-  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  bool ok = ScriptHost::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1912,7 +1912,7 @@ static int Lua_WindowSetStatusBarButton(lua_State *L)
   const char *id = luaL_checkstring(L, 1);
   const char *text = luaL_checkstring(L, 2);
   const char *cmd = luaL_optstring(L, 3, "");
-  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  bool ok = ScriptHost::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -1920,7 +1920,7 @@ static int Lua_WindowSetStatusBarButton(lua_State *L)
 static int Lua_WindowGetStatusBarItem(lua_State *L)
 {
   const char *id = luaL_checkstring(L, 1);
-  std::string text = UmkaHostApi::GetStatusBarItem(id ? id : "");
+  std::string text = ScriptHost::GetStatusBarItem(id ? id : "");
   lua_pushlstring(L, text.data(), text.size());
   return 1;
 }
@@ -1928,26 +1928,26 @@ static int Lua_WindowGetStatusBarItem(lua_State *L)
 static int Lua_WindowRemoveStatusBarItem(lua_State *L)
 {
   const char *id = luaL_checkstring(L, 1);
-  bool ok = UmkaHostApi::RemoveStatusBarItem(id ? id : "");
+  bool ok = ScriptHost::RemoveStatusBarItem(id ? id : "");
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
 
 static int Lua_WindowGetWidth(lua_State *L)
 {
-  lua_pushinteger(L, UmkaHostApi::GetWindowWidth());
+  lua_pushinteger(L, ScriptHost::GetWindowWidth());
   return 1;
 }
 
 static int Lua_WindowGetHeight(lua_State *L)
 {
-  lua_pushinteger(L, UmkaHostApi::GetWindowHeight());
+  lua_pushinteger(L, ScriptHost::GetWindowHeight());
   return 1;
 }
 
 static int Lua_WindowIsFocused(lua_State *L)
 {
-  lua_pushboolean(L, UmkaHostApi::IsWindowFocused() ? 1 : 0);
+  lua_pushboolean(L, ScriptHost::IsWindowFocused() ? 1 : 0);
   return 1;
 }
 
@@ -1977,7 +1977,7 @@ static int Lua_WindowShowActionPrompt(lua_State *L)
     on_result = lua_tostring(L, 4);
   }
 
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   if (!win || !g_call.show_modal_fn) {
     lua_pushboolean(L, 0);
     return 1;
@@ -2017,7 +2017,7 @@ static int Lua_WindowShowActionPrompt(lua_State *L)
 
 static int Lua_WindowShowQuickPick(lua_State *L)
 {
-  std::vector<UmkaHostApi::QuickPickItem> items;
+  std::vector<ScriptHost::QuickPickItem> items;
   if (lua_istable(L, 1)) {
     int n = (int)lua_rawlen(L, 1);
     for (int i = 1; i <= n; ++i) {
@@ -2070,7 +2070,7 @@ static int Lua_WindowShowQuickPick(lua_State *L)
     on_result = lua_tostring(L, cb_idx);
   }
 
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
   if (!win || !g_call.show_quick_pick_fn) {
     lua_pushboolean(L, 0);
     return 1;
@@ -2252,7 +2252,7 @@ static int Lua_DiagnosticsSet(lua_State *L)
     }
   }
 
-  bool ok = UmkaHostApi::SetDiagnostics(file_path, collection_id, diags);
+  bool ok = ScriptHost::SetDiagnostics(file_path, collection_id, diags);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -2260,20 +2260,20 @@ static int Lua_DiagnosticsSet(lua_State *L)
 static int Lua_DiagnosticsClear(lua_State *L)
 {
   if (lua_isnoneornil(L, 1)) {
-    bool ok = UmkaHostApi::ClearAllDiagnostics();
+    bool ok = ScriptHost::ClearAllDiagnostics();
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
   }
   const char *file_path = luaL_optstring(L, 1, "");
   const char *collection_id = luaL_optstring(L, 2, "");
-  bool ok = UmkaHostApi::ClearDiagnostics(file_path, collection_id);
+  bool ok = ScriptHost::ClearDiagnostics(file_path, collection_id);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
 
 static int Lua_DiagnosticsClearAll(lua_State *L)
 {
-  bool ok = UmkaHostApi::ClearAllDiagnostics();
+  bool ok = ScriptHost::ClearAllDiagnostics();
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -2282,7 +2282,7 @@ static int Lua_DiagnosticsGet(lua_State *L)
 {
   const char *file_path = luaL_optstring(L, 1, "");
   const char *collection_id = luaL_optstring(L, 2, "");
-  std::vector<LspDiagnostic> diags = UmkaHostApi::GetDiagnostics(file_path, collection_id);
+  std::vector<LspDiagnostic> diags = ScriptHost::GetDiagnostics(file_path, collection_id);
 
   lua_createtable(L, (int)diags.size(), 0);
   for (size_t i = 0; i < diags.size(); ++i) {
@@ -2364,8 +2364,8 @@ static int Lua_StorageReadText(lua_State *L)
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  if (!UmkaHostApi::StorageHasKey(plugin_name, has_perm, key ? key : "", win)) {
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
+  if (!ScriptHost::StorageHasKey(plugin_name, has_perm, key ? key : "", win)) {
     if (lua_gettop(L) >= 2) {
       lua_pushvalue(L, 2);
       return 1;
@@ -2373,7 +2373,7 @@ static int Lua_StorageReadText(lua_State *L)
     lua_pushnil(L);
     return 1;
   }
-  std::string text = UmkaHostApi::StorageReadText(plugin_name, has_perm, key ? key : "", win);
+  std::string text = ScriptHost::StorageReadText(plugin_name, has_perm, key ? key : "", win);
   lua_pushlstring(L, text.data(), text.size());
   return 1;
 }
@@ -2385,7 +2385,7 @@ static int Lua_StorageWriteText(lua_State *L)
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  bool ok = UmkaHostApi::StorageWriteText(plugin_name, has_perm, key ? key : "", text ? text : "", UmkaHostApi::GetActiveWindow());
+  bool ok = ScriptHost::StorageWriteText(plugin_name, has_perm, key ? key : "", text ? text : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -2396,7 +2396,7 @@ static int Lua_StorageDeleteKey(lua_State *L)
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  bool ok = UmkaHostApi::StorageDeleteKey(plugin_name, has_perm, key ? key : "", UmkaHostApi::GetActiveWindow());
+  bool ok = ScriptHost::StorageDeleteKey(plugin_name, has_perm, key ? key : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -2407,7 +2407,7 @@ static int Lua_StorageHasKey(lua_State *L)
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  bool ok = UmkaHostApi::StorageHasKey(plugin_name, has_perm, key ? key : "", UmkaHostApi::GetActiveWindow());
+  bool ok = ScriptHost::StorageHasKey(plugin_name, has_perm, key ? key : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -2417,7 +2417,7 @@ static int Lua_StorageListKeys(lua_State *L)
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  std::vector<std::string> keys = UmkaHostApi::StorageListKeys(plugin_name, has_perm, UmkaHostApi::GetActiveWindow());
+  std::vector<std::string> keys = ScriptHost::StorageListKeys(plugin_name, has_perm, ScriptHost::GetActiveWindow());
   lua_createtable(L, (int)keys.size(), 0);
   for (size_t i = 0; i < keys.size(); ++i) {
     lua_pushlstring(L, keys[i].data(), keys[i].size());
@@ -2469,9 +2469,9 @@ static int Lua_ConfigGet(lua_State *L)
   const char *key = luaL_checkstring(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  RedactorWindow *win = ScriptHost::GetActiveWindow();
 
-  bool has_key = UmkaHostApi::ConfigHas(plugin_name, key ? key : "", win);
+  bool has_key = ScriptHost::ConfigHas(plugin_name, key ? key : "", win);
   if (!has_key) {
     if (lua_gettop(L) >= 2) {
       lua_pushvalue(L, 2);
@@ -2481,8 +2481,8 @@ static int Lua_ConfigGet(lua_State *L)
     return 1;
   }
 
-  std::string val = UmkaHostApi::ConfigGet(plugin_name, key ? key : "", "", win);
-  std::string type = UmkaHostApi::GetManifestConfigType(plugin_name, key ? key : "");
+  std::string val = ScriptHost::ConfigGet(plugin_name, key ? key : "", "", win);
+  std::string type = ScriptHost::GetManifestConfigType(plugin_name, key ? key : "");
 
   // If caller provided a boolean default or manifest declared type is boolean:
   if ((lua_gettop(L) >= 2 && lua_isboolean(L, 2)) || type == "boolean") {
@@ -2527,7 +2527,7 @@ static int Lua_ConfigSet(lua_State *L)
 
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool ok = UmkaHostApi::ConfigSet(plugin_name, key ? key : "", val_str, UmkaHostApi::GetActiveWindow());
+  bool ok = ScriptHost::ConfigSet(plugin_name, key ? key : "", val_str, ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -2537,7 +2537,7 @@ static int Lua_ConfigHas(lua_State *L)
   const char *key = luaL_checkstring(L, 1);
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
-  bool ok = UmkaHostApi::ConfigHas(plugin_name, key ? key : "", UmkaHostApi::GetActiveWindow());
+  bool ok = ScriptHost::ConfigHas(plugin_name, key ? key : "", ScriptHost::GetActiveWindow());
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -2572,7 +2572,7 @@ bool RegisterConfigModule(LuaRunner &runner)
 static int Lua_TasksPermitted(lua_State *L)
 {
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   bool ok = runner && host && host->Permitted(*runner);
   lua_pushboolean(L, ok);
   return 1;
@@ -2581,7 +2581,7 @@ static int Lua_TasksPermitted(lua_State *L)
 static int Lua_TasksSpawn(lua_State *L)
 {
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   if (!runner || !host || !host->Permitted(*runner)) {
     lua_pushnil(L);
     return 1;
@@ -2606,7 +2606,7 @@ static int Lua_TasksSpawn(lua_State *L)
     spec.cwd = lua_tostring(L, 3);
   }
 
-  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), MakeScriptTaskRequest(std::move(spec)));
+  int task_id = host->Submit(runner, ScriptHost::GetActiveWindow(), MakeScriptTaskRequest(std::move(spec)));
   if (task_id > 0) {
     lua_pushinteger(L, task_id);
   } else {
@@ -2618,7 +2618,7 @@ static int Lua_TasksSpawn(lua_State *L)
 static int Lua_TasksExecute(lua_State *L)
 {
   RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   if (!runner || !host || !host->Permitted(*runner)) {
     lua_pushnil(L);
     return 1;
@@ -2665,7 +2665,7 @@ static int Lua_TasksExecute(lua_State *L)
     cb_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   }
 
-  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), MakeScriptTaskRequest(std::move(spec)), cb_ref);
+  int task_id = host->Submit(runner, ScriptHost::GetActiveWindow(), MakeScriptTaskRequest(std::move(spec)), cb_ref);
   if (task_id > 0) {
     lua_pushinteger(L, task_id);
   } else {
@@ -2678,7 +2678,7 @@ static int Lua_TasksExecute(lua_State *L)
 static int Lua_TasksCancel(lua_State *L)
 {
   int task_id = (int)luaL_checkinteger(L, 1);
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   bool ok = host && host->Cancel(task_id);
   lua_pushboolean(L, ok);
   return 1;
@@ -2687,7 +2687,7 @@ static int Lua_TasksCancel(lua_State *L)
 static int Lua_TasksIsRunning(lua_State *L)
 {
   int task_id = (int)luaL_checkinteger(L, 1);
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   bool ok = host && host->IsRunning(task_id);
   lua_pushboolean(L, ok);
   return 1;
@@ -2911,7 +2911,7 @@ static int Lua_DecorationsSet(lua_State *L)
     }
   }
 
-  bool ok = UmkaHostApi::SetDecorations(file_path, collection_id, decs);
+  bool ok = ScriptHost::SetDecorations(file_path, collection_id, decs);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -2919,13 +2919,13 @@ static int Lua_DecorationsSet(lua_State *L)
 static int Lua_DecorationsClear(lua_State *L)
 {
   if (lua_isnoneornil(L, 1)) {
-    bool ok = UmkaHostApi::ClearAllDecorations();
+    bool ok = ScriptHost::ClearAllDecorations();
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
   }
   const char *file_path = luaL_optstring(L, 1, "");
   const char *collection_id = luaL_optstring(L, 2, "");
-  bool ok = UmkaHostApi::ClearDecorations(file_path, collection_id);
+  bool ok = ScriptHost::ClearDecorations(file_path, collection_id);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -2933,7 +2933,7 @@ static int Lua_DecorationsClear(lua_State *L)
 static int Lua_DecorationsClearAll(lua_State *L)
 {
   const char *collection_id = luaL_optstring(L, 1, "");
-  bool ok = UmkaHostApi::ClearAllDecorations(collection_id);
+  bool ok = ScriptHost::ClearAllDecorations(collection_id);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -2942,7 +2942,7 @@ static int Lua_DecorationsGet(lua_State *L)
 {
   const char *file_path = luaL_optstring(L, 1, "");
   const char *collection_id = luaL_optstring(L, 2, "");
-  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path, collection_id);
+  std::vector<Decoration> decs = ScriptHost::GetDecorations(file_path, collection_id);
 
   lua_createtable(L, (int)decs.size(), 0);
   for (size_t i = 0; i < decs.size(); ++i) {
@@ -2969,7 +2969,7 @@ static int Lua_DecorationsGet(lua_State *L)
 static int Lua_DecorationsGetAll(lua_State *L)
 {
   const char *file_path = luaL_optstring(L, 1, "");
-  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path, "");
+  std::vector<Decoration> decs = ScriptHost::GetDecorations(file_path, "");
 
   lua_createtable(L, (int)decs.size(), 0);
   for (size_t i = 0; i < decs.size(); ++i) {
@@ -3013,7 +3013,7 @@ static int Lua_DecorationsSetLineBackground(lua_State *L)
   d.line = line;
   d.kind = DecorationKind::LINE_BACKGROUND;
   d.color = color;
-  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  bool ok = ScriptHost::AddDecoration(file_path, col, d);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -3042,7 +3042,7 @@ static int Lua_DecorationsSetGutterIcon(lua_State *L)
   d.kind = DecorationKind::GUTTER_ICON;
   d.text = icon ? icon : "";
   d.color = color;
-  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  bool ok = ScriptHost::AddDecoration(file_path, col, d);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -3071,7 +3071,7 @@ static int Lua_DecorationsSetEolText(lua_State *L)
   d.kind = DecorationKind::EOL_TEXT;
   d.text = text ? text : "";
   d.color = color;
-  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  bool ok = ScriptHost::AddDecoration(file_path, col, d);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -3108,7 +3108,7 @@ static int Lua_DecorationsSetInlayHint(lua_State *L)
   d.text = text ? text : "";
   d.color = color;
   d.background = background;
-  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  bool ok = ScriptHost::AddDecoration(file_path, col, d);
   lua_pushboolean(L, ok ? 1 : 0);
   return 1;
 }
@@ -3177,22 +3177,22 @@ static int Lua_EventsAddListener(lua_State *L, int kind)
 
 static int Lua_EventsOnDidOpen(lua_State *L)
 {
-  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_OPEN);
+  return Lua_EventsAddListener(L, (int)ScriptHost::DocumentEventKind::DID_OPEN);
 }
 
 static int Lua_EventsOnDidChange(lua_State *L)
 {
-  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_CHANGE);
+  return Lua_EventsAddListener(L, (int)ScriptHost::DocumentEventKind::DID_CHANGE);
 }
 
 static int Lua_EventsOnDidSave(lua_State *L)
 {
-  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_SAVE);
+  return Lua_EventsAddListener(L, (int)ScriptHost::DocumentEventKind::DID_SAVE);
 }
 
 static int Lua_EventsOnDidChangeActive(lua_State *L)
 {
-  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE);
+  return Lua_EventsAddListener(L, (int)ScriptHost::DocumentEventKind::DID_CHANGE_ACTIVE);
 }
 
 static int Lua_EventsOnKey(lua_State *L)
@@ -3202,22 +3202,22 @@ static int Lua_EventsOnKey(lua_State *L)
 
 static int Lua_EventsGetLastPath(lua_State *L)
 {
-  std::string p = UmkaHostApi::GetLastDocumentEvent().path;
+  std::string p = ScriptHost::GetLastDocumentEvent().path;
   lua_pushlstring(L, p.data(), p.size());
   return 1;
 }
 
 static int Lua_EventsGetLastKind(lua_State *L)
 {
-  int k = (int)UmkaHostApi::GetLastDocumentEvent().kind;
+  int k = (int)ScriptHost::GetLastDocumentEvent().kind;
   lua_pushinteger(L, k);
   return 1;
 }
 
 static int Lua_EventsGetLastEvent(lua_State *L)
 {
-  UmkaHostApi::DocumentEvent ev = UmkaHostApi::GetLastDocumentEvent();
-  if (ev.path.empty() && ev.kind == (UmkaHostApi::DocumentEventKind)0) {
+  ScriptHost::DocumentEvent ev = ScriptHost::GetLastDocumentEvent();
+  if (ev.path.empty() && ev.kind == (ScriptHost::DocumentEventKind)0) {
     lua_pushnil(L);
     return 1;
   }
@@ -3225,9 +3225,9 @@ static int Lua_EventsGetLastEvent(lua_State *L)
   lua_pushinteger(L, (int)ev.kind);
   lua_setfield(L, -2, "kind_id");
   const char *kstr = "did_open";
-  if (ev.kind == UmkaHostApi::DocumentEventKind::DID_CHANGE) kstr = "did_change";
-  else if (ev.kind == UmkaHostApi::DocumentEventKind::DID_SAVE) kstr = "did_save";
-  else if (ev.kind == UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE) kstr = "did_change_active";
+  if (ev.kind == ScriptHost::DocumentEventKind::DID_CHANGE) kstr = "did_change";
+  else if (ev.kind == ScriptHost::DocumentEventKind::DID_SAVE) kstr = "did_save";
+  else if (ev.kind == ScriptHost::DocumentEventKind::DID_CHANGE_ACTIVE) kstr = "did_change_active";
   lua_pushstring(L, kstr);
   lua_setfield(L, -2, "kind");
   lua_pushlstring(L, ev.path.data(), ev.path.size());
@@ -3361,7 +3361,7 @@ static int Lua_SqliteOpen(lua_State *L)
     return 2;
   }
   const char *path = luaL_checkstring(L, 1);
-  std::string ws = UmkaHostApi::GetWorkspaceRoot();
+  std::string ws = ScriptHost::GetWorkspaceRoot();
   std::string err;
   int handle = SqliteHostApi::Open(runner.get(), path ? path : "", ws, err);
   lua_pushinteger(L, handle);

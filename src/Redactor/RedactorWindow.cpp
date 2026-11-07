@@ -1273,7 +1273,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   std::string cur_active_path = (cur_ed && cur_ed->file_target.is_file) ? cur_ed->file_target.filename : "";
   if (cur_active_path != this->last_active_document_path) {
     this->last_active_document_path = cur_active_path;
-    UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE, cur_active_path);
+    ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE_ACTIVE, cur_active_path);
   }
 
   // The current editor's language-server answers (each editor keeps its

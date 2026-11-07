@@ -70,7 +70,7 @@ void test_app_sqlite_explore_query_and_export()
   t.Frames(2);
 
   // Per-table actions via extension runner
-  auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+  auto runner = ScriptHost::GetUmkaRunner("sqlite");
   if (runner && runner->IsAlive()) {
     t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
       if (runner->HasEntry("onPanelEvent")) {
@@ -123,7 +123,7 @@ void test_app_sqlite_file_association()
 
   assert(SqliteHostApi::HasOpenConnections());
 
-  auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+  auto runner = ScriptHost::GetUmkaRunner("sqlite");
   if (runner && runner->IsAlive()) {
     t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
       if (runner->HasEntry("disconnectCurrent")) {
@@ -155,7 +155,7 @@ void test_app_sqlite_standalone_mode()
     assert(ed != nullptr);
     assert(ed->is_sql_scratch);
 
-    auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+    auto runner = ScriptHost::GetUmkaRunner("sqlite");
     if (runner && runner->IsAlive()) {
       t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
         if (runner->HasEntry("disconnectCurrent")) {

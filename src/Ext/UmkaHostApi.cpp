@@ -14,8 +14,8 @@
 
 namespace {
 
-// What the host functions work on during a call (see UmkaHostApi::CallState).
-UmkaHostApi::CallState g_call;
+// What the host functions work on during a call (see ScriptHost::CallState).
+ScriptHost::CallState g_call;
 
 const char *ParamStr(UmkaStackSlot *params, int index)
 {
@@ -46,7 +46,7 @@ void Umka_NotifyError(UmkaStackSlot *params, UmkaStackSlot */*result*/)
   ExtNotify::Send(ExtNotify::Level::FAILED, ParamStr(params, 0), ParamStr(params, 1));
 }
 
-// Set by UmkaHostApi::SetActiveEditor, read/called by the editor.*
+// Set by ScriptHost::SetActiveEditor, read/called by the editor.*
 // trampolines below. g_call.active_buffer == nullptr means no editor was
 // active — every editor.* function degrades to an empty/zero/no-op
 // result in that case rather than crashing, since a plugin command can
@@ -113,7 +113,7 @@ void Umka_InsertText(UmkaStackSlot *params, UmkaStackSlot *result)
   bool ok = g_call.active_buffer && g_call.apply_edits;
   if (ok) {
     BufferCurs at{(int)umkaGetParam(params, 0)->intVal, (int)umkaGetParam(params, 1)->intVal};
-    g_call.apply_edits({UmkaHostApi::BufferEdit{at, at, ParamStr(params, 2)}});
+    g_call.apply_edits({ScriptHost::BufferEdit{at, at, ParamStr(params, 2)}});
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -124,7 +124,7 @@ void Umka_Remove(UmkaStackSlot *params, UmkaStackSlot *result)
   if (ok) {
     BufferCurs from{(int)umkaGetParam(params, 0)->intVal, (int)umkaGetParam(params, 1)->intVal};
     BufferCurs to{(int)umkaGetParam(params, 2)->intVal, (int)umkaGetParam(params, 3)->intVal};
-    g_call.apply_edits({UmkaHostApi::BufferEdit{from, to, ""}});
+    g_call.apply_edits({ScriptHost::BufferEdit{from, to, ""}});
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -134,7 +134,7 @@ void Umka_ReplaceSelection(UmkaStackSlot *params, UmkaStackSlot *result)
   BufferCurs a = CursorA(), b = CursorB();
   bool ok = g_call.active_buffer && g_call.apply_edits && !Buffer::CursorsEqual(a, b);
   if (ok) {
-    g_call.apply_edits({UmkaHostApi::BufferEdit{std::min(a, b), std::max(a, b), ParamStr(params, 0)}});
+    g_call.apply_edits({ScriptHost::BufferEdit{std::min(a, b), std::max(a, b), ParamStr(params, 0)}});
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -142,32 +142,32 @@ void Umka_ReplaceSelection(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_GetFilePath(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string path = UmkaHostApi::GetEditorFilePath();
+  std::string path = ScriptHost::GetEditorFilePath();
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, path.c_str());
 }
 
 void Umka_GetLanguage(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string lang = UmkaHostApi::GetEditorLanguage();
+  std::string lang = ScriptHost::GetEditorLanguage();
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, lang.c_str());
 }
 
 void Umka_IsDirty(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = UmkaHostApi::GetEditorIsDirty() ? 1 : 0;
+  umkaGetResult(params, result)->intVal = ScriptHost::GetEditorIsDirty() ? 1 : 0;
 }
 
 void Umka_Save(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = UmkaHostApi::SaveActiveEditor() ? 1 : 0;
+  umkaGetResult(params, result)->intVal = ScriptHost::SaveActiveEditor() ? 1 : 0;
 }
 
 void Umka_SetCursor(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   int line = (int)umkaGetParam(params, 0)->intVal;
   int col = (int)umkaGetParam(params, 1)->intVal;
-  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
+  bool ok = ScriptHost::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -177,23 +177,23 @@ void Umka_SetSelection(UmkaStackSlot *params, UmkaStackSlot *result)
   int from_col = (int)umkaGetParam(params, 1)->intVal;
   int to_line = (int)umkaGetParam(params, 2)->intVal;
   int to_col = (int)umkaGetParam(params, 3)->intVal;
-  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
+  bool ok = ScriptHost::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
-// Set by UmkaHostApi::SetActiveWindow / SetActiveRunner, read/called by
+// Set by ScriptHost::SetActiveWindow / SetActiveRunner, read/called by
 // the ui.* trampolines below. Widgets built by ui::newXxx() live in
 // g_call.widget_arena for the duration of one command invocation — handles
 // are indices into it, and it's cleared each time SetActiveWindow is
 // called (i.e. once per command), so a handle from a previous command
 // is never valid in a later one.
 std::function<void(RedactorWindow *, std::string, std::string)> g_open_diff_fn;
-static std::vector<UmkaHostApi::StatusBarItem> g_status_bar_items;
+static std::vector<ScriptHost::StatusBarItem> g_status_bar_items;
 
 void Umka_WorkspaceGetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::string root = ScriptHost::GetWorkspaceRoot();
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, root.c_str());
 }
 
@@ -205,7 +205,7 @@ std::string ReadProjectText(std::string_view rel)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   if (!runner || !runner->HasPermission("files")) return "";
-  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::string root = ScriptHost::GetWorkspaceRoot();
   if (root.empty() || rel.empty()) return "";
 
   namespace fs = std::filesystem;
@@ -305,14 +305,14 @@ void Umka_WorkspaceReadText(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_WorkspaceGetActiveFile(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string file = UmkaHostApi::GetWorkspaceActiveFile();
+  std::string file = ScriptHost::GetWorkspaceActiveFile();
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, file.c_str());
 }
 
 void Umka_WorkspaceGetOpenFiles(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::vector<std::string> files = UmkaHostApi::GetWorkspaceOpenFiles();
+  std::vector<std::string> files = ScriptHost::GetWorkspaceOpenFiles();
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -326,7 +326,7 @@ void Umka_WorkspaceFindFiles(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   const char *pattern = ParamStr(params, 0);
-  std::vector<std::string> files = UmkaHostApi::FindWorkspaceFiles(pattern ? pattern : "");
+  std::vector<std::string> files = ScriptHost::FindWorkspaceFiles(pattern ? pattern : "");
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -340,7 +340,7 @@ void Umka_WindowSetStatusBarItem(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *id = ParamStr(params, 0);
   const char *text = ParamStr(params, 1);
-  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", "");
+  bool ok = ScriptHost::SetStatusBarItem(id ? id : "", text ? text : "", "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -349,7 +349,7 @@ void Umka_WindowSetStatusBarButton(UmkaStackSlot *params, UmkaStackSlot *result)
   const char *id = ParamStr(params, 0);
   const char *text = ParamStr(params, 1);
   const char *cmd = ParamStr(params, 2);
-  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  bool ok = ScriptHost::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -357,30 +357,30 @@ void Umka_WindowGetStatusBarItem(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   const char *id = ParamStr(params, 0);
-  std::string text = UmkaHostApi::GetStatusBarItem(id ? id : "");
+  std::string text = ScriptHost::GetStatusBarItem(id ? id : "");
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
 void Umka_WindowRemoveStatusBarItem(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *id = ParamStr(params, 0);
-  bool ok = UmkaHostApi::RemoveStatusBarItem(id ? id : "");
+  bool ok = ScriptHost::RemoveStatusBarItem(id ? id : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_WindowGetWidth(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = UmkaHostApi::GetWindowWidth();
+  umkaGetResult(params, result)->intVal = ScriptHost::GetWindowWidth();
 }
 
 void Umka_WindowGetHeight(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = UmkaHostApi::GetWindowHeight();
+  umkaGetResult(params, result)->intVal = ScriptHost::GetWindowHeight();
 }
 
 void Umka_WindowIsFocused(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = UmkaHostApi::IsWindowFocused() ? 1 : 0;
+  umkaGetResult(params, result)->intVal = ScriptHost::IsWindowFocused() ? 1 : 0;
 }
 
 void Umka_WindowShowActionPrompt(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -397,7 +397,7 @@ void Umka_WindowShowActionPrompt(UmkaStackSlot *params, UmkaStackSlot *result)
     }
   }
   const char *on_result = ParamStr(params, 3);
-  bool ok = UmkaHostApi::ShowActionPrompt(title ? title : "", msg ? msg : "", actions, on_result ? on_result : "");
+  bool ok = ScriptHost::ShowActionPrompt(title ? title : "", msg ? msg : "", actions, on_result ? on_result : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -406,7 +406,7 @@ void Umka_WindowShowQuickPick(UmkaStackSlot *params, UmkaStackSlot *result)
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetParam(params, 0);
   int count = array ? umkaGetDynArrayLen(array) : 0;
-  std::vector<UmkaHostApi::QuickPickItem> items;
+  std::vector<ScriptHost::QuickPickItem> items;
   if (array && array->data) {
     for (int i = 0; i < count; ++i) {
       const char *s = array->data[i];
@@ -415,7 +415,7 @@ void Umka_WindowShowQuickPick(UmkaStackSlot *params, UmkaStackSlot *result)
   }
   const char *placeholder = ParamStr(params, 1);
   const char *on_result = ParamStr(params, 2);
-  bool ok = UmkaHostApi::ShowQuickPick(items, placeholder ? placeholder : "", on_result ? on_result : "");
+  bool ok = ScriptHost::ShowQuickPick(items, placeholder ? placeholder : "", on_result ? on_result : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -430,7 +430,7 @@ void Umka_WindowShowQuickPickItems(UmkaStackSlot *params, UmkaStackSlot *result)
   typedef UmkaDynArray(UmkaQuickPickItem) ItemArray;
   ItemArray *array = (ItemArray *)umkaGetParam(params, 0);
   int count = array ? umkaGetDynArrayLen(array) : 0;
-  std::vector<UmkaHostApi::QuickPickItem> items;
+  std::vector<ScriptHost::QuickPickItem> items;
   if (array && array->data) {
     for (int i = 0; i < count; ++i) {
       const auto &it = array->data[i];
@@ -443,7 +443,7 @@ void Umka_WindowShowQuickPickItems(UmkaStackSlot *params, UmkaStackSlot *result)
   }
   const char *placeholder = ParamStr(params, 1);
   const char *on_result = ParamStr(params, 2);
-  bool ok = UmkaHostApi::ShowQuickPick(items, placeholder ? placeholder : "", on_result ? on_result : "");
+  bool ok = ScriptHost::ShowQuickPick(items, placeholder ? placeholder : "", on_result ? on_result : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -457,7 +457,7 @@ static std::string _NormalizeDiagPath(std::string_view path)
   if (p.rfind("file://", 0) == 0) {
     p = UriToPath(p);
   }
-  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::string root = ScriptHost::GetWorkspaceRoot();
   std::filesystem::path fp(p);
   if (fp.is_relative() && !root.empty()) {
     fp = std::filesystem::path(root) / fp;
@@ -500,7 +500,7 @@ void Umka_DiagnosticsSet(UmkaStackSlot *params, UmkaStackSlot *result)
       diags.push_back(std::move(diag));
     }
   }
-  bool ok = UmkaHostApi::SetDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "", diags);
+  bool ok = ScriptHost::SetDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "", diags);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -508,13 +508,13 @@ void Umka_DiagnosticsClear(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *file_path = ParamStr(params, 0);
   const char *collection_id = ParamStr(params, 1);
-  bool ok = UmkaHostApi::ClearDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "");
+  bool ok = ScriptHost::ClearDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_DiagnosticsClearAll(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  bool ok = UmkaHostApi::ClearAllDiagnostics();
+  bool ok = ScriptHost::ClearAllDiagnostics();
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -523,7 +523,7 @@ void Umka_DiagnosticsGet(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   const char *file_path = ParamStr(params, 0);
   const char *collection_id = ParamStr(params, 1);
-  std::vector<LspDiagnostic> diags = UmkaHostApi::GetDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "");
+  std::vector<LspDiagnostic> diags = ScriptHost::GetDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "");
   typedef UmkaDynArray(UmkaDiagnostic) DiagArray;
   DiagArray *array = (DiagArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -544,7 +544,7 @@ void Umka_DiagnosticsGetAll(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   const char *file_path = ParamStr(params, 0);
-  std::vector<LspDiagnostic> diags = UmkaHostApi::GetDiagnostics(file_path ? file_path : "", "");
+  std::vector<LspDiagnostic> diags = ScriptHost::GetDiagnostics(file_path ? file_path : "", "");
   typedef UmkaDynArray(UmkaDiagnostic) DiagArray;
   DiagArray *array = (DiagArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -596,7 +596,7 @@ void Umka_DecorationsSet(UmkaStackSlot *params, UmkaStackSlot *result)
       decs.push_back(std::move(dec));
     }
   }
-  bool ok = UmkaHostApi::SetDecorations(file_path ? file_path : "", collection_id ? collection_id : "", decs);
+  bool ok = ScriptHost::SetDecorations(file_path ? file_path : "", collection_id ? collection_id : "", decs);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -604,13 +604,13 @@ void Umka_DecorationsClear(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *file_path = ParamStr(params, 0);
   const char *collection_id = ParamStr(params, 1);
-  bool ok = UmkaHostApi::ClearDecorations(file_path ? file_path : "", collection_id ? collection_id : "");
+  bool ok = ScriptHost::ClearDecorations(file_path ? file_path : "", collection_id ? collection_id : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_DecorationsClearAll(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  bool ok = UmkaHostApi::ClearAllDecorations();
+  bool ok = ScriptHost::ClearAllDecorations();
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -619,7 +619,7 @@ void Umka_DecorationsGet(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   const char *file_path = ParamStr(params, 0);
   const char *collection_id = ParamStr(params, 1);
-  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path ? file_path : "", collection_id ? collection_id : "");
+  std::vector<Decoration> decs = ScriptHost::GetDecorations(file_path ? file_path : "", collection_id ? collection_id : "");
   typedef UmkaDynArray(UmkaDecoration) DecoArray;
   DecoArray *array = (DecoArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -638,7 +638,7 @@ void Umka_DecorationsGetAll(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   const char *file_path = ParamStr(params, 0);
-  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path ? file_path : "", "");
+  std::vector<Decoration> decs = ScriptHost::GetDecorations(file_path ? file_path : "", "");
   typedef UmkaDynArray(UmkaDecoration) DecoArray;
   DecoArray *array = (DecoArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -663,7 +663,7 @@ void Umka_DecorationsSetLineBackground(UmkaStackSlot *params, UmkaStackSlot *res
   dec.line = (int)line;
   dec.kind = DecorationKind::LINE_BACKGROUND;
   dec.color = color;
-  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  bool ok = ScriptHost::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -679,7 +679,7 @@ void Umka_DecorationsSetGutterIcon(UmkaStackSlot *params, UmkaStackSlot *result)
   dec.kind = DecorationKind::GUTTER_ICON;
   dec.text = icon ? icon : "";
   dec.color = color;
-  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  bool ok = ScriptHost::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -695,7 +695,7 @@ void Umka_DecorationsSetEolText(UmkaStackSlot *params, UmkaStackSlot *result)
   dec.kind = DecorationKind::EOL_TEXT;
   dec.text = text ? text : "";
   dec.color = color;
-  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  bool ok = ScriptHost::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -715,7 +715,7 @@ void Umka_DecorationsSetInlayHint(UmkaStackSlot *params, UmkaStackSlot *result)
   dec.text = text ? text : "";
   dec.color = color;
   dec.background = background;
-  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  bool ok = ScriptHost::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1279,8 +1279,13 @@ void Umka_GithubParsePlan(UmkaStackSlot *params, UmkaStackSlot *result)
 
 } // namespace
 
-namespace UmkaHostApi {
+namespace ScriptHost {
+using namespace UmkaHostApi;
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
+using namespace ScriptHost;
 const char *GithubModuleSource()
 {
   return
@@ -1321,7 +1326,13 @@ const char *GithubModuleSource()
     "fn parseIssues*(payload: str): Issues { return __github_parseIssues(payload) }\n"
     "fn parsePlan*(payload: str): []str { return __github_parsePlan(payload) }\n";
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterGithubModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("github.um", GithubModuleSource());
@@ -1335,6 +1346,9 @@ bool RegisterGithubModule(UmkaRunner &runner)
   ok = runner.AddFunc("__github_parsePlan", &Umka_GithubParsePlan) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void SetGithubHost(GithubHost *host)
 {
@@ -1346,6 +1360,9 @@ GithubHost *GetGithubHost()
   return g_call.github;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 const char *GitModuleSource()
 {
   return
@@ -1442,7 +1459,13 @@ const char *GitModuleSource()
     "fn parseCommits*(payload: str): []Commit { return __git_parseCommits(payload) }\n"
     "fn parseStashes*(payload: str): []Stash { return __git_parseStashes(payload) }\n";
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterGitModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("git.um", GitModuleSource());
@@ -1478,6 +1501,9 @@ bool RegisterGitModule(UmkaRunner &runner)
   ok = runner.AddFunc("__git_parseStashes", &Umka_GitParseStashes) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void SetGitHost(GitHost *host)
 {
@@ -1617,7 +1643,7 @@ void Umka_ReadText(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  std::string text = UmkaHostApi::StorageReadText(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
+  std::string text = ScriptHost::StorageReadText(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
@@ -1626,7 +1652,7 @@ void Umka_WriteText(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  bool ok = UmkaHostApi::StorageWriteText(plugin_name, has_perm, ParamStr(params, 0), ParamStr(params, 1), g_call.active_window);
+  bool ok = ScriptHost::StorageWriteText(plugin_name, has_perm, ParamStr(params, 0), ParamStr(params, 1), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1635,7 +1661,7 @@ void Umka_DeleteKey(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  bool ok = UmkaHostApi::StorageDeleteKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
+  bool ok = ScriptHost::StorageDeleteKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1645,7 +1671,7 @@ void Umka_StorageListKeys(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  std::vector<std::string> keys = UmkaHostApi::StorageListKeys(plugin_name, has_perm, g_call.active_window);
+  std::vector<std::string> keys = ScriptHost::StorageListKeys(plugin_name, has_perm, g_call.active_window);
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
   const UmkaType *arrayType = umkaGetResultType(params, result);
@@ -1660,7 +1686,7 @@ void Umka_HasKey(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   bool has_perm = runner && runner->HasPermission("storage");
-  bool ok = UmkaHostApi::StorageHasKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
+  bool ok = ScriptHost::StorageHasKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1977,7 +2003,7 @@ void Umka_ConfigGet(UmkaStackSlot *params, UmkaStackSlot *result)
   std::string plugin_name = runner ? runner->plugin_name : "";
   const char *key = ParamStr(params, 0);
   const char *def = ParamStr(params, 1);
-  std::string val = UmkaHostApi::ConfigGet(plugin_name, key ? key : "", def ? def : "", g_call.active_window);
+  std::string val = ScriptHost::ConfigGet(plugin_name, key ? key : "", def ? def : "", g_call.active_window);
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, val.c_str());
 }
 
@@ -1987,7 +2013,7 @@ void Umka_ConfigSet(UmkaStackSlot *params, UmkaStackSlot *result)
   std::string plugin_name = runner ? runner->plugin_name : "";
   const char *key = ParamStr(params, 0);
   const char *val = ParamStr(params, 1);
-  bool ok = UmkaHostApi::ConfigSet(plugin_name, key ? key : "", val ? val : "", g_call.active_window);
+  bool ok = ScriptHost::ConfigSet(plugin_name, key ? key : "", val ? val : "", g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1996,10 +2022,13 @@ void Umka_ConfigHas(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string plugin_name = runner ? runner->plugin_name : "";
   const char *key = ParamStr(params, 0);
-  bool ok = UmkaHostApi::ConfigHas(plugin_name, key ? key : "", g_call.active_window);
+  bool ok = ScriptHost::ConfigHas(plugin_name, key ? key : "", g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterConfigModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("config.um",
@@ -2029,12 +2058,15 @@ bool RegisterConfigModule(UmkaRunner &runner)
   ok = runner.AddFunc("__config_has", &Umka_ConfigHas) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 // tasks.um
 void Umka_TasksPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   bool ok = runner && host && host->Permitted(*runner);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -2042,7 +2074,7 @@ void Umka_TasksPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_TasksSpawn(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   if (!runner || !host || !host->Permitted(*runner)) {
     umkaGetResult(params, result)->intVal = 0;
     return;
@@ -2071,7 +2103,7 @@ void Umka_TasksSpawn(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_TasksSpawnInput(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   if (!runner || !host || !host->Permitted(*runner)) {
     umkaGetResult(params, result)->intVal = 0;
     return;
@@ -2102,7 +2134,7 @@ void Umka_TasksSpawnInput(UmkaStackSlot *params, UmkaStackSlot *result)
 
 void Umka_TasksCancel(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   int task_id = (int)umkaGetParam(params, 0)->intVal;
   bool ok = host && host->Cancel(task_id);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
@@ -2110,12 +2142,15 @@ void Umka_TasksCancel(UmkaStackSlot *params, UmkaStackSlot *result)
 
 void Umka_TasksIsRunning(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  TaskHost *host = UmkaHostApi::GetTaskHost();
+  TaskHost *host = ScriptHost::GetTaskHost();
   int task_id = (int)umkaGetParam(params, 0)->intVal;
   bool ok = host && host->IsRunning(task_id);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterTasksModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("tasks.um",
@@ -2146,6 +2181,9 @@ bool RegisterTasksModule(UmkaRunner &runner)
   ok = runner.AddFunc("__tasks_is_running", &Umka_TasksIsRunning) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 // panel.um. The render function builds a widget tree with ui.um and hands its
 // root to setRoot. The tree is copied, and each button in it is wired to queue a
@@ -2183,6 +2221,9 @@ void Umka_SetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = SetRootOfCurrentPanel((int)umkaGetParam(params, 0)->intVal) ? 1 : 0;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterCommandsModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("commands.um",
@@ -2197,6 +2238,9 @@ bool RegisterCommandsModule(UmkaRunner &runner)
   ok = runner.AddFunc("notifyError", &Umka_NotifyError) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void Umka_OpenFile(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
@@ -2221,10 +2265,13 @@ void Umka_OpenDiff(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 
 void Umka_OpenTable(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  bool ok = UmkaHostApi::RequestOpenTable(ParamStr(params, 0), ParamStr(params, 1));
+  bool ok = ScriptHost::RequestOpenTable(ParamStr(params, 0), ParamStr(params, 1));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterEditorModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("editor.um",
@@ -2271,6 +2318,9 @@ bool RegisterEditorModule(UmkaRunner &runner)
   ok = runner.AddFunc("setSelection", &Umka_SetSelection) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void SetActiveEditor(Buffer *buffer,
     std::function<BufferCurs()> get_cursor_a,
@@ -2342,7 +2392,7 @@ void Umka_GetInputText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   const char *id = ParamStr(params, 0);
-  std::string text = UmkaHostApi::GetDeclarativeInputText(id ? id : "");
+  std::string text = ScriptHost::GetDeclarativeInputText(id ? id : "");
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
@@ -2350,10 +2400,13 @@ void Umka_SetInputText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *id = ParamStr(params, 0);
   const char *text = ParamStr(params, 1);
-  bool ok = UmkaHostApi::SetDeclarativeInputText(id ? id : "", text ? text : "");
+  bool ok = ScriptHost::SetDeclarativeInputText(id ? id : "", text ? text : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterUiModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("ui.um",
@@ -2398,7 +2451,13 @@ bool RegisterUiModule(UmkaRunner &runner)
   ok = runner.AddFunc("zoomReset", &Umka_ZoomReset) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterStorageModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("storage.um",
@@ -2424,6 +2483,9 @@ bool RegisterStorageModule(UmkaRunner &runner)
   ok = runner.AddFunc("hasKey", &Umka_HasKey) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void SetCourseDirs(std::string bundled_dir, std::string install_dir)
 {
@@ -2441,13 +2503,22 @@ void SetProjectRootFn(std::function<std::string(RedactorWindow *)> root_of)
   g_project_root_fn = std::move(root_of);
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterPanelModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("panel.um", "fn setRoot*(root: int): bool\n");
   ok = runner.AddFunc("setRoot", &Umka_SetRoot) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterWorkspaceModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("workspace.um",
@@ -2470,7 +2541,13 @@ bool RegisterWorkspaceModule(UmkaRunner &runner)
   ok = runner.AddFunc("findFiles", &Umka_WorkspaceFindFiles) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterWindowModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("window.um",
@@ -2501,7 +2578,13 @@ bool RegisterWindowModule(UmkaRunner &runner)
   ok = runner.AddFunc("showQuickPickItems", &Umka_WindowShowQuickPickItems) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterDiagnosticsModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("diagnostics.um",
@@ -2533,7 +2616,13 @@ bool RegisterDiagnosticsModule(UmkaRunner &runner)
   ok = runner.AddFunc("getAll", &Umka_DiagnosticsGetAll) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
 
+namespace ScriptHost {
+
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterDecorationsModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("decorations.um",
@@ -2584,6 +2673,9 @@ bool RegisterDecorationsModule(UmkaRunner &runner)
   ok = runner.AddFunc("__deco_setInlayHint", &Umka_DecorationsSetInlayHint) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void Umka_EventsPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 {
@@ -2593,16 +2685,19 @@ void Umka_EventsPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_EventsGetLastPath(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string p = UmkaHostApi::GetLastDocumentEvent().path;
+  std::string p = ScriptHost::GetLastDocumentEvent().path;
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, p.c_str());
 }
 
 void Umka_EventsGetLastKind(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  int k = (int)UmkaHostApi::GetLastDocumentEvent().kind;
+  int k = (int)ScriptHost::GetLastDocumentEvent().kind;
   umkaGetResult(params, result)->intVal = k;
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterEventsModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("events.um",
@@ -2631,9 +2726,9 @@ bool RegisterEventsModule(UmkaRunner &runner)
   ok = runner.AddFunc("__events_getLastKind", &Umka_EventsGetLastKind) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
 
-bool RegisterSqliteModule(UmkaRunner &runner);
-
+namespace UmkaHostApi {
 const char *SqliteModuleSource()
 {
   return
@@ -2709,6 +2804,9 @@ const char *SqliteModuleSource()
     "fn getTableSchema*(handle: int, table: str): str { return __sqlite_getTableSchema(handle, table) }\n"
     "fn getTableColumns*(handle: int, table: str): []ColumnDef { return __sqlite_getTableColumns(handle, table) }\n";
 }
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 // Whether the calling plugin has the 'sqlite' (or 'database') permission.
 // Every function that takes a handle checks it: handles are small numbers,
@@ -2748,7 +2846,7 @@ void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
     umkaGetResult(params, result)->intVal = -1;
     return;
   }
-  std::string ws = UmkaHostApi::GetWorkspaceRoot();
+  std::string ws = ScriptHost::GetWorkspaceRoot();
   std::string err;
   int handle = SqliteHostApi::Open(runner.get(), path ? path : "", ws, err);
   if (err_ptr && !err.empty()) *err_ptr = umkaMakeStr(umka, err.c_str());
@@ -2903,6 +3001,9 @@ void Umka_SqliteGetTableColumns(UmkaStackSlot *params, UmkaStackSlot *result)
   }
 }
 
+} // namespace ScriptHost
+
+namespace UmkaHostApi {
 bool RegisterSqliteModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("sqlite.um", SqliteModuleSource());
@@ -2919,6 +3020,9 @@ bool RegisterSqliteModule(UmkaRunner &runner)
   ok = runner.AddFunc("__sqlite_getTableColumns", &Umka_SqliteGetTableColumns) && ok;
   return ok;
 }
+} // namespace UmkaHostApi
+
+namespace UmkaHostApi {
 
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
@@ -2940,6 +3044,10 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterEventsModule(runner) &&
          RegisterSqliteModule(runner);
 }
+
+} // namespace UmkaHostApi
+
+namespace ScriptHost {
 
 void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_modal,
@@ -3261,7 +3369,7 @@ static std::string _NormalizeDecoPath(std::string_view path)
   if (p.rfind("file://", 0) == 0) {
     p = UriToPath(p);
   }
-  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::string root = ScriptHost::GetWorkspaceRoot();
   std::filesystem::path fp(p);
   if (fp.is_relative() && !root.empty()) {
     fp = std::filesystem::path(root) / fp;
@@ -3390,7 +3498,7 @@ void SetDecorationsChangedFn(std::function<void(const std::string &file_path)> f
   g_decorations_changed_fn = std::move(fn);
 }
 
-static UmkaHostApi::DocumentEvent g_last_document_event;
+static ScriptHost::DocumentEvent g_last_document_event;
 
 DocumentEvent GetLastDocumentEvent()
 {
@@ -3604,9 +3712,9 @@ bool SetDeclarativeInputText(const std::string &id, const std::string &text) {
   return false;
 }
 
-} // namespace UmkaHostApi
+} // namespace ScriptHost
 
-UmkaHostApi::CallState UmkaHostApi::SwapCallState(CallState next)
+ScriptHost::CallState ScriptHost::SwapCallState(CallState next)
 {
   CallState previous = std::move(g_call);
   g_call = std::move(next);

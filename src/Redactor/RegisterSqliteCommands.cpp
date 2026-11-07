@@ -171,7 +171,7 @@ void RegisterSqliteCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       if (SelectSqlitePanel(*ctx.window)) {
-        auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+        auto runner = ScriptHost::GetUmkaRunner("sqlite");
         if (runner && runner->IsAlive() && ctx.window->app) {
           ctx.window->app->ext_host.CallUmkaOnWindow(ctx.window, runner, [&]() {
             if (runner->HasEntry("onPanelEvent")) {

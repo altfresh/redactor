@@ -2,7 +2,7 @@
 #include "QuickJsRunner.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Notify.hpp"
-#include "UmkaHostApi.hpp"
+#include "ScriptHost.hpp"
 #include "GitHost.hpp"
 #include "GithubHost.hpp"
 #include "TextEngine/Buffer.hpp"
@@ -97,14 +97,14 @@ static JSValue JsNotifyError(JSContext *ctx, JSValueConst, int argc, JSValueCons
 
 static JSValue JsGetText(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   std::string text = buf ? buf->GetRange(buf->GetWholeRange()) : "";
   return NewText(ctx, text);
 }
 
 static JSValue JsGetLineCount(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   return JS_NewInt32(ctx, buf ? (int32_t)buf->lines.size() : 0);
 }
 
@@ -112,34 +112,34 @@ static JSValue JsGetLine(JSContext *ctx, JSValueConst, int argc, JSValueConst *a
 {
   int line = 0;
   if (!ArgInt(ctx, argc, argv, 0, line)) return JsException();
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf && line >= 0 && line < (int)buf->lines.size()) return NewText(ctx, buf->lines[line].data);
   return NewText(ctx, "");
 }
 
 static JSValue JsGetCursorLine(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  return JS_NewInt32(ctx, buf ? UmkaHostApi::GetCursorA().line : 0);
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  return JS_NewInt32(ctx, buf ? ScriptHost::GetCursorA().line : 0);
 }
 
 static JSValue JsGetCursorCol(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  return JS_NewInt32(ctx, buf ? UmkaHostApi::GetCursorA().column : 0);
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  return JS_NewInt32(ctx, buf ? ScriptHost::GetCursorA().column : 0);
 }
 
 static JSValue JsHasSelection(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  bool has = buf && !Buffer::CursorsEqual(UmkaHostApi::GetCursorA(), UmkaHostApi::GetCursorB());
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  bool has = buf && !Buffer::CursorsEqual(ScriptHost::GetCursorA(), ScriptHost::GetCursorB());
   return JS_NewBool(ctx, has);
 }
 
 static JSValue JsGetSelectionText(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  BufferCurs a = UmkaHostApi::GetCursorA(), b = UmkaHostApi::GetCursorB();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  BufferCurs a = ScriptHost::GetCursorA(), b = ScriptHost::GetCursorB();
   std::string text;
   if (buf && !Buffer::CursorsEqual(a, b)) {
     text = buf->GetRange({std::min(a, b), std::max(a, b)});
@@ -154,10 +154,10 @@ static JSValue JsInsertText(JSContext *ctx, JSValueConst, int argc, JSValueConst
   if (!ArgInt(ctx, argc, argv, 0, line) || !ArgInt(ctx, argc, argv, 1, col) || !ArgText(ctx, argc, argv, 2, text)) {
     return JsException();
   }
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf) {
     BufferCurs pos{line, col};
-    UmkaHostApi::ApplyEdits({{pos, pos, text}});
+    ScriptHost::ApplyEdits({{pos, pos, text}});
   }
   return JS_NewBool(ctx, buf != nullptr);
 }
@@ -169,9 +169,9 @@ static JSValue JsRemove(JSContext *ctx, JSValueConst, int argc, JSValueConst *ar
       !ArgInt(ctx, argc, argv, 2, to_line) || !ArgInt(ctx, argc, argv, 3, to_col)) {
     return JsException();
   }
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (buf) {
-    UmkaHostApi::ApplyEdits({{{from_line, from_col}, {to_line, to_col}, ""}});
+    ScriptHost::ApplyEdits({{{from_line, from_col}, {to_line, to_col}, ""}});
   }
   return JS_NewBool(ctx, buf != nullptr);
 }
@@ -180,11 +180,11 @@ static JSValue JsReplaceSelection(JSContext *ctx, JSValueConst, int argc, JSValu
 {
   std::string text;
   if (!ArgText(ctx, argc, argv, 0, text)) return JsException();
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
-  BufferCurs a = UmkaHostApi::GetCursorA(), b = UmkaHostApi::GetCursorB();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
+  BufferCurs a = ScriptHost::GetCursorA(), b = ScriptHost::GetCursorB();
   bool has = buf && !Buffer::CursorsEqual(a, b);
   if (has) {
-    UmkaHostApi::ApplyEdits({{std::min(a, b), std::max(a, b), text}});
+    ScriptHost::ApplyEdits({{std::min(a, b), std::max(a, b), text}});
   }
   return JS_NewBool(ctx, has);
 }
@@ -193,7 +193,7 @@ static JSValue JsOpenFile(JSContext *ctx, JSValueConst, int argc, JSValueConst *
 {
   std::string path;
   if (!ArgText(ctx, argc, argv, 0, path)) return JsException();
-  UmkaHostApi::RequestOpenFile(path);
+  ScriptHost::RequestOpenFile(path);
   return JsUndefined();
 }
 
@@ -201,7 +201,7 @@ static JSValue JsNewBuffer(JSContext *ctx, JSValueConst, int argc, JSValueConst 
 {
   std::string content;
   if (!ArgText(ctx, argc, argv, 0, content)) return JsException();
-  UmkaHostApi::RequestNewBuffer(content);
+  ScriptHost::RequestNewBuffer(content);
   return JsUndefined();
 }
 
@@ -209,7 +209,7 @@ static JSValue JsOpenDiff(JSContext *ctx, JSValueConst, int argc, JSValueConst *
 {
   std::string title, patch;
   if (!ArgText(ctx, argc, argv, 0, title) || !ArgText(ctx, argc, argv, 1, patch)) return JsException();
-  UmkaHostApi::RequestOpenDiff(title, patch);
+  ScriptHost::RequestOpenDiff(title, patch);
   return JsUndefined();
 }
 
@@ -217,34 +217,34 @@ static JSValue JsOpenTable(JSContext *ctx, JSValueConst, int argc, JSValueConst 
 {
   std::string title, csv;
   if (!ArgText(ctx, argc, argv, 0, title) || !ArgText(ctx, argc, argv, 1, csv)) return JsException();
-  return JS_NewBool(ctx, UmkaHostApi::RequestOpenTable(title, csv));
+  return JS_NewBool(ctx, ScriptHost::RequestOpenTable(title, csv));
 }
 
 static JSValue JsGetFilePath(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  return NewText(ctx, UmkaHostApi::GetEditorFilePath());
+  return NewText(ctx, ScriptHost::GetEditorFilePath());
 }
 
 static JSValue JsGetLanguage(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  return NewText(ctx, UmkaHostApi::GetEditorLanguage());
+  return NewText(ctx, ScriptHost::GetEditorLanguage());
 }
 
 static JSValue JsIsDirty(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  return JS_NewBool(ctx, UmkaHostApi::GetEditorIsDirty());
+  return JS_NewBool(ctx, ScriptHost::GetEditorIsDirty());
 }
 
 static JSValue JsSave(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-  return JS_NewBool(ctx, UmkaHostApi::SaveActiveEditor());
+  return JS_NewBool(ctx, ScriptHost::SaveActiveEditor());
 }
 
 static JSValue JsSetCursor(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   int line = 0, col = 0;
   if (!ArgInt(ctx, argc, argv, 0, line) || !ArgInt(ctx, argc, argv, 1, col)) return JsException();
-  return JS_NewBool(ctx, UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col}));
+  return JS_NewBool(ctx, ScriptHost::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col}));
 }
 
 static JSValue JsSetSelection(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
@@ -254,7 +254,7 @@ static JSValue JsSetSelection(JSContext *ctx, JSValueConst, int argc, JSValueCon
       !ArgInt(ctx, argc, argv, 2, to_line) || !ArgInt(ctx, argc, argv, 3, to_col)) {
     return JsException();
   }
-  return JS_NewBool(ctx, UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col}));
+  return JS_NewBool(ctx, ScriptHost::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col}));
 }
 
 // ==================== git and github modules ====================

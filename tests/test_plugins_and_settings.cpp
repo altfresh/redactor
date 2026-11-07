@@ -440,7 +440,7 @@ bool RegisterTestReportModule(UmkaRunner &runner)
   return ok;
 }
 
-// Wires UmkaHostApi::SetActiveEditor's callback-based context to a plain
+// Wires ScriptHost::SetActiveEditor's callback-based context to a plain
 // Buffer for tests, without needing a full Editor (LspService,
 // ResourcePack, etc.). apply_edits mimics Editor's real
 // _EdPerformEdit — Buffer::Remove then Buffer::Insert, moving the
@@ -459,10 +459,10 @@ struct TestEditorFixture {
 
 void SetActiveTestEditor(TestEditorFixture &fx)
 {
-  UmkaHostApi::SetActiveEditor(fx.buf,
+  ScriptHost::SetActiveEditor(fx.buf,
     [&fx] { return fx.cursor_a; },
     [&fx] { return fx.cursor_b; },
-    [&fx](std::vector<UmkaHostApi::BufferEdit> edits) {
+    [&fx](std::vector<ScriptHost::BufferEdit> edits) {
       for (auto &e : edits) {
         BufferCurs cur = Buffer::CursorsEqual(e.from, e.to) ? e.from : fx.buf->Remove({e.from, e.to});
         if (!e.new_text.empty()) cur = fx.buf->Insert(cur, e.new_text);
@@ -511,7 +511,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {}); // don't leak state into other tests
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {}); // don't leak state into other tests
 
   assert(g_test_log.size() == 6);
   assert(g_test_log[0] == "hello world\nsecond line\nthird");
@@ -551,7 +551,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 2);
   assert(g_test_log[0] == "true");
@@ -574,7 +574,7 @@ void test_sort_lines_plugin_sorts_selection()
   assert(UmkaHostApi::RegisterEditorModule(runner));
   assert(runner.Compile());
   assert(runner.CallEntry("sortSelection"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   std::string text = buf.GetRange(buf.GetWholeRange());
   assert(text == "int x;\napple\nbanana\ncherry\n");
@@ -583,7 +583,7 @@ REGISTER_TEST(test_sort_lines_plugin_sorts_selection);
 
 void test_umka_editor_module_degrades_with_no_active_buffer()
 {
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {}); // explicit: no editor focused
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {}); // explicit: no editor focused
 
   UmkaRunner runner;
   std::string script = R"(
@@ -652,7 +652,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 4);
   assert(g_test_log[0] == "true");
@@ -693,7 +693,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 2);
   assert(g_test_log[0] == "0");
@@ -728,7 +728,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 2);
   assert(g_test_log[0] == "true");
@@ -762,7 +762,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 2);
   assert(g_test_log[0] == "false");
@@ -833,7 +833,7 @@ fn run*() {
   // isn't needed to exercise this.
   RedactorWindow *fake_window = reinterpret_cast<RedactorWindow *>(0x1);
 
-  UmkaHostApi::SetActiveWindow(fake_window,
+  ScriptHost::SetActiveWindow(fake_window,
     [&](RedactorWindow *, DeclarativeWidget w, WeakRef<UmkaRunner>, std::string on_result) {
       shown = true;
       captured_widget = std::move(w);
@@ -843,7 +843,7 @@ fn run*() {
     {}, {});
 
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 
   assert(shown);
   assert(captured_on_result == "onConfirmResult");
@@ -861,7 +861,7 @@ fn run*() {
 
 void test_umka_ui_module_degrades_with_no_active_window()
 {
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {}); // explicit: no window focused
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {}); // explicit: no window focused
 
   UmkaRunner runner;
   std::string script = R"(
@@ -920,7 +920,7 @@ fn testZoom*() {
   };
 
   RedactorWindow *fake_window = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_window,
+  ScriptHost::SetActiveWindow(fake_window,
     {}, {}, {}, {},
     [&](RedactorWindow *, std::string target) -> double {
       return zooms[target];
@@ -931,7 +931,7 @@ fn testZoom*() {
     });
 
   assert(runner.CallEntry("testZoom"));
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 
   assert(g_test_log.size() == 8);
   assert(g_test_log[0] == "true");
@@ -946,7 +946,7 @@ fn testZoom*() {
 
 void test_umka_ui_module_zoom_degrades_with_no_active_window()
 {
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 
   UmkaRunner runner;
   std::string script = R"(
@@ -1038,7 +1038,7 @@ void test_shipped_example_plugins_load_and_run()
   TestEditorFixture sort_fx{&sort_buf, {0, 0}, sort_buf.GetEndCursor()};
   SetActiveTestEditor(sort_fx);
   assert(host.ExecuteCommand("sortLines.sortSelection"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(sort_buf.GetRange(sort_buf.GetWholeRange()) == "apple\nbanana\ncherry");
 
   // comment-toggle: cursor on the only line, no selection needed.
@@ -1047,7 +1047,7 @@ void test_shipped_example_plugins_load_and_run()
   TestEditorFixture comment_fx{&comment_buf, {0, 0}, {0, 0}};
   SetActiveTestEditor(comment_fx);
   assert(host.ExecuteCommand("commentToggle.toggle"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(comment_buf.GetRange(comment_buf.GetWholeRange()) == "// hello world");
 
   // The Lua ports, with the same inputs.
@@ -1056,7 +1056,7 @@ void test_shipped_example_plugins_load_and_run()
   TestEditorFixture lua_sort_fx{&lua_sort_buf, {0, 0}, lua_sort_buf.GetEndCursor()};
   SetActiveTestEditor(lua_sort_fx);
   assert(host.ExecuteCommand("sortLinesLua.sortSelection"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(lua_sort_buf.GetRange(lua_sort_buf.GetWholeRange()) == "apple\nbanana\ncherry");
 
   Buffer lua_comment_buf;
@@ -1066,7 +1066,7 @@ void test_shipped_example_plugins_load_and_run()
   assert(host.ExecuteCommand("commentToggleLua.toggle"));
   assert(lua_comment_buf.GetRange(lua_comment_buf.GetWholeRange()) == "  // hello world");
   assert(host.ExecuteCommand("commentToggleLua.toggle"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(lua_comment_buf.GetRange(lua_comment_buf.GetWholeRange()) == "  hello world");
 
   // hello-world: notifyInfo is a headless-safe no-op without a toast sink, so it runs with no editor set.
@@ -1088,7 +1088,7 @@ void test_shipped_example_plugins_load_and_run()
     return true;
   };
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {}, host.get_zoom_fn, host.set_zoom_fn);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {}, host.get_zoom_fn, host.set_zoom_fn);
 
   assert(host.ExecuteCommand("zoom.fileTreeIn"));
   assert(std::abs(zoom_state["filetree"] - 1.1) < 0.001);
@@ -1099,7 +1099,7 @@ void test_shipped_example_plugins_load_and_run()
   assert(host.ExecuteCommand("zoom.fileTreeReset"));
   assert(std::abs(zoom_state["filetree"] - 1.0) < 0.001);
 
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 
 void test_umka_plugin_end_to_end_from_disk()
@@ -1354,11 +1354,11 @@ void test_lua_editor_module_reads_and_edits()
   BufferCurs cur_a{0, 6};
   BufferCurs cur_b{0, 11}; // "world" selected
 
-  std::vector<UmkaHostApi::BufferEdit> applied;
-  UmkaHostApi::SetActiveEditor(&buffer,
+  std::vector<ScriptHost::BufferEdit> applied;
+  ScriptHost::SetActiveEditor(&buffer,
       [&] { return cur_a; },
       [&] { return cur_b; },
-      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+      [&](std::vector<ScriptHost::BufferEdit> edits) {
         applied = edits;
       });
 
@@ -1387,7 +1387,7 @@ void test_lua_editor_module_reads_and_edits()
   assert(runner.LoadScript("main.lua", script));
   assert(runner.CallEntry("testEditor"));
 
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(applied.size() > 0);
 }
 
@@ -1435,7 +1435,7 @@ void test_quickjs_editor_module_reads_and_edits()
     out.push(e.getLanguage());
     result = out.join("|");
   )"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(runner.GetGlobalString("result") ==
     "2|hello world||true|world|0|6|true|hello Redactor\nsecond line|14|true|"
@@ -1449,7 +1449,7 @@ void test_quickjs_host_api_degrades_and_checks_arguments()
   assert(!unready.RegisterHostModules());
 
   // No focused editor: reads give empty/zero/false, edits are no-ops.
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   QuickJsRunner runner;
   assert(runner.Init("quickjs-degrade"));
   assert(runner.RegisterHostModules());
@@ -1572,10 +1572,10 @@ void test_lua_plugin_end_to_end_from_disk()
   CommandRegistry registry;
 
   host.get_active_editor = nullptr;
-  UmkaHostApi::SetActiveEditor(&buffer,
+  ScriptHost::SetActiveEditor(&buffer,
       [&] { return cur_a; },
       [&] { return cur_b; },
-      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+      [&](std::vector<ScriptHost::BufferEdit> edits) {
         if (!edits.empty()) replaced_text = edits[0].new_text;
       });
 
@@ -1590,7 +1590,7 @@ void test_lua_plugin_end_to_end_from_disk()
   assert(replaced_text == "fedcba");
   assert(notified == "Reversed|fedcba"); // Lua's notifyInfo reaches the hook too
 
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   std::filesystem::remove_all(root);
 }
 
@@ -1632,10 +1632,10 @@ void test_lua_plugin_hot_reload()
   BufferCurs cur_b{0, 7};
 
   std::string result_text;
-  UmkaHostApi::SetActiveEditor(&buffer,
+  ScriptHost::SetActiveEditor(&buffer,
       [&] { return cur_a; },
       [&] { return cur_b; },
-      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+      [&](std::vector<ScriptHost::BufferEdit> edits) {
         if (!edits.empty()) result_text = edits[0].new_text;
       });
 
@@ -1661,7 +1661,7 @@ void test_lua_plugin_hot_reload()
   assert(host.ExecuteCommand("reloadLua.run"));
   assert(result_text == "v2_reloaded");
 
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   std::filesystem::remove_all(root);
 }
 
@@ -1727,7 +1727,7 @@ void test_js_plugin_command_edits_through_host_api()
   TestEditorFixture fx{&buf, {0, 0}, {0, 0}};
   SetActiveTestEditor(fx);
   assert(host.ExecuteCommand("js-editor.mark"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(buf.GetRange(buf.GetWholeRange()) == "lines=2 one\ntwo");
 
   std::filesystem::remove_all(root);
@@ -2143,7 +2143,7 @@ REGISTER_TEST(test_plugin_manifest_panels);
 void test_umka_ui_module_input_text()
 {
   std::unordered_map<std::string, std::string> mock_store;
-  UmkaHostApi::SetPanelTextAccessors(
+  ScriptHost::SetPanelTextAccessors(
     [&mock_store](const std::string &panel, const std::string &id) -> std::string {
       auto it = mock_store.find(panel + "/" + id);
       return it != mock_store.end() ? it->second : "";
@@ -2172,9 +2172,9 @@ fn testInputs*() {
   assert(RegisterTestReportModule(runner));
   assert(runner.Compile());
 
-  UmkaHostApi::SetCurrentPanel("git/main");
+  ScriptHost::SetCurrentPanel("git/main");
   assert(runner.CallEntry("testInputs"));
-  UmkaHostApi::SetCurrentPanel("");
+  ScriptHost::SetCurrentPanel("");
 
   assert(g_test_log.size() == 2);
   assert(g_test_log[0] == "true");
@@ -2186,7 +2186,7 @@ REGISTER_TEST(test_umka_ui_module_input_text);
 void test_lua_ui_module_input_text()
 {
   std::unordered_map<std::string, std::string> mock_store;
-  UmkaHostApi::SetPanelTextAccessors(
+  ScriptHost::SetPanelTextAccessors(
     [&mock_store](const std::string &panel, const std::string &id) -> std::string {
       auto it = mock_store.find(panel + "/" + id);
       return it != mock_store.end() ? it->second : "";
@@ -2215,9 +2215,9 @@ void test_lua_ui_module_input_text()
 
   assert(runner.LoadScript("main.lua", script));
 
-  UmkaHostApi::SetCurrentPanel("lua_plugin/panel");
+  ScriptHost::SetCurrentPanel("lua_plugin/panel");
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetCurrentPanel("");
+  ScriptHost::SetCurrentPanel("");
 
   assert(mock_store["lua_plugin/panel/msg"] == "hello from lua");
 }
@@ -2473,7 +2473,7 @@ void test_lua_show_modal_declarative_tables_and_closures()
   bool modal_closed = false;
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win,
+  ScriptHost::SetActiveWindow(fake_win,
     nullptr,
     [&](RedactorWindow *) {
       modal_closed = true;
@@ -2528,7 +2528,7 @@ void test_lua_show_modal_declarative_tables_and_closures()
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_show_modal_declarative_tables_and_closures);
 
@@ -2560,7 +2560,7 @@ void test_lua_declarative_text_input_closure()
 
   DeclarativeWidget captured;
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
   LuaHostApi::SetActiveRunner(runner);
   LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string) {
     captured = std::move(w);
@@ -2591,7 +2591,7 @@ void test_lua_declarative_text_input_closure()
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_declarative_text_input_closure);
 
@@ -2620,13 +2620,13 @@ void test_lua_panel_set_root_declarative_table()
 
   assert(runner->LoadScript("main.lua", script));
 
-  UmkaHostApi::SetCurrentPanel("test_panel/main");
+  ScriptHost::SetCurrentPanel("test_panel/main");
   LuaHostApi::SetActiveRunner(runner);
 
   assert(runner->CallEntry("renderPanel"));
 
   DeclarativeWidget root;
-  assert(UmkaHostApi::TakePanelRoot(root));
+  assert(ScriptHost::TakePanelRoot(root));
   assert(root.children.size() == 2);
   assert(root.children[0].kind == WidgetKind::TEXT);
   assert(root.children[0].text == "Panel Header");
@@ -2640,7 +2640,7 @@ void test_lua_panel_set_root_declarative_table()
   assert(lua_tointeger(runner->L, -1) == 1);
   lua_pop(runner->L, 1);
 
-  UmkaHostApi::SetCurrentPanel("");
+  ScriptHost::SetCurrentPanel("");
   LuaHostApi::SetActiveRunner({});
 }
 REGISTER_TEST(test_lua_panel_set_root_declarative_table);
@@ -2671,7 +2671,7 @@ void test_lua_legacy_handle_modal_backward_compatibility()
   std::string captured_on_result;
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, nullptr, {}, {}, {});
   LuaHostApi::SetActiveRunner(runner);
   LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string on_result) {
     shown = true;
@@ -2694,7 +2694,7 @@ void test_lua_legacy_handle_modal_backward_compatibility()
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_legacy_handle_modal_backward_compatibility);
 
@@ -2746,7 +2746,7 @@ void test_lua_editor_metadata_and_navigation()
   assert(fx.cursor_b.line == 0 && fx.cursor_b.column == 2);
   assert(fx.cursor_a.line == 2 && fx.cursor_a.column == 5);
 
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 }
 REGISTER_TEST(test_lua_editor_metadata_and_navigation);
 
@@ -2768,7 +2768,7 @@ void test_lua_workspace_module()
     return matched;
   };
 
-  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
+  ScriptHost::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
 
   Buffer buf;
   buf.Insert({0, 0}, "int main() {}");
@@ -2815,8 +2815,8 @@ void test_lua_workspace_module()
   assert(runner.LoadScript("main.lua", script));
   assert(runner.CallEntry("testWorkspace"));
 
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 }
 REGISTER_TEST(test_lua_workspace_module);
 
@@ -2868,7 +2868,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(fx.saved == true);
   assert(fx.cursor_b.line == 0 && fx.cursor_b.column == 1);
@@ -2909,7 +2909,7 @@ void test_umka_workspace_module()
     return matched;
   };
 
-  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
+  ScriptHost::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
 
   Buffer buf;
   buf.Insert({0, 0}, "fn main() {}");
@@ -2955,8 +2955,8 @@ fn run*() {
   g_test_log.clear();
   assert(runner.CallEntry("run"));
 
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 8);
   assert(g_test_log[0] == "/workspace/root");
@@ -2972,7 +2972,7 @@ REGISTER_TEST(test_umka_workspace_module);
 
 void test_umka_window_status_bar()
 {
-  UmkaHostApi::ClearStatusBarItems();
+  ScriptHost::ClearStatusBarItems();
 
   UmkaRunner runner;
   std::string script = R"(
@@ -3007,13 +3007,13 @@ fn run*() {
   assert(g_test_log[4] == "true");
   assert(g_test_log[5] == "");
 
-  auto items = UmkaHostApi::GetStatusBarItems();
+  auto items = ScriptHost::GetStatusBarItems();
   assert(items.size() == 1);
   assert(items[0].id == "btn1");
   assert(items[0].text == "Click Me");
   assert(items[0].command_id == "test.cmd");
 
-  UmkaHostApi::ClearStatusBarItems();
+  ScriptHost::ClearStatusBarItems();
 }
 REGISTER_TEST(test_umka_window_status_bar);
 
@@ -3055,7 +3055,7 @@ fn checkResult*() {
   std::string captured_on_result;
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win,
+  ScriptHost::SetActiveWindow(fake_win,
     [&](RedactorWindow *, DeclarativeWidget w, WeakRef<UmkaRunner>, std::string on_result) {
       shown = true;
       captured_widget = std::move(w);
@@ -3096,13 +3096,13 @@ fn checkResult*() {
   assert(g_test_log.size() == 1);
   assert(g_test_log[0] == "Yes");
 
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_window_metrics_and_prompt);
 
 void test_lua_window_status_bar()
 {
-  UmkaHostApi::ClearStatusBarItems();
+  ScriptHost::ClearStatusBarItems();
 
   auto runner = RefCnt<LuaRunner>::Make();
   assert(runner->Init("main.lua"));
@@ -3121,13 +3121,13 @@ void test_lua_window_status_bar()
 
   assert(runner->LoadScript("main.lua", script));
 
-  auto items = UmkaHostApi::GetStatusBarItems();
+  auto items = ScriptHost::GetStatusBarItems();
   assert(items.size() == 1);
   assert(items[0].id == "lua_btn");
   assert(items[0].text == "Run Task");
   assert(items[0].command_id == "task.run");
 
-  UmkaHostApi::ClearStatusBarItems();
+  ScriptHost::ClearStatusBarItems();
 }
 REGISTER_TEST(test_lua_window_status_bar);
 
@@ -3142,7 +3142,7 @@ void test_lua_window_metrics_and_prompt()
   std::string captured_on_result;
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win,
+  ScriptHost::SetActiveWindow(fake_win,
     {}, {}, {}, {},
     nullptr, nullptr, nullptr, nullptr, nullptr,
     [](RedactorWindow *) -> int { return 1920; },
@@ -3194,7 +3194,7 @@ void test_lua_window_metrics_and_prompt()
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_window_metrics_and_prompt);
 
@@ -3245,25 +3245,25 @@ fn checkResult*() {
   assert(runner->Compile());
 
   bool shown = false;
-  std::vector<UmkaHostApi::QuickPickItem> captured_items;
+  std::vector<ScriptHost::QuickPickItem> captured_items;
   std::string captured_placeholder;
   std::string captured_on_result;
   WeakRef<UmkaRunner> captured_runner;
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   auto wire = [&]() {
-    UmkaHostApi::SetActiveWindow(fake_win,
+    ScriptHost::SetActiveWindow(fake_win,
       {}, {}, {}, {},
       nullptr, nullptr, nullptr, nullptr, nullptr,
       nullptr, nullptr, nullptr,
-      [&](RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem> items, std::string placeholder, WeakRef<UmkaRunner> r, std::string on_result) {
+      [&](RedactorWindow *, std::vector<ScriptHost::QuickPickItem> items, std::string placeholder, WeakRef<UmkaRunner> r, std::string on_result) {
         shown = true;
         captured_items = std::move(items);
         captured_placeholder = std::move(placeholder);
         captured_runner = r;
         captured_on_result = std::move(on_result);
       });
-    UmkaHostApi::SetActiveRunner(runner);
+    ScriptHost::SetActiveRunner(runner);
   };
 
   wire();
@@ -3284,7 +3284,7 @@ fn checkResult*() {
 
   // Dispatch selection via ExtHost
   ExtHost host;
-  UmkaHostApi::QuickPickItem chosen_fruit = captured_items[1];
+  ScriptHost::QuickPickItem chosen_fruit = captured_items[1];
   host.DispatchPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_fruit);
 
   g_test_log.clear();
@@ -3310,7 +3310,7 @@ fn checkResult*() {
   assert(captured_items[0].description == "Test Desc");
   assert(captured_items[1].id == "id_build");
 
-  UmkaHostApi::QuickPickItem chosen_task = captured_items[0];
+  ScriptHost::QuickPickItem chosen_task = captured_items[0];
   host.DispatchPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_task);
 
   g_test_log.clear();
@@ -3319,8 +3319,8 @@ fn checkResult*() {
   assert(g_test_log[0] == "id_test");
   assert(g_test_log[1] == "Test Label");
 
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_window_quick_pick);
 
@@ -3332,16 +3332,16 @@ void test_lua_window_quick_pick()
   assert(runner->RegisterHostModules());
 
   bool shown = false;
-  std::vector<UmkaHostApi::QuickPickItem> captured_items;
+  std::vector<ScriptHost::QuickPickItem> captured_items;
   std::string captured_placeholder;
   std::string captured_on_result;
   WeakRef<LuaRunner> captured_runner;
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   auto wire = [&]() {
-    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+    ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
     LuaHostApi::SetActiveRunner(runner);
-    LuaHostApi::SetShowQuickPickFn([&](RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem> items, std::string placeholder, WeakRef<LuaRunner> r, std::string on_result) {
+    LuaHostApi::SetShowQuickPickFn([&](RedactorWindow *, std::vector<ScriptHost::QuickPickItem> items, std::string placeholder, WeakRef<LuaRunner> r, std::string on_result) {
       shown = true;
       captured_items = std::move(items);
       captured_placeholder = std::move(placeholder);
@@ -3394,7 +3394,7 @@ void test_lua_window_quick_pick()
   assert(captured_items[1].label == "banana");
 
   ExtHost host;
-  UmkaHostApi::QuickPickItem chosen = captured_items[1];
+  ScriptHost::QuickPickItem chosen = captured_items[1];
   host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen);
 
   std::string verify_script = "assert(selected_id == 'banana' and selected_label == 'banana' and cancelled == false)";
@@ -3412,7 +3412,7 @@ void test_lua_window_quick_pick()
   assert(captured_items[0].label == "Item 1");
   assert(captured_items[0].description == "Desc 1");
 
-  UmkaHostApi::QuickPickItem chosen_struct = captured_items[0];
+  ScriptHost::QuickPickItem chosen_struct = captured_items[0];
   host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_struct);
 
   std::string verify_script2 = "assert(selected_id == 'item1' and selected_label == 'Item 1')";
@@ -3431,13 +3431,13 @@ void test_lua_window_quick_pick()
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowQuickPickFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_window_quick_pick);
 
 void test_umka_diagnostics_module()
 {
-  UmkaHostApi::ClearAllDiagnostics();
+  ScriptHost::ClearAllDiagnostics();
 
   UmkaRunner runner;
   std::string script = R"(
@@ -3508,7 +3508,7 @@ void test_umka_diagnostics_module()
   assert(runner.CallEntry("runTests"));
 
   // Check C++ query matches
-  auto diags = UmkaHostApi::GetDiagnostics("test_file.um", "my_linter");
+  auto diags = ScriptHost::GetDiagnostics("test_file.um", "my_linter");
   assert(diags.size() == 2);
   assert(diags[0].line_start == 1);
   assert(diags[0].col_start == 2);
@@ -3533,27 +3533,27 @@ void test_umka_diagnostics_module()
   // Add second collection
   assert(runner.CallEntry("addSecondCollection"));
   assert(runner.CallEntry("checkAllCount"));
-  auto all_diags = UmkaHostApi::GetDiagnostics("test_file.um");
+  auto all_diags = ScriptHost::GetDiagnostics("test_file.um");
   assert(all_diags.size() == 3);
 
   // Clear first collection: style_checker should remain
   assert(runner.CallEntry("clearFirstCollection"));
-  diags = UmkaHostApi::GetDiagnostics("test_file.um", "my_linter");
+  diags = ScriptHost::GetDiagnostics("test_file.um", "my_linter");
   assert(diags.empty());
-  diags = UmkaHostApi::GetDiagnostics("test_file.um", "style_checker");
+  diags = ScriptHost::GetDiagnostics("test_file.um", "style_checker");
   assert(diags.size() == 1);
   assert(diags[0].severity == 4);
 
   // Clear all
   assert(runner.CallEntry("clearEverything"));
-  all_diags = UmkaHostApi::GetDiagnostics("test_file.um");
+  all_diags = ScriptHost::GetDiagnostics("test_file.um");
   assert(all_diags.empty());
 }
 REGISTER_TEST(test_umka_diagnostics_module);
 
 void test_lua_diagnostics_module()
 {
-  UmkaHostApi::ClearAllDiagnostics();
+  ScriptHost::ClearAllDiagnostics();
 
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
@@ -3629,7 +3629,7 @@ void test_lua_diagnostics_module()
   assert(runner->LoadScript("diagnostics_test.lua", script));
   assert(runner->CallEntry("runSet"));
 
-  auto diags = UmkaHostApi::GetDiagnostics("test_lua.lua", "luacheck");
+  auto diags = ScriptHost::GetDiagnostics("test_lua.lua", "luacheck");
   assert(diags.size() == 4);
   assert(diags[0].line_start == 2);
   assert(diags[0].col_start == 5);
@@ -3661,12 +3661,12 @@ void test_lua_diagnostics_module()
     })
   )";
   assert(runner->LoadScript("script2.lua", script2));
-  auto all = UmkaHostApi::GetDiagnostics("test_lua.lua");
+  auto all = ScriptHost::GetDiagnostics("test_lua.lua");
   assert(all.size() == 5); // 4 from luacheck + 1 from default
 
   // Clear luacheck
   assert(runner->CallEntry("runClearCollection"));
-  auto remaining = UmkaHostApi::GetDiagnostics("test_lua.lua");
+  auto remaining = ScriptHost::GetDiagnostics("test_lua.lua");
   assert(remaining.size() == 1);
   assert(remaining[0].msg == "default collection error");
 
@@ -3676,9 +3676,9 @@ void test_lua_diagnostics_module()
     diag.clear("test_lua.lua")
   )";
   assert(runner->LoadScript("script3.lua", script3));
-  assert(UmkaHostApi::GetDiagnostics("test_lua.lua").empty());
+  assert(ScriptHost::GetDiagnostics("test_lua.lua").empty());
 
-  UmkaHostApi::ClearAllDiagnostics();
+  ScriptHost::ClearAllDiagnostics();
 }
 REGISTER_TEST(test_lua_diagnostics_module);
 
@@ -3689,13 +3689,13 @@ void test_umka_storage_module()
   std::filesystem::create_directories(temp_dir);
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
 
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "test_plugin";
   runner->permissions = {"storage"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
 import (
@@ -3795,12 +3795,12 @@ fn runTests*() {
 
   // Size limit check: 1MB + 1 byte
   std::string huge(1024 * 1024 + 1, 'a');
-  assert(!UmkaHostApi::StorageWriteText("test_plugin", true, "huge", huge, fake_win));
+  assert(!ScriptHost::StorageWriteText("test_plugin", true, "huge", huge, fake_win));
 
   // Test runner WITHOUT permission
   auto no_perm_runner = RefCnt<UmkaRunner>::Make();
   no_perm_runner->plugin_name = "test_plugin";
-  UmkaHostApi::SetActiveRunner(no_perm_runner);
+  ScriptHost::SetActiveRunner(no_perm_runner);
 
   std::string script_no_perm = R"(
 import (
@@ -3829,9 +3829,9 @@ fn runNoPerm*() {
   assert(g_test_log[3] == "0");
 
   // Cleanup
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn({});
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn({});
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_umka_storage_module);
@@ -3843,8 +3843,8 @@ void test_lua_storage_module()
   std::filesystem::create_directories(temp_dir);
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
 
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
@@ -3922,13 +3922,13 @@ void test_lua_storage_module()
 
   // Check on disk: file was created in correct location
   std::filesystem::path key_path = temp_dir / ".redactor" / "plugins" / "lua_plugin" / "disk_test.txt";
-  assert(UmkaHostApi::StorageWriteText("lua_plugin", true, "disk_test", "disk content", fake_win));
+  assert(ScriptHost::StorageWriteText("lua_plugin", true, "disk_test", "disk content", fake_win));
   assert(std::filesystem::exists(key_path));
   assert(FS::ReadRawFileString(key_path.string()) == "disk content");
 
   // Size limit check
   std::string huge(1024 * 1024 + 1, 'x');
-  assert(!UmkaHostApi::StorageWriteText("lua_plugin", true, "huge", huge, fake_win));
+  assert(!ScriptHost::StorageWriteText("lua_plugin", true, "huge", huge, fake_win));
 
   // Test runner WITHOUT permission
   auto no_perm = RefCnt<LuaRunner>::Make();
@@ -3955,8 +3955,8 @@ void test_lua_storage_module()
 
   // Cleanup
   LuaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn({});
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_lua_storage_module);
@@ -4027,20 +4027,20 @@ void test_umka_config_module()
   std::filesystem::create_directories(temp_dir);
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
-  UmkaHostApi::ClearConfigCache();
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+  ScriptHost::ClearConfigCache();
 
   std::string plugin = "test_config_umka";
-  UmkaHostApi::SetManifestConfigDefault(plugin, "editor.tabSize", "4");
-  UmkaHostApi::SetManifestConfigType(plugin, "editor.tabSize", "integer");
-  UmkaHostApi::SetManifestConfigDefault(plugin, "editor.wordWrap", "true");
-  UmkaHostApi::SetManifestConfigType(plugin, "editor.wordWrap", "boolean");
+  ScriptHost::SetManifestConfigDefault(plugin, "editor.tabSize", "4");
+  ScriptHost::SetManifestConfigType(plugin, "editor.tabSize", "integer");
+  ScriptHost::SetManifestConfigDefault(plugin, "editor.wordWrap", "true");
+  ScriptHost::SetManifestConfigType(plugin, "editor.wordWrap", "boolean");
 
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = plugin;
-  UmkaHostApi::SetActiveRunner(runner);
-  UmkaHostApi::RegisterUmkaRunner(plugin, runner);
+  ScriptHost::SetActiveRunner(runner);
+  ScriptHost::RegisterUmkaRunner(plugin, runner);
 
   std::string script = R"(
 import (
@@ -4136,15 +4136,15 @@ fn runTests*() {
   assert(file_content->find("reentrant_done = \"1\"") != std::string::npos);
 
   // Clear memory cache and ensure values reload from disk
-  UmkaHostApi::ClearConfigCache();
-  assert(UmkaHostApi::ConfigGet(plugin, "custom.option", "", fake_win) == "custom_val");
-  assert(UmkaHostApi::ConfigGet(plugin, "editor.wordWrap", "", fake_win) == "false");
-  assert(UmkaHostApi::ConfigGet(plugin, "reentrant_done", "", fake_win) == "1");
+  ScriptHost::ClearConfigCache();
+  assert(ScriptHost::ConfigGet(plugin, "custom.option", "", fake_win) == "custom_val");
+  assert(ScriptHost::ConfigGet(plugin, "editor.wordWrap", "", fake_win) == "false");
+  assert(ScriptHost::ConfigGet(plugin, "reentrant_done", "", fake_win) == "1");
 
   // Cleanup
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn({});
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn({});
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_umka_config_module);
@@ -4156,17 +4156,17 @@ void test_lua_config_module()
   std::filesystem::create_directories(temp_dir);
 
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
-  UmkaHostApi::ClearConfigCache();
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+  ScriptHost::ClearConfigCache();
 
   std::string plugin = "lua_config_plugin";
-  UmkaHostApi::SetManifestConfigDefault(plugin, "enable_lint", "true");
-  UmkaHostApi::SetManifestConfigType(plugin, "enable_lint", "boolean");
-  UmkaHostApi::SetManifestConfigDefault(plugin, "max_lines", "500");
-  UmkaHostApi::SetManifestConfigType(plugin, "max_lines", "integer");
-  UmkaHostApi::SetManifestConfigDefault(plugin, "ratio", "3.14");
-  UmkaHostApi::SetManifestConfigType(plugin, "ratio", "number");
+  ScriptHost::SetManifestConfigDefault(plugin, "enable_lint", "true");
+  ScriptHost::SetManifestConfigType(plugin, "enable_lint", "boolean");
+  ScriptHost::SetManifestConfigDefault(plugin, "max_lines", "500");
+  ScriptHost::SetManifestConfigType(plugin, "max_lines", "integer");
+  ScriptHost::SetManifestConfigDefault(plugin, "ratio", "3.14");
+  ScriptHost::SetManifestConfigType(plugin, "ratio", "number");
 
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
@@ -4271,14 +4271,14 @@ void test_lua_config_module()
   assert(file_content->find("nested = \"nested_val\"") != std::string::npos);
 
   // Clear memory cache and reload
-  UmkaHostApi::ClearConfigCache();
-  assert(UmkaHostApi::ConfigGet(plugin, "user_title", "", fake_win) == "My Project");
-  assert(UmkaHostApi::ConfigGet(plugin, "nested", "", fake_win) == "nested_val");
+  ScriptHost::ClearConfigCache();
+  assert(ScriptHost::ConfigGet(plugin, "user_title", "", fake_win) == "My Project");
+  assert(ScriptHost::ConfigGet(plugin, "nested", "", fake_win) == "nested_val");
 
   // Cleanup
   LuaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetProjectRootFn({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetProjectRootFn({});
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_lua_config_module);
@@ -4287,14 +4287,14 @@ void test_umka_tasks_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
-  UmkaHostApi::SetTaskHost(&task_host);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   // 1. Untrusted runner without "tasks" permission
   auto no_perm_runner = RefCnt<UmkaRunner>::Make();
   no_perm_runner->plugin_name = "untrusted_plugin";
   no_perm_runner->permissions = {};
-  UmkaHostApi::SetActiveRunner(no_perm_runner);
+  ScriptHost::SetActiveRunner(no_perm_runner);
 
   std::string no_perm_script = R"(
 import (
@@ -4325,7 +4325,7 @@ fn runNoPerm*() {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "task_plugin";
   runner->permissions = {"tasks"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
 import (
@@ -4366,7 +4366,7 @@ fn runTests*() {
   task_host.Pump(fake_win,
     [&](const RefCnt<UmkaRunner> &r, const TaskResult &res) {
       delivered++;
-      UmkaHostApi::SetActiveRunner(r);
+      ScriptHost::SetActiveRunner(r);
       assert(r->CallEntryWithArgs("onTaskResult",
         {UmkaArg::Int(res.task_id), UmkaArg::Int(res.exit_code), UmkaArg::Str(res.output)}));
     });
@@ -4378,9 +4378,9 @@ fn runTests*() {
   assert(g_test_log[5].find("hello_umka_tasks") != std::string::npos);
 
   // Cleanup
-  UmkaHostApi::SetTaskHost(nullptr);
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(nullptr);
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_tasks_module);
 
@@ -4395,8 +4395,8 @@ void test_umka_tasks_stdin_and_bundled_umka()
   TaskHost task_host;
   task_host.umka_cli = Paths::BundledTool("umka");
   assert(!task_host.umka_cli.empty());  // built next to the test binary (CMake: umka-cli)
-  UmkaHostApi::SetTaskHost(&task_host);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   auto count_stdin_files = []() {
     int n = 0;
@@ -4410,7 +4410,7 @@ void test_umka_tasks_stdin_and_bundled_umka()
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "stdin_plugin";
   runner->permissions = {"tasks"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   fs::path dir = fs::temp_directory_path() / "test_tasks_stdin";
   fs::remove_all(dir);
@@ -4463,9 +4463,9 @@ fn runAll*(dir: str, big: str) {
 
   assert(count_stdin_files() == stdin_files_before);
   fs::remove_all(dir);
-  UmkaHostApi::SetTaskHost(nullptr);
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(nullptr);
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_tasks_stdin_and_bundled_umka);
 
@@ -4502,12 +4502,12 @@ void test_umka_tasks_time_limit()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
-  UmkaHostApi::SetTaskHost(&task_host);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "limit_plugin";
   runner->permissions = {"tasks"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"UM(
 import (
@@ -4536,9 +4536,9 @@ fn run*() {
   assert(delivered == 1 && got.timed_out && got.exit_code == -1);
   assert(ms < 10000);  // not the 30 seconds the program asked for, nor the default limit
 
-  UmkaHostApi::SetTaskHost(nullptr);
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(nullptr);
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_tasks_time_limit);
 
@@ -4562,7 +4562,7 @@ void test_umka_workspace_read_text()
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   std::string root = (base / "project").string();
   auto mock_root = [root](RedactorWindow *) -> std::string { return root; };
-  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root);
+  ScriptHost::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root);
 
   std::string script = R"UM(
 import (
@@ -4590,7 +4590,7 @@ fn run*(outside: str) {
     auto runner = RefCnt<UmkaRunner>::Make();
     runner->plugin_name = "reader";
     runner->permissions = permissions;
-    UmkaHostApi::SetActiveRunner(runner);
+    ScriptHost::SetActiveRunner(runner);
     assert(runner->Init("main.um", script));
     assert(UmkaHostApi::RegisterWorkspaceModule(*runner));
     assert(RegisterTestReportModule(*runner));
@@ -4613,8 +4613,8 @@ fn run*(outside: str) {
   assert(denied.size() == 12);
   for (const std::string &line : denied) assert(line.empty());
 
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   fs::remove_all(base);
 }
 REGISTER_TEST(test_umka_workspace_read_text);
@@ -4634,15 +4634,15 @@ void test_umka_workspace_install_course_and_open_folder()
   std::ofstream(base / "bundled" / "mini" / "exercises" / "a.um") << "fn main() {}\n";
   std::ofstream(base / "bundled" / "stray.txt") << "not a course";
 
-  UmkaHostApi::SetCourseDirs((base / "bundled").string(), (base / "installed").string());
+  ScriptHost::SetCourseDirs((base / "bundled").string(), (base / "installed").string());
   std::string opened_path;
   RedactorWindow *opened_in = nullptr;
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetOpenFolderFn([&](RedactorWindow *window, const std::string &path) {
+  ScriptHost::SetOpenFolderFn([&](RedactorWindow *window, const std::string &path) {
     opened_in = window;
     opened_path = path;
   });
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   std::string script = R"UM(
 import (
@@ -4670,7 +4670,7 @@ fn run*(dir: str) {
     auto runner = RefCnt<UmkaRunner>::Make();
     runner->plugin_name = "courses";
     runner->permissions = permissions;
-    UmkaHostApi::SetActiveRunner(runner);
+    ScriptHost::SetActiveRunner(runner);
     assert(runner->Init("main.um", script));
     assert(UmkaHostApi::RegisterWorkspaceModule(*runner));
     assert(RegisterTestReportModule(*runner));
@@ -4702,10 +4702,10 @@ fn run*(dir: str) {
   run_with({"files"});
   assert(ReadAllText(base / "installed" / "mini" / "exercises" / "a.um").find("mine") != std::string::npos);
 
-  UmkaHostApi::SetCourseDirs("", "");
-  UmkaHostApi::SetOpenFolderFn(nullptr);
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetCourseDirs("", "");
+  ScriptHost::SetOpenFolderFn(nullptr);
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   fs::remove_all(base);
 }
 REGISTER_TEST(test_umka_workspace_install_course_and_open_folder);
@@ -4758,7 +4758,7 @@ void test_umka_json_and_regex_modules()
 {
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "data_plugin";
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"UM(
 import (
@@ -4828,7 +4828,7 @@ fn run*() {
     if (g_test_log[i] != expected[i]) printf("result %zu: [%s], expected [%s]\n", i, g_test_log[i].c_str(), expected[i].c_str());
   }
   assert(g_test_log == expected);
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveRunner({});
 }
 REGISTER_TEST(test_umka_json_and_regex_modules);
 #endif
@@ -4837,8 +4837,8 @@ void test_lua_tasks_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
-  UmkaHostApi::SetTaskHost(&task_host);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   // 1. Untrusted runner without "tasks" permission
   auto no_perm = RefCnt<LuaRunner>::Make();
@@ -4933,9 +4933,9 @@ void test_lua_tasks_module()
   assert(runner->CallEntry("checkResults"));
 
   // Cleanup
-  UmkaHostApi::SetTaskHost(nullptr);
+  ScriptHost::SetTaskHost(nullptr);
   LuaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_tasks_module);
 
@@ -4958,8 +4958,8 @@ void test_script_task_timeout_default_and_cap()
   // The Lua binding passes timeout_ms = 0 through the same builder: the task
   // still runs to completion under the default deadline.
   TaskHost task_host;
-  UmkaHostApi::SetTaskHost(&task_host);
-  UmkaHostApi::SetActiveWindow(reinterpret_cast<RedactorWindow *>(0x1), {}, {}, {}, {});
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(reinterpret_cast<RedactorWindow *>(0x1), {}, {}, {}, {});
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
   runner->plugin_name = "lua_task_timeout_zero";
@@ -4979,8 +4979,8 @@ void test_script_task_timeout_default_and_cap()
   )";
   assert(runner->LoadScript("timeout_zero.lua", script));
   assert(runner->CallEntry("runZero"));
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetTaskHost(nullptr);
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetTaskHost(nullptr);
 }
 REGISTER_TEST(test_script_task_timeout_default_and_cap);
 
@@ -4988,8 +4988,8 @@ void test_lua_async_process_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
   TaskHost task_host;
-  UmkaHostApi::SetTaskHost(&task_host);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   // Without permission, process.exec resumes with exit code -1 instead of hanging.
   auto no_perm = RefCnt<LuaRunner>::Make();
@@ -5065,9 +5065,9 @@ void test_lua_async_process_module()
 
   assert(runner->CallEntry("check"));
 
-  UmkaHostApi::SetTaskHost(nullptr);
+  ScriptHost::SetTaskHost(nullptr);
   LuaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_async_process_module);
 
@@ -5105,9 +5105,9 @@ void test_lua_events_on_key_and_buffer_aliases()
   assert(runner->CallEntry("setup"));
   assert(runner->CallKeyEvent("ctrl+s"));
   assert(runner->CallKeyEvent("escape"));
-  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_OPEN, "/a.txt"));
-  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_CHANGE, "/a.txt"));
-  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_SAVE, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)ScriptHost::DocumentEventKind::DID_OPEN, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)ScriptHost::DocumentEventKind::DID_CHANGE, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)ScriptHost::DocumentEventKind::DID_SAVE, "/a.txt"));
   assert(runner->CallEntry("check"));
 
   LuaHostApi::SetActiveRunner({});
@@ -5117,11 +5117,11 @@ REGISTER_TEST(test_lua_events_on_key_and_buffer_aliases);
 void test_umka_decorations_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "decorations_plugin";
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string script = R"(
 import (
@@ -5209,16 +5209,16 @@ fn runDecorationsTest*() {
   assert(g_test_log[13] == "true");
   assert(g_test_log[14] == "0");
 
-  UmkaHostApi::ClearAllDecorations();
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::ClearAllDecorations();
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_decorations_module);
 
 void test_lua_decorations_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
@@ -5276,16 +5276,16 @@ void test_lua_decorations_module()
   assert(runner->LoadScript("decorations.lua", script));
   assert(runner->CallEntry("runTests"));
 
-  UmkaHostApi::ClearAllDecorations();
+  ScriptHost::ClearAllDecorations();
   LuaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_decorations_module);
 
 void test_umka_events_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "test_umka_events";
@@ -5327,26 +5327,26 @@ fn runEventsTest*() {
   assert(RegisterTestReportModule(*runner));
   assert(runner->Compile());
 
-  UmkaHostApi::RegisterUmkaRunner("test_umka_events", runner);
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::RegisterUmkaRunner("test_umka_events", runner);
+  ScriptHost::SetActiveRunner(runner);
 
-  UmkaHostApi::ClearLastDocumentEvent();
-  assert(UmkaHostApi::GetLastDocumentEvent().path.empty());
+  ScriptHost::ClearLastDocumentEvent();
+  assert(ScriptHost::GetLastDocumentEvent().path.empty());
 
   g_test_log.clear();
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, "doc1.txt");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_OPEN, "doc1.txt");
   assert(g_test_log.size() == 1);
   assert(g_test_log[0] == "open:doc1.txt");
 
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, "doc1.txt");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE, "doc1.txt");
   assert(g_test_log.size() == 2);
   assert(g_test_log[1] == "change:doc1.txt");
 
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, "doc1.txt");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_SAVE, "doc1.txt");
   assert(g_test_log.size() == 3);
   assert(g_test_log[2] == "save:doc1.txt");
 
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE, "doc2.txt");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE_ACTIVE, "doc2.txt");
   assert(g_test_log.size() == 4);
   assert(g_test_log[3] == "active:doc2.txt");
 
@@ -5362,21 +5362,21 @@ fn runEventsTest*() {
   // Test ExtHost::DispatchDocumentEvent
   ExtHost host;
   g_test_log.clear();
-  host.DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, "doc3.txt");
+  host.DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_OPEN, "doc3.txt");
   assert(g_test_log.size() == 1);
   assert(g_test_log[0] == "open:doc3.txt");
 
-  UmkaHostApi::RegisterUmkaRunner("test_umka_events", {});
-  UmkaHostApi::ClearLastDocumentEvent();
-  UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::RegisterUmkaRunner("test_umka_events", {});
+  ScriptHost::ClearLastDocumentEvent();
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_events_module);
 
 void test_lua_events_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
   auto runner = RefCnt<LuaRunner>::Make();
   runner->self_ref = runner;
@@ -5384,7 +5384,7 @@ void test_lua_events_module()
   assert(runner->Init("events_test.lua"));
   assert(runner->RegisterHostModules());
   LuaHostApi::SetActiveRunner(runner);
-  UmkaHostApi::RegisterLuaRunner("test_lua_events", runner);
+  ScriptHost::RegisterLuaRunner("test_lua_events", runner);
 
   std::string script = R"lua(
     local events = require("redactor.events")
@@ -5460,10 +5460,10 @@ void test_lua_events_module()
   assert(runner->LoadScript("events_test.lua", script));
   assert(runner->CallEntry("runSetup"));
 
-  UmkaHostApi::ClearLastDocumentEvent();
+  ScriptHost::ClearLastDocumentEvent();
 
   // Dispatch DID_OPEN: cb_open and fn_open should trigger
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, "first.lua");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_OPEN, "first.lua");
 
   lua_getglobal(runner->L, "getLogCount");
   assert(lua_pcall(runner->L, 0, 1, 0) == LUA_OK);
@@ -5486,9 +5486,9 @@ void test_lua_events_module()
   assert(item2 == "fn_open:first.lua");
 
   // Dispatch DID_CHANGE, DID_SAVE, DID_CHANGE_ACTIVE
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, "first.lua");
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, "first.lua");
-  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE, "second.lua");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE, "first.lua");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_SAVE, "first.lua");
+  ScriptHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind::DID_CHANGE_ACTIVE, "second.lua");
 
   // Total items: 2 + 2 + 2 + 2 = 8
   lua_getglobal(runner->L, "getLogCount");
@@ -5500,10 +5500,10 @@ void test_lua_events_module()
   // Test queries from Lua
   assert(runner->CallEntry("testQuery"));
 
-  UmkaHostApi::RegisterLuaRunner("test_lua_events", {});
-  UmkaHostApi::ClearLastDocumentEvent();
+  ScriptHost::RegisterLuaRunner("test_lua_events", {});
+  ScriptHost::ClearLastDocumentEvent();
   LuaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_events_module);
 
@@ -5592,7 +5592,7 @@ void test_umka_sqlite_module()
     bool table_opened = false;
     std::string opened_title;
     std::string opened_csv;
-    UmkaHostApi::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
+    ScriptHost::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
       table_opened = true;
       opened_title = t;
       opened_csv = c;
@@ -5608,7 +5608,7 @@ void test_umka_sqlite_module()
     assert(runner.CallEntry("checkQueryJson"));
 
     RedactorWindow *fake_win = (RedactorWindow *)0x1000;
-    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+    ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
     assert(runner.CallEntry("checkOpenTable"));
     assert(table_opened);
@@ -5617,8 +5617,8 @@ void test_umka_sqlite_module()
 
     assert(runner.CallEntry("runTeardown"));
 
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-    UmkaHostApi::SetOpenTableFn(nullptr);
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetOpenTableFn(nullptr);
   }
 }
 REGISTER_TEST(test_umka_sqlite_module);
@@ -5634,7 +5634,7 @@ void test_lua_sqlite_module()
     assert(unpermitted->Init("unpermitted.lua"));
     assert(unpermitted->RegisterHostModules());
     LuaHostApi::SetActiveRunner(unpermitted);
-    UmkaHostApi::RegisterLuaRunner("test_unpermitted_sqlite", unpermitted);
+    ScriptHost::RegisterLuaRunner("test_unpermitted_sqlite", unpermitted);
 
     std::string script = R"lua(
       local sqlite = require("redactor.sqlite")
@@ -5648,7 +5648,7 @@ void test_lua_sqlite_module()
     )lua";
     assert(unpermitted->LoadScript("unpermitted.lua", script));
     assert(unpermitted->CallEntry("test"));
-    UmkaHostApi::RegisterLuaRunner("test_unpermitted_sqlite", {});
+    ScriptHost::RegisterLuaRunner("test_unpermitted_sqlite", {});
     LuaHostApi::SetActiveRunner({});
   }
 
@@ -5661,12 +5661,12 @@ void test_lua_sqlite_module()
     assert(runner->Init("sqlite_test.lua"));
     assert(runner->RegisterHostModules());
     LuaHostApi::SetActiveRunner(runner);
-    UmkaHostApi::RegisterLuaRunner("test_lua_sqlite", runner);
+    ScriptHost::RegisterLuaRunner("test_lua_sqlite", runner);
 
     bool table_opened = false;
     std::string opened_title;
     std::string opened_csv;
-    UmkaHostApi::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
+    ScriptHost::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
       table_opened = true;
       opened_title = t;
       opened_csv = c;
@@ -5674,7 +5674,7 @@ void test_lua_sqlite_module()
     });
 
     RedactorWindow *fake_win = (RedactorWindow *)0x1000;
-    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+    ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
 
     std::string script = R"lua(
       local sqlite = require("redactor.sqlite")
@@ -5776,9 +5776,9 @@ void test_lua_sqlite_module()
     assert(opened_title == "Products Catalog");
     assert(runner->CallEntry("runTeardown"));
 
-    UmkaHostApi::RegisterLuaRunner("test_lua_sqlite", {});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-    UmkaHostApi::SetOpenTableFn(nullptr);
+    ScriptHost::RegisterLuaRunner("test_lua_sqlite", {});
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetOpenTableFn(nullptr);
     LuaHostApi::SetActiveRunner({});
   }
 }
@@ -5871,7 +5871,7 @@ void test_sqlite_extension_apis_and_query_csv()
   UmkaRunner runner;
   runner.plugin_name = "test_sqlite_apis";
   runner.permissions = {"sqlite"};
-  UmkaHostApi::SetActiveRunner(RefCnt<UmkaRunner>::Make());
+  ScriptHost::SetActiveRunner(RefCnt<UmkaRunner>::Make());
 
   std::string script = R"(
     import "sqlite.um"
@@ -5917,7 +5917,7 @@ void test_sqlite_extension_apis_and_query_csv()
   assert(UmkaHostApi::RegisterAllHostModules(runner));
   assert(runner.Compile());
   assert(runner.CallEntry("runTest"));
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveRunner({});
 }
 REGISTER_TEST(test_sqlite_extension_apis_and_query_csv);
 
@@ -5926,7 +5926,7 @@ void test_sqlite_extension_full_workflow()
   auto runner = RefCnt<UmkaRunner>::Make();
   runner->plugin_name = "sqlite";
   runner->permissions = {"sqlite", "storage"};
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   std::string main_script_content = FS::ReadRawFileString("extensions/sqlite/main.um").value_or("");
   assert(!main_script_content.empty());
@@ -5939,7 +5939,7 @@ void test_sqlite_extension_full_workflow()
   bool table_opened = false;
   std::string opened_title;
   std::string opened_csv;
-  UmkaHostApi::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
+  ScriptHost::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
     table_opened = true;
     opened_title = t;
     opened_csv = c;
@@ -5950,24 +5950,24 @@ void test_sqlite_extension_full_workflow()
   std::string buffer_content;
 
   RedactorWindow *fake_win = (RedactorWindow *)0x1000;
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, [&](RedactorWindow *, std::string c) {
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, [&](RedactorWindow *, std::string c) {
     buffer_created = true;
     buffer_content = c;
   });
 
   std::unordered_map<std::string, std::string> mock_inputs;
-  UmkaHostApi::SetPanelTextAccessors(
+  ScriptHost::SetPanelTextAccessors(
     [&](const std::string &, const std::string &id) { return mock_inputs[id]; },
     [&](const std::string &, const std::string &id, const std::string &txt) { mock_inputs[id] = txt; return true; }
   );
   static std::string s_sqlite_wf_root = TestTempDir("sqlite_wf").string();
-  UmkaHostApi::SetProjectRootFn([](RedactorWindow *) { return s_sqlite_wf_root; });
+  ScriptHost::SetProjectRootFn([](RedactorWindow *) { return s_sqlite_wf_root; });
 
   // 1. Initial panel render (when not connected)
-  UmkaHostApi::SetCurrentPanel("sqlite/explorer");
+  ScriptHost::SetCurrentPanel("sqlite/explorer");
   assert(runner->CallEntryWithStrArgs("renderSqlitePanel", {"explorer"}));
   DeclarativeWidget root;
-  assert(UmkaHostApi::TakePanelRoot(root));
+  assert(ScriptHost::TakePanelRoot(root));
 
   // 2. Connect to an in-memory database via panel event
   mock_inputs["db_path"] = ":memory:";
@@ -5975,7 +5975,7 @@ void test_sqlite_extension_full_workflow()
 
   // Re-render panel
   assert(runner->CallEntryWithStrArgs("renderSqlitePanel", {"explorer"}));
-  assert(UmkaHostApi::TakePanelRoot(root));
+  assert(ScriptHost::TakePanelRoot(root));
 
   // 3. New query editor command
   assert(runner->CallEntry("newQueryEditor"));
@@ -5986,7 +5986,7 @@ void test_sqlite_extension_full_workflow()
   std::string active_sql = "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers (name) VALUES ('Acme Corp'); SELECT * FROM customers;";
   Buffer mock_buffer;
   mock_buffer.Insert({0, 0}, active_sql);
-  UmkaHostApi::SetActiveEditor(&mock_buffer,
+  ScriptHost::SetActiveEditor(&mock_buffer,
     [&]() { return BufferCurs{0, 0}; },
     [&]() { return BufferCurs{0, 0}; },
     nullptr,
@@ -6020,10 +6020,10 @@ void test_sqlite_extension_full_workflow()
   // 8. Disconnect
   assert(runner->CallEntry("disconnectCurrent"));
 
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, nullptr, {}, {}, {}, {}, nullptr);
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetOpenTableFn(nullptr);
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, nullptr, {}, {}, {}, {}, nullptr);
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetOpenTableFn(nullptr);
+  ScriptHost::SetActiveRunner({});
 }
 REGISTER_TEST(test_sqlite_extension_full_workflow);
 
@@ -6052,7 +6052,7 @@ void test_wasm_probe_plugin_edits_the_editor()
   assert(runner.CallFunction("probe", "say_hello"));
   assert(!runner.CallFunction("probe", "no_such_export"));
 
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
 }
 REGISTER_TEST(test_wasm_probe_plugin_edits_the_editor);
 
@@ -6063,11 +6063,11 @@ void test_wasm_probe_plugin_builds_a_panel()
   assert(runner.LoadPlugin(probe, "probe"));
 
   // The root goes to the panel being rendered.
-  UmkaHostApi::SetCurrentPanel("probe.panel");
+  ScriptHost::SetCurrentPanel("probe.panel");
   assert(runner.CallFunction("probe", "build_panel"));
   DeclarativeWidget root;
-  assert(UmkaHostApi::TakePanelRoot(root));
-  UmkaHostApi::SetCurrentPanel("");
+  assert(ScriptHost::TakePanelRoot(root));
+  ScriptHost::SetCurrentPanel("");
 
   assert(root.kind == WidgetKind::COLUMN);
   assert(root.children.size() == 2);
@@ -6174,17 +6174,17 @@ void test_wasm_panel_event_reaches_on_panel_event()
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
 
   // A click reaches on_panel_event as the panel's id and the event id.
-  UmkaHostApi::QueuePanelEvent("probe/preview", "go");
+  ScriptHost::QueuePanelEvent("probe/preview", "go");
   host.PumpPanels(fake_win, "probe/preview");
   assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "preview:gofirst\nsecond");
 
   // An input's Enter arrives as "submit:<input id>".
-  UmkaHostApi::QueuePanelEvent("probe/preview", "submit:msg");
+  ScriptHost::QueuePanelEvent("probe/preview", "submit:msg");
   host.PumpPanels(fake_win, "probe/preview");
   assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "preview:submit:msgpreview:gofirst\nsecond");
 
   host.get_active_editor = nullptr;
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   fs::remove_all(root);
 }
 REGISTER_TEST(test_wasm_panel_event_reaches_on_panel_event);
@@ -6209,7 +6209,7 @@ void test_wasm_modal_result_reaches_callback()
   bool shown = false;
   DeclarativeWidget captured;
   std::string shown_plugin, shown_callback;
-  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
     [&](RedactorWindow *, DeclarativeWidget widget, std::string plugin, std::string on_result) {
       shown = true;
       captured = std::move(widget);
@@ -6230,7 +6230,7 @@ void test_wasm_modal_result_reaches_callback()
   assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "ok|OKtext");
 
   host.get_active_editor = nullptr;
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   fs::remove_all(root);
 }
 REGISTER_TEST(test_wasm_modal_result_reaches_callback);

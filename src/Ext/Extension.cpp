@@ -153,13 +153,13 @@ static std::string DetectEditorLanguage(Editor *ed)
 static void WireActiveEditor(Editor *ed)
 {
   if (!ed) {
-    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+    ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
     return;
   }
-  UmkaHostApi::SetActiveEditor(&ed->buffer,
+  ScriptHost::SetActiveEditor(&ed->buffer,
       [ed] { return ed->cursor_a; },
       [ed] { return ed->cursor_b; },
-      [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+      [ed](std::vector<ScriptHost::BufferEdit> edits) {
         std::vector<LspTextEdit> lsp_edits;
         lsp_edits.reserve(edits.size());
         for (auto &e : edits) {
@@ -179,7 +179,7 @@ static void WireActiveEditor(Editor *ed)
 
 static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
 {
-  UmkaHostApi::SetActiveWindow(w,
+  ScriptHost::SetActiveWindow(w,
       host.show_plugin_modal,
       host.close_plugin_modal,
       host.open_file_fn,
@@ -199,13 +199,13 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
 }
 
 ExtHost::CallScope::CallScope(ExtHost &host, RedactorWindow *window)
-  : umka(UmkaHostApi::SwapCallState({})), lua(LuaHostApi::SwapCallState({}))
+  : umka(ScriptHost::SwapCallState({})), lua(LuaHostApi::SwapCallState({}))
 {
-  UmkaHostApi::SetGithubHost(&host.github);
-  UmkaHostApi::SetGitHost(&host.git);
-  UmkaHostApi::SetTaskHost(&host.tasks);
-  UmkaHostApi::SetOpenTableFn(host.open_table_fn);
-  UmkaHostApi::SetPanelTextAccessors(
+  ScriptHost::SetGithubHost(&host.github);
+  ScriptHost::SetGitHost(&host.git);
+  ScriptHost::SetTaskHost(&host.tasks);
+  ScriptHost::SetOpenTableFn(host.open_table_fn);
+  ScriptHost::SetPanelTextAccessors(
     [&host](const std::string &panel, const std::string &id) { return host.GetPanelInputText(panel, id); },
     [&host](const std::string &panel, const std::string &id, const std::string &text) {
       host.SetPanelInputText(panel, id, text);
@@ -218,7 +218,7 @@ ExtHost::CallScope::CallScope(ExtHost &host, RedactorWindow *window)
 
 ExtHost::CallScope::~CallScope()
 {
-  UmkaHostApi::SwapCallState(std::move(this->umka));
+  ScriptHost::SwapCallState(std::move(this->umka));
   LuaHostApi::SwapCallState(std::move(this->lua));
 }
 
@@ -280,12 +280,12 @@ EntryCaller StartUmka(ExtHost &host, const PluginManifest &manifest, const std::
     return {};
   }
   host.RegisterPanels(manifest, runner);
-  UmkaHostApi::RegisterUmkaRunner(manifest.name, runner);
+  ScriptHost::RegisterUmkaRunner(manifest.name, runner);
   std::string pname = manifest.name;
   return [runner, pname](const std::string &entry_fn) {
-    UmkaHostApi::SetActiveRunner(runner);
+    ScriptHost::SetActiveRunner(runner);
     bool ok = runner->CallEntry(entry_fn);
-    UmkaHostApi::SetActiveRunner({});
+    ScriptHost::SetActiveRunner({});
     if (!ok) Doctor::LogError("Umka plugin '%s' entry '%s' failed: %s",
         pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
     return ok;
@@ -311,7 +311,7 @@ EntryCaller StartLua(ExtHost &host, const PluginManifest &manifest, const std::s
     return {};
   }
   host.RegisterPanels(manifest, runner);
-  UmkaHostApi::RegisterLuaRunner(manifest.name, runner);
+  ScriptHost::RegisterLuaRunner(manifest.name, runner);
   std::string pname = manifest.name;
   return [runner, pname](const std::string &entry_fn) {
     LuaHostApi::SetActiveRunner(runner);
@@ -408,8 +408,8 @@ ExtHost::Activation ExtHost::ActivatePlugin(Ext &ext, bool reload)
   }
 
   for (const auto &item : manifest.configuration) {
-    UmkaHostApi::SetManifestConfigDefault(manifest.name, item.name, item.default_value);
-    UmkaHostApi::SetManifestConfigType(manifest.name, item.name, item.type);
+    ScriptHost::SetManifestConfigDefault(manifest.name, item.name, item.default_value);
+    ScriptHost::SetManifestConfigType(manifest.name, item.name, item.type);
   }
   for (const auto &cmd : manifest.commands) {
     std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
@@ -587,7 +587,7 @@ static void RegisterPanelStates(ExtHost &host, const PluginManifest &manifest,
     std::string key = manifest.name + "/" + decl.id;
     state.ui_state.on_submit = [key](const std::string &input_id) {
       // "submit:" so an input's Enter can't be taken for a button with the same id.
-      UmkaHostApi::QueuePanelEvent(key, "submit:" + input_id);
+      ScriptHost::QueuePanelEvent(key, "submit:" + input_id);
     };
     host.panels[key] = std::move(state);
   }
@@ -630,14 +630,14 @@ void ExtHost::RenderShownPanel(RedactorWindow *window, const std::string &shown)
     state.needs_render = false;
 
     CallScope scope(*this, window);
-    if (state.runner) UmkaHostApi::SetActiveRunner(state.runner);
+    if (state.runner) ScriptHost::SetActiveRunner(state.runner);
     else if (state.lua_runner) LuaHostApi::SetActiveRunner(state.lua_runner);
-    UmkaHostApi::SetCurrentPanel(key);
+    ScriptHost::SetCurrentPanel(key);
     bool ok = state.wasm ? wasm_runner.CallFunction(state.plugin, state.decl.render_fn)
             : state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
                            : state.lua_runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
     DeclarativeWidget root;
-    if (ok && UmkaHostApi::TakePanelRoot(root)) {
+    if (ok && ScriptHost::TakePanelRoot(root)) {
       // A panel's content takes the sidebar's width (its wrapped text with it),
       // unless the plugin gave the root a width of its own.
       if (root.style.width.type == UnitType::AUTO) {
@@ -657,7 +657,7 @@ void ExtHost::RenderShownPanel(RedactorWindow *window, const std::string &shown)
 void ExtHost::PumpPanelEvents(RedactorWindow *window)
 {
   // Clicks first: each may change what the panel shows.
-  for (const UmkaHostApi::PanelEvent &event : UmkaHostApi::TakePanelEvents()) {
+  for (const ScriptHost::PanelEvent &event : ScriptHost::TakePanelEvents()) {
     auto it = panels.find(event.panel);
     if (it == panels.end() || !IsPluginEnabled(it->second.plugin)) continue;
     PanelState &state = it->second;
@@ -667,8 +667,8 @@ void ExtHost::PumpPanelEvents(RedactorWindow *window)
     if (!runner && !lua_runner && !state.wasm) continue;
 
     CallScope scope(*this, window);
-    if (runner) UmkaHostApi::SetActiveRunner(runner); else if (lua_runner) LuaHostApi::SetActiveRunner(lua_runner);
-    UmkaHostApi::SetCurrentPanel(event.panel);
+    if (runner) ScriptHost::SetActiveRunner(runner); else if (lua_runner) LuaHostApi::SetActiveRunner(lua_runner);
+    ScriptHost::SetCurrentPanel(event.panel);
     if (state.wasm) {
       // on_panel_event is optional: a plugin without it just doesn't react to clicks.
       if (wasm_runner.HasFunction(state.plugin, "on_panel_event")) {
@@ -688,7 +688,7 @@ void ExtHost::PumpPanelEvents(RedactorWindow *window)
 
   // A panel may show document text: re-render every panel after an edit,
   // a save or an editor switch.
-  if (uint64_t events = UmkaHostApi::DocumentEventCount(); events != seen_document_events) {
+  if (uint64_t events = ScriptHost::DocumentEventCount(); events != seen_document_events) {
     seen_document_events = events;
     for (auto &[key, state] : panels) state.needs_render = true;
   }
@@ -753,7 +753,7 @@ void ExtHost::MarkPanelsStale(std::map<std::string, PanelState> &panels, const s
 void ExtHost::CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call)
 {
   CallScope scope(*this, window);
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
   call();
   MarkPanelsStale(panels, runner->plugin_name);
 }
@@ -887,7 +887,7 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunn
   }
 
   CallScope scope(*this, window);
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
   if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
     Doctor::LogError("Plugin modal result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
   }
@@ -918,7 +918,7 @@ void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRu
 }
 
 void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
-    const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item)
+    const std::string &on_result_fn, const ScriptHost::QuickPickItem *item)
 {
   RefCnt<UmkaRunner> r = runner.Lock();
   if (!r) {
@@ -927,7 +927,7 @@ void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<Umka
   }
 
   CallScope scope(*this, window);
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
 
   UmkaFuncContext ctx = {};
   if (umkaGetFunc(r->umka, nullptr, on_result_fn.c_str(), &ctx)) {
@@ -946,7 +946,7 @@ void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<Umka
 }
 
 void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
-    const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item)
+    const std::string &on_result_fn, const ScriptHost::QuickPickItem *item)
 {
   RefCnt<LuaRunner> r = runner.Lock();
   if (!r) {
@@ -971,7 +971,7 @@ void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<L
   }
 }
 
-void ExtHost::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind kind, const std::string &path)
+void ExtHost::DispatchDocumentEvent(ScriptHost::DocumentEventKind kind, const std::string &path)
 {
-  UmkaHostApi::DispatchDocumentEvent(kind, path);
+  ScriptHost::DispatchDocumentEvent(kind, path);
 }

@@ -2,7 +2,7 @@
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Notify.hpp"
-#include "UmkaHostApi.hpp"
+#include "ScriptHost.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include <algorithm>
@@ -64,7 +64,7 @@ static m3ApiRawFunction(wasm_editor_get_line_count)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   m3ApiReturn(buf ? (int32_t)buf->lines.size() : 0);
 }
 
@@ -75,7 +75,7 @@ static m3ApiRawFunction(wasm_editor_get_text)
   (void)_ctx;
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, cap);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   std::string text = buf ? buf->GetRange(buf->GetWholeRange()) : "";
   uint32_t n = std::min<uint32_t>(cap, (uint32_t)text.size());
   if (n > 0) {
@@ -94,7 +94,7 @@ static m3ApiRawFunction(wasm_editor_get_line)
   m3ApiGetArg(int32_t, line);
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, cap);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (!buf || line < 0 || line >= (int32_t)buf->lines.size()) m3ApiReturn(-1);
   const std::string &text = buf->lines[line].data;
   uint32_t n = std::min<uint32_t>(cap, (uint32_t)text.size());
@@ -115,13 +115,13 @@ static m3ApiRawFunction(wasm_editor_insert_text)
   m3ApiGetArg(int32_t, col);
   m3ApiGetArg(uint32_t, ptr);
   m3ApiGetArg(uint32_t, len);
-  Buffer *buf = UmkaHostApi::GetActiveBuffer();
+  Buffer *buf = ScriptHost::GetActiveBuffer();
   if (!buf) m3ApiReturn(0);
   uint8_t *src = GuestMemory(runtime, ptr, len);
   if (!src && len > 0) m3ApiReturn(0);
   BufferCurs pos{line, col};
   std::string text(len > 0 ? (const char *)src : "", len);
-  UmkaHostApi::ApplyEdits({{pos, pos, text}});
+  ScriptHost::ApplyEdits({{pos, pos, text}});
   m3ApiReturn(1);
 }
 
@@ -204,7 +204,7 @@ static m3ApiRawFunction(wasm_ui_new_text)
   m3ApiGetArg(uint32_t, len);
   std::string text;
   if (!WasmString(runtime, ptr, len, text)) m3ApiReturn(-1);
-  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Text(text)));
+  m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Text(text)));
 }
 
 static m3ApiRawFunction(wasm_ui_new_markdown)
@@ -215,7 +215,7 @@ static m3ApiRawFunction(wasm_ui_new_markdown)
   m3ApiGetArg(uint32_t, len);
   std::string source;
   if (!WasmString(runtime, ptr, len, source)) m3ApiReturn(-1);
-  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Markdown(source)));
+  m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Markdown(source)));
 }
 
 static m3ApiRawFunction(wasm_ui_new_button)
@@ -230,7 +230,7 @@ static m3ApiRawFunction(wasm_ui_new_button)
   if (!WasmString(runtime, id_ptr, id_len, id) || !WasmString(runtime, label_ptr, label_len, label)) {
     m3ApiReturn(-1);
   }
-  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Button(id, label)));
+  m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Button(id, label)));
 }
 
 static m3ApiRawFunction(wasm_ui_new_column)
@@ -238,7 +238,7 @@ static m3ApiRawFunction(wasm_ui_new_column)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
-  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Column()));
+  m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Column()));
 }
 
 static m3ApiRawFunction(wasm_ui_new_row)
@@ -246,7 +246,7 @@ static m3ApiRawFunction(wasm_ui_new_row)
   m3ApiReturnType(int32_t);
   (void)runtime;
   (void)_ctx;
-  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Row()));
+  m3ApiReturn(ScriptHost::PushWidget(DeclarativeWidget::Row()));
 }
 
 // ui_add_child(parent, child) -> 1 if added, 0 for a bad handle.
@@ -257,8 +257,8 @@ static m3ApiRawFunction(wasm_ui_add_child)
   (void)_ctx;
   m3ApiGetArg(int32_t, parent);
   m3ApiGetArg(int32_t, child);
-  DeclarativeWidget *p = UmkaHostApi::GetWidget(parent);
-  DeclarativeWidget *c = UmkaHostApi::GetWidget(child);
+  DeclarativeWidget *p = ScriptHost::GetWidget(parent);
+  DeclarativeWidget *c = ScriptHost::GetWidget(child);
   if (!p || !c) m3ApiReturn(0);
   DeclarativeWidget copy = *c;
   p->children.push_back(std::move(copy));
@@ -272,8 +272,8 @@ static m3ApiRawFunction(wasm_ui_set_panel_root)
   (void)runtime;
   (void)_ctx;
   m3ApiGetArg(int32_t, handle);
-  if (!UmkaHostApi::GetWidget(handle)) m3ApiReturn(0);
-  m3ApiReturn(UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
+  if (!ScriptHost::GetWidget(handle)) m3ApiReturn(0);
+  m3ApiReturn(ScriptHost::SetPanelRoot(handle) ? 1 : 0);
 }
 
 // The plugin a runtime belongs to: its userdata is the WasmPlugin (see LoadPlugin).
@@ -291,10 +291,10 @@ static m3ApiRawFunction(wasm_ui_show_modal)
   m3ApiGetArg(int32_t, handle);
   m3ApiGetArg(uint32_t, cb_ptr);
   m3ApiGetArg(uint32_t, cb_len);
-  DeclarativeWidget *widget = UmkaHostApi::GetWidget(handle);
+  DeclarativeWidget *widget = ScriptHost::GetWidget(handle);
   std::string on_result;
   if (!widget || !WasmString(runtime, cb_ptr, cb_len, on_result)) m3ApiReturn(0);
-  m3ApiReturn(UmkaHostApi::ShowWasmModal(WasmPluginName(runtime), *widget, on_result) ? 1 : 0);
+  m3ApiReturn(ScriptHost::ShowWasmModal(WasmPluginName(runtime), *widget, on_result) ? 1 : 0);
 }
 
 // ui_close_modal(): closes the modal on the window, if one is open.
@@ -302,7 +302,7 @@ static m3ApiRawFunction(wasm_ui_close_modal)
 {
   (void)runtime;
   (void)_ctx;
-  UmkaHostApi::CloseActiveModal();
+  ScriptHost::CloseActiveModal();
   m3ApiSuccess();
 }
 

@@ -35,9 +35,9 @@ auto _SqliteRunner(const std::string &name, std::vector<std::string> permissions
 // Runs `fn(handle)` in `runner` as the active plugin; whether every check passed.
 bool _Call(const RefCnt<UmkaRunner> &runner, const std::string &fn, int handle)
 {
-  UmkaHostApi::SetActiveRunner(runner);
+  ScriptHost::SetActiveRunner(runner);
   bool ok = runner->CallEntryWithArgs(fn, {UmkaArg::Int(handle)});
-  UmkaHostApi::SetActiveRunner({});
+  ScriptHost::SetActiveRunner({});
   if (!ok) printf("%s: %s\n", fn.c_str(), runner->last_error.c_str());
   return ok;
 }

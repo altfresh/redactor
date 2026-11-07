@@ -83,11 +83,13 @@ Open:
 
 ### 1. Script host (Lua, Umka, WASM)
 About 130 of the 287 binding functions were parallel copies, and the shared core is the
-`UmkaHostApi` namespace, which the Lua binding includes.
+`ScriptHost` namespace (`src/Ext/ScriptHost.hpp`); `UmkaHostApi` keeps only the Umka module
+registrations.
 - Done: shared task request builder (#491), shared git request builders (#492), shared git and
   GitHub payload parsers (`ParseGit*Text`, `ParseGithub*Text`), which Umka and JS now have too.
-- Next: rename the shared statics out of `UmkaHostApi` into a runtime-neutral `ScriptHost`, so Lua
-  stops including the Umka binding. L, mostly mechanical.
+- Done: the shared statics moved out of `UmkaHostApi` into `ScriptHost`; Lua, QuickJS and WASM no
+  longer include the Umka binding header. The definitions still sit in `UmkaHostApi.cpp`.
+- Next: move those definitions into their own `ScriptHost.cpp`. S.
 - Then: route WASM's editor and UI hosts through the same layer, with the manifest gate
   (decision 3). M.
 

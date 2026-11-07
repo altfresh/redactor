@@ -83,11 +83,11 @@ struct GhFixture
       issues = {bug};
       return PrError{};
     };
-    UmkaHostApi::SetGithubHost(&host);
+    ScriptHost::SetGithubHost(&host);
   }
   ~GhFixture()
   {
-    UmkaHostApi::SetGithubHost(nullptr);
+    ScriptHost::SetGithubHost(nullptr);
   }
 
   auto MakeRunner(const std::string &name, std::vector<std::string> permissions, const char *script = GH_SCRIPT)
@@ -112,14 +112,14 @@ struct GhFixture
 
   void Enter(const RefCnt<UmkaRunner> &runner, void *window)
   {
-    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+    ScriptHost::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
       [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
-    UmkaHostApi::SetActiveRunner(runner);
+    ScriptHost::SetActiveRunner(runner);
   }
   void Leave()
   {
-    UmkaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetActiveRunner({});
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
 
   // What ExtHost::PumpGithub does, with this fixture's window and buffers.
@@ -158,14 +158,14 @@ struct GhFixture
 
   void EnterLua(const RefCnt<LuaRunner> &runner, void *window)
   {
-    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+    ScriptHost::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
       [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
     LuaHostApi::SetActiveRunner(runner);
   }
   void LeaveLua()
   {
     LuaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
   void CallLua(const RefCnt<LuaRunner> &runner, const char *fn, void *window)
   {
@@ -266,10 +266,10 @@ void test_github_undeclared_plugin_is_refused()
   assert(fx.buffers.back() == "refused" && fx.reads == 1);
 
   // with no host at all (a build without it) the module reports nothing available
-  UmkaHostApi::SetGithubHost(nullptr);
+  ScriptHost::SetGithubHost(nullptr);
   fx.Call(runner, "askPermitted", &fx.window_a);
   assert(fx.buffers.back() == "not permitted");
-  UmkaHostApi::SetGithubHost(&fx.host);
+  ScriptHost::SetGithubHost(&fx.host);
 }
 REGISTER_TEST(test_github_undeclared_plugin_is_refused);
 
@@ -442,18 +442,18 @@ void test_pr_stack_extension_in_both_modes()
   assert(refused.Pump(&refused.window_a) == 1 && refused.buffers.empty());
   Buffer pasted;
   pasted.Insert({0, 0}, "repo o/r\n1\ta\tmain\tfalse\n2\tb\ta\ttrue");
-  UmkaHostApi::SetActiveEditor(&pasted, [] { return BufferCurs{}; }, [] { return BufferCurs{}; }, {});
+  ScriptHost::SetActiveEditor(&pasted, [] { return BufferCurs{}; }, [] { return BufferCurs{}; }, {});
   refused.Call(again, "planMerge", &refused.window_a);
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(refused.buffers.size() == 1 && refused.asked.size() == 1);
   assert(refused.buffers[0] == from_github);
 
   // without the permission: paste mode as before, nothing asked
   GhFixture plain;
   auto paste_only = plain.MakeRunner("pr-stack", {}, script->c_str());
-  UmkaHostApi::SetActiveEditor(&pasted, [] { return BufferCurs{}; }, [] { return BufferCurs{}; }, {});
+  ScriptHost::SetActiveEditor(&pasted, [] { return BufferCurs{}; }, [] { return BufferCurs{}; }, {});
   plain.Call(paste_only, "planMerge", &plain.window_a);
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  ScriptHost::SetActiveEditor(nullptr, {}, {}, {});
   assert(plain.asked.empty() && plain.reads == 0 && plain.buffers.size() == 1 && plain.buffers[0] == from_github);
 }
 REGISTER_TEST(test_pr_stack_extension_in_both_modes);
