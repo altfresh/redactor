@@ -179,7 +179,7 @@ void RegisterLayoutCommands(RedactorApp &app)
       return true;
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->IsTableShown();
     }
   });
@@ -442,7 +442,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *editor = ctx.window->GetEditor()) editor->sticky_scroll = !editor->sticky_scroll;
+      if (auto *editor = ctx.Editor()) editor->sticky_scroll = !editor->sticky_scroll;
       return true;
     }
   });
@@ -453,7 +453,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *editor = ctx.window->GetEditor()) editor->show_breadcrumbs = !editor->show_breadcrumbs;
+      if (auto *editor = ctx.Editor()) editor->show_breadcrumbs = !editor->show_breadcrumbs;
       return true;
     }
   });
@@ -464,7 +464,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *editor = ctx.window->GetEditor()) editor->show_whitespace = !editor->show_whitespace;
+      if (auto *editor = ctx.Editor()) editor->show_whitespace = !editor->show_whitespace;
       return true;
     }
   });
@@ -475,7 +475,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *editor = ctx.window->GetEditor()) editor->show_indent_guides = !editor->show_indent_guides;
+      if (auto *editor = ctx.Editor()) editor->show_indent_guides = !editor->show_indent_guides;
       return true;
     }
   });
@@ -487,11 +487,11 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      Editor *editor = ctx.window->GetEditor();
+      Editor *editor = ctx.Editor();
       return editor && editor->ReopenAsHex();
     },
     .is_enabled = [](const CommandContext &ctx) {
-      Editor *editor = ctx.window->GetEditor();
+      Editor *editor = ctx.Editor();
       return editor && editor->file_target.is_file && !editor->IsHex() && !editor->is_dirty && !editor->IsSpecialTab();
     }
   });
@@ -502,11 +502,11 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      Editor *editor = ctx.window->GetEditor();
+      Editor *editor = ctx.Editor();
       return editor && editor->ReopenAsText();
     },
     .is_enabled = [](const CommandContext &ctx) {
-      Editor *editor = ctx.window->GetEditor();
+      Editor *editor = ctx.Editor();
       return editor && editor->IsHex() && editor->Hex()->head_is_text;
     }
   });
@@ -517,7 +517,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *editor = ctx.window->GetEditor()) editor->spellcheck = !editor->spellcheck;
+      if (auto *editor = ctx.Editor()) editor->spellcheck = !editor->spellcheck;
       return true;
     }
   });
@@ -528,7 +528,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *editor = ctx.window->GetEditor()) {
+      if (auto *editor = ctx.Editor()) {
         editor->word_wrap = !editor->word_wrap;
         editor->target_scroll_x = 0;
         editor->view.scroll_x = 0;

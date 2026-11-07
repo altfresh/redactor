@@ -121,8 +121,8 @@ registrations.
   functions; the window and mouse pre-passes stay in `Event`, the AI edit block is a modal and a
   prompt layer. A last layer takes the keys a focused field didn't use, so they no longer reach the
   editor behind it. Pinned by `test_app_input_layers_order_and_leftover_keys`.
-- Then: typed facades on `CommandContext` (`ctx.Editor()` first, 49 uses), one command group at a
-  time. M per group.
+- Then: typed facades on `CommandContext`, one command group at a time. M per group. The editor
+  group is done (`ctx.Editor()`); the other groups are still open.
 - Then: the terminal-only Ctrl+Shift+T/W and Ctrl+PgUp/PgDn keys move into the command registry. S.
 - Done: one `PickerState` (PickerNav.hpp) under the four picker state structs, and the sidebar's own fuzzy matcher
   switches to `FuzzyMatch`. S-M.

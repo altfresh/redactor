@@ -79,7 +79,7 @@ void RegisterSqliteCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       std::string csv = SqliteHostApi::GetLastResultCsv();
       if (csv.empty()) {
-        Editor *ed = ctx.window->GetEditor();
+        Editor *ed = ctx.Editor();
         if (!ed || !ed->CanShowTable()) {
           for (auto &e : ctx.window->app->editor_controller.editors) {
             if (e->CanShowTable()) { ed = e.get(); break; }
@@ -109,7 +109,7 @@ void RegisterSqliteCommands(RedactorApp &app)
       if (json.empty()) {
         std::string csv = SqliteHostApi::GetLastResultCsv();
         if (csv.empty()) {
-          Editor *ed = ctx.window->GetEditor();
+          Editor *ed = ctx.Editor();
           if (!ed || !ed->CanShowTable()) {
             for (auto &e : ctx.window->app->editor_controller.editors) {
               if (e->CanShowTable()) { ed = e.get(); break; }

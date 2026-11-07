@@ -36,7 +36,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "Editor",
     .default_shortcut = "Ctrl+Z",
     .execute = [](CommandContext &ctx) {
-      Editor *ed = ctx.window->GetEditor();
+      Editor *ed = ctx.Editor();
       if (!ed) return false;
       ed->Undo();
       return true;
@@ -50,7 +50,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "Editor",
     .default_shortcut = "Ctrl+Shift+Z, Ctrl+Y",
     .execute = [](CommandContext &ctx) {
-      Editor *ed = ctx.window->GetEditor();
+      Editor *ed = ctx.Editor();
       if (!ed) return false;
       ed->Redo();
       return true;
@@ -67,7 +67,7 @@ void RegisterEditorCommands(RedactorApp &app)
       .category = "Editor",
       .default_shortcut = shortcut,
       .execute = [run](CommandContext &ctx) {
-        Editor *ed = ctx.window->GetEditor();
+        Editor *ed = ctx.Editor();
         if (!ed) return false;
         run(*ed);
         return true;
@@ -157,7 +157,7 @@ void RegisterEditorCommands(RedactorApp &app)
   line_command("editor.action.selectLine", "Select Line", "", [](Editor &ed) { ed.SelectLine(); });
   // Ctrl+Enter is also the SQLite query editor's "run": there it stays that.
   auto not_sql = [](const CommandContext &ctx) {
-    return _EditorHasKeys(ctx) && !ctx.window->GetEditor()->is_sql_scratch;
+    return _EditorHasKeys(ctx) && !ctx.Editor()->is_sql_scratch;
   };
   line_command("editor.action.insertLineBelow", "Insert Line Below", "Ctrl+Enter",
                [](Editor &ed) { ed.InsertLine(true); }, not_sql);
@@ -170,7 +170,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Shift+Alt+F",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestFormatting();
         return true;
       }
@@ -185,7 +185,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Ctrl+K Ctrl+I",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         if (ed->show_hover) ed->show_hover = false;
         else ed->RequestHover();
         return true;
@@ -201,7 +201,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Ctrl+Shift+Space",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestSignatureHelp();
         return true;
       }
@@ -216,7 +216,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "F12",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestDefinition();
         return true;
       }
@@ -230,7 +230,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestDeclaration();
         return true;
       }
@@ -244,7 +244,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Ctrl+F12",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestImplementation();
         return true;
       }
@@ -258,7 +258,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestTypeDefinition();
         return true;
       }
@@ -273,7 +273,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Shift+F12",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestReferences();
         return true;
       }
@@ -288,7 +288,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "F2",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ctx.window->lsp_rename.open = true;
         std::string word = ed->GetWordAtCursor();
         ctx.window->lsp_rename.new_name_input.buf = word;
@@ -307,7 +307,7 @@ void RegisterEditorCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Ctrl+.",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.window->GetEditor()) {
+      if (auto *ed = ctx.Editor()) {
         ed->RequestCodeActions();
         return true;
       }

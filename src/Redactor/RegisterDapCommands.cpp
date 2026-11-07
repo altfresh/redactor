@@ -17,7 +17,7 @@ void RegisterDapCommands(RedactorApp &app)
       if (ctx.window->app->dap.state == DapSessionState::PAUSED) {
         ctx.window->app->dap.Continue();
       } else if (ctx.window->app->dap.state == DapSessionState::IDLE || ctx.window->app->dap.state == DapSessionState::STOPPED) {
-        auto *editor = ctx.window->GetEditor();
+        auto *editor = ctx.Editor();
         if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
           ctx.window->app->dap.StartDebuggingForFile(editor->file_target.filename);
           ctx.window->layout.show_sidebar = true;
@@ -46,7 +46,7 @@ void RegisterDapCommands(RedactorApp &app)
     .category = "Debug",
     .default_shortcut = "Ctrl+Shift+F5",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
         ctx.window->app->dap.StartDebuggingForFile(editor->file_target.filename);
       }
@@ -104,7 +104,7 @@ void RegisterDapCommands(RedactorApp &app)
     .category = "Debug",
     .default_shortcut = "F9",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
         int line = editor->cursor_a.line + 1; // 1-based
         ctx.window->app->dap.ToggleBreakpoint(editor->file_target.filename, line);

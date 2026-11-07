@@ -15,7 +15,7 @@ void RegisterSpellcheckCommands(RedactorApp &app)
     .category = "Editor",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      Editor *editor = ctx.window->GetEditor();
+      Editor *editor = ctx.Editor();
       if (!editor) return false;
       std::optional<SpellMark> mark = editor->MisspellingAt(editor->cursor_a);
       if (!mark) return false;
@@ -32,7 +32,7 @@ void RegisterSpellcheckCommands(RedactorApp &app)
       .category = "Editor",
       .default_shortcut = "",
       .execute = [forward](CommandContext &ctx) {
-        Editor *editor = ctx.window->GetEditor();
+        Editor *editor = ctx.Editor();
         return editor && editor->NextMisspelling(forward);
       }
     });
@@ -47,7 +47,7 @@ void RegisterSpellcheckCommands(RedactorApp &app)
     .category = "Editor",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      Editor *editor = ctx.window->GetEditor();
+      Editor *editor = ctx.Editor();
       if (!editor) return false;
       std::optional<SpellMark> mark = editor->MisspellingAt(editor->cursor_a);
       if (!mark) return false;
