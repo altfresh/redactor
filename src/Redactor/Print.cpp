@@ -382,7 +382,7 @@ void SystemPickSavePath(RedactorWindow &window, std::string suggested_name, std:
 
 static bool _CanPrint(const CommandContext &ctx)
 {
-  Editor *editor = ctx.window ? ctx.window->GetEditor() : nullptr;
+  Editor *editor = ctx.window ? ctx.Editor() : nullptr;
   return editor && !editor->IsSpecialTab() && editor->HasTextContent();
 }
 
@@ -404,7 +404,7 @@ void RegisterPrintCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+Alt+P",
     .execute = [](CommandContext &ctx) {
       // The browser prints: a page in a new temp file, opened there, prints itself on load.
-      Editor &editor = *ctx.window->GetEditor();
+      Editor &editor = *ctx.Editor();
       std::string html = RenderPrintHtml(editor, PrintOptionsFor(*ctx.window));
       std::string stem;
       for (char c : std::filesystem::path(_PrintName(editor)).stem().string()) {
@@ -429,7 +429,7 @@ void RegisterPrintCommands(RedactorApp &app)
     .category = "File",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      Editor &editor = *ctx.window->GetEditor();
+      Editor &editor = *ctx.Editor();
       PrintOptions options = PrintOptionsFor(*ctx.window);
       options.auto_print = false;
       // Rendered now: the editor may be closed by the time the dialog answers.

@@ -1513,6 +1513,11 @@ auto RedactorWindow::GetEditor() -> Editor*
   return this->app->editor_controller.GetEditorAt(leaf->editor_index);
 }
 
+auto CommandContext::Editor() const -> ::Editor*
+{
+  return this->window->GetEditor();
+}
+
 OutputSize RedactorWindow::GetOutputSize() const
 {
   int w = 0, h = 0;

@@ -5,6 +5,7 @@
 #include <string_view>
 
 struct RedactorWindow;
+struct Editor;
 
 struct CommandContext {
   RedactorWindow *window = nullptr;
@@ -14,6 +15,10 @@ struct CommandContext {
   // even when the reference is never actually read through.
   CommandContext() = default;
   CommandContext(RedactorWindow &w) : window(&w) {}
+
+  // The focused editor, or null when none is open. Defined in
+  // RedactorWindow.cpp, next to RedactorWindow::GetEditor.
+  ::Editor *Editor() const;
 };
 
 struct Command {

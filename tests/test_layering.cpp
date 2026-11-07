@@ -43,6 +43,8 @@ const std::set<std::string> kAllowedForward = {
   "src/Ext/ScriptHost.hpp -> Redactor::RedactorWindow",
   // Commands get the window they act on.
   "src/Services/Command.hpp -> Redactor::RedactorWindow",
+  // ... and CommandContext::Editor() returns the window's focused editor.
+  "src/Services/Command.hpp -> TextEngine::Editor",
 };
 
 // Blanks out comments and the insides of string and char literals, keeping

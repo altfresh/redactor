@@ -100,7 +100,7 @@ void RegisterAgentCommands(RedactorApp &app)
     .category = "Agent",
     .execute = [](CommandContext &ctx) {
       _ShowPanel(*ctx.window);
-      if (Editor *ed = ctx.window->GetEditor()) ed->is_focused = false;
+      if (Editor *ed = ctx.Editor()) ed->is_focused = false;
       return true;
     },
     .is_enabled = _CommandEnabled

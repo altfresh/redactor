@@ -44,7 +44,7 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (editor) OpenDiskDiff(*ctx.window, *editor);
       return true;
     }
@@ -60,11 +60,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "Ctrl+Alt+1",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->ResolveHunkAtCursor(HunkChoice::CURRENT);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     },
     // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
@@ -77,11 +77,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "Ctrl+Alt+2",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->ResolveHunkAtCursor(HunkChoice::INCOMING);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     },
     // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
@@ -94,11 +94,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "Ctrl+Alt+3",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->ResolveHunkAtCursor(HunkChoice::BOTH);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     },
     // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
@@ -111,11 +111,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "F7",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->JumpToHunk(true);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     },
     // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
@@ -128,11 +128,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "Shift+F7",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->JumpToHunk(false);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     },
     // A find, REPL or picker field typing must not move or resolve hunks in the editor behind it.
@@ -145,7 +145,7 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (!editor) return false;
       if (editor->merge_view) {
         editor->CloseMergeView();
@@ -154,7 +154,7 @@ void RegisterGitCommands(RedactorApp &app)
       return editor->OpenMergeView(ctx.window->app->ext_registry);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && (editor->merge_view || !editor->Hunks().empty());
     }
   });
@@ -165,11 +165,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->ResolveAllHunks(HunkChoice::CURRENT);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     }
   });
@@ -180,11 +180,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->ResolveAllHunks(HunkChoice::INCOMING);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && !editor->Hunks().empty();
     }
   });
@@ -196,11 +196,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Claude",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->review && editor->FinishReview(true);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->review && true;
     }
   });
@@ -211,11 +211,11 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Claude",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->review && editor->FinishReview(false);
     },
     .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       return editor && editor->review && true;
     }
   });

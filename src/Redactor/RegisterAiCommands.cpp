@@ -43,7 +43,7 @@ void RegisterAiCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->app->config.llm.enabled = !ctx.window->app->config.llm.enabled;
       if (!ctx.window->app->config.llm.enabled) {
-        auto *editor = ctx.window->GetEditor();
+        auto *editor = ctx.Editor();
         if (editor) editor->ghost.Clear();
       }
       return true;
@@ -56,7 +56,7 @@ void RegisterAiCommands(RedactorApp &app)
     .category = "AI",
     .default_shortcut = "Ctrl+Space",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (editor) {
         editor->ghost.Ask();
         editor->last_edit_time = 0;
@@ -72,7 +72,7 @@ void RegisterAiCommands(RedactorApp &app)
     .category = "AI",
     .default_shortcut = "Alt+Right",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (editor) {
         return editor->AcceptGhostTextWord();
       }
@@ -114,7 +114,7 @@ void RegisterAiCommands(RedactorApp &app)
     .category = "AI",
     .default_shortcut = "Tab",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (editor) {
         return editor->AcceptGhostText();
       }
@@ -129,7 +129,7 @@ void RegisterAiCommands(RedactorApp &app)
     .category = "AI",
     .default_shortcut = "Ctrl+I",
     .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
+      auto *editor = ctx.Editor();
       if (!editor) return false;
 
       ctx.window->DismissAiEdit(); // what an earlier prompt was still waiting for
