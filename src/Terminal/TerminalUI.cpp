@@ -11,6 +11,7 @@
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
 #include "Basics/Clipboard.hpp"
+#include "Basics/Utf8.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "Terminal/Teletype.hpp"
 #include "Terminal/TermColor.hpp"
@@ -63,15 +64,8 @@ auto TerminalUI::AltIsMeta(SDL_Keymod mod) const -> bool
 void TerminalUI::SetWordDelimiters(std::string_view utf8)
 {
   std::u32string runes;
-  for (size_t i = 0; i < utf8.size();) {
-    unsigned char c = (unsigned char)utf8[i];
-    int len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
-    if (i + len > utf8.size()) break;
-    char32_t r = len == 1 ? c : c & (0x7F >> len);
-    for (int k = 1; k < len; k++) r = (r << 6) | ((unsigned char)utf8[i + k] & 0x3F);
-    runes.push_back(r);
-    i += len;
-  }
+  std::string_view rest = utf8;
+  while (!rest.empty()) runes.push_back((char32_t)Utf8::Next(rest));
   word_delimiters = std::move(runes);
   word_delimiters_utf8 = std::string(utf8);
 }

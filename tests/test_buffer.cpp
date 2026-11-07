@@ -471,6 +471,22 @@ void test_utf8_invalid_bytes_are_one_column_each()
 }
 REGISTER_TEST(test_utf8_invalid_bytes_are_one_column_each);
 
+void test_utf8_append_round_trips()
+{
+  const U32 runes[] = { 'a', 0x7F, 0x80, 0xE9, 0x7FF, 0x800, 0x20AC, 0xFFFF, 0x10000, 0x1F600, 0x10FFFF };
+  for (U32 r : runes) {
+    std::string s;
+    Utf8::Append(s, r);
+    assert(s.size() == Utf8::GlyphLengthIn(s.data(), s.size()));
+    std::string_view v = s;
+    assert((U32)Utf8::Next(v) == r && v.empty());
+  }
+  std::string s;
+  Utf8::Append(s, 0x20AC);
+  assert(s == "\xE2\x82\xAC");
+}
+REGISTER_TEST(test_utf8_append_round_trips);
+
 // #234: tabs stay tabs. Insert used to turn each into 8 spaces, and files load
 // through Insert, so opening and saving a file rewrote all its tabs.
 void test_buffer_keeps_tabs()
