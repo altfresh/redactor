@@ -165,7 +165,9 @@ JsonRpc is already shared by LSP, DAP and ACP, but it lives in `src/LSP`.
 ### 8. Foundation and build
 - Done: `Structures` folded into TextEngine; `SplitLinesKeepEol` and `TrimSpace` in `Basics/Text.hpp`
   (#497). RedactorServer route table with a client parity test (#498).
-- Next: `JoinPath` in Basics (`Extension.cpp` joins paths by hand in 7 places); UTF-8 encode and
+- Done: `JoinPath` in `Basics/Text.hpp`, used by `Extension.cpp` (#516); tested in
+  `test_basics_and_structures.cpp`.
+- Next: UTF-8 encode and
   decode out of `VtWindow` and `TerminalUI` into Basics. S each.
 - Then: StrBuf (decision 1) and the core library (decision 2). S.
 - Done: the warnings in `poll_event` and `AcpAttachment` (#575). Build warnings in project code
