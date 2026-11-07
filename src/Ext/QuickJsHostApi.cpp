@@ -22,11 +22,15 @@ static bool ArgText(JSContext *ctx, int argc, JSValueConst *argv, int i, std::st
 {
   if (i >= argc || JS_IsUndefined(argv[i]) || JS_IsNull(argv[i])) {
     if (!fallback) {
-      JS_ThrowTypeError(ctx, "argument %d must be a string", i + 1);
+      JS_ThrowTypeError(ctx, "%s", ScriptHost::ArgError(i + 1, ScriptHost::ArgType::TEXT, i >= argc ? "no value" : JS_IsNull(argv[i]) ? "null" : "undefined").c_str());
       return false;
     }
     out = fallback;
     return true;
+  }
+  if (!JS_IsString(argv[i])) {
+    JS_ThrowTypeError(ctx, "%s", ScriptHost::ArgError(i + 1, ScriptHost::ArgType::TEXT, "non-string").c_str());
+    return false;
   }
   JsCString s(ctx, argv[i]);
   if (!s) return false;
@@ -38,13 +42,13 @@ static bool ArgText(JSContext *ctx, int argc, JSValueConst *argv, int i, std::st
 static bool ArgInt(JSContext *ctx, int argc, JSValueConst *argv, int i, int &out)
 {
   if (i >= argc || !JS_IsNumber(argv[i])) {
-    JS_ThrowTypeError(ctx, "argument %d must be an integer", i + 1);
+    JS_ThrowTypeError(ctx, "%s", ScriptHost::ArgError(i + 1, ScriptHost::ArgType::INTEGER, i >= argc ? "no value" : "non-number").c_str());
     return false;
   }
   double d = 0;
   if (JS_ToFloat64(ctx, &d, argv[i]) != 0) return false;
   if (d != std::trunc(d) || std::fabs(d) > (double)INT_MAX) {
-    JS_ThrowTypeError(ctx, "argument %d must be an integer", i + 1);
+    JS_ThrowTypeError(ctx, "%s", ScriptHost::ArgError(i + 1, ScriptHost::ArgType::INTEGER, "a non-integer number").c_str());
     return false;
   }
   out = (int)d;
@@ -277,7 +281,7 @@ static JSValue NewTextArray(JSContext *ctx, const std::vector<std::string> &item
 static JSValue JsGitParseStatus(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   GitStatusPayload parsed = ParseGitStatusText(payload);
   JSValue out = JS_NewObject(ctx);
   if (parsed.has_branch) {
@@ -301,7 +305,7 @@ static JSValue JsGitParseStatus(JSContext *ctx, JSValueConst, int argc, JSValueC
 static JSValue JsGitParseBranches(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   GitBranchesPayload parsed = ParseGitBranchesText(payload);
   JSValue out = JS_NewObject(ctx);
   if (parsed.has_current) SetText(ctx, out, "current", parsed.current);
@@ -312,7 +316,7 @@ static JSValue JsGitParseBranches(JSContext *ctx, JSValueConst, int argc, JSValu
 static JSValue JsGitParseCommits(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   std::vector<GitCommitRow> commits = ParseGitCommitsText(payload);
   JSValue out = JS_NewArray(ctx);
   for (size_t i = 0; i < commits.size(); i++) {
@@ -331,7 +335,7 @@ static JSValue JsGitParseCommits(JSContext *ctx, JSValueConst, int argc, JSValue
 static JSValue JsGitParseStashes(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   std::vector<GitStashRow> stashes = ParseGitStashesText(payload);
   JSValue out = JS_NewArray(ctx);
   for (size_t i = 0; i < stashes.size(); i++) {
@@ -347,7 +351,7 @@ static JSValue JsGitParseStashes(JSContext *ctx, JSValueConst, int argc, JSValue
 static JSValue JsGithubParsePulls(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   GithubPullsPayload parsed = ParseGithubPullsText(payload);
   JSValue out = JS_NewObject(ctx);
   if (parsed.has_repo) SetText(ctx, out, "repo", parsed.repo);
@@ -368,7 +372,7 @@ static JSValue JsGithubParsePulls(JSContext *ctx, JSValueConst, int argc, JSValu
 static JSValue JsGithubParseIssues(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   GithubIssuesPayload parsed = ParseGithubIssuesText(payload);
   JSValue out = JS_NewObject(ctx);
   if (parsed.has_repo) SetText(ctx, out, "repo", parsed.repo);
@@ -392,7 +396,7 @@ static JSValue JsGithubParseIssues(JSContext *ctx, JSValueConst, int argc, JSVal
 static JSValue JsGithubParsePlan(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
   std::string payload;
-  if (!ArgText(ctx, argc, argv, 0, payload, "")) return JsException();
+  if (!ArgText(ctx, argc, argv, 0, payload)) return JsException();
   return NewTextArray(ctx, ParseGithubPlanText(payload));
 }
 

@@ -379,8 +379,12 @@ void test_quickjs_git_and_github_parsers()
           typeof iss.issues[0].updatedAt !== "number" || !Array.isArray(github.parse_plan(""))) {
         throw new Error("wrong types");
       }
-      // A missing payload reads as "".
-      if (git.parseCommits().length !== 0 || github.parse_issues(null).issues.length !== 0) throw new Error("missing payload");
+      // A missing, null or wrong-typed payload is an error (strict arguments).
+      for (const bad of [() => git.parseCommits(), () => github.parse_issues(null), () => git.parseStatus(5)]) {
+        let threw = false;
+        try { bad(); } catch (e) { threw = true; }
+        if (!threw) throw new Error("bad payload accepted");
+      }
       result = out.join("\n");
     }
   )JS"));

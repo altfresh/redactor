@@ -861,6 +861,14 @@ void Umka_GithubPlanMerge(UmkaStackSlot *params, UmkaStackSlot *result)
 // git.um. The host is set once by ExtHost; a script reaches it only through
 // these functions.
 
+// The shared max_count rule (ScriptHost::MaxCountError) for git.um to raise on: "" when fine.
+// Umka's types already reject a missing or wrong-typed argument when the script compiles.
+void Umka_GitMaxCountError(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *err = ScriptHost::MaxCountError(umkaGetParam(params, 0)->intVal);
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umkaGetInstance(result), err ? err : "");
+}
+
 void Umka_GitAvailable(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   umkaGetResult(params, result)->intVal = (g_call.git && g_call.git->Available()) ? 1 : 0;
@@ -1366,6 +1374,7 @@ namespace UmkaHostApi {
 const char *GitModuleSource()
 {
   return
+    "fn __git_maxCountError(maxCount: int): str\n"
     "fn __git_available(): bool\n"
     "fn __git_permitted(): bool\n"
     "fn __git_getStatus(reqId: int): bool\n"
@@ -1432,14 +1441,22 @@ const char *GitModuleSource()
     "fn permitted*(): bool { return __git_permitted() }\n"
     "fn getStatus*(reqId: int): bool { return __git_getStatus(reqId) }\n"
     "fn getBranches*(reqId: int): bool { return __git_getBranches(reqId) }\n"
-    "fn getCommits*(reqId: int, maxCount: int, ref: str): bool { return __git_getCommits(reqId, maxCount, ref) }\n"
+    "fn getCommits*(reqId: int, maxCount: int, ref: str): bool {\n"
+    "  err := __git_maxCountError(maxCount)\n"
+    "  if err != \"\" { exit(1, err) }\n"
+    "  return __git_getCommits(reqId, maxCount, ref)\n"
+    "}\n"
     "fn getStashes*(reqId: int): bool { return __git_getStashes(reqId) }\n"
     "fn getDiff*(reqId: int, path: str, staged: bool): bool { return __git_getDiff(reqId, path, staged) }\n"
     "fn stageFile*(reqId: int, path: str): bool { return __git_stageFile(reqId, path) }\n"
     "fn unstageFile*(reqId: int, path: str): bool { return __git_unstageFile(reqId, path) }\n"
     "fn discardFile*(reqId: int, path: str): bool { return __git_discardFile(reqId, path) }\n"
     "fn showCommit*(reqId: int, hash: str): bool { return __git_showCommit(reqId, hash) }\n"
-    "fn getFileHistory*(reqId: int, path: str, maxCount: int): bool { return __git_getFileHistory(reqId, path, maxCount) }\n"
+    "fn getFileHistory*(reqId: int, path: str, maxCount: int): bool {\n"
+    "  err := __git_maxCountError(maxCount)\n"
+    "  if err != \"\" { exit(1, err) }\n"
+    "  return __git_getFileHistory(reqId, path, maxCount)\n"
+    "}\n"
     "fn showCommitFile*(reqId: int, hash: str, path: str): bool { return __git_showCommitFile(reqId, hash, path) }\n"
     "fn openFile*(path: str): bool { return __git_openFile(path) }\n"
     "fn openConflict*(path: str): bool { return __git_openConflict(path) }\n"
@@ -1469,6 +1486,7 @@ namespace UmkaHostApi {
 bool RegisterGitModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("git.um", GitModuleSource());
+  ok = runner.AddFunc("__git_maxCountError", &Umka_GitMaxCountError) && ok;
   ok = runner.AddFunc("__git_available", &Umka_GitAvailable) && ok;
   ok = runner.AddFunc("__git_permitted", &Umka_GitPermitted) && ok;
   ok = runner.AddFunc("__git_getStatus", &Umka_GitGetStatus) && ok;

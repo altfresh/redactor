@@ -1267,3 +1267,82 @@ void test_lua_git_file_history_active_file_and_conflict()
   assert(conflicts.size() == 1);
 }
 REGISTER_TEST(test_lua_git_file_history_active_file_and_conflict);
+
+// Decision 6 (strict script arguments): the same bad git calls are refused the same way in
+// Lua (at call time) and Umka (missing and wrong-typed at compile time, max_count at call time).
+void test_script_git_arguments_are_strict()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("strict-lua");
+  fix.host.trusted_plugins.insert("strict-umka");
+
+  static const char *LUA = R"(
+    local git = require("redactor.git")
+    function missingPath() git.getDiff(1) end
+    function wrongTypePath() git.getDiff(1, 42, false) end
+    function wrongTypeReqId() git.getStatus("7") end
+    function missingMaxCount() git.getCommits(1) end
+    function wrongTypeMaxCount() git.getCommits(1, "5", "HEAD") end
+    function zeroMaxCount() git.getCommits(1, 0, "HEAD") end
+    function negativeMaxCount() git.getCommits(1, -3, "HEAD") end
+    function zeroHistory() git.getFileHistory(1, "a.cpp", 0) end
+    function good() git.getCommits(1, 5, "HEAD") end
+    function onGitResult() end
+  )";
+  auto lua = fix.MakeLuaRunner("strict-lua", {"git"}, LUA);
+  for (const char *fn : {"missingPath", "wrongTypePath", "wrongTypeReqId", "missingMaxCount", "wrongTypeMaxCount"}) {
+    fix.EnterLua(lua, &fix.window_a);
+    assert(!lua->CallEntry(fn));
+    fix.LeaveLua();
+    assert(lua->last_error.find("must be") != std::string::npos);
+  }
+  for (const char *fn : {"zeroMaxCount", "negativeMaxCount", "zeroHistory"}) {
+    fix.EnterLua(lua, &fix.window_a);
+    assert(!lua->CallEntry(fn));
+    fix.LeaveLua();
+    assert(lua->last_error.find("max_count must be positive") != std::string::npos);
+  }
+
+  // Umka: the signatures reject a missing or wrong-typed argument when the script compiles.
+  const char *umka_bad[] = {
+    "fn run*() { git::getDiff(1) }",
+    "fn run*() { git::getDiff(1, 42, false) }",
+    "fn run*() { git::getStatus(\"7\") }",
+    "fn run*() { git::getCommits(1) }",
+    "fn run*() { git::getCommits(1, \"5\", \"HEAD\") }",
+  };
+  for (const char *body : umka_bad) {
+    std::string script = std::string("import \"git.um\"\n") + body + "\n";
+    RefCnt<UmkaRunner> runner = RefCnt<UmkaRunner>::Make();
+    runner->plugin_name = "strict-umka";
+    runner->capabilities = CapsOf({"git"});
+    assert(runner->Init("main.um", script));
+    assert(UmkaHostApi::RegisterAllHostModules(*runner));
+    assert(!runner->Compile());
+  }
+
+  static const char *UMKA = R"(
+import "git.um"
+fn zeroMaxCount*() { git::getCommits(1, 0, "HEAD") }
+fn negativeMaxCount*() { git::getCommits(1, -3, "HEAD") }
+fn zeroHistory*() { git::getFileHistory(1, "a.cpp", 0) }
+fn good*() { git::getCommits(1, 5, "HEAD") }
+fn onGitResult*(kind: str, reqId: int, payload: str) {}
+)";
+  // A runtime error ends the Umka program (its fiber dies), so each case gets a fresh runner.
+  for (const char *fn : {"zeroMaxCount", "negativeMaxCount", "zeroHistory"}) {
+    auto failing = fix.MakeRunner("strict-umka", {"git"}, UMKA);
+    fix.Enter(failing, &fix.window_a);
+    assert(!failing->CallEntry(fn));
+    fix.Leave();
+    assert(failing->last_error.find("max_count must be positive") != std::string::npos);
+  }
+  auto umka = fix.MakeRunner("strict-umka", {"git"}, UMKA);
+
+  // Nothing was queued by any refused call, and a valid one still goes through in both.
+  assert(fix.Pump(&fix.window_a) == 0);
+  fix.CallLua(lua, "good", &fix.window_a);
+  fix.Call(umka, "good", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 2);
+}
+REGISTER_TEST(test_script_git_arguments_are_strict);
