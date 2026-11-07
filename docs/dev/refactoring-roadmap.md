@@ -124,7 +124,7 @@ registrations.
 - Then: typed facades on `CommandContext` (`ctx.Editor()` first, 49 uses), one command group at a
   time. M per group.
 - Then: the terminal-only Ctrl+Shift+T/W and Ctrl+PgUp/PgDn keys move into the command registry. S.
-- Then: one `PickerState` for the per-picker state structs, and the sidebar's own fuzzy matcher
+- Done: one `PickerState` (PickerNav.hpp) under the four picker state structs, and the sidebar's own fuzzy matcher
   switches to `FuzzyMatch`. S-M.
 - Later: `TerminalTabs`, the git poll into `GitService`, and a find/replace controller, all out of
   RedactorWindow. M each.

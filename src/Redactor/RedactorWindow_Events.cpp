@@ -1318,7 +1318,7 @@ bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
       return true;
     }
 
-    return HandlePickerNavKey(event, this->action_menu.open, this->action_menu.selected, this->action_menu.item_count, this->action_menu.execute);
+    return this->action_menu.HandleNavKey(event);
   }
   return false;
 }
@@ -1493,7 +1493,7 @@ bool RedactorWindow::HandleFileSwitcherEvent(SDL_Event &event)
       return true;
     }
 
-    return HandlePickerNavKey(event, this->file_switcher.open, this->file_switcher.selected, this->file_switcher.item_count, this->file_switcher.execute);
+    return this->file_switcher.HandleNavKey(event);
   }
   return false;
 }
@@ -1508,7 +1508,7 @@ bool RedactorWindow::HandleSymbolPickerEvent(SDL_Event &event)
       return true;
     }
 
-    return HandlePickerNavKey(event, picker.open, picker.selected, picker.item_count, picker.execute);
+    return picker.HandleNavKey(event);
   }
   return false;
 }
@@ -1561,7 +1561,7 @@ bool RedactorWindow::HandlePluginQuickPickEvent(SDL_Event &event)
       return true;
     }
     auto &picker = this->plugin_quick_pick;
-    return HandlePickerNavKey(event, picker.open, picker.selected, picker.item_count, picker.execute);
+    return picker.HandleNavKey(event);
   }
   return false;
 }
