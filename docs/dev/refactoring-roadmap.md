@@ -111,7 +111,8 @@ registrations.
 - Done: a `ContentView` base; table, image and hex are one `Box<ContentView> content_view` with
   virtual `Draw`/`Event`, and `HasTextContent()` replaces the `!IsImage() && !IsHex()` gates. The
   merge view stays an overlay slot; the diff view is a text mode, not a content view.
-- Next: the ~15 `is_diff` gates become `IsEditable()` plus a diff-segment provider. M.
+- Done in part: the 12 `is_diff || read_only` gates use `IsEditable()`. Left: the `is_diff`-only
+  gates (file, LSP, gutter, hunk) and the diff-segment provider. M.
 - Then: review and hunk code into `ReviewEditor.cpp`; split `Editor::Event` by input domain. M each.
 - Later: a `VimHost` seam; VimEngine has about 300 direct `editor.` uses. L.
 

@@ -275,6 +275,9 @@ struct Editor
   // Read-only panes (the sides of a merge view): no edits and no hunk
   // controls; display_hunks only tints lines.
   bool read_only = false;
+  // Whether edits apply: not a diff view and not a read-only pane. (Other
+  // gates ask is_diff itself: "has no file", "no hunk review", "no LSP".)
+  bool IsEditable() const { return !is_diff && !read_only; }
   std::vector<ReviewHunk> display_hunks;
   void LoadReadOnly(ExtensionAPI *ext, std::string_view display_name, std::string_view text);
 

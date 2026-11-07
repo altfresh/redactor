@@ -11,7 +11,7 @@ using _EdSpans = std::vector<std::pair<I32, I32>>;  // column spans [start, end)
 // review or a table), with spellcheck on.
 static bool _EdSpellchecks(const Editor &ed)
 {
-  return ed.spellcheck && Editor::spell_checker && !ed.IsSpecialTab() && !ed.is_diff && !ed.read_only &&
+  return ed.spellcheck && Editor::spell_checker && !ed.IsSpecialTab() && ed.IsEditable() &&
          !ed.review && !ed.content_view && !ed.CanShowTable();
 }
 
