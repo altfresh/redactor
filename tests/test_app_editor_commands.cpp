@@ -1,4 +1,6 @@
 #include "test_app.hpp"
+#include <algorithm>
+#include <set>
 
 // The editor, LSP and AI-edit commands, run by id as shortcuts and the
 // palette run them. No language server runs for a .txt file, so the LSP
@@ -126,10 +128,6 @@ void test_app_editor_commands_gated_keys_with_field_focused()
     const char *command;
     SDL_Keycode key;
     SDL_Keymod mod;
-    // A key the field doesn't use goes on to the editor's own key handling
-    // (see the roadmap: fields don't keep unused keys). Ctrl+Alt+L is its
-    // Ctrl+L, select line: the selection changes, the text doesn't.
-    bool keeps_selection = true;
   };
   const Row rows[] = {
     {"debug.toggleBreakpoint", SDLK_F9, SDL_KMOD_NONE},
@@ -143,7 +141,7 @@ void test_app_editor_commands_gated_keys_with_field_focused()
     {"sqlite.executeQuery / sqlite.runQuery", SDLK_RETURN, SDL_KMOD_CTRL},
     {"commentToggle.toggle", SDLK_SLASH, SDL_KMOD_CTRL},
     {"caseTransform.upper", SDLK_U, SDL_KMOD_CTRL | SDL_KMOD_SHIFT},
-    {"caseTransform.lower", SDLK_L, SDL_KMOD_CTRL | SDL_KMOD_ALT, false},
+    {"caseTransform.lower", SDLK_L, SDL_KMOD_CTRL | SDL_KMOD_ALT},
   };
   const RedactorWindow::NavLocation there = {ed->file_target.filename, {3, 0}};
   const BufferCurs sel_a = {0, 5}, sel_b = {0, 0}; // "hello" selected
@@ -170,7 +168,7 @@ void test_app_editor_commands_gated_keys_with_field_focused()
       printf("  %s with the %s focused\n", row.command, repl ? "REPL" : "find box");
       assert(TestApp::Text(*ed) == text);
       assert(ed->Hunks().size() == 1);
-      if (row.keeps_selection) assert(ed->cursor_a == sel_a && ed->cursor_b == sel_b);
+      assert(ed->cursor_a == sel_a && ed->cursor_b == sel_b);
       assert(w.nav_back_stack.size() == 1 && w.nav_forward_stack.size() == 1);
       assert(!t.app->dap.HasBreakpoint(ed->file_target.filename, 1));
       if (repl) {
@@ -219,6 +217,68 @@ void test_app_editor_commands_gated_keys_with_field_focused()
   assert(TestApp::Text(*ed).starts_with("// hello world\n"));
 }
 REGISTER_TEST(test_app_editor_commands_gated_keys_with_field_focused);
+
+// The input layers' order is the event order: modal inputs and popups, then the
+// shortcuts, then the text fields, then the leftover keys. A key a focused
+// field doesn't use is taken last, so neither the editor's own key handling
+// (Ctrl+L, select line) nor its typing sees it.
+void test_app_input_layers_order_and_leftover_keys()
+{
+  std::vector<std::string> names;
+  for (const RedactorWindow::InputLayer &layer : RedactorWindow::InputLayers()) names.push_back(layer.name);
+  auto at = [&](const char *name) {
+    auto it = std::find(names.begin(), names.end(), name);
+    assert(it != names.end());
+    return it - names.begin();
+  };
+  assert(at("ai-edit-modal") < at("ai-edit-prompt"));
+  assert(at("ai-edit-prompt") < at("popup"));
+  assert(at("popup") < at("action-menu"));
+  assert(at("color-picker") < at("find"));
+  assert(at("lsp-code-actions") < at("agent-picker"));
+  assert(at("agent-picker") < at("shortcuts"));
+  assert(at("shortcuts") < at("dap-repl"));
+  assert(at("dap-repl") < at("agent-prompt"));
+  assert(at("search-query") < at("search-path"));
+  assert(at("search-replace") < at("plugin-modal"));
+  assert(at("roadmap-inputs") < at("field-leftover-keys"));
+  assert(at("field-leftover-keys") == (long)names.size() - 1);
+  assert(std::set<std::string>(names.begin(), names.end()).size() == names.size());
+
+  const std::string text = "hello world\nsecond line\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  Editor *ed = _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+  const BufferCurs sel_a = {0, 5}, sel_b = {0, 0};
+  ed->cursor_a = sel_a;
+  ed->cursor_b = sel_b;
+
+  // With the find box focused: Ctrl+L and typed text that it does not take.
+  assert(t.Command("editor.action.find"));
+  assert(w.TextFieldHasKeys());
+  t.Key(SDLK_L, SDL_KMOD_CTRL);
+  t.Frames(2);
+  assert(ed->cursor_a == sel_a && ed->cursor_b == sel_b);
+  assert(TestApp::Text(*ed) == text);
+
+  // Key-up and mouse events are not leftover keys.
+  SDL_Event up = {};
+  up.type = SDL_EVENT_KEY_UP;
+  assert(w.HandleFieldLeftoverKeys(up));
+  SDL_Event motion = {};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  assert(!w.HandleFieldLeftoverKeys(motion));
+
+  // With the editor focused, Ctrl+L selects the line again.
+  assert(t.Command("editor.action.find")); // closes the box
+  ed->is_focused = true;
+  assert(!w.TextFieldHasKeys());
+  assert(!w.HandleFieldLeftoverKeys(up));
+  t.Key(SDLK_L, SDL_KMOD_CTRL);
+  t.Frames(2);
+  assert(ed->cursor_a != sel_a || ed->cursor_b != sel_b);
+}
+REGISTER_TEST(test_app_input_layers_order_and_leftover_keys);
 
 #if REDACTOR_QUICKJS
 // The find bar's whole-word and regex toggles narrow the matches, an invalid
