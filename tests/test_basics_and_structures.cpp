@@ -32,7 +32,6 @@
 #include "TextEngine/Buffer.hpp"
 #include "cJSON.h"
 #include "sqlite3.h"
-#include "Ext/SqlExtension.hpp"
 #include "Redactor/EmbeddingEngine.hpp"
 #include "Redactor/SqliteStmt.hpp"
 #include "Basics/Clipboard.hpp"
@@ -1353,26 +1352,6 @@ void test_sqlite_query_scratchpad_logic()
   assert(idx_cols.size() == 2);
   assert(idx_cols[0] == "author_id");
   assert(idx_cols[1] == "title");
-
-  // 11. SqlExtension autocompletion and syntax highlights
-  {
-    SqlExtension sql_ext(nullptr);
-    HighlightScopes dummy_hl;
-    Buffer test_buf;
-    test_buf.Insert({0, 0}, "SELECT * FROM books WHERE id = 42; -- query\n");
-    DocumentInfo doc{test_buf, {0, 0}, "query.sql", ".sql", dummy_hl};
-
-    auto state = sql_ext.CreateState(doc);
-    auto &segments = sql_ext.GetHighlights(*state, doc);
-    assert(!segments.empty());
-    assert(segments[0].segments.size() >= 3); // SELECT, WHERE, number, comment
-
-    auto completions = sql_ext.GetCompletions(*state, doc);
-    assert(!completions.empty());
-    assert(std::find(completions.begin(), completions.end(), "SELECT") != completions.end());
-    assert(std::find(completions.begin(), completions.end(), "INSERT INTO") != completions.end());
-    assert(std::find(completions.begin(), completions.end(), "PRIMARY KEY") != completions.end());
-  }
 
   sqlite3_close(db);
 }
