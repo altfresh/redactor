@@ -5,6 +5,24 @@
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include <algorithm>
+
+bool SetExtensionEnabled(RedactorApp &app, const std::string &name, bool enabled)
+{
+  bool now = app.ext_host.SetPluginEnabled(name, enabled);
+  bool by_default = true;
+  for (const Ext &ext : app.ext_host.extensions) {
+    if (ext.name == name) by_default = ext.manifest.enabled;
+  }
+  // Only a choice that differs from the plugin's own setting is written down.
+  auto &on = app.config.extensions_enabled;
+  auto &off = app.config.extensions_disabled;
+  on.erase(std::remove(on.begin(), on.end(), name), on.end());
+  off.erase(std::remove(off.begin(), off.end(), name), off.end());
+  if (now != by_default) (now ? on : off).push_back(name);
+  app.SaveConfig();
+  return now;
+}
 
 void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, F32 width)
 {
@@ -41,10 +59,7 @@ void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, 
         ui.MediaText("font.ui", "Extension: " + editor.extension_name, 0xFFFFFFFF);
         ui.Spring(1.0f);
         if (ext && Button(ui, ext->is_enabled ? "Deactivate" : "Activate")) {
-          ext->is_enabled = !ext->is_enabled;
-          if (ext->is_enabled) {
-            ExtHost::MarkPanelsStale(window.app->ext_host.panels, ext->name);
-          }
+          SetExtensionEnabled(*window.app, ext->name, !ext->is_enabled);
         }
       ui.End();
       ui.SetBorder(0, 0, 0, 0x444444FF);

@@ -9,8 +9,14 @@
 #include <unordered_map>
 
 struct RedactorWindow;
+struct RedactorApp;
 struct UiBuilder;
 struct Editor;
+
+// Turns a plugin on or off and saves the choice (extensions_enabled /
+// extensions_disabled in the config), so it holds after a restart. Returns
+// whether the plugin is on afterwards: one whose script fails to load stays off.
+bool SetExtensionEnabled(RedactorApp &app, const std::string &name, bool enabled);
 
 struct ExtensionView {
   struct Readme

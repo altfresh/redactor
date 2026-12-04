@@ -438,6 +438,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Register built-in commands, then the extensions' (a plugin's command can
   // take a built-in's id over)
   RegisterBuiltinCommands(*this);
+  for (const std::string &name : this->config.extensions_enabled) this->ext_host.enabled_overrides[name] = true;
+  for (const std::string &name : this->config.extensions_disabled) this->ext_host.enabled_overrides[name] = false;
   this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
 
   extern void WireClaudeBridge(RedactorApp &app);
@@ -448,7 +450,9 @@ RedactorApp::RedactorApp(std::span<char*> args)
   WireGitHost(*this);
   // Until a window has a project: UpdateClaudeBridge then advertises the
   // active window's project root instead.
-  this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
+  if (this->config.claude_bridge) {
+    this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
+  }
 
 #ifndef REDACTOR_WEB
   // New/close/move-to-window commands. The web build has one canvas, so a second

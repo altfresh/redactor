@@ -5,6 +5,7 @@ description = "Lists the open GitHub issues of the project's repository in a sid
 author = "Community"
 main = "main.um"
 permissions = ["github"]
+enabled = false
 
 [[commands]]
 id = "githubIssues.refresh"

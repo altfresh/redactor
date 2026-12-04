@@ -39,7 +39,7 @@ constexpr size_t _FieldCount()
   else return N;
 }
 
-static_assert(_FieldCount<Config>() == 38, "a Config field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
+static_assert(_FieldCount<Config>() == 41, "a Config field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
@@ -72,6 +72,7 @@ auto _EveryFieldChanged() -> Config
   c.terminal_option_as_alt = "left";
   c.terminal_word_delimiters = ",;\u2502";
   c.agent_enabled = !d.agent_enabled;
+  c.claude_bridge = !d.claude_bridge;
   c.agent_cmd = {"my-agent", "--acp"};
   c.claude_acp_package = "@example/agent@1.2.3";
   c.agent_templates = {"Review this file.", _AWKWARD};
@@ -85,6 +86,8 @@ auto _EveryFieldChanged() -> Config
   c.sidebar_side = "right";
   c.sidebar_hidden = {};
   c.sidebar_order = {"git", "files"};
+  c.extensions_enabled = {"sqlite", "zoom"};
+  c.extensions_disabled = {"git"};
 
   c.llm.enabled = false;
   c.llm.provider = "openai";
@@ -182,9 +185,9 @@ auto _SavedKeys(const std::string &path) -> std::set<std::string>
 const std::set<std::string> _ALL_KEYS = {
   "theme", "keymap_preset", "ui_scale", "terminal_cmd", "terminal_copy_on_select", "terminal_font", "terminal_font_size", "terminal_line_height", "terminal_padding",
   "terminal_letter_spacing", "terminal_bold_is_bright", "terminal_scrollback", "terminal_cursor_style", "terminal_cursor_blink",
-  "terminal_theme", "terminal_option_as_alt", "terminal_word_delimiters", "agent_enabled", "agent_cmd", "claude_acp_package",
+  "terminal_theme", "terminal_option_as_alt", "terminal_word_delimiters", "agent_enabled", "claude_bridge", "agent_cmd", "claude_acp_package",
   "agent_templates", "font_ui", "font_code", "font_ui_bold", "font_ui_italic", "font_fallback", "vim_mode",
-  "sidebar_side", "sidebar_hidden", "sidebar_order",
+  "sidebar_side", "sidebar_hidden", "sidebar_order", "extensions_enabled", "extensions_disabled",
   "debug.enabled_contexts",
   "editor.word_wrap", "editor.auto_close_pairs", "editor.show_whitespace", "editor.indent_guides",
   "editor.spellcheck", "editor.line_numbers", "editor.minimap", "editor.sticky_scroll", "editor.breadcrumbs",

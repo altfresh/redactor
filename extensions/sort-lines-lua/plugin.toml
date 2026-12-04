@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Sorts the selected lines alphabetically (Lua port of sort-lines)"
 author = "Community"
 main = "main.lua"
+enabled = false
 
 [[commands]]
 id = "sortLinesLua.sortSelection"

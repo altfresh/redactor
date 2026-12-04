@@ -5,6 +5,7 @@ description = "SQLite database explorer, query runner, schema introspection, and
 author = "Redactor Core Team"
 main = "main.um"
 permissions = ["sqlite", "storage"]
+enabled = false
 
 [[panels]]
 id = "explorer"

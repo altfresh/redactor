@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Toggles a '// ' line comment on the current line (Lua port of comment-toggle)"
 author = "Community"
 main = "main.lua"
+enabled = false
 
 [[commands]]
 id = "commentToggleLua.toggle"

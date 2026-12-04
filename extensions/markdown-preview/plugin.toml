@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Renders the active markdown file in a sidebar panel"
 author = "Community"
 main = "main.lua"
+enabled = false
 
 [[panels]]
 id = "preview"
