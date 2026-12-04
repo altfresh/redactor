@@ -11,7 +11,9 @@
 
 struct LlmConfig
 {
-  bool enabled = true;
+  // Inline completions from the model below, asked for as one types. Off
+  // unless turned on: it needs a model server running.
+  bool enabled = false;
   std::string provider = "ollama";
   std::string endpoint = "http://localhost:11434/api/generate";
   std::string model = "qwen2.5-coder:1.5b";
@@ -140,13 +142,13 @@ struct Config
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   // Whether the Agent panel exists at all: its icon, commands and sessions.
-  // Off on Android: the agent runs as a local process (npx), and the Android
-  // app has no local agent. Enable it in redactor.toml only with a working agent.
-#if defined(__ANDROID__)
+  // Off unless turned on: the agent runs as a local process (npx), which the
+  // editor doesn't need. Enable it in redactor.toml with a working agent.
   bool agent_enabled = false;
-#else
-  bool agent_enabled = true;
-#endif
+  // Whether the IDE bridge starts with the app: a local WebSocket server Claude
+  // Code connects to (and a lock file under ~/.claude/ide/). "Reconnect IDE
+  // Bridge" starts it for the session either way.
+  bool claude_bridge = false;
   std::vector<std::string> agent_cmd;
   // The npm package (with version) `npx` runs for the built-in Claude Code agent.
   // Pinned: the adapter's behaviour changes between releases.
@@ -176,7 +178,11 @@ struct Config
   std::string sidebar_side = "left";
   // Activity bar entries left off it: built-in views by the names session.json
   // uses, extension panels by "<plugin>/<panel id>" (see SidebarEntries).
-  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "sqlite"};
+  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "sqlite", "roadmap"};
+  // Plugins turned on or off by name, over each one's own `enabled` (the
+  // Extensions view's Activate / Deactivate saves here).
+  std::vector<std::string> extensions_enabled;
+  std::vector<std::string> extensions_disabled;
   // The order of the activity bar entries named here; the rest follow in the default order.
   std::vector<std::string> sidebar_order;
   LlmConfig llm;

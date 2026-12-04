@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Commands to independently zoom the editor, file tree, terminal, and sidebar"
 author = "Redactor"
 main = "main.um"
+enabled = false
 
 [[commands]]
 id = "zoom.fileTreeIn"

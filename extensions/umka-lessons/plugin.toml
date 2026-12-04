@@ -5,6 +5,7 @@ description = "Work through an Umka course in the editor: fix each exercise, che
 author = "Community"
 main = "main.um"
 permissions = ["tasks", "storage", "files"]
+enabled = false
 
 [[commands]]
 id = "umkaLessons.start"

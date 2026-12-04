@@ -5,6 +5,7 @@ description = "Plans a stacked PR merge from a pasted PR list"
 author = "Community"
 main = "main.um"
 permissions = ["github"]
+enabled = false
 
 [[commands]]
 id = "prStack.planMerge"

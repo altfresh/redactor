@@ -469,7 +469,14 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       .manifest = std::move(*manifest),
       .last_modified = {},
     };
-    ActivatePlugin(ext, /*reload=*/false);
+    if (auto choice = enabled_overrides.find(ext.name); choice != enabled_overrides.end()) {
+      ext.is_enabled = choice->second;
+    }
+    // One that is off is only listed: no script runs and no commands are registered.
+    if (ext.is_enabled) {
+      ext.started = true;
+      ActivatePlugin(ext, /*reload=*/false);
+    }
     extensions.push_back(std::move(ext));
   }
 }
@@ -507,7 +514,7 @@ void ExtHost::ReloadSucceeded(Ext &ext)
   ReloadHosts(ext.name);
   if (!ext.load_failed) return;
   ext.load_failed = false;
-  ext.is_enabled = ext.manifest.enabled;
+  ext.is_enabled = true; // only a plugin that was on is started, so it was on
   if (command_registry) RegisterCommands(ext.manifest, command_registry);
   Doctor::LogInfo("Plugin '%s' loads now", ext.name.c_str());
 }
@@ -518,6 +525,26 @@ bool ExtHost::IsPluginEnabled(const std::string &plugin_name) const
     if (ext.name == plugin_name) return ext.is_enabled;
   }
   return true;
+}
+
+bool ExtHost::SetPluginEnabled(const std::string &plugin_name, bool enabled)
+{
+  for (auto &ext : extensions) {
+    if (ext.name != plugin_name) continue;
+    if (!enabled) {
+      ext.is_enabled = false;
+      return false;
+    }
+    if (ext.load_failed) return false; // a reload that loads turns it on (ReloadSucceeded)
+    ext.is_enabled = true;
+    if (!ext.started) {
+      ext.started = true;
+      ActivatePlugin(ext, /*reload=*/false); // turns it off again if the script fails
+    }
+    if (ext.is_enabled) MarkPanelsStale(panels, ext.name);
+    return ext.is_enabled;
+  }
+  return false;
 }
 
 ExtHost::ExtHost() = default;
@@ -700,7 +727,7 @@ void ExtHost::PumpPanelEvents(RedactorWindow *window)
 void ExtHost::PollForChanges()
 {
   for (auto &ext : extensions) {
-    if (ext.manifest.main_script.empty()) continue;
+    if (ext.manifest.main_script.empty() || !ext.started) continue;
 
     std::string script_path = JoinPath(ext.path, ext.manifest.main_script);
     auto current_mod = FS::GetFileModTime(script_path);

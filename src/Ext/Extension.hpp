@@ -81,6 +81,9 @@ struct Ext
   std::filesystem::file_time_type last_modified;
   // The script didn't come up at the last load or reload: the plugin is listed as disabled.
   bool load_failed = false;
+  // ActivatePlugin ran for it. A plugin that is off at load is only listed: its
+  // script first runs when it is turned on (SetPluginEnabled).
+  bool started = false;
 };
 
 struct CommandRegistry;
@@ -292,6 +295,13 @@ struct ExtHost
   static std::string_view PluginRuntimeName(const PluginManifest &manifest);
 
   bool IsPluginEnabled(const std::string &plugin_name) const;
+  // The user's choice for a plugin, over its manifest's `enabled`. Set before
+  // LoadDirectory (from extensions_enabled / extensions_disabled in the config).
+  std::unordered_map<std::string, bool> enabled_overrides;
+  // Turns a plugin on or off. Turning on one that hasn't run yet starts its
+  // script and registers its commands. Returns whether it is on afterwards
+  // (false for one whose script fails to load, or an unknown name).
+  bool SetPluginEnabled(const std::string &plugin_name, bool enabled);
 
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };

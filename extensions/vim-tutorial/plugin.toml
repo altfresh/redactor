@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Opens a Vim tutorial covering all of Vim mode in a new scratch buffer for practice"
 author = "Community"
 main = "main.um"
+enabled = false
 
 [[commands]]
 id = "vimTutorial.start"
