@@ -119,6 +119,10 @@ void test_app_editor_commands_gated_keys_with_field_focused()
   RedactorWindow &w = t.Window();
   assert(ed->Hunks().size() == 1);
   // The bundled plugins' shortcuts are in the table too: they must be loaded.
+  // Most bundled plugins start off, so turn these on.
+  for (const char *name : {"comment-toggle-lua", "case-transform-lua", "sqlite"}) {
+    assert(t.app->ext_host.SetPluginEnabled(name, true));
+  }
   for (const char *id : {"commentToggle.toggle", "caseTransform.upper", "caseTransform.lower", "sqlite.runQuery"}) {
     assert(t.app->commands.Get(id) != nullptr);
   }
