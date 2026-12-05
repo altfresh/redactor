@@ -212,8 +212,8 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
     ui.HideScrollbar();
     if (this->focused && ui.current) {
         if (auto *elem = ui.focus->Get(ui.current->hash)) {
-            // approximate cursor tracking
-            float cx = this->cursor * 12.0f; // rough estimate
+            // Keep the cursor in view: its x is the width of the text before it.
+            float cx = ui.res ? GetTextSize(*ui.res, "font.ui", std::string_view(buf).substr(0, cursor)).x : 0.0f;
             float viewport = elem->rect.w > 0 ? elem->rect.w : 200;
             if (-elem->scroll.x > cx) elem->scroll.x = -cx;
             else if (-elem->scroll.x + viewport < cx + 20) elem->scroll.x = -(cx + 20 - viewport);

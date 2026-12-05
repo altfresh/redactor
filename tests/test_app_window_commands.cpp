@@ -138,3 +138,38 @@ void test_app_workbench_commands_session_round_trip()
   assert(w.GetEditor()->file_target.filename == (t.workspace / "keep.txt").string());
 }
 REGISTER_TEST(test_app_workbench_commands_session_round_trip);
+
+// A long path in the file picker scrolls so the cursor stays in view: the
+// scroll follows the measured text, not a fixed width per character.
+void test_app_file_picker_long_input_keeps_cursor_visible()
+{
+  TestApp t;
+  RedactorWindow &w = t.Window();
+  assert(t.Command("workbench.action.openFilePicker"));
+  TextInput &in = w.file_picker.path_input;
+  in.buf.clear();
+  in.cursor = 0;
+  in.focused = true;
+  for (int i = 0; i < 15; i++) t.Type("abcdefghij");
+  t.Frames(3);
+  assert(in.buf.size() == 150 && in.cursor == 150);
+  // Back left from the end: the box must scroll back with the cursor.
+  for (int i = 0; i < 105; i++) t.Key(SDLK_LEFT);
+  t.Frames(3);
+  assert(in.cursor == 45);
+
+  // In layout units, as the input measured it while building the frame.
+  w.res.pack.SetFontPhase(FontPhase::LAYOUT);
+  F32 cursor_x = GetTextSize(w.res.pack, "font.ui", in.buf.substr(0, in.cursor)).x;
+  const FocusElement *box = nullptr;
+  for (auto &[hash, el] : w.focus.elements) {
+    // The input scrolls as far as its text overflows; of the elements that
+    // do (it and its parent row), it is the narrower.
+    if (el.scroll_max.x <= 0 || el.rect.w <= 0) continue;
+    if (!box || el.scroll_max.x > box->scroll_max.x || (el.scroll_max.x == box->scroll_max.x && el.rect.w < box->rect.w)) box = &el;
+  }
+  assert(box && "the input can scroll");
+  F32 shown_x = cursor_x + box->scroll.x;  // where the cursor is in the box
+  assert(shown_x >= 0 && shown_x <= box->rect.w);
+}
+REGISTER_TEST(test_app_file_picker_long_input_keeps_cursor_visible);
