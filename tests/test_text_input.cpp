@@ -117,6 +117,18 @@ void test_text_input_shift_extends_from_first_anchor()
   assert(in.buf == "ef" && in.cursor == 0 && !in.HasSelection());
 }
 
+void test_text_input_arrow_collapses_to_selection_edge()
+{
+  // Selected leftwards from 4 to 1: Right goes to 4, Left to 1, not one step.
+  TextInput in = Focused("abcdef", 4);
+  for (int i = 0; i < 3; i++) Press(in, SDLK_LEFT, SDL_KMOD_LSHIFT);
+  Press(in, SDLK_RIGHT);
+  assert(in.cursor == 4 && !in.HasSelection());
+  for (int i = 0; i < 3; i++) Press(in, SDLK_LEFT, SDL_KMOD_LSHIFT);
+  Press(in, SDLK_LEFT);
+  assert(in.cursor == 1 && !in.HasSelection());
+}
+
 void test_text_input_leaves_other_keys()
 {
   // Enter, Escape, Tab and Up/Down are the owner's (submit, close, history).
@@ -165,3 +177,4 @@ REGISTER_TEST(test_text_input_invalid_bytes_are_single_glyphs);
 REGISTER_TEST(test_text_input_shift_extends_from_first_anchor);
 REGISTER_TEST(test_text_input_leaves_other_keys);
 REGISTER_TEST(test_text_input_cut_and_paste);
+REGISTER_TEST(test_text_input_arrow_collapses_to_selection_edge);
