@@ -194,6 +194,7 @@ void test_markdown_preview_panel_draws_image()
     assert(in && "run from the checkout, where extensions/ is");
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
+  TestApp::UserConfig("extensions_enabled = [\"markdown-preview\"]");
   TestApp t({{"README.md", "# Doc\n\n![logo](img/logo.bmp)\n\nafter\n"},
              {"plugins/markdown-preview/plugin.toml", read("extensions/markdown-preview/plugin.toml")},
              {"plugins/markdown-preview/main.lua", read("extensions/markdown-preview/main.lua")}},

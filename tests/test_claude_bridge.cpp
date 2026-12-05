@@ -476,6 +476,7 @@ REGISTER_TEST(test_app_claude_selection_from_focused_window_only);
 // the PR tools' cwd) is the open project, not where the app was started from.
 void test_app_claude_workspace_is_project_root()
 {
+  TestApp::UserConfig("claude_bridge = true");
   TestApp t({{"a.txt", "alpha\n"}}, "a.txt");
   t.Frames(2);
   ClaudeBridge &bridge = t.app->claude_bridge;

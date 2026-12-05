@@ -28,6 +28,7 @@ void _MakeDatabase(const std::filesystem::path &path)
 
 void test_app_sqlite_explore_query_and_export()
 {
+  TestApp::UserConfig("extensions_enabled = [\"sqlite\"]");
   TestApp t;
   std::filesystem::path db_path = t.workspace / "data.db";
   _MakeDatabase(db_path);
@@ -96,6 +97,7 @@ REGISTER_TEST(test_app_sqlite_explore_query_and_export);
 
 void test_app_sqlite_file_association()
 {
+  TestApp::UserConfig("extensions_enabled = [\"sqlite\"]");
   TestApp t;
   std::filesystem::path db_path = t.workspace / "records.db";
   _MakeDatabase(db_path);
@@ -142,6 +144,7 @@ void test_app_sqlite_standalone_mode()
   _MakeDatabase(db_path);
 
   {
+    TestApp::UserConfig("extensions_enabled = [\"sqlite\"]");
     TestApp t({}, "", {"--sqlite", db_path.string()});
     t.Frames(3);
 
@@ -167,6 +170,7 @@ void test_app_sqlite_standalone_mode()
 
   // 2. TestApp with --sqlite without a database path
   {
+    TestApp::UserConfig("extensions_enabled = [\"sqlite\"]");
     TestApp t({}, "", {"--sqlite"});
     t.Frames(3);
 
@@ -189,6 +193,7 @@ void test_sqlite_extension_cli_and_file_association_routing()
   _MakeDatabase(db_path);
 
   {
+    TestApp::UserConfig("extensions_enabled = [\"sqlite\"]");
     TestApp t;
     OpenFile(t.Window(), db_path.string());
     t.Frames(3);
@@ -221,6 +226,7 @@ void test_sqlite_extension_cli_and_file_association_routing()
 
   // 2. Test CLI flag --sqlite db_path: routes to extension panel
   {
+    TestApp::UserConfig("extensions_enabled = [\"sqlite\"]");
     TestApp t({}, "", {"--sqlite", db_path.string()});
     t.Frames(3);
 
