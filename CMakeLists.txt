@@ -664,6 +664,7 @@ add_executable(unit_tests
   tests/test_text_input.cpp
   tests/test_focus_scrollbar.cpp
   tests/test_layout_fit.cpp
+  tests/test_ui_builder.cpp
   tests/test_vim_engine.cpp
   tests/test_vim_keys.cpp
   tests/test_review_hunks.cpp

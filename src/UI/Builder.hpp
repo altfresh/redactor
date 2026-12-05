@@ -152,6 +152,16 @@ struct UiBuilder
   UiArena *arena = nullptr;
   UiArena owned_arena;
   UiBuilderElement *current = nullptr;
+  // Begin/End bookkeeping: how many elements are open (the root included),
+  // and the mismatches seen, which are recovered from rather than crashing
+  // or dropping what was built (see Unbalanced()).
+  int open_depth = 0;
+  int stray_ends = 0;    // an End() with nothing open
+  int reopened_root = 0; // a Begin after the root was closed: added to the root
+
+  // Whether this frame's Begin/End calls didn't pair up, once the root is
+  // closed (open_depth 0).
+  bool Unbalanced() const { return open_depth != 0 || stray_ends != 0 || reopened_root != 0; }
 
   UiBuilder() = default;
   ~UiBuilder() = default;

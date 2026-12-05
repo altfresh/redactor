@@ -118,6 +118,9 @@ UiBuilder::UiBuilder(UiBuilder &&other) noexcept
     arena(other.arena == &other.owned_arena ? nullptr : other.arena),
     owned_arena(std::move(other.owned_arena)),
     current(other.current),
+    open_depth(other.open_depth),
+    stray_ends(other.stray_ends),
+    reopened_root(other.reopened_root),
     id_scope(other.id_scope),
     wrap_width(other.wrap_width),
     markdown_docs(std::move(other.markdown_docs))
@@ -140,6 +143,9 @@ UiBuilder &UiBuilder::operator=(UiBuilder &&other) noexcept
     owned_arena = std::move(other.owned_arena);
     arena = (other.arena == &other.owned_arena) ? &owned_arena : other.arena;
     current = other.current;
+    open_depth = other.open_depth;
+    stray_ends = other.stray_ends;
+    reopened_root = other.reopened_root;
     id_scope = other.id_scope;
     wrap_width = other.wrap_width;
     markdown_docs = std::move(other.markdown_docs);
@@ -180,6 +186,14 @@ UiBuilderElement *AllocElement(UiArena *arena)
 
 UiBuilderElement *EnterElement(UiBuilder *builder)
 {
+  if (builder->current == nullptr && builder->result.root != nullptr) {
+    // The root was closed already: going on would replace it, losing all
+    // that was built. Add to the root instead.
+    builder->reopened_root++;
+    builder->current = builder->result.root;
+    builder->open_depth = 1;
+  }
+  builder->open_depth++;
   UiBuilderElement *element = AllocElement(builder->GetArena());
   if (builder->current != nullptr) {
     element->parent = builder->current;
@@ -210,7 +224,11 @@ UiBuilderElement *EnterElement(UiBuilder *builder)
 
 void ExitElement(UiBuilder *builder)
 {
-  assert(builder->current != nullptr);
+  if (builder->current == nullptr) {
+    builder->stray_ends++;
+    return;
+  }
+  builder->open_depth--;
   builder->current = builder->current->parent;
 }
 
