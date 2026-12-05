@@ -625,3 +625,102 @@ void test_declarative_inputs_with_same_placeholder_focus_separately()
   assert(state.focused_input_id == "second");
 }
 REGISTER_TEST(test_declarative_inputs_with_same_placeholder_focus_separately);
+
+// Frames of a plugin UI: `make` builds the tree afresh each frame, as a plugin does.
+struct _PluginFrames
+{
+  ResourcePack *res;
+  FocusManager focus = FocusManager::Create();
+  DeclarativeUiState state;
+
+  void Frame(const DeclarativeWidget &root)
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&this->focus, this->res, 400.0f, 400.0f);
+    DeclarativeUiRenderer::Render(ui, root, &this->state);
+    ui.End();
+    UiBuilderResult done = ui.Leak();
+  }
+
+  U64 FirstChildHash(const DeclarativeWidget &root)
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&this->focus, this->res, 400.0f, 400.0f);
+    DeclarativeUiRenderer::Render(ui, root, &this->state);
+    ui.End();
+    U64 hash = ui.result.root->child->child->hash;
+    UiBuilderResult done = ui.Leak();
+    return hash;
+  }
+
+  bool Type(const char *text)
+  {
+    SDL_Event e = {};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = text;
+    return this->state.HandleEvent(e);
+  }
+};
+
+static ResourcePack &_UiFontPack()
+{
+  static ResLoader loader = [] {
+    assert(TTF_Init());
+    ResLoader l = ResLoader::Create();
+    l.AddFont("font.ui", "assets/uifont.ttf", 20);
+    l.Load(nullptr);
+    return l;
+  }();
+  return loader.pack;
+}
+
+void test_declarative_input_keeps_typed_text_and_focus_across_renders()
+{
+  _PluginFrames f{&_UiFontPack()};
+  std::vector<std::string> changes;
+  auto tree = [&](const char *value) {
+    return DeclarativeWidget::Column({
+      DeclarativeWidget::TextInput("name", "Name", value,
+        [&](const std::string &id, const std::string &text) { changes.push_back(id + "=" + text); }),
+    });
+  };
+
+  // Click to focus (the click lands left of the text), then type.
+  U64 hash = f.FirstChildHash(tree("ab"));
+  f.focus.clicked_element_hash = f.focus.pressed_element_hash = hash;
+  f.focus.click_count = 1;
+  f.Frame(tree("ab"));
+  f.focus.clicked_element_hash = f.focus.pressed_element_hash = 0;
+  f.focus.click_count = 0;
+  assert(f.state.HasFocus());
+  assert(f.Type("c"));
+
+  // The plugin re-renders with its stale initial value: the typed text and
+  // the focus stay, and the plugin hears about the change.
+  f.Frame(tree("ab"));
+  f.Frame(tree("ab"));
+  assert(f.state.GetText("name") == "cab");
+  assert(f.state.HasFocus() && f.state.focused_input_id == "name");
+  assert(!changes.empty() && changes.back() == "name=cab");
+}
+REGISTER_TEST(test_declarative_input_keeps_typed_text_and_focus_across_renders);
+
+void test_declarative_removed_input_stops_taking_keys()
+{
+  _PluginFrames f{&_UiFontPack()};
+  DeclarativeWidget with = DeclarativeWidget::Column({DeclarativeWidget::TextInput("q", "Search")});
+  DeclarativeWidget without = DeclarativeWidget::Column({DeclarativeWidget::Text("done")});
+
+  U64 hash = f.FirstChildHash(with);
+  f.focus.clicked_element_hash = f.focus.pressed_element_hash = hash;
+  f.focus.click_count = 1;
+  f.Frame(with);
+  f.focus.clicked_element_hash = f.focus.pressed_element_hash = 0;
+  f.focus.click_count = 0;
+  assert(f.state.HasFocus());
+
+  // The plugin drops the input: keys must reach the editor again, not a
+  // field nobody can see.
+  f.Frame(without);
+  assert(!f.state.HasFocus());
+  assert(!f.Type("x"));
+}
+REGISTER_TEST(test_declarative_removed_input_stops_taking_keys);

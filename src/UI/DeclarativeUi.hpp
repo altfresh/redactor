@@ -91,6 +91,8 @@ struct DeclarativeUiState {
   std::unordered_map<std::string, TextInput> text_inputs;
   std::unordered_set<std::string> initialized_inputs;
   std::string focused_input_id;
+  std::unordered_set<std::string> rendered_inputs; // by the last Render
+  std::unordered_map<std::string, std::string> reported_values; // last text passed to on_change
   std::function<void(const std::string &id)> on_submit = nullptr;
 
   TextInput *GetTextInput(const std::string &id);
@@ -105,7 +107,9 @@ struct DeclarativeUiState {
 class DeclarativeUiRenderer {
 public:
   static constexpr int MAX_NESTING_DEPTH = 64;
+  // Renders a whole tree; a focused input missing from it loses focus.
   static void Render(UiBuilder &ui, const DeclarativeWidget &widget, DeclarativeUiState *state = nullptr, int depth = 0);
+  static void RenderWidget(UiBuilder &ui, const DeclarativeWidget &widget, DeclarativeUiState *state, int depth);
 
   // Parse Umka / DSL markup into DeclarativeWidget tree
   static DeclarativeWidget ParseDSL(const std::string &dsl_script);
