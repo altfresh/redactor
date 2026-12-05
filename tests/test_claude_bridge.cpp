@@ -456,6 +456,8 @@ void test_app_claude_selection_from_focused_window_only()
     t.Send(e);
   };
   focus(0);
+  // The bridge is off by default (claude_bridge in the config): start it.
+  assert(t.app->claude_bridge.Start(t.workspace.string(), 0));
   TestClaudeClient client;
   assert(client.Connect(t.app->claude_bridge));
   t.Frames(10);
