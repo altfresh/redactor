@@ -584,3 +584,44 @@ void test_markdown_layout_cache_reuses_unchanged_documents()
   assert(LayoutMarkdownRuns() == runs);
 }
 REGISTER_TEST(test_markdown_layout_cache_reuses_unchanged_documents);
+
+// Plugin text inputs are told apart by their ids, not their placeholders:
+// two with the same (or no) placeholder used to share one element, so a
+// click on one focused both.
+void test_declarative_inputs_with_same_placeholder_focus_separately()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  DeclarativeWidget root = DeclarativeWidget::Column({
+    DeclarativeWidget::TextInput("first", "Name"),
+    DeclarativeWidget::TextInput("second", "Name"),
+  });
+  DeclarativeUiState state;
+  FocusManager focus = FocusManager::Create();
+
+  auto frame = [&]() -> std::vector<U64> {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 400.0f, 400.0f);
+    DeclarativeUiRenderer::Render(ui, root, &state);
+    ui.End();
+    std::vector<U64> hashes;
+    UiBuilderElement *column = ui.result.root->child;
+    for (UiBuilderElement *c = column->child; c; c = c->next) hashes.push_back(c->hash);
+    UiBuilderResult done = ui.Leak();
+    return hashes;
+  };
+
+  std::vector<U64> hashes = frame();
+  assert(hashes.size() == 2 && hashes[0] != 0 && hashes[0] != hashes[1]);
+
+  focus.clicked_element_hash = focus.pressed_element_hash = hashes[1];
+  focus.click_count = 1;
+  frame();
+  assert(!state.GetTextInput("first")->focused);
+  assert(state.GetTextInput("second")->focused);
+  assert(state.focused_input_id == "second");
+}
+REGISTER_TEST(test_declarative_inputs_with_same_placeholder_focus_separately);

@@ -137,12 +137,12 @@ bool TextInput::HandleEvent(SDL_Event &event)
   return false;
 }
 
-bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
+bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand, const char *id)
 {
   Clamp();
 
   ui.BeginRow();
-    ui.SetID(placeholder);
+    ui.SetID(id && *id ? id : placeholder);
     ui.SetInteractive(true);
     if (expand) {
       ui.SetDims(ui.DimProp(1), ui.DimAuto());

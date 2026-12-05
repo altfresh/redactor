@@ -284,7 +284,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
 
         std::string prev_val = input.buf;
         const char *ph = w.placeholder.empty() ? "" : w.placeholder.c_str();
-        input.Render(ui, ph, true);
+        input.Render(ui, ph, true, w.id.c_str());
 
         if (input.focused) {
           state->focused_input_id = w.id;
