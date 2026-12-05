@@ -89,7 +89,7 @@ auto _EveryFieldChanged() -> Config
   c.extensions_enabled = {"sqlite", "zoom"};
   c.extensions_disabled = {"git"};
 
-  c.llm.enabled = false;
+  c.llm.enabled = !d.llm.enabled;
   c.llm.provider = "openai";
   c.llm.endpoint = "https://example.com/v1";
   c.llm.model = "m-7b";

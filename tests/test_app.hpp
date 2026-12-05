@@ -7,6 +7,7 @@
 
 #include "test_common.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/Paths.hpp"
 #include "Redactor/RedactorApp.hpp"
 #include "Redactor/RedactorWindow.hpp"
 #include "TextEngine/Editor.hpp"
@@ -59,6 +60,16 @@ struct TestApp
     if (!is_project) printf("project root: %s\n", GetProjectRoot(this->Window()).c_str());
     assert(is_project && "the app must work in the scratch workspace, never the checkout");
     if (!open.empty()) OpenFile(this->Window(), (this->workspace / open).string());
+  }
+
+  // Writes the user's redactor.toml (in the test's own HOME) for the next
+  // TestApp to load, e.g. to turn on a feature or plugin that is off by default:
+  // "agent_enabled = true" or "extensions_enabled = [\"sqlite\"]".
+  static void UserConfig(const std::string &toml)
+  {
+    std::filesystem::path config = Paths::UserConfigFile();
+    std::filesystem::create_directories(config.parent_path());
+    std::ofstream(config, std::ios::binary) << toml << "\n";
   }
 
   RedactorWindow &Window(size_t index = 0)

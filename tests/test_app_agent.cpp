@@ -58,6 +58,7 @@ std::string _Said(const AgentView &view, AcpEntryKind kind)
 
 void test_app_agent_prompt_and_reply()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "hello there");
@@ -71,6 +72,7 @@ REGISTER_TEST(test_app_agent_prompt_and_reply);
 // A reply in markdown is drawn as such (headings, lists, code, a table).
 void test_app_agent_markdown_reply_draws()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "markdown please");
@@ -84,6 +86,7 @@ REGISTER_TEST(test_app_agent_markdown_reply_draws);
 // The agent changes a file the editor has open: the tab shows its change.
 void test_app_agent_edit_reaches_open_tab()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
   Editor *editor = t.ActiveEditor();
@@ -100,6 +103,7 @@ REGISTER_TEST(test_app_agent_edit_reaches_open_tab);
 // pushed the first edit down. Line 2 is where the file now first differs.
 void test_app_agent_turn_changes_open_at_changed_line()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\ngamma\ndelta\n"}, {"other.txt", "x\n"}}, "other.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "two edits please");
@@ -126,6 +130,7 @@ REGISTER_TEST(test_app_agent_turn_changes_open_at_changed_line);
 // The agent asks before running a command; the answer gets back to it.
 void test_app_agent_permission_answered()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "perm please");
@@ -140,6 +145,7 @@ REGISTER_TEST(test_app_agent_permission_answered);
 // A turn left running (a command, a subagent, a plan) draws, and can be stopped.
 void test_app_agent_running_turn_and_cancel()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "run the tests");
@@ -155,6 +161,7 @@ REGISTER_TEST(test_app_agent_running_turn_and_cancel);
 // closes on Escape; and a second tab runs its own session.
 void test_app_agent_pickers_and_tabs()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "markdown please");
@@ -199,6 +206,7 @@ REGISTER_TEST(test_app_agent_pickers_and_tabs);
 // A long command is cut to its first lines in its card until unfolded.
 void test_app_agent_long_command_folds()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "long command");
@@ -220,6 +228,7 @@ REGISTER_TEST(test_app_agent_long_command_folds);
 // narrow panel are rows of "More" instead, and come back when it's wider.
 void test_app_agent_option_chips_overflow_to_more()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   RedactorWindow &w = t.Window();
@@ -252,6 +261,7 @@ REGISTER_TEST(test_app_agent_option_chips_overflow_to_more);
 // The agent refusing a prompt is reported, and the panel goes on.
 void test_app_agent_prompt_refused()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "fail now");
@@ -267,6 +277,7 @@ REGISTER_TEST(test_app_agent_prompt_refused);
 // An agent that crashes mid-turn is restarted, with its session reopened.
 void test_app_agent_crash_restarts_and_resumes()
 {
+  TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "crash now");

@@ -59,7 +59,7 @@ struct Lessons
   {
     bool found = false;
     for (Ext &ext : t.app->ext_host.extensions) {
-      if (ext.name == "umka-lessons") found = ext.is_enabled;  // on by default
+      if (ext.name == "umka-lessons") found = ext.is_enabled;  // turned on in the user config
     }
     assert(found);
     RedactorWindow &w = t.Window();
@@ -131,6 +131,7 @@ TestApp::Files CourseFiles()
 // exercise still marked "I AM NOT DONE" is not run.
 void test_lessons_show_course_and_hold_unfinished_exercises()
 {
+  TestApp::UserConfig("extensions_enabled = [\"umka-lessons\"]");
   TestApp t(CourseFiles());
   Lessons lessons(t);
   assert(lessons.Says("0 of 4 done"));
@@ -157,6 +158,7 @@ REGISTER_TEST(test_lessons_show_course_and_hold_unfinished_exercises);
 // to the program; a regex exercise needs every pattern.
 void test_lessons_check_exercises()
 {
+  TestApp::UserConfig("extensions_enabled = [\"umka-lessons\"]");
   TestApp t(CourseFiles());
   Lessons lessons(t);
 
@@ -208,6 +210,7 @@ REGISTER_TEST(test_lessons_check_exercises);
 // stopped after the time limit, not left running.
 void test_lessons_check_on_save_and_time_limit()
 {
+  TestApp::UserConfig("extensions_enabled = [\"umka-lessons\"]");
   TestApp t(CourseFiles());
   Lessons lessons(t);
 
@@ -234,6 +237,7 @@ REGISTER_TEST(test_lessons_check_on_save_and_time_limit);
 // progress is read back when the course loads again.
 void test_lessons_explain_solution_and_progress()
 {
+  TestApp::UserConfig("extensions_enabled = [\"umka-lessons\"]");
   TestApp t(CourseFiles());
   Lessons lessons(t);
   WriteFile(t.workspace / ".redactor/plugins/umka-lessons/progress.txt", "02_double\n03_words\n");
@@ -256,6 +260,7 @@ REGISTER_TEST(test_lessons_explain_solution_and_progress);
 // Not a course folder: the panel says what to do instead of failing.
 void test_lessons_without_a_course()
 {
+  TestApp::UserConfig("extensions_enabled = [\"umka-lessons\"]");
   TestApp t({{"readme.txt", "no course here\n"}});
   Lessons lessons(t);
   assert(lessons.Says("Open the folder of an Umka course"));
@@ -282,6 +287,7 @@ void test_lessons_start_the_bundled_course()
   ScriptHost::SetCourseDirs((base / "bundled").string(), (base / "courses").string());
 
   {
+    TestApp::UserConfig("extensions_enabled = [\"umka-lessons\"]");
     TestApp t({{"readme.txt", "no course here\n"}});
     Lessons lessons(t);
     assert(lessons.Says("Open the folder of an Umka course"));

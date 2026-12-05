@@ -122,6 +122,7 @@ void test_bundled_plugin_commands_registered()
 {
   ExtHost host;
   CommandRegistry registry;
+  host.enabled_overrides["vim-tutorial"] = true; // off by default
   host.LoadDirectoryWithRegistry("extensions", &registry);
 
   const Command *sort = registry.Get("sortLines.sortSelection");
@@ -1030,6 +1031,8 @@ void test_shipped_example_plugins_load_and_run()
   assert(std::filesystem::exists(extensions_dir / "comment-toggle-lua" / "main.lua"));
 
   ExtHost host;
+  // Off by default: turned on as a user would.
+  for (const char *name : {"sort-lines-lua", "comment-toggle-lua", "zoom"}) host.enabled_overrides[name] = true;
   host.LoadDirectory(extensions_dir.string());
 
   // sort-lines: select all three lines, sort ascending.
@@ -1762,9 +1765,9 @@ void test_js_plugin_disabled_command_is_ignored()
   ExtHost host;
   host.LoadDirectory(root.string());
 
-  assert(host.js_runners.count("off-js") == 1);
+  // A plugin that is off is only listed: its script never starts.
+  assert(host.js_runners.count("off-js") == 0);
   assert(!host.ExecuteCommand("off-js.mark"));
-  assert(host.js_runners["off-js"]->GetGlobalString("marker").empty());
 
   std::filesystem::remove_all(root);
 }
@@ -1921,7 +1924,7 @@ void test_config_loads_string_settings()
            "font_ui = \"ui.ttf\"\nfont_code = \"code.ttf\"\n"
            "font_ui_bold = \"bold.ttf\"\nfont_ui_italic = \"italic.ttf\"\n"
            "font_fallback = [\"a.ttf\", \"b.ttf\"]\n"
-           "terminal_cmd = [\"zsh\", \"-l\"]\nagent_cmd = [\"agent\"]\nclaude_acp_package = \"pkg@1\"\n"
+           "terminal_cmd = [\"zsh\", \"-l\"]\nagent_enabled = true\nagent_cmd = [\"agent\"]\nclaude_acp_package = \"pkg@1\"\n"
            "agent_templates = [\"review\", \"write tests\"]\n"
            "[debug]\nenabled_contexts = [\"LSP\"]\n"
            "[lsp.ra]\ncommand = [\"rust-analyzer\"]\nextensions = [\".rs\"]\nroot_markers = [\"Cargo.toml\"]\n"
@@ -2001,11 +2004,11 @@ void test_config_user_file_over_defaults()
   assert(saved.find("tab_size = 8") != std::string::npos);
   assert(saved.find("terminal_cmd = []") != std::string::npos);
   assert(saved.find("agent_enabled") == std::string::npos);
-  changed.agent_enabled = false;
+  changed.agent_enabled = true;
   assert(changed.Save(user_path, defaults));
-  assert(FS::ReadRawFileString(user_path)->find("agent_enabled = false") != std::string::npos);
-  Config agent_off = defaults;
-  assert(defaults.agent_enabled && !Config::LoadOver(agent_off, user_path) && !agent_off.agent_enabled);
+  assert(FS::ReadRawFileString(user_path)->find("agent_enabled = true") != std::string::npos);
+  Config agent_on = defaults;
+  assert(!defaults.agent_enabled && !Config::LoadOver(agent_on, user_path) && agent_on.agent_enabled);
   assert(saved.find("ui_scale") == std::string::npos);
   assert(saved.find("font_ui") == std::string::npos);
   assert(saved.find("enabled_contexts") == std::string::npos);
@@ -2301,7 +2304,8 @@ void test_plugin_command_registry_is_enabled()
   }
   assert(!found);
 
-  host.extensions[0].is_enabled = true;
+  // Turning it on starts its script and registers its commands.
+  assert(host.SetPluginEnabled("test-dis", true));
   matches = registry.FindMatching("", dummy_ctx);
   found = false;
   for (const auto *cmd : matches) {
