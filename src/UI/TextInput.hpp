@@ -20,5 +20,7 @@ struct TextInput {
   
   // Render the text input. Call this inside your view.
   // Returns true if the input was clicked in this frame.
-  bool Render(UiBuilder &ui, const char *placeholder = "", bool expand = true);
+  // `id` names its element (for hover, clicks, focus); without one the
+  // placeholder does, so two inputs with the same placeholder need ids.
+  bool Render(UiBuilder &ui, const char *placeholder = "", bool expand = true, const char *id = nullptr);
 };
