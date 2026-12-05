@@ -1493,6 +1493,14 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
     ui.End();
   ui.End();
+  if (ui.Unbalanced()) {
+    static bool reported = false;
+    if (!reported) {
+      reported = true;
+      Doctor::LogError("UI: Begin/End calls don't pair up (open %d, stray End %d, reopened root %d)",
+                       ui.open_depth, ui.stray_ends, ui.reopened_root);
+    }
+  }
 
   this->focus.clicked_element_hash = 0;
   RenderFrame(*this, ui);
