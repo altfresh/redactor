@@ -43,13 +43,15 @@ struct FocusManager
   // What GetOrCreate(0) hands out: an element without an ID (hash 0) isn't
   // kept, so Get(0) finds nothing (0 means "none" in the hashes below).
   FocusElement untracked = {};
-  I32 mouse_x;
-  I32 mouse_y;
+  I32 mouse_x = 0;
+  I32 mouse_y = 0;
 
-  U64 hovered_element_hash;
-  U64 focused_element_hash;
-  U64 clicked_element_hash;
-  U64 pressed_element_hash;
+  // 0 is "none", so an element without an ID (hash 0) is never hovered,
+  // focused, clicked or pressed.
+  U64 hovered_element_hash = 0;
+  U64 focused_element_hash = 0;
+  U64 clicked_element_hash = 0;
+  U64 pressed_element_hash = 0;
   int click_count = 0;
   bool mouse_down = false;
   // Whether the left button is held, from this window's press to its release

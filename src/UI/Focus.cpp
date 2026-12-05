@@ -225,20 +225,20 @@ auto FocusManager::Get(U64 hash) -> FocusElement*
 
 bool FocusManager::IsHovered(U64 hash)
 {
-  return hovered_element_hash == hash;
+  return hash != 0 && hovered_element_hash == hash;
 }
 
 bool FocusManager::IsFocused(U64 hash)
 {
-  return focused_element_hash == hash;
+  return hash != 0 && focused_element_hash == hash;
 }
 
 bool FocusManager::IsClicked(U64 hash)
 {
-  return clicked_element_hash == hash;
+  return hash != 0 && clicked_element_hash == hash;
 }
 
 bool FocusManager::IsPressed(U64 hash)
 {
-  return pressed_element_hash == hash;
+  return hash != 0 && pressed_element_hash == hash;
 }

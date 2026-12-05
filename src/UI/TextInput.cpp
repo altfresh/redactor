@@ -1,116 +1,145 @@
 #include "TextInput.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Basics/Clipboard.hpp"
+#include "Basics/Utf8.hpp"
 #include <cstring>
 #include <algorithm>
+
+// Glyph boundaries (Utf8's rule: a byte that isn't UTF-8 is a glyph of its
+// own), so the cursor never lands inside a multi-byte character.
+static size_t NextGlyph(const std::string &s, size_t i)
+{
+  if (i >= s.size()) return s.size();
+  return i + Utf8::GlyphLengthIn(s.data() + i, s.size() - i);
+}
+
+static size_t PrevGlyph(const std::string &s, size_t i)
+{
+  size_t at = 0, prev = 0;
+  while (at < i && at < s.size()) {
+    prev = at;
+    at = NextGlyph(s, at);
+  }
+  return prev;
+}
+
+// The glyph boundary at or before i (and never past the end).
+static size_t SnapToGlyph(const std::string &s, size_t i)
+{
+  if (i >= s.size()) return s.size();
+  size_t at = 0;
+  while (true) {
+    size_t next = NextGlyph(s, at);
+    if (next > i) return at;
+    at = next;
+  }
+}
+
+// UTF-8 bytes count, so a double click selects "příliš" whole.
+static bool IsWordByte(char c)
+{
+  unsigned char u = (unsigned char)c;
+  return u >= 0x80 || isalnum(u) || u == '_';
+}
+
+// The callers write buf directly, so cursor and sel_start may be stale.
+void TextInput::Clamp()
+{
+  cursor = SnapToGlyph(buf, cursor);
+  if (sel_start != (size_t)-1) sel_start = SnapToGlyph(buf, sel_start);
+}
+
+bool TextInput::HasSelection() const
+{
+  return sel_start != (size_t)-1 && sel_start != cursor;
+}
+
+void TextInput::DeleteSelection()
+{
+  if (HasSelection()) {
+    size_t a = std::min(sel_start, cursor);
+    size_t b = std::max(sel_start, cursor);
+    buf.erase(a, b - a);
+    cursor = a;
+  }
+  sel_start = (size_t)-1;
+}
 
 bool TextInput::HandleEvent(SDL_Event &event)
 {
   if (!focused) return false;
+  Clamp();
 
   if (event.type == SDL_EVENT_TEXT_INPUT) {
-    if (sel_start != (size_t)-1) {
-      if (sel_start != cursor) {
-        size_t a = std::min(sel_start, cursor);
-        size_t b = std::max(sel_start, cursor);
-        buf.erase(a, b - a);
-        cursor = a;
-      }
-      sel_start = (size_t)-1;
-    }
+    DeleteSelection();
     buf.insert(cursor, event.text.text);
     cursor += strlen(event.text.text);
     return true;
   }
-  
-  if (event.type == SDL_EVENT_KEY_DOWN) {
-    auto key = event.key.key;
-    bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
 
-    bool ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+  if (event.type != SDL_EVENT_KEY_DOWN) return false;
 
-    if (ctrl) {
-      if (key == SDLK_A) {
-        sel_start = 0;
-        cursor = buf.size();
-        return true;
-      }
-      if (key == SDLK_C || key == SDLK_X) {
-        if (sel_start != (size_t)-1 && sel_start != cursor) {
-          size_t a = std::min(sel_start, cursor);
-          size_t b = std::max(sel_start, cursor);
-          std::string selected = buf.substr(a, b - a);
-          SDL_SetClipboardText(selected.c_str());
-          if (key == SDLK_X) {
-            buf.erase(a, b - a);
-            cursor = a;
-            sel_start = (size_t)-1;
-          }
-        }
-        return true;
-      }
-      if (key == SDLK_V) {
-        std::string cb = Clipboard::GetText();
-        if (!cb.empty()) {
-          if (sel_start != (size_t)-1 && sel_start != cursor) {
-            size_t a = std::min(sel_start, cursor);
-            size_t b = std::max(sel_start, cursor);
-            buf.erase(a, b - a);
-            cursor = a;
-            sel_start = (size_t)-1;
-          }
-          buf.insert(cursor, cb);
-          cursor += cb.size();
-        }
-        return true;
-      }
-    }
+  auto key = event.key.key;
+  bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+  bool ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
 
-    if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_HOME || key == SDLK_END) {
-      if (shift && sel_start == (size_t)-1) sel_start = cursor;
-      if (!shift) sel_start = (size_t)-1;
-    }
-
-    if (key == SDLK_LEFT) {
-      if (cursor > 0) cursor--;
-      return true;
-    } else if (key == SDLK_RIGHT) {
-      if (cursor < buf.size()) cursor++;
-      return true;
-    } else if (key == SDLK_HOME) {
-      cursor = 0;
-      return true;
-    } else if (key == SDLK_END) {
+  if (ctrl) {
+    if (key == SDLK_A) {
+      sel_start = 0;
       cursor = buf.size();
       return true;
-    } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
-      if (sel_start != (size_t)-1 && sel_start != cursor) {
+    }
+    if (key == SDLK_C || key == SDLK_X) {
+      if (HasSelection()) {
         size_t a = std::min(sel_start, cursor);
         size_t b = std::max(sel_start, cursor);
-        buf.erase(a, b - a);
-        cursor = a;
-        sel_start = (size_t)-1;
-        return true;
-      }
-      if (key == SDLK_BACKSPACE) {
-        if (cursor > 0) {
-          cursor--;
-          buf.erase(cursor, 1);
-        }
-      } else {
-        if (cursor < buf.size()) {
-          buf.erase(cursor, 1);
-        }
+        SDL_SetClipboardText(buf.substr(a, b - a).c_str());
+        if (key == SDLK_X) DeleteSelection();
       }
       return true;
     }
+    if (key == SDLK_V) {
+      std::string cb = Clipboard::GetText();
+      if (!cb.empty()) {
+        DeleteSelection();
+        buf.insert(cursor, cb);
+        cursor += cb.size();
+      }
+      return true;
+    }
+  }
+
+  if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_HOME || key == SDLK_END) {
+    if (shift && sel_start == (size_t)-1) sel_start = cursor;
+    if (!shift) sel_start = (size_t)-1;
+    if (key == SDLK_LEFT) cursor = PrevGlyph(buf, cursor);
+    else if (key == SDLK_RIGHT) cursor = NextGlyph(buf, cursor);
+    else if (key == SDLK_HOME) cursor = 0;
+    else cursor = buf.size();
+    return true;
+  }
+
+  if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
+    if (HasSelection()) {
+      DeleteSelection();
+      return true;
+    }
+    sel_start = (size_t)-1;
+    if (key == SDLK_BACKSPACE) {
+      size_t prev = PrevGlyph(buf, cursor);
+      buf.erase(prev, cursor - prev);
+      cursor = prev;
+    } else {
+      buf.erase(cursor, NextGlyph(buf, cursor) - cursor);
+    }
+    return true;
   }
   return false;
 }
 
 bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
 {
-  if (cursor > buf.size()) cursor = buf.size();
+  Clamp();
 
   ui.BeginRow();
     ui.SetID(placeholder);
@@ -143,22 +172,23 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
       size_t target_cursor = 0;
       if (local_x > 0) {
         float closest_dist = 1e9;
-        for (size_t i = 0; i <= buf.size(); i++) {
+        for (size_t i = 0; ; i = NextGlyph(buf, i)) {
           float w = GetTextSize(*ui.res, "font.ui", buf.substr(0, i)).x;
           float dist = std::abs(w - local_x);
           if (dist < closest_dist) {
             closest_dist = dist;
             target_cursor = i;
           }
+          if (i >= buf.size()) break;
         }
       }
 
       int clicks = ui.GetClicks();
       if (clicked && clicks == 2) {
         int start = target_cursor;
-        while (start > 0 && isalnum(buf[start - 1])) start--;
+        while (start > 0 && IsWordByte(buf[start - 1])) start--;
         int end = target_cursor;
-        while (end < (int)buf.size() && isalnum(buf[end])) end++;
+        while (end < (int)buf.size() && IsWordByte(buf[end])) end++;
         sel_start = start;
         cursor = end;
       } else if (clicked && clicks >= 3) {

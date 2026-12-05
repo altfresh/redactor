@@ -10,6 +10,11 @@ struct TextInput {
   size_t sel_start = (size_t)-1;
   bool focused = false;
 
+  bool HasSelection() const;
+  void DeleteSelection();
+  // Snaps cursor and sel_start to glyph boundaries inside buf.
+  void Clamp();
+
   // Returns true if the event was consumed by the text input.
   bool HandleEvent(SDL_Event &event);
   
