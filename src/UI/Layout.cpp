@@ -31,6 +31,18 @@ void FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size)
   }
 }
 
+// Clamps every size to its min and max; a clamped one stops flexing
+// (proportion 0). Whether any was clamped.
+static bool ClampSizesToMinMax(FlexDimension *dimensions, UZ count)
+{
+  bool clamped = false;
+  for (UZ i = 0; i < count; i++) {
+    if (dimensions[i].size < dimensions[i].min_size || dimensions[i].size > dimensions[i].max_size) clamped = true;
+  }
+  FitSizesToMinMax(dimensions, count);
+  return clamped;
+}
+
 void FitSizesToMinMax(FlexDimension *dimensions, UZ count)
 {
   for (UZ i = 0; i < count; i++) {
@@ -44,11 +56,15 @@ void FitSizesToMinMax(FlexDimension *dimensions, UZ count)
   }
 }
 
+// Shares `size` out by proportion, then again among the ones still flexing
+// each time one hits its min or max, until none does. Each round fixes at
+// least one more, so `count` rounds are enough.
 void FitLayoutDimensions(FlexDimension *dimensions, UZ count, F32 size)
 {
   FitProportionsToSize(dimensions, count, size);
-  FitSizesToMinMax(dimensions, count);
-  FitProportionsToSize(dimensions, count, size);
+  for (UZ round = 0; round <= count && ClampSizesToMinMax(dimensions, count); round++) {
+    FitProportionsToSize(dimensions, count, size);
+  }
 }
 
 F32 CalculateAutoSize(FlexDimension *dimensions, UZ count)
@@ -62,7 +78,7 @@ F32 CalculateAutoSize(FlexDimension *dimensions, UZ count)
   return total_size_taken;
 }
 
-F32 Calculatemax_size(FlexDimension *dimensions, UZ count)
+F32 CalculateMaxSize(FlexDimension *dimensions, UZ count)
 {
   F32 max_size = LAYOUT_DIMENSION_MIN;
   for (UZ i = 0; i < count; i++) {
