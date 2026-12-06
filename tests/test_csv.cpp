@@ -317,7 +317,7 @@ void test_csv_edits_rows_and_columns()
   assert(Edited(t, ins_rows(1, 1)) == "a,b,c\n,,\n1,2,3\n4,5,6\n");
   assert(Edited(t, ins_rows(3, 2)) == "a,b,c\n1,2,3\n4,5,6\n,,\n,,\n");
   assert(Edited(t, del_rows(1, 1)) == "a,b,c\n4,5,6\n");
-  assert(Edited(t, del_rows(0, 3)) == "\n");                                // the final line break stays
+  assert(Edited(t, del_rows(0, 3)) == "");                                // every row: nothing left
   assert(Edited(t, ins_cols(1, 1)) == "a,,b,c\n1,,2,3\n4,,5,6\n");
   assert(Edited(t, ins_cols(3, 1)) == "a,b,c,\n1,2,3,\n4,5,6,\n");
   assert(Edited(t, del_cols(1, 1)) == "a,c\n1,3\n4,6\n");
@@ -349,7 +349,10 @@ void test_csv_edits_rows_at_end_of_file()
   assert(Edited("a,b\n1,2\n", ins_end) == "a,b\n1,2\n,\n");
   assert(Edited("a,b\n1,2", del_last) == "a,b");
   assert(Edited("a,b\n1,2\n", del_last) == "a,b\n");
-  assert(Edited("", ins_end) == "");                                          // nothing to shape a row on: no columns
+  assert(Edited("", ins_end) == "");
+  auto del_all = [](CsvIndex &i, Buffer &b) { return CsvDeleteRows(i, b, 0, i.RowCount()); };
+  assert(Edited("1,2\n3,4\n", del_all) == "");                              // no stray line break left
+  assert(Edited("1,2\n3,4", del_all) == "");                                          // nothing to shape a row on: no columns
 }
 REGISTER_TEST(test_csv_edits_rows_at_end_of_file);
 

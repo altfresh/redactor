@@ -2547,6 +2547,7 @@ void Editor::ToggleTableView(ResourcePack &resources)
     BufferCurs at = table->ActiveCellCursor(*this);
     this->content_view = Box<ContentView>();
     this->cursor_a = this->cursor_b = at;
+    this->CenterScrollToCursor();
   } else if (!this->content_view) {  // an image or hex tab has no text to tabulate
     auto fresh = Box<TableView>::Make();
     fresh->Open(*this, resources);

@@ -224,10 +224,21 @@ bool EditorController::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
   return all_applied;
 }
 
+// The session key for a file's table settings: one per file, however its
+// path was spelled when opened (proj/./data.csv, a symlink).
+static auto _TableSettingsKey(const std::string &filename) -> std::string
+{
+  std::error_code ec;
+  std::filesystem::path absolute = std::filesystem::absolute(filename, ec);
+  if (ec) return "table:" + std::filesystem::path(filename).lexically_normal().string();
+  std::filesystem::path resolved = std::filesystem::weakly_canonical(absolute, ec);
+  return "table:" + (ec ? absolute.lexically_normal() : resolved).string();
+}
+
 void EditorController::LoadTableSettings(Editor &editor)
 {
   if (!editor.IsTableShown() || !this->crash_recovery) return;
-  if (auto json = this->crash_recovery->GetSessionState("table:" + editor.file_target.filename)) {
+  if (auto json = this->crash_recovery->GetSessionState(_TableSettingsKey(editor.file_target.filename))) {
     editor.Table()->LoadSettingsJson(*json);
   }
 }
@@ -238,7 +249,7 @@ void EditorController::SaveTableSettings()
     if (!ed->IsTableShown() || !ed->Table()->settings_changed) continue;
     ed->Table()->settings_changed = false;
     if (this->crash_recovery) {
-      this->crash_recovery->SetSessionState("table:" + ed->file_target.filename, ed->Table()->SettingsJson());
+      this->crash_recovery->SetSessionState(_TableSettingsKey(ed->file_target.filename), ed->Table()->SettingsJson());
     }
   }
 }

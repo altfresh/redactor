@@ -147,7 +147,7 @@ auto CsvDeleteRows(CsvIndex &index, const Buffer &buffer, I32 first, I32 count) 
     // Through the last row: take the line break before them, keep the one after.
     range = {index.RowRange(buffer, first - 1).to, index.RowRange(buffer, last).to};
   } else {
-    range = {{0, 0}, index.RowRange(buffer, last).to};
+    range = {{0, 0}, buffer.GetEndCursor()};  // every row: with the final line break too
   }
   return {_Edit(range, "")};
 }

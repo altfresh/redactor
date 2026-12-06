@@ -375,8 +375,8 @@ void test_table_settings_saved_per_file()
   ExtensionRegistry registry;
   EditorController controller;
   controller.crash_recovery = &cr;
-  auto open = [&]() {
-    auto ed = Box<Editor>::Make(lsp, hl, res, registry, "/proj/data.csv", std::string_view("a,b\n1,2\n"));
+  auto open = [&](const char *path = "/proj/data.csv") {
+    auto ed = Box<Editor>::Make(lsp, hl, res, registry, path, std::string_view("a,b\n1,2\n"));
     ed->SetCanShowTable(true);
     ed->ToggleTableView(res);
     controller.editors.push_back(std::move(ed));
@@ -393,6 +393,11 @@ void test_table_settings_saved_per_file()
   assert(!again->Table()->IsHidden(0));
   controller.LoadTableSettings(*again);
   assert(again->Table()->IsHidden(0));             // the same file: its settings come back
+  controller.editors.clear();
+
+  Editor *spelled = open("/proj/./sub/../data.csv");
+  controller.LoadTableSettings(*spelled);
+  assert(spelled->Table()->IsHidden(0));           // the same file by another path
   controller.editors.clear();
   std::remove(db.c_str());
 }
@@ -891,3 +896,50 @@ void test_table_opens_tsv()
   assert(ed->buffer.GetRange(ed->buffer.GetWholeRange()) == "a\tb, c\n1\t2\n");  // tabs stay tabs
 }
 REGISTER_TEST(test_table_opens_tsv);
+
+// With columns selected, edits that work on rows (paste, insert) start at the
+// first data row: the header strip is labels, not data.
+void test_table_column_selection_leaves_the_header()
+{
+  TableFixture f("name,age\nann,31\nbob,42\n");
+  TableView &tv = f.tv();
+  assert(tv.header);
+  tv.SelectColumns(1, false);
+  assert(tv.Selection().row0 == 1);
+  tv.Paste(f.ed, "9");
+  assert(f.Text() == "name,age\nann,9\nbob,42\n");
+  tv.SelectColumns(1, false);
+  tv.InsertRows(f.ed, false);
+  assert(f.Text() == "name,age\n,\nann,9\nbob,42\n");
+  tv.SelectColumns(0, false);
+  assert(tv.CopyText(f.ed) == "\nann\nbob");
+}
+REGISTER_TEST(test_table_column_selection_leaves_the_header);
+
+// Alt+Down in cell mode moves only the active cell's row; the selection
+// becomes that one row, not a range stretched by the move.
+void test_table_move_row_from_cell_selection()
+{
+  TableFixture f("1\n2\n3\n4\n");
+  TableView &tv = f.tv();
+  assert(!tv.header);
+  tv.Select(0, 0, false);
+  tv.Select(2, 0, true);
+  f.Key(SDLK_DOWN, SDL_KMOD_ALT);
+  assert(f.Text() == "1\n2\n4\n3\n");
+  assert(tv.active_row == 3 && tv.anchor_row == 3);
+}
+REGISTER_TEST(test_table_move_row_from_cell_selection);
+
+// Back to text, the view scrolls to where the table's active cell was.
+void test_table_toggle_off_scrolls_to_the_cell()
+{
+  std::string text;
+  for (int i = 0; i < 300; i++) text += std::to_string(i) + ",x\n";
+  TableFixture f(text);
+  f.tv().Select(250, 0, false);
+  f.ed.ToggleTableView(f.res);
+  assert(f.ed.cursor_a.line == 250);
+  assert(f.ed.target_scroll > 0 || f.ed.center_on_layout);
+}
+REGISTER_TEST(test_table_toggle_off_scrolls_to_the_cell);
