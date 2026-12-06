@@ -14,17 +14,11 @@ Theme milestone: **Stability**
 
 - **Tests for the UI.** [#5](https://gitlab.com/vrzala.matej/redactor/-/issues/5) The agent panel and editing paths have fewer tests than
   the core. Coverage is growing; the gaps are listed in the issues.
-- **Build coverage on every platform.** [#6](https://gitlab.com/vrzala.matej/redactor/-/issues/6) Linux is built on each change. macOS and
-  Windows builds are run by hand; the goal is to run them on every change.
 
 ## Next: editing and data
 
 Theme milestone: **Editing and data**
 
-- **CSV table view follow-ups.** [#7](https://gitlab.com/vrzala.matej/redactor/-/issues/7) The table view is merged. Several smaller items
-  were deferred and are tracked as issues.
-- **SQLite explorer follow-ups.** [#8](https://gitlab.com/vrzala.matej/redactor/-/issues/8) The explorer and query pad are in; export and
-  schema polish remain.
 - **Finish the RAII migration.** [#9](https://gitlab.com/vrzala.matej/redactor/-/issues/9) Most of `src/` is converted. The remaining
   places (a Win32 attribute list, and a few intentional `shared_ptr` uses) are
   tracked in the issue.
@@ -44,6 +38,12 @@ Theme milestone: **Later** (no dates)
   The draft design is in `docs/internal/server-prd.md`.
 - **Plugin isolation.** [#15](https://gitlab.com/vrzala.matej/redactor/-/issues/15) Stronger separation between plugins and the editor
   process. The design is deferred.
+- **SQLite explorer follow-ups.** [#8](https://gitlab.com/vrzala.matej/redactor/-/issues/8) The explorer is an extension, off by default,
+  and extensions wait until after the alpha. Export bugs are fixed; schema
+  polish and more export formats are left.
+- **Build coverage on every platform.** [#6](https://gitlab.com/vrzala.matej/redactor/-/issues/6) The alpha is Linux only. macOS and
+  Windows builds are run by hand, and will run on every change once people
+  use them there.
 
 ## Not planned
 
