@@ -580,7 +580,7 @@ auto TableView::Selection() const -> Sel
   Sel s = {std::min(this->active_row, this->anchor_row), std::min(this->active_col, this->anchor_col),
            std::max(this->active_row, this->anchor_row), std::max(this->active_col, this->anchor_col)};
   if (this->sel_mode == SelMode::ROWS) { s.col0 = 0; s.col1 = this->LastCol(); }
-  if (this->sel_mode == SelMode::COLUMNS) { s.row0 = 0; s.row1 = this->LastRow(); }
+  if (this->sel_mode == SelMode::COLUMNS) { s.row0 = this->FirstDataRow(); s.row1 = this->MaxRow(); }  // not the header
   return s;
 }
 
@@ -1012,10 +1012,12 @@ auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
   if (edits.empty()) return;
   editor.ApplyEditsAsOneStep(std::move(edits));
   this->Sync(editor);
-  // The selection moves with the rows.
+  // The selection moves with the rows; in cell mode only the active row
+  // moved, so the selection becomes it.
   I32 new_first = before < first ? before : before - count;
-  this->anchor_row += new_first - first;
   this->active_row += new_first - first;
+  if (this->sel_mode == SelMode::ROWS) this->anchor_row += new_first - first;
+  else this->anchor_row = this->active_row;
   this->EnsureVisible(this->active_row, this->active_col);
 }
 
