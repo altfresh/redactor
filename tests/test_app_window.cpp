@@ -998,3 +998,76 @@ void test_app_panel_click_runs_once_in_the_active_window()
   assert(TestApp::Text(*first) == "hello\n");
 }
 REGISTER_TEST(test_app_panel_click_runs_once_in_the_active_window);
+
+// Undo/redo through the window, past the easy cases: multi-byte text, across
+// lines, around a save, after a reload from disk, and redo after a new edit.
+void test_app_undo_multibyte_and_lines()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Type("\xC4\x8D\xC5\xBE\xF0\x9F\x98\x80 ");                     // čž😀
+  t.Key(SDLK_RETURN);
+  t.Type("\xE2\x82\xAC");                                         // €
+  std::string typed = TestApp::Text(*editor);
+  assert(typed == "\xC4\x8D\xC5\xBE\xF0\x9F\x98\x80 \n\xE2\x82\xAChello\n");
+  while (TestApp::Text(*editor) != "hello\n") {
+    std::string before = TestApp::Text(*editor);
+    assert(t.Command("editor.action.undo"));
+    assert(TestApp::Text(*editor) != before);                     // every undo does something
+  }
+  while (TestApp::Text(*editor) != typed) {
+    std::string before = TestApp::Text(*editor);
+    assert(t.Command("editor.action.redo"));
+    assert(TestApp::Text(*editor) != before);
+  }
+}
+REGISTER_TEST(test_app_undo_multibyte_and_lines);
+
+void test_app_undo_around_save()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Type("abc");
+  assert(t.Command("workbench.action.saveFile"));
+  t.Frames(2);
+  assert(!editor->is_dirty);
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*editor) == "hello\n");
+  assert(editor->is_dirty);                                       // differs from the file now
+  assert(t.Command("editor.action.redo"));
+  assert(TestApp::Text(*editor) == "abchello\n");
+}
+REGISTER_TEST(test_app_undo_around_save);
+
+void test_app_redo_dropped_by_new_edit()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Type("abc");
+  assert(t.Command("editor.action.undo"));
+  t.Type("x");
+  assert(t.Command("editor.action.redo"));                        // nothing to redo
+  assert(TestApp::Text(*editor) == "xhello\n");
+}
+REGISTER_TEST(test_app_redo_dropped_by_new_edit);
+
+// A clean file changed on disk reloads; undo afterwards must not apply the
+// old positions to the new text.
+void test_app_undo_after_reload_from_disk()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Type("abcdef ");
+  assert(t.Command("workbench.action.saveFile"));
+  t.Frames(2);
+  std::ofstream(t.workspace / "notes.txt", std::ios::binary) << "x\n";
+  t.Send(_WindowEvent(t, SDL_EVENT_WINDOW_FOCUS_GAINED));
+  assert(t.FramesUntil([&] { return TestApp::Text(*editor) == "x\n"; }));
+  // The reload is one undo step: back to the saved text, then on through
+  // the typing, never a mix of old positions and new text.
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*editor) == "abcdef hello\n");
+  for (int i = 0; i < 5; i++) t.Command("editor.action.undo");
+  assert(TestApp::Text(*editor) == "hello\n");
+}
+REGISTER_TEST(test_app_undo_after_reload_from_disk);
