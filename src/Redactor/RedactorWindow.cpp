@@ -165,7 +165,16 @@ void RedactorWindow::ReplaceCurrentMatch()
   this->SelectMatch(this->search.match_index);
   editor->action_log.NewBatch();
   editor->Insert(replacement);
-  this->UpdateSearchMatches();
+  // On to the next match after what was put in, not one inside it.
+  BufferCurs after = editor->cursor_a;
+  this->UpdateSearchMatches(false);
+  if (this->search.matches.empty()) return;
+  IZ next = 0;
+  for (IZ i = 0; i < (IZ)this->search.matches.size(); i++) {
+    if (!(this->search.matches[i].from < after)) { next = i; break; }
+  }
+  this->search.match_index = next;
+  this->SelectMatch(next);
 }
 
 void RedactorWindow::ReplaceAllMatches()

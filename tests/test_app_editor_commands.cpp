@@ -581,3 +581,77 @@ void test_app_editor_commands_replace_ignores_extra_cursors()
   assert(TestApp::Text(*ed) == "X Yr\nYz qux\n");
 }
 REGISTER_TEST(test_app_editor_commands_replace_ignores_extra_cursors);
+
+// Replace edge cases: a replacement holding the search text, a zero-width
+// regex, case folding past ASCII, and Replace All as one undo step.
+static Editor *_FindReady(TestApp &t, const std::string &text, const char *find, const char *replace)
+{
+  Editor *ed = _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+  w.ShowFind(true);
+  w.search.buf.buf = find;
+  w.search.replace_buf.buf = replace;
+  w.UpdateSearchMatches();
+  return ed;
+}
+
+void test_app_replace_all_with_text_containing_the_match()
+{
+  TestApp t({{"a.txt", "a b a\n"}}, "a.txt");
+  Editor *ed = _FindReady(t, "a b a\n", "a", "aa");
+  t.Window().ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "aa b aa\n");
+  t.Window().ReplaceAllMatches();   // again: each a once more, no runaway
+  assert(TestApp::Text(*ed) == "aaaa b aaaa\n");
+}
+REGISTER_TEST(test_app_replace_all_with_text_containing_the_match);
+
+// Replace one: the next match is after what was put in, not inside it.
+void test_app_replace_current_moves_past_the_replacement()
+{
+  TestApp t({{"a.txt", "a a\n"}}, "a.txt");
+  Editor *ed = _FindReady(t, "a a\n", "a", "aa");
+  RedactorWindow &w = t.Window();
+  w.search.match_index = 0;
+  w.ReplaceCurrentMatch();
+  w.ReplaceCurrentMatch();
+  assert(TestApp::Text(*ed) == "aa aa\n");
+}
+REGISTER_TEST(test_app_replace_current_moves_past_the_replacement);
+
+void test_app_replace_all_zero_width_regex()
+{
+  TestApp t({{"a.txt", "one\ntwo\n"}}, "a.txt");
+  Editor *ed = _OpenText(t, "one\ntwo\n");
+  RedactorWindow &w = t.Window();
+  w.ShowFind(true);
+  w.search.use_regex = true;
+  w.search.buf.buf = "^";
+  w.search.replace_buf.buf = "> ";
+  w.UpdateSearchMatches();
+  // Empty matches aren't found yet, so nothing changes, and
+  // nothing loops or corrupts the text.
+  assert(w.search.matches.empty());
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "one\ntwo\n");
+}
+REGISTER_TEST(test_app_replace_all_zero_width_regex);
+
+void test_app_find_ignores_case_past_ascii()
+{
+  TestApp t({{"a.txt", "\xC4\x8C" "esko \xC4\x8D" "esko\n"}}, "a.txt");   // Česko česko
+  _FindReady(t, "\xC4\x8C" "esko \xC4\x8D" "esko\n", "\xC4\x8D" "esko", "x");
+  assert(t.Window().search.matches.size() == 2);
+}
+REGISTER_TEST(test_app_find_ignores_case_past_ascii);
+
+void test_app_replace_all_is_one_undo_step()
+{
+  TestApp t({{"a.txt", "x y x y x\n"}}, "a.txt");
+  Editor *ed = _FindReady(t, "x y x y x\n", "x", "z");
+  t.Window().ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "z y z y z\n");
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*ed) == "x y x y x\n");
+}
+REGISTER_TEST(test_app_replace_all_is_one_undo_step);

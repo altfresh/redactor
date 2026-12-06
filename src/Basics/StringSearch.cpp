@@ -1,6 +1,7 @@
 #include "StringSearch.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <string>
 
 auto FuzzyMatch(std::string_view needle, std::string_view text) -> bool
@@ -62,7 +63,19 @@ static bool _SsIsWordChar(char c)
 SearchMatcher::SearchMatcher(std::string_view query, const SearchOptions &options)
   : query_(query), options_(options)
 {
-  if (!options.regex || query.empty()) return;
+  if (query.empty()) return;
+  if (!options.regex) {
+    bool ascii = std::all_of(query.begin(), query.end(), [](char c) { return (unsigned char)c < 0x80; });
+    if (options.match_case || ascii) return;
+    std::string escaped;
+    for (char c : query) {
+      if (c && std::strchr("\\^$.|?*+()[]{}/", c)) escaped += '\\';
+      escaped += c;
+    }
+    folding_ = Box<JsRegex>::Make(escaped, true, options.whole_word);
+    if (!folding_->Ok()) folding_ = {};  // no engine (a build without QuickJS): ASCII folding only
+    return;
+  }
   regex_ = Box<JsRegex>::Make(query, !options.match_case, options.whole_word);
   if (!regex_->Ok()) error_ = regex_->Error();
 }
@@ -72,6 +85,7 @@ auto SearchMatcher::FindAll(std::string_view text) const -> std::vector<std::pai
   std::vector<std::pair<size_t, size_t>> matches;
   if (query_.empty() || !Ok()) return matches;
   if (regex_) return regex_->FindAll(text);
+  if (folding_) return folding_->FindAll(text);
 
   for (auto [pos, len] : FindAllMatches(text, query_, options_.match_case)) {
     if (options_.whole_word) {
