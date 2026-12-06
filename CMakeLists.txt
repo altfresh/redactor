@@ -682,6 +682,7 @@ add_executable(unit_tests
   tests/test_markdown_images.cpp
   tests/test_text_area.cpp
   tests/test_scrollbar.cpp
+  tests/test_theme.cpp
   tests/test_keymap.cpp
   tests/test_fonts.cpp
   tests/test_lsp_service.cpp
