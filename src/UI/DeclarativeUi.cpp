@@ -144,6 +144,7 @@ void DeclarativeUiState::SetText(const std::string &id, const std::string &text)
   input.cursor = text.size();
   input.sel_start = (size_t)-1;
   initialized_inputs.insert(id);
+  reported_values[id] = text; // the plugin set it; no need to tell it back
 }
 
 bool DeclarativeUiState::HandleEvent(SDL_Event &event)
@@ -180,10 +181,22 @@ void DeclarativeUiState::Clear()
 {
   text_inputs.clear();
   initialized_inputs.clear();
+  reported_values.clear();
   focused_input_id.clear();
 }
 
 void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, DeclarativeUiState *state, int depth)
+{
+  if (state) state->rendered_inputs.clear();
+  RenderWidget(ui, w, state, depth);
+  // A focused input the plugin no longer shows must not keep taking keys.
+  if (state && !state->focused_input_id.empty() && !state->rendered_inputs.contains(state->focused_input_id)) {
+    if (TextInput *input = state->GetTextInput(state->focused_input_id)) input->focused = false;
+    state->focused_input_id.clear();
+  }
+}
+
+void DeclarativeUiRenderer::RenderWidget(UiBuilder &ui, const DeclarativeWidget &w, DeclarativeUiState *state, int depth)
 {
   if (depth >= MAX_NESTING_DEPTH) return;
 
@@ -198,7 +211,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
       if (w.style.border_color != 0) ui.SetBorder(w.style.border_color);
 
       for (const auto &child : w.children) {
-        Render(ui, child, state, depth + 1);
+        RenderWidget(ui, child, state, depth + 1);
       }
       ui.End();
       break;
@@ -215,7 +228,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
       if (w.style.border_color != 0) ui.SetBorder(w.style.border_color);
 
       for (const auto &child : w.children) {
-        Render(ui, child, state, depth + 1);
+        RenderWidget(ui, child, state, depth + 1);
       }
       ui.End();
       break;
@@ -276,13 +289,14 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
     case WidgetKind::TEXT_INPUT: {
       if (state && !w.id.empty()) {
         TextInput &input = state->text_inputs[w.id];
+        state->rendered_inputs.insert(w.id);
         if (state->initialized_inputs.find(w.id) == state->initialized_inputs.end()) {
           input.buf = w.value;
           input.cursor = w.value.size();
           state->initialized_inputs.insert(w.id);
+          state->reported_values[w.id] = w.value;
         }
 
-        std::string prev_val = input.buf;
         const char *ph = w.placeholder.empty() ? "" : w.placeholder.c_str();
         input.Render(ui, ph, true, w.id.c_str());
 
@@ -292,8 +306,12 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
           state->focused_input_id.clear();
         }
 
-        if (w.on_change && input.buf != prev_val) {
-          w.on_change(w.id, input.buf);
+        // Typing happens in HandleEvent, between frames: report what changed
+        // since the plugin last heard.
+        std::string &reported = state->reported_values[w.id];
+        if (input.buf != reported) {
+          reported = input.buf;
+          if (w.on_change) w.on_change(w.id, input.buf);
         }
       } else {
         ui.BeginRow();
@@ -315,7 +333,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
     default: {
       ui.BeginColumn();
       for (const auto &child : w.children) {
-        Render(ui, child, state, depth + 1);
+        RenderWidget(ui, child, state, depth + 1);
       }
       ui.End();
       break;

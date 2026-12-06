@@ -110,6 +110,12 @@ bool TextInput::HandleEvent(SDL_Event &event)
   }
 
   if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_HOME || key == SDLK_END) {
+    // Without Shift, Left/Right collapse a selection to the side they point to.
+    if (!shift && HasSelection() && (key == SDLK_LEFT || key == SDLK_RIGHT)) {
+      cursor = key == SDLK_LEFT ? std::min(sel_start, cursor) : std::max(sel_start, cursor);
+      sel_start = (size_t)-1;
+      return true;
+    }
     if (shift && sel_start == (size_t)-1) sel_start = cursor;
     if (!shift) sel_start = (size_t)-1;
     if (key == SDLK_LEFT) cursor = PrevGlyph(buf, cursor);
