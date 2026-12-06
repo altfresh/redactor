@@ -2460,3 +2460,21 @@ void test_join_path()
   assert(JoinPath("a", "x/y") == "a/x/y");
 }
 REGISTER_TEST(test_join_path);
+
+// Ignoring case, a plain query with letters past ASCII folds them too, and
+// its regex characters stay literal.
+void test_search_matcher_folds_case_past_ascii()
+{
+  SearchMatcher m("\xC4\x8D" "esko", {false, false, false});         // česko
+  auto found = m.FindAll("\xC4\x8C" "ESKO \xC4\x8D" "esko");          // ČESKO česko
+  assert(found.size() == 2 && found[0].first == 0 && found[1].first == 7);
+
+  SearchMatcher literal("\xC5\xBE.(x)", {false, false, false});      // ž.(x)
+  auto lit = literal.FindAll("\xC5\xBD" ".(X) \xC5\xBE" "a(x)");       // Ž.(X) ža(x)
+  assert(lit.size() == 1 && lit[0].first == 0);
+  assert(literal.Expand("", 0, "$1") == "$1");                       // the replacement stays literal
+
+  SearchMatcher exact("\xC4\x8D" "esko", {true, false, false});      // match case: only česko
+  assert(exact.FindAll("\xC4\x8C" "esko \xC4\x8D" "esko").size() == 1);
+}
+REGISTER_TEST(test_search_matcher_folds_case_past_ascii);

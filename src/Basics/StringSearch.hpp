@@ -41,7 +41,7 @@ public:
 
   bool Ok() const { return error_.empty(); }
   const std::string &Error() const { return error_; }
-  bool TimedOut() const { return regex_ && regex_->TimedOut(); }
+  bool TimedOut() const { return (regex_ && regex_->TimedOut()) || (folding_ && folding_->TimedOut()); }
 
   auto FindAll(std::string_view text) const -> std::vector<std::pair<size_t, size_t>>;
 
@@ -55,6 +55,9 @@ private:
   SearchOptions options_;
   std::string error_;
   Box<JsRegex> regex_;
+  // A plain query ignoring case with letters past ASCII: found through the
+  // regex engine (the query escaped), whose case folding knows them.
+  Box<JsRegex> folding_;
 };
 
 // Indices of `paths` matching `query`, best first, at most `limit`: the file

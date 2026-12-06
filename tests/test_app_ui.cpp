@@ -874,3 +874,35 @@ void test_app_ui_save_conflict_overwrite_and_cancel()
   assert(TestApp::Text(*editor).find("again") != std::string::npos && editor->is_dirty);
 }
 REGISTER_TEST(test_app_ui_save_conflict_overwrite_and_cancel);
+
+// Closing tabs one by one: each close leaves a neighbour active (never a tab
+// already closed), the last close leaves an empty pane that still works, and
+// a file can be opened again after.
+void test_app_ui_close_tabs_down_to_none()
+{
+  TestApp t({{"a.txt", "a\n"}, {"b.txt", "b\n"}, {"c.txt", "c\n"}}, "a.txt");
+  _Open(t);
+  OpenFile(t.Window(), (t.workspace / "b.txt").string());
+  OpenFile(t.Window(), (t.workspace / "c.txt").string());
+  OpenFile(t.Window(), (t.workspace / "b.txt").string());   // the middle one active
+  t.Frames(2);
+  assert(TestApp::Text(*t.ActiveEditor()) == "b\n");
+
+  size_t tabs = _OpenTabs(t);
+  assert(t.Command("workbench.action.closeTab"));
+  t.Frames(2);
+  assert(_OpenTabs(t) == tabs - 1);
+  std::string now = TestApp::Text(*t.ActiveEditor());
+  assert(now == "a\n" || now == "c\n");
+
+  while (t.ActiveEditor() && !t.ActiveEditor()->IsSpecialTab()) {
+    assert(t.Command("workbench.action.closeTab"));
+    t.Frames(2);
+  }
+  t.Type("x");                                              // nothing to type into: no crash
+  t.Frames(2);
+  OpenFile(t.Window(), (t.workspace / "a.txt").string());
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && TestApp::Text(*t.ActiveEditor()) == "a\n"; }));
+  assert(TestApp::ReadFile(t.workspace / "a.txt") == "a\n");
+}
+REGISTER_TEST(test_app_ui_close_tabs_down_to_none);
