@@ -143,3 +143,30 @@ REGISTER_TEST(test_scrollbar_geometry);
 REGISTER_TEST(test_scrollbar_press_and_drag);
 REGISTER_TEST(test_scrollbar_focus_routing);
 REGISTER_TEST(test_focus_ignores_untracked_hash);
+
+void test_scrollbar_tiny_and_scaled()
+{
+  // A track shorter than the minimum thumb: the thumb fills it and dragging
+  // goes nowhere, rather than dividing by zero.
+  Scrollbar bar;
+  bar.Place({0, 0, 100, 10}, ScrollAxis::VERTICAL, 5, 100, 50);
+  assert(bar.Visible() && Near(bar.thumb.h, 10) && Near(bar.thumb.y, 0));
+  F32 offset = -1;
+  assert(bar.Press(95, 5, &offset));
+  assert(offset == 0 && bar.DragTo(95, 1000) == 0);
+
+  // No room across it: hidden, and presses fall through.
+  bar.Place({0, 0, 0, 200}, ScrollAxis::VERTICAL, 100, 100, 0);
+  assert(!bar.Visible() && !bar.Press(0, 10, &offset) && !bar.Dragging());
+
+  // An offset past either end pins the thumb to that end.
+  bar.Place({0, 0, 100, 200}, ScrollAxis::VERTICAL, 100, 100, -50);
+  assert(Near(bar.thumb.y, 0));
+
+  // At 2x scale the bar is twice as thick and the minimum thumb twice as long.
+  ScrollbarSetFrame(2.0f, 0xFFFFFF22, 0xFFFFFF66, {-1, -1});
+  bar.Place({0, 0, 100, 200}, ScrollAxis::VERTICAL, 1, 100000, 0);
+  assert(Near(bar.track.w, 20) && Near(bar.track.x, 80) && Near(bar.thumb.h, 48));
+  ScrollbarSetFrame(1.0f, 0xFFFFFF22, 0xFFFFFF66, {-1, -1});
+}
+REGISTER_TEST(test_scrollbar_tiny_and_scaled);
