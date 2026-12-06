@@ -55,16 +55,29 @@ void test_app_sqlite_explore_query_and_export()
   assert(!last_csv.empty());
   assert(last_csv.find("beta") != std::string::npos);
 
-  // Exports land in the project's folder, not wherever the app was started from.
+  // Export asks where to save (suggesting a name), writes there, and
+  // never touches a file it wasn't told to; cancelled, it writes nothing.
+  std::vector<std::string> suggested;
+  std::string answer;
+  t.app->pick_save_path = [&](RedactorWindow &, std::string name, std::function<void(std::string)> done) {
+    suggested.push_back(name);
+    done(answer);
+  };
+  std::filesystem::path csv_out = t.workspace / "out.csv", json_out = t.workspace / "out.json";
+  answer = "";
   assert(t.Command("workbench.action.sqlite.exportCsv"));
+  assert(!std::filesystem::exists(csv_out));
+  answer = csv_out.string();
+  assert(t.Command("workbench.action.sqlite.exportCsv"));
+  answer = json_out.string();
   assert(t.Command("workbench.action.sqlite.exportJson"));
-  bool found_csv = false, found_json = false;
+  assert((suggested == std::vector<std::string>{"query_result.csv", "query_result.csv", "query_result.json"}));
+  assert(TestApp::ReadFile(csv_out) == last_csv);
+  std::string json = TestApp::ReadFile(json_out);
+  assert(json.find("\"name\": \"beta\"") != std::string::npos);
   for (const auto &entry : std::filesystem::directory_iterator(t.workspace)) {
-    std::string name = entry.path().filename().string();
-    found_csv |= name.rfind("query_result_", 0) == 0 && entry.path().extension() == ".csv";
-    found_json |= name.rfind("query_result_", 0) == 0 && entry.path().extension() == ".json";
+    assert(entry.path().filename().string().rfind("query_result", 0) != 0);
   }
-  assert(found_csv && found_json);
 
   // Test history toggle
   assert(t.Command("workbench.action.sqlite.history"));

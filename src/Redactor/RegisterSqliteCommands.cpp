@@ -4,17 +4,35 @@
 #include "RedactorWindow.hpp"
 #include "Redactor_Views.hpp"
 #include "Ext/SqliteHostApi.hpp"
-#include <filesystem>
+#include "Doctor/Doctor.hpp"
 #include <fstream>
-#include <sstream>
 
-// Where an export of the last result goes: the window's open folder, else current folder.
-static std::string _SqliteExportPath(RedactorWindow &window, const std::string &extension)
+// The last query's result as CSV: the one the extension stored, or else the
+// text of the table shown (the active editor's, or any open one's).
+static std::string _ResultCsv(CommandContext &ctx)
 {
-  std::filesystem::path dir = window.file_tree.has_value() && window.file_tree->GetRoot()
-    ? std::filesystem::path(GetProjectRoot(window))
-    : std::filesystem::path(".");
-  return (dir / ("query_result_data" + extension)).string();
+  std::string csv = SqliteHostApi::GetLastResultCsv();
+  if (!csv.empty()) return csv;
+  Editor *ed = ctx.Editor();
+  if (!ed || !ed->CanShowTable()) {
+    ed = nullptr;
+    for (auto &e : ctx.window->app->editor_controller.editors) {
+      if (e->CanShowTable()) { ed = e.get(); break; }
+    }
+  }
+  return ed ? ed->buffer.GetRange(ed->buffer.GetWholeRange()) : "";
+}
+
+// Asks where to save `text` (never overwriting a file unasked), then writes it.
+static bool _ExportResult(CommandContext &ctx, std::string text, const char *suggested_name)
+{
+  if (text.empty()) return false;
+  ctx.window->app->pick_save_path(*ctx.window, suggested_name, [text = std::move(text)](std::string path) {
+    if (path.empty()) return;
+    std::ofstream file(path, std::ios::binary);
+    if (!file || !(file << text)) Doctor::LogError("Can't write %s", path.c_str());
+  });
+  return true;
 }
 
 void RegisterSqliteCommands(RedactorApp &app)
@@ -77,25 +95,7 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      std::string csv = SqliteHostApi::GetLastResultCsv();
-      if (csv.empty()) {
-        Editor *ed = ctx.Editor();
-        if (!ed || !ed->CanShowTable()) {
-          for (auto &e : ctx.window->app->editor_controller.editors) {
-            if (e->CanShowTable()) { ed = e.get(); break; }
-          }
-        }
-        if (ed && ed->CanShowTable()) {
-          csv = ed->buffer.GetRange(ed->buffer.GetWholeRange());
-        }
-      }
-      if (csv.empty()) return false;
-      std::string path = _SqliteExportPath(*ctx.window, ".csv");
-      std::ofstream file(path);
-      if (!file.is_open()) return false;
-      file << csv;
-      file.close();
-      return true;
+      return _ExportResult(ctx, _ResultCsv(ctx), "query_result.csv");
     }
   });
 
@@ -106,61 +106,8 @@ void RegisterSqliteCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       std::string json = SqliteHostApi::GetLastResultJson();
-      if (json.empty()) {
-        std::string csv = SqliteHostApi::GetLastResultCsv();
-        if (csv.empty()) {
-          Editor *ed = ctx.Editor();
-          if (!ed || !ed->CanShowTable()) {
-            for (auto &e : ctx.window->app->editor_controller.editors) {
-              if (e->CanShowTable()) { ed = e.get(); break; }
-            }
-          }
-          if (ed && ed->CanShowTable()) {
-            csv = ed->buffer.GetRange(ed->buffer.GetWholeRange());
-          }
-        }
-        if (!csv.empty()) {
-          std::stringstream ss(csv);
-          std::string line;
-          std::vector<std::string> headers;
-          if (std::getline(ss, line)) {
-            std::stringstream hss(line);
-            std::string h;
-            while (std::getline(hss, h, ',')) {
-              if (!h.empty() && h.front() == '"' && h.back() == '"') h = h.substr(1, h.size() - 2);
-              headers.push_back(h);
-            }
-            json = "[\n";
-            bool first_row = true;
-            while (std::getline(ss, line)) {
-              if (line.empty()) continue;
-              if (!first_row) json += ",\n";
-              first_row = false;
-              json += "  {";
-              std::stringstream rss(line);
-              std::string val;
-              size_t c = 0;
-              bool first_col = true;
-              while (std::getline(rss, val, ',') && c < headers.size()) {
-                if (!val.empty() && val.front() == '"' && val.back() == '"') val = val.substr(1, val.size() - 2);
-                if (!first_col) json += ", ";
-                first_col = false;
-                json += "\"" + headers[c] + "\": \"" + val + "\"";
-                c++;
-              }
-              json += "}";
-            }
-            json += "\n]\n";
-          }
-        }
-      }
-      if (json.empty()) return false;
-      std::string path = _SqliteExportPath(*ctx.window, ".json");
-      std::ofstream file(path);
-      if (!file.is_open()) return false;
-      file << json;
-      file.close();
-      return true;
+      if (json.empty()) json = SqliteHostApi::CsvToJson(_ResultCsv(ctx));
+      return _ExportResult(ctx, std::move(json), "query_result.json");
     }
   });
 

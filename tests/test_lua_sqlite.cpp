@@ -275,3 +275,16 @@ void test_lua_sqlite_handle_belongs_to_its_plugin()
   assert(!SqliteHostApi::IsOpen(handle));
 }
 REGISTER_TEST(test_lua_sqlite_handle_belongs_to_its_plugin);
+
+// Exporting a table without stored JSON goes through its CSV: quoted commas,
+// quotes and line breaks stay inside their value, and JSON escapes them.
+void test_sqlite_csv_to_json()
+{
+  std::string json = SqliteHostApi::CsvToJson("name,note\r\n\"Doe, J\",\"said \"\"hi\"\"\nthen \\left\"\nbob,\n");
+  assert(json == "[\n  {\"name\": \"Doe, J\", \"note\": \"said \\\"hi\\\"\\nthen \\\\left\"},\n  {\"name\": \"bob\", \"note\": \"\"}\n]\n");
+  assert(SqliteHostApi::CsvToJson("a,b\n") == "[]\n");   // columns, no rows
+  assert(SqliteHostApi::CsvToJson("") == "");
+  // A short row fills the missing values with "".
+  assert(SqliteHostApi::CsvToJson("a,b\n1") == "[\n  {\"a\": \"1\", \"b\": \"\"}\n]\n");
+}
+REGISTER_TEST(test_sqlite_csv_to_json);

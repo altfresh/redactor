@@ -7,6 +7,7 @@
 #include "sqlite3.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cstdint>
 
@@ -131,6 +132,10 @@ struct SqliteHostApi {
 
   // Returns the JSON string of the most recent query across all connections.
   static std::string GetLastResultJson();
+  // A result table as CSV (first row the column names) to a JSON array of
+  // objects, every value a string; for exporting a table that has no stored
+  // JSON. Quoted fields may hold commas, quotes and line breaks.
+  static std::string CsvToJson(std::string_view csv);
 
   // Returns names of all user tables and views across all open connections.
   static std::vector<std::string> GetAllOpenTables();
