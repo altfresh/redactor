@@ -430,6 +430,45 @@ std::string SqliteHostApi::GetLastResultJson()
   return g_last_query_json;
 }
 
+std::string SqliteHostApi::CsvToJson(std::string_view csv)
+{
+  // Whole rows: a line ending inside quotes continues on the next.
+  std::vector<std::string_view> rows;
+  size_t start = 0, at = 0;
+  bool in_quote = false;
+  while (at <= csv.size()) {
+    size_t end = csv.find('\n', at);
+    if (end == std::string_view::npos) end = csv.size();
+    std::string_view line = csv.substr(at, end - at);
+    in_quote = CsvScanLine(line, ',', in_quote).in_quote;
+    if (!in_quote) {
+      std::string_view row = csv.substr(start, end - start);
+      if (!row.empty() && row.back() == '\r') row.remove_suffix(1);
+      if (!row.empty()) rows.push_back(row);
+      start = end + 1;
+    }
+    at = end + 1;
+  }
+  if (rows.empty()) return "";
+
+  std::vector<std::string> names;
+  for (CsvCell &cell : CsvParseRow(rows[0], ',').cells) names.push_back(std::move(cell.value));
+  std::string json = "[";
+  for (size_t r = 1; r < rows.size(); r++) {
+    json += r > 1 ? ",\n  {" : "\n  {";
+    CsvRow row = CsvParseRow(rows[r], ',');
+    for (size_t c = 0; c < names.size(); c++) {
+      if (c > 0) json += ", ";
+      json += "\"" + EscapeJson(names[c]) + "\": \"";
+      json += c < row.cells.size() ? EscapeJson(row.cells[c].value) : "";
+      json += "\"";
+    }
+    json += "}";
+  }
+  json += rows.size() > 1 ? "\n]\n" : "]\n";
+  return json;
+}
+
 std::vector<std::string> SqliteHostApi::GetAllOpenTables()
 {
   std::lock_guard<std::mutex> lock(g_sqlite_mutex);

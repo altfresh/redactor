@@ -62,5 +62,5 @@ Redactor includes a built-in SQLite client and interactive SQL query scratchpad:
 - **Standalone Mode:** Launch directly as a dedicated database tool via `redactor --sqlite [optional_db_file]`.
 - **Database Explorer:** Browse tables, schema definitions, columns, primary keys, and indices directly in the sidebar.
 - **Interactive Query Scratchpad:** Execute SQL queries with `Ctrl+Enter`, view tabular results with column sorting, and check execution performance.
-- **Data Export:** Export query results to CSV, JSON, or SQL INSERT scripts with a single click.
+- **Data Export:** Export query results to CSV or JSON (`SQLite: Export Query Results as CSV/JSON`); you choose where the file goes.
 

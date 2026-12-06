@@ -351,6 +351,8 @@ namespace {
   {
     std::function<void(std::string)> done;
     std::string path;
+    std::string filter_name, filter_pattern;  // SDL reads the filter until it answers
+    SDL_DialogFileFilter filter;
   };
 }
 
@@ -363,8 +365,13 @@ static void _SavePathPicked(void *userdata)
 void SystemPickSavePath(RedactorWindow &window, std::string suggested_name, std::function<void(std::string path)> done)
 {
 #ifndef REDACTOR_WEB
-  static const SDL_DialogFileFilter filters[] = {{"HTML", "html;htm"}};
-  _SavePathPick *pick = Box<_SavePathPick>::Make(_SavePathPick{std::move(done), ""}).Release();
+  // Files like the suggested one: by its extension, upper-cased for the name.
+  std::string ext = std::filesystem::path(suggested_name).extension().string();
+  if (!ext.empty()) ext.erase(0, 1);
+  _SavePathPick *pick = Box<_SavePathPick>::Make(_SavePathPick{std::move(done), "", "", ext, {}}).Release();
+  for (char c : ext) pick->filter_name += (char)toupper((unsigned char)c);
+  if (ext == "html") pick->filter_pattern = "html;htm";
+  pick->filter = {pick->filter_name.c_str(), pick->filter_pattern.c_str()};
   auto picked = [](void *userdata, const char *const *filelist, int /*filter*/) {
     // SDL calls this once per dialog, maybe on another thread.
     auto *picking = (_SavePathPick *)userdata;
@@ -373,7 +380,7 @@ void SystemPickSavePath(RedactorWindow &window, std::string suggested_name, std:
       Box<_SavePathPick> dropped(picking);
     }
   };
-  SDL_ShowSaveFileDialog(picked, pick, window.sdl_window, filters, 1, suggested_name.c_str());
+  SDL_ShowSaveFileDialog(picked, pick, window.sdl_window, ext.empty() ? nullptr : &pick->filter, ext.empty() ? 0 : 1, suggested_name.c_str());
 #else
   (void)window; (void)suggested_name;
   done("");
