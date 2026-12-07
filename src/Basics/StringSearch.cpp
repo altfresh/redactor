@@ -80,11 +80,11 @@ SearchMatcher::SearchMatcher(std::string_view query, const SearchOptions &option
   if (!regex_->Ok()) error_ = regex_->Error();
 }
 
-auto SearchMatcher::FindAll(std::string_view text) const -> std::vector<std::pair<size_t, size_t>>
+auto SearchMatcher::FindAll(std::string_view text, bool keep_empty) const -> std::vector<std::pair<size_t, size_t>>
 {
   std::vector<std::pair<size_t, size_t>> matches;
   if (query_.empty() || !Ok()) return matches;
-  if (regex_) return regex_->FindAll(text);
+  if (regex_) return regex_->FindAll(text, keep_empty);
   if (folding_) return folding_->FindAll(text);
 
   for (auto [pos, len] : FindAllMatches(text, query_, options_.match_case)) {

@@ -1771,6 +1771,15 @@ void test_search_matcher_regex()
   assert(SearchMatcher("x*", opts).FindAll("abc").empty());
   assert(SearchMatcher("x*", opts).FindAll("axxb") == (Hits{{1, 2}}));
 
+  // Zero-width matches are kept only when asked for, one per position.
+  assert(SearchMatcher("^", opts).FindAll("ab\ncd").empty());
+  assert(SearchMatcher("^", opts).FindAll("ab\ncd", true) == (Hits{{0, 0}, {3, 0}}));
+  assert(SearchMatcher("$", opts).FindAll("ab\ncd\n", true) == (Hits{{2, 0}, {5, 0}, {6, 0}}));
+  assert(SearchMatcher("\\b", opts).FindAll("ab cd", true) == (Hits{{0, 0}, {2, 0}, {3, 0}, {5, 0}}));
+  assert(SearchMatcher("x*", opts).FindAll("axxb", true) == (Hits{{0, 0}, {1, 2}, {3, 0}, {4, 0}}));
+  assert(SearchMatcher("^", opts).FindAll("", true) == (Hits{{0, 0}}));
+  assert(SearchMatcher("^", opts).FindAll("\xC3\xA9\n\xC3\xA9", true) == (Hits{{0, 0}, {3, 0}}));
+
   SearchMatcher bad("(", opts);
   assert(!bad.Ok() && !bad.Error().empty());
   assert(bad.FindAll("(") .empty());

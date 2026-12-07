@@ -47,12 +47,15 @@ static const char kSource[] = R"JS(
   }
   return {
     setText(t) { text = t; },
-    findAll() {
+    findAll(keepEmpty) {
       const out = [];
       re.lastIndex = 0;
       let m;
       while ((m = re.exec(text)) !== null) {
-        if (m[0].length === 0) { re.lastIndex++; continue; }
+        if (m[0].length === 0) {
+          re.lastIndex++;
+          if (!keepEmpty) continue;
+        }
         out.push(m.index, m[0].length);
       }
       return out;
@@ -185,7 +188,7 @@ bool JsRegex::Ok() const { return impl_->error.empty() || impl_->timed_out; }
 const std::string &JsRegex::Error() const { return impl_->error; }
 bool JsRegex::TimedOut() const { return impl_->timed_out; }
 
-auto JsRegex::FindAll(std::string_view text) -> std::vector<std::pair<size_t, size_t>>
+auto JsRegex::FindAll(std::string_view text, bool keep_empty) -> std::vector<std::pair<size_t, size_t>>
 {
   std::vector<std::pair<size_t, size_t>> matches;
   Impl &s = *impl_;
@@ -194,7 +197,8 @@ auto JsRegex::FindAll(std::string_view text) -> std::vector<std::pair<size_t, si
   s.error.clear();
   if (!s.SetText(text)) return matches;
 
-  JsValue list = s.Call("findAll", 0, nullptr);
+  JSValue keep = JS_NewBool(s.ctx, keep_empty);
+  JsValue list = s.Call("findAll", 1, &keep);
   if (list.IsException()) return matches;
   JsValue length(s.ctx, JS_GetPropertyStr(s.ctx, list.get(), "length"));
   uint32_t count = 0;
@@ -207,7 +211,7 @@ auto JsRegex::FindAll(std::string_view text) -> std::vector<std::pair<size_t, si
     JS_ToInt32(s.ctx, &units, b.get());
     size_t end_unit = std::min((size_t)index + units, s.unit_byte.size() - 1);
     size_t from = s.unit_byte[std::min((size_t)index, s.unit_byte.size() - 1)], to = s.unit_byte[end_unit];
-    if (to > from) matches.push_back({from, to - from});
+    if (to > from || keep_empty) matches.push_back({from, to - from});
   }
   return matches;
 }
@@ -244,7 +248,7 @@ bool JsRegex::Ok() const { return false; }
 const std::string &JsRegex::Error() const { return impl_->error; }
 bool JsRegex::TimedOut() const { return false; }
 
-auto JsRegex::FindAll(std::string_view) -> std::vector<std::pair<size_t, size_t>> { return {}; }
+auto JsRegex::FindAll(std::string_view, bool) -> std::vector<std::pair<size_t, size_t>> { return {}; }
 
 auto JsRegex::Expand(std::string_view, size_t, std::string_view replacement) -> std::string
 {

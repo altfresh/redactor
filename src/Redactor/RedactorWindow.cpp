@@ -101,7 +101,7 @@ void RedactorWindow::UpdateSearchMatches(bool select_first)
   if (!matcher.Ok()) return;
 
   SearchText all(editor->buffer);
-  for (auto &[pos, len] : matcher.FindAll(all.text)) {
+  for (auto &[pos, len] : matcher.FindAll(all.text, true)) {
     this->search.matches.push_back({ all.Cursor(pos), all.Cursor(pos + len) });
   }
   this->search.timed_out = matcher.TimedOut();
@@ -161,6 +161,9 @@ void RedactorWindow::ReplaceCurrentMatch()
   if (!editor || this->search.matches.empty() || this->search.match_index >= (IZ)this->search.matches.size()) return;
 
   SearchText all(editor->buffer);
+  // An empty match (^, $) is replaced by an insertion; the next match must then
+  // be past it, or the same position would be found again.
+  bool was_empty = !(this->search.matches[this->search.match_index].from < this->search.matches[this->search.match_index].to);
   std::string replacement = _SearchReplacement(*this, _SearchMatcher(*this), all, this->search.match_index);
   this->SelectMatch(this->search.match_index);
   editor->action_log.NewBatch();
@@ -171,7 +174,7 @@ void RedactorWindow::ReplaceCurrentMatch()
   if (this->search.matches.empty()) return;
   IZ next = 0;
   for (IZ i = 0; i < (IZ)this->search.matches.size(); i++) {
-    if (!(this->search.matches[i].from < after)) { next = i; break; }
+    if (was_empty ? after < this->search.matches[i].from : !(this->search.matches[i].from < after)) { next = i; break; }
   }
   this->search.match_index = next;
   this->SelectMatch(next);
