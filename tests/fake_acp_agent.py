@@ -8,7 +8,8 @@
 #   run       leaves a command, a subagent and a plan in progress, with no answer
 #   fail      answers the prompt with a JSON-RPC error
 #   crash     exits mid-turn
-#   anything else is echoed back.
+#   anything else is echoed back, with a "Linked: <uri>" line for each file
+#   linked to the prompt.
 # `--hang METHOD` (repeatable) never answers requests of METHOD, like a hung
 # agent, for testing request timeouts.
 import json
@@ -170,7 +171,8 @@ for line in sys.stdin:
             say("Crashing now.")
             os._exit(3)
         else:
-            say("Echo: " + text)
+            links = [b["uri"] for b in params.get("prompt", []) if b.get("type") == "resource_link"]
+            say("Echo: " + text + "".join("\nLinked: " + uri for uri in links))
             end_turn(mid)
     elif method == "session/cancel":
         if waiting_prompt is not None:
