@@ -298,7 +298,7 @@ void test_config_load_hand_written_values()
                          "[editor]\nfile_exclude = [\"out\", \".git\"]\n";
   auto loaded = Config::Load(path);
   assert(std::holds_alternative<Config>(loaded));
-  Config &c = std::get<Config>(loaded);
+  Config c = std::get<Config>(loaded); // a copy: `loaded` is replaced below
   assert(c.ui_scale == 2.0f);
   assert(c.llm.temperature == 1.0f);
   assert((c.editor.file_exclude == std::vector<std::string>{"out", ".git"}));
