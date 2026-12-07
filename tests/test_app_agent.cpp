@@ -287,3 +287,216 @@ void test_app_agent_crash_restarts_and_resumes()
   assert(t.Frames(3) == SDL_APP_CONTINUE);
 }
 REGISTER_TEST(test_app_agent_crash_restarts_and_resumes);
+
+namespace {
+
+// Clicks the panel element with ID `id` (the panel has no ID scope).
+void _ClickElement(TestApp &t, const char *id)
+{
+  U64 hash = Fnv64::HashStr(Fnv64::HashInit(), id);
+  auto &elements = t.Window().focus.elements;
+  assert(elements.count(hash));
+  Rect r = elements[hash].rect;
+  assert(r.w > 0 && r.h > 0);
+  t.Click(r.x + r.w / 2, r.y + r.h / 2);
+}
+
+} // namespace
+
+// Up and Down in the prompt step through what was sent, and Down past the
+// newest brings back what was being typed.
+void test_app_agent_prompt_history()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "first one");
+  assert(_TurnEnds(t, view));
+  _Prompt(t, view, "second one");
+  assert(_TurnEnds(t, view));
+  _Prompt(t, view, "second one"); // sent again: not a new step
+  assert(_TurnEnds(t, view));
+
+  t.Type("half typed");
+  t.Key(SDLK_UP);
+  assert(view.prompt_input.buf == "second one");
+  t.Key(SDLK_UP);
+  assert(view.prompt_input.buf == "first one");
+  t.Key(SDLK_UP); // the oldest stays
+  assert(view.prompt_input.buf == "first one");
+  t.Key(SDLK_DOWN);
+  assert(view.prompt_input.buf == "second one");
+  t.Key(SDLK_DOWN);
+  assert(view.prompt_input.buf == "half typed");
+  assert(view.history_pos == -1);
+}
+REGISTER_TEST(test_app_agent_prompt_history);
+
+// Prompts sent while a turn runs wait as one queued prompt, and go when the
+// turn ends; a command isn't added to them and stays in the box.
+void test_app_agent_prompt_queued_while_busy()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "perm please");
+  assert(t.FramesUntil([&] { return !view.client->permissions.empty(); }, 3000));
+  _Prompt(t, view, "after this");
+  assert(view.client->queued_prompt == "after this");
+  assert(view.prompt_input.buf.empty());
+  _Prompt(t, view, "and this");
+  assert(view.client->queued_prompt == "after this\n\nand this");
+  _Prompt(t, view, "/compact");
+  assert(view.prompt_input.buf == "/compact");
+  assert(!view.queue_note.empty());
+  t.Frames(3); // the queued prompt and the note are drawn
+  view.prompt_input.SetText("");
+
+  view.client->AnswerPermission(0, "allow");
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::AGENT).find("Echo: after this\n\nand this") != std::string::npos; }, 3000));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: allow") != std::string::npos);
+  assert(view.client->queued_prompt.empty());
+}
+REGISTER_TEST(test_app_agent_prompt_queued_while_busy);
+
+// Stop ends the turn and puts the queued prompt back in the box, unsent.
+void test_app_agent_stop_returns_queued_prompt()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "perm please");
+  assert(t.FramesUntil([&] { return !view.client->permissions.empty(); }, 3000));
+  _Prompt(t, view, "later");
+  t.Frames(2);
+  _ClickElement(t, "agent_stop");
+  assert(view.client->queued_prompt.empty());
+  assert(view.prompt_input.buf == "later");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: cancelled") != std::string::npos);
+  t.Frames(5);
+  assert(_Said(view, AcpEntryKind::USER).find("later") == std::string::npos);
+}
+REGISTER_TEST(test_app_agent_stop_returns_queued_prompt);
+
+// The Stop command and Escape in the prompt both end a running turn; Stop is
+// off while nothing runs.
+void test_app_agent_stop_command_and_escape()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  assert(!t.Command("agent.stop"));
+  _Prompt(t, view, "perm please");
+  assert(t.FramesUntil([&] { return !view.client->permissions.empty(); }, 3000));
+  assert(t.Command("agent.stop"));
+  assert(_TurnEnds(t, view));
+  assert(view.client->permissions.empty());
+
+  _Prompt(t, view, "perm again");
+  assert(t.FramesUntil([&] { return !view.client->permissions.empty(); }, 3000));
+  t.Key(SDLK_ESCAPE);
+  assert(_TurnEnds(t, view));
+  assert(view.prompt_input.focused); // Escape stopped the turn, not the typing
+  _Prompt(t, view, "still here");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: still here") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_stop_command_and_escape);
+
+// "/" opens the agent's commands: Down and Tab pick one to type its input
+// after, Enter sends one that takes none, Escape closes the list.
+void test_app_agent_slash_command_popup()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  assert(t.FramesUntil([&] { return view.client->commands.size() == 2; }));
+  view.prompt_input.focused = true;
+  t.Type("/");
+  assert(view.CommandMatches(*view.client).size() == 2);
+  t.Frames(2); // the list is drawn
+  t.Key(SDLK_DOWN);
+  t.Key(SDLK_TAB);
+  assert(view.prompt_input.buf == "/clear ");
+  assert(view.CommandMatches(*view.client).empty()); // typing its input now
+
+  view.prompt_input.SetText("");
+  t.Type("/co");
+  assert(view.CommandMatches(*view.client).size() == 1);
+  t.Key(SDLK_ESCAPE);
+  assert(view.CommandMatches(*view.client).empty());
+  assert(view.prompt_input.buf == "/co");
+  assert(view.prompt_input.focused);
+
+  view.prompt_input.SetText("");
+  t.Type("/comp");
+  t.Key(SDLK_RETURN);
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: /compact") != std::string::npos);
+  assert(view.prompt_input.buf.empty());
+}
+REGISTER_TEST(test_app_agent_slash_command_popup);
+
+// "@" lists the project's files; picking one writes its path and links the
+// file to the prompt. The app's own files aren't listed.
+void test_app_agent_mention_links_file()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}, {"src/main.cpp", "int main() {}\n"}, {".hidden/secret.txt", "x\n"}},
+            "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  view.prompt_input.focused = true;
+  t.Type("look at @");
+  assert(!view.MentionMatches(*view.client).empty());
+  for (const std::string &file : view.mention_files) {
+    assert(file.find(".hidden") == std::string::npos);
+    assert(file.find(".redactor") == std::string::npos);
+  }
+  t.Type("mai");
+  std::vector<size_t> matches = view.MentionMatches(*view.client);
+  assert(!matches.empty() && view.mention_files[matches[0]] == "src/main.cpp");
+  t.Frames(2); // the list is drawn
+  t.Key(SDLK_TAB);
+  assert(view.prompt_input.buf == "look at @src/main.cpp ");
+  assert(view.attachments.size() == 1);
+  t.Type("please");
+  t.Key(SDLK_RETURN);
+  assert(_TurnEnds(t, view));
+  std::string linked = "Linked: file://" + (t.workspace / "src/main.cpp").string();
+  assert(_Said(view, AcpEntryKind::AGENT).find(linked) != std::string::npos);
+  assert(_Said(view, AcpEntryKind::USER).find("Attached: src/main.cpp") != std::string::npos);
+  assert(view.attachments.empty());
+}
+REGISTER_TEST(test_app_agent_mention_links_file);
+
+// The open file and a selection in it, added from the editor, go with the
+// next prompt; one taken off with its x doesn't.
+void test_app_agent_added_file_and_selection_sent()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\ngamma\n"}, {"other.txt", "x\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  Editor *editor = t.ActiveEditor();
+  assert(editor);
+  assert(t.Command("agent.addFile"));
+  editor->cursor_b = {1, 0}; // "beta" to "gamma" selected
+  editor->cursor_a = {2, 5};
+  assert(t.Command("agent.addSelection"));
+  OpenFile(t.Window(), (t.workspace / "other.txt").string());
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile((t.workspace / "other.txt").string()); }));
+  assert(t.Command("agent.addFile"));
+  assert(view.attachments.size() == 3);
+  t.Frames(2);
+  _ClickElement(t, "agent_detach_2");
+  assert(view.attachments.size() == 2);
+
+  _Prompt(t, view, "with these");
+  assert(_TurnEnds(t, view));
+  std::string said = _Said(view, AcpEntryKind::AGENT);
+  std::string notes = "file://" + (t.workspace / "notes.txt").string();
+  assert(said.find("Linked: " + notes + "\n") != std::string::npos);
+  assert(said.find("Linked: " + notes + "#L2-L3") != std::string::npos);
+  assert(said.find("other.txt") == std::string::npos);
+}
+REGISTER_TEST(test_app_agent_added_file_and_selection_sent);
