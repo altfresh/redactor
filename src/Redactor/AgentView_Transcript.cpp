@@ -518,10 +518,10 @@ void AgentView::DrawPermissions(RedactorWindow &window, UiBuilder &ui, AcpClient
 
 void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)
 {
-  // Files changed this turn: a click opens one, Revert puts it back as it was before
-  // the turn. Edits are reviewed in their tool cards.
+  // Files changed this turn: a click opens one, Review shows the turn's changes
+  // to it hunk by hunk, Revert puts it back as it was before the turn.
   auto turn_changes = _AgentTurnChanges(agent);
-  std::string revert_path; // applied after the list: it adds a notice to the agent
+  std::string revert_path, review_path; // acted on after the list: they add notices to the agent
   if (!turn_changes.empty()) {
     const size_t shown = 8;
     ui.InsertGap(0, 6);
@@ -535,10 +535,13 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
         const auto &[path, lines, first_line] = turn_changes[i];
         std::string stat = "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
         bool can_revert = agent.CanRevertFile(path);
-        // The name is cut to leave the stats and Revert their room. When that
+        std::error_code ec;
+        bool can_review = can_revert && std::filesystem::exists(path, ec); // not a file the turn deleted
+        // The name is cut to leave the stats and the buttons their room. When that
         // would leave too little of it, it has a line of its own above them.
         std::string name = _AgentRelPath(agent, path);
-        F32 revert_w = can_revert ? _AgentButtonWidth(*this, ui, "Revert") + 6 : 0;
+        F32 revert_w = (can_revert ? _AgentButtonWidth(*this, ui, "Revert") + 6 : 0) +
+                       (can_review ? _AgentButtonWidth(*this, ui, "Review") + 6 : 0);
         F32 name_w = width - revert_w - _AgentElementWidth(*this, ui, MD_PLAIN, stat);
         bool own_line = name_w < Math::Min(_AgentElementWidth(*this, ui, MD_PLAIN, name), 100.0f);
         auto file_link = [&](const char *id_prefix, const std::string &text) {
@@ -555,6 +558,12 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           file_link("agent_turn_file_", own_line ? stat.substr(2) : _AgentTruncate(ui, "font.ui", name, name_w) + stat);
+          if (can_review) {
+            ui.InsertGap(6, 0);
+            if (_AgentButton(ui, "Review", TempStringBuf::Fmt("agent_turn_review_%zu", i).data, AGENT_LINK)) {
+              review_path = path;
+            }
+          }
           if (can_revert) {
             ui.InsertGap(6, 0);
             if (_AgentButton(ui, "Revert", TempStringBuf::Fmt("agent_turn_revert_%zu", i).data, AGENT_DIM)) {
@@ -569,6 +578,7 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
     ui.End();
   }
   if (!revert_path.empty()) agent.RevertFile(revert_path);
+  if (!review_path.empty()) _AgentOpenTurnReview(window, *this, agent, review_path);
 }
 
 void AgentView::DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width)

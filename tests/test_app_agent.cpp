@@ -799,3 +799,144 @@ void test_app_agent_option_chip_changes_setting()
   }, 3000));
 }
 REGISTER_TEST(test_app_agent_option_chip_changes_setting);
+
+namespace {
+
+const char *TURN_BEFORE = "alpha\nbeta\ngamma\ndelta\n";
+const char *TURN_AFTER = "alpha\nbeta, edited\ngamma\ndelta, edited\n";
+
+// Sends `prompt` (an edit the client snapshots first), waits for the turn,
+// then clicks Review on the changed-files card's first file; the review tab.
+Editor *_ReviewTurnFile(TestApp &t, AgentView &view, const std::string &prompt, size_t hunks)
+{
+  _Prompt(t, view, prompt);
+  assert(_TurnEnds(t, view));
+  t.Frames(3);
+  _ClickElement(t, "agent_turn_review_0");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->review; }));
+  Editor *review = t.ActiveEditor();
+  assert(review->review->tab_name.find(":turn:") != std::string::npos);
+  assert(review->Hunks().size() == hunks);
+  t.Frames(2);
+  return review;
+}
+
+} // namespace
+
+// Saving the review of a turn's changes with every hunk kept changes nothing.
+void test_app_agent_turn_review_keeps_all()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", TURN_BEFORE}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(t.Command("review.save"));
+  t.Frames(5);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == TURN_AFTER);
+  assert(_Said(view, AcpEntryKind::NOTICE).find("what you kept") == std::string::npos);
+  assert(view.client->CanRevertFile((t.workspace / "notes.txt").string())); // still there to undo
+  assert(view.client->context_notes.empty());
+}
+REGISTER_TEST(test_app_agent_turn_review_keeps_all);
+
+// One hunk undone: what was kept is saved, the file's tab shows it, and the
+// agent hears of it with the next prompt. Revert still goes back to before.
+void test_app_agent_turn_review_partly_kept()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", TURN_BEFORE}}, "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *notes = t.ActiveEditor();
+  AgentView &view = _StartFakeAgent(t);
+  Editor *review = _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(review->cursor_a.line == review->Hunks().front().Start()); // at "beta"
+  assert(t.Command("merge.acceptCurrent")); // "beta" as before the turn
+  assert(t.Command("review.save"));
+  const char *kept = "alpha\nbeta\ngamma\ndelta, edited\n";
+  assert(t.FramesUntil([&] { return TestApp::ReadFile(t.workspace / "notes.txt") == kept; }));
+  assert(_Said(view, AcpEntryKind::NOTICE).find("Saved what you kept of the agent's edits to notes.txt") != std::string::npos);
+  assert(t.FramesUntil([&] { return TestApp::Text(*notes) == kept; }));
+  assert(!notes->is_dirty);
+
+  view.prompt_input.focused = true;
+  _Prompt(t, view, "go on");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: go on\nNoted: The user reviewed your edits") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_turn_review_partly_kept);
+
+// Every hunk undone (or the review discarded) is a Revert: the file is as it
+// was before the turn, and there's nothing left to review or revert.
+void test_app_agent_turn_review_nothing_kept_reverts()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", TURN_BEFORE}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(t.Command("merge.acceptAllCurrent"));
+  assert(t.Command("review.save"));
+  assert(t.FramesUntil([&] { return TestApp::ReadFile(t.workspace / "notes.txt") == TURN_BEFORE; }));
+  assert(_Said(view, AcpEntryKind::NOTICE).find("Reverted ") != std::string::npos);
+  std::string path = (t.workspace / "notes.txt").string();
+  assert(!view.client->CanRevertFile(path));
+  t.Frames(3);
+  U64 review_button = Fnv64::HashStr(Fnv64::HashInit(), "agent_turn_review_0");
+  assert(!t.Window().focus.elements.count(review_button) || t.Window().focus.elements[review_button].rect.w == 0);
+
+  // The same through Discard, on a fresh turn.
+  _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(t.Command("review.discard"));
+  assert(t.FramesUntil([&] { return TestApp::ReadFile(t.workspace / "notes.txt") == TURN_BEFORE; }));
+  assert(!view.client->CanRevertFile(path));
+}
+REGISTER_TEST(test_app_agent_turn_review_nothing_kept_reverts);
+
+// A file the turn created: reviewing it shows all of it as new, and
+// discarding the review deletes it, as Revert would.
+void test_app_agent_turn_review_new_file()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", TURN_BEFORE}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _ReviewTurnFile(t, view, "make a new file", 1);
+  assert(t.Command("review.discard"));
+  assert(t.FramesUntil([&] { return !std::filesystem::exists(t.workspace / "new.txt"); }));
+}
+REGISTER_TEST(test_app_agent_turn_review_new_file);
+
+// A review saved after the file changed on disk, or after another prompt,
+// writes nothing and says why; closing the tab changes nothing either.
+void test_app_agent_turn_review_out_of_date_or_closed()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", TURN_BEFORE}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+
+  _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(t.Command("merge.acceptAllCurrent"));
+  std::ofstream(notes, std::ios::binary) << "changed meanwhile\n";
+  assert(t.Command("review.save"));
+  t.Frames(3);
+  assert(TestApp::ReadFile(notes) == "changed meanwhile\n");
+  assert(_Said(view, AcpEntryKind::NOTICE).find("changed on disk while you reviewed it") != std::string::npos);
+
+  std::ofstream(notes, std::ios::binary) << TURN_BEFORE;
+  _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(t.Command("merge.acceptAllCurrent"));
+  _Prompt(t, view, "hello again");
+  assert(_TurnEnds(t, view));
+  assert(t.Command("review.save"));
+  t.Frames(3);
+  assert(TestApp::ReadFile(notes) == TURN_AFTER);
+  assert(_Said(view, AcpEntryKind::NOTICE).find("the agent has had another prompt since") != std::string::npos);
+
+  std::ofstream(notes, std::ios::binary) << TURN_BEFORE;
+  _ReviewTurnFile(t, view, "change two lines", 2);
+  assert(t.Command("merge.acceptAllCurrent"));
+  assert(t.Command("workbench.action.closeTab"));
+  t.Frames(5);
+  assert(TestApp::ReadFile(notes) == TURN_AFTER);
+  assert(view.client->CanRevertFile(notes.string()));
+}
+REGISTER_TEST(test_app_agent_turn_review_out_of_date_or_closed);

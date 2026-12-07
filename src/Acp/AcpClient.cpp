@@ -1036,6 +1036,16 @@ auto AcpClient::OverrideEditResult(const std::string &tool_call_id, const std::s
   this->edit_overrides.push_back({tool_call_id, path, std::move(text)});
 }
 
+// `path` as the user knows it: relative to the agent's folder when inside it.
+static std::string _RelToCwd(const std::string &path, const std::string &cwd)
+{
+  if (path.size() > cwd.size() + 1 && path.compare(0, cwd.size(), cwd) == 0 &&
+      (path[cwd.size()] == '/' || path[cwd.size()] == '\\')) {
+    return path.substr(cwd.size() + 1);
+  }
+  return path;
+}
+
 auto AcpClient::ApplyEditOverrides(const std::string &tool_call_id) -> void
 {
   for (size_t i = 0; i < this->edit_overrides.size();) {
@@ -1048,11 +1058,7 @@ auto AcpClient::ApplyEditOverrides(const std::string &tool_call_id) -> void
     std::string error = this->delegates.overrideEdit
       ? this->delegates.overrideEdit(edit.path, edit.text, unsaved_kept)
       : "Writing files isn't supported";
-    std::string shown = edit.path;
-    if (shown.size() > this->cwd.size() + 1 && shown.compare(0, this->cwd.size(), this->cwd) == 0 &&
-        (shown[this->cwd.size()] == '/' || shown[this->cwd.size()] == '\\')) {
-      shown.erase(0, this->cwd.size() + 1);
-    }
+    std::string shown = _RelToCwd(edit.path, this->cwd);
     if (error.empty()) {
       this->AddNotice(unsaved_kept
         ? "Wrote your reviewed version of " + shown + " to disk in place of the agent's edit; "
@@ -1228,6 +1234,45 @@ auto AcpClient::RevertFile(const std::string &path) -> bool
   // Now that file is as it was before this turn, so a later rewind must not put it back.
   files.erase(file);
   this->AddNotice("Reverted " + path + ".");
+  return true;
+}
+
+auto AcpClient::TurnSnapshot(const std::string &path) const -> const AcpFileSnapshot *
+{
+  if (!this->CanRevertFile(path)) return nullptr;
+  for (const auto &file : this->checkpoints.back().files) {
+    if (file.path == path) return &file;
+  }
+  return nullptr;
+}
+
+auto AcpClient::KeepReviewedTurnFile(const std::string &path, size_t turn_entry, const std::string &reviewed,
+                                     const std::string &kept) -> bool
+{
+  std::string shown = _RelToCwd(path, this->cwd);
+  const AcpFileSnapshot *before = this->TurnSnapshot(path);
+  if (!before || this->checkpoints.back().entry != turn_entry) {
+    this->AddNotice("Didn't write your review of " + shown + ": the agent has had another prompt since.");
+    return false;
+  }
+  if (FS::ReadRawFileString(path).value_or("") != reviewed) {
+    this->AddNotice("Didn't write your review of " + shown + ": it changed on disk while you reviewed it.");
+    return false;
+  }
+  if (kept == reviewed) return true; // all of it kept
+  if (kept == (before->existed ? before->content : std::string())) return this->RevertFile(path);
+  bool unsaved_kept = false;
+  std::string error = this->delegates.overrideEdit ? this->delegates.overrideEdit(path, kept, unsaved_kept)
+                                                   : "Writing files isn't supported";
+  if (!error.empty()) {
+    this->AddNotice("Couldn't write your review of " + shown + ": " + error);
+    return false;
+  }
+  this->context_notes.push_back("The user reviewed your edits to " + path + " from the last prompt and undid some "
+                                "of them, so the file differs from what you wrote. Read it again before editing it further.");
+  this->AddNotice(unsaved_kept
+    ? "Wrote what you kept of the agent's edits to " + shown + " to disk; its tab keeps your unsaved changes."
+    : "Saved what you kept of the agent's edits to " + shown + ".");
   return true;
 }
 

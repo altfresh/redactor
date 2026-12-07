@@ -130,6 +130,31 @@ static void _AgentOpenEditReview(RedactorWindow &window, const AgentHost &host, 
     });
 }
 
+// Shows what the newest prompt's edits changed in `path` (as it was before
+// the prompt against the file now) as Accept/Reject hunks in a review tab.
+// Saving writes what was kept; discarding takes every change back, as Revert
+// does; closing the tab changes nothing.
+static void _AgentOpenTurnReview(RedactorWindow &window, AgentView &view, AcpClient &agent, const std::string &path)
+{
+  const AcpFileSnapshot *before = agent.TurnSnapshot(path);
+  std::optional<std::string> now = FS::ReadRawFileString(path);
+  if (!before || !now) return;
+  std::string original = before->existed ? before->content : std::string();
+  if (*now == original) return;
+  std::string tab_name = _AgentReviewPrefix(view.id) + "turn:" + path;
+  view.host.closeReview(tab_name); // opened again: from the file as it is now
+  size_t turn_entry = agent.checkpoints.back().entry;
+  view.host.openReview(path, tab_name, original, *now,
+    [&window, view_id = view.id, path, turn_entry, reviewed = *now](AgentReviewOutcome outcome, const std::string &written) {
+      AgentView *view = window.FindAgentView(view_id);
+      if (outcome == AgentReviewOutcome::CLOSED || !view || !view->client) return;
+      const AcpFileSnapshot *snapshot = view->client->TurnSnapshot(path);
+      std::string kept = written;
+      if (outcome == AgentReviewOutcome::REJECTED) kept = snapshot && snapshot->existed ? snapshot->content : std::string();
+      view->client->KeepReviewedTurnFile(path, turn_entry, reviewed, kept);
+    });
+}
+
 static void _AgentCloseReviews(const AgentHost &host, U64 view_id)
 {
   // Reviews of the old session's edits can't be answered any more.
