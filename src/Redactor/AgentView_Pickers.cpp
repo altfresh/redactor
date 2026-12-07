@@ -587,6 +587,9 @@ bool AgentView::DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &age
     this->highlight_shown = false;
     if (picker_names.empty()) this->pick_highlighted = false;
   }
+  // Until a key moves it, it follows the current row: the sessions' arrives
+  // after the list opens on "Loading...".
+  if (!picker_names.empty() && !this->highlight_shown) this->picker_highlight = Math::Max(picker_current, 0);
   this->picker_row_count = picker_names.size();
   if (!picker_names.empty()) {
     this->picker_highlight = Math::Min(this->picker_highlight, (int)picker_names.size() - 1);
