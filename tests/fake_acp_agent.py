@@ -3,6 +3,11 @@
 #   markdown  answers with headings, lists, code, a table, a quote and a link
 #   ask to edit  asks permission to change "beta" and "delta" in <cwd>/notes.txt
 #             (two hunks), writes it only if allowed, then says what it was told
+#   write first  changes "beta" and "delta" in <cwd>/notes.txt, writing before it
+#             says the edit is under way (as a fast agent can)
+#   create first  the same for a new <cwd>/new.txt
+#   write first oddly  as "write first", with a diff that doesn't match the file
+#   report first  the same change, said to be done a moment before it's written
 #   two edits changes "delta", then "beta" in <cwd>/notes.txt: two edit tool calls
 #   edit      changes "beta" in <cwd>/notes.txt, reporting it as an edit tool call
 #   perm      asks permission to run a command, then says what it was told
@@ -152,6 +157,38 @@ for line in sys.stdin:
         text = text_of(params)
         if "markdown" in text:
             say(MARKDOWN)
+            end_turn(mid)
+        elif "write first" in text or "create first" in text:
+            if "create first" in text:
+                path = os.path.join(cwd, "new.txt")
+                old, new, diffs = "", "fresh\n", [("", "fresh\n")]
+            else:
+                path = os.path.join(cwd, "notes.txt")
+                old = open(path).read()
+                new = old.replace("beta", "beta, edited").replace("delta", "delta, edited")
+                diffs = [("beta", "beta, edited"), ("delta", "delta, edited")]
+                if "oddly" in text:
+                    diffs = [("zeta", "something else")]  # neither before nor after
+            with open(path, "w") as f:
+                f.write(new)
+            update({"sessionUpdate": "tool_call", "toolCallId": "f1", "title": "Edit " + os.path.basename(path),
+                    "kind": "edit", "status": "in_progress", "locations": [{"path": path}]})
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "f1", "status": "completed",
+                    "content": [{"type": "diff", "path": path, "oldText": o or None, "newText": n}
+                                for o, n in diffs]})
+            say("Wrote " + os.path.basename(path) + ".")
+            end_turn(mid)
+        elif "report first" in text:
+            path = os.path.join(cwd, "notes.txt")
+            old = open(path).read()
+            update({"sessionUpdate": "tool_call", "toolCallId": "g1", "title": "Edit notes.txt",
+                    "kind": "edit", "status": "in_progress", "locations": [{"path": path}]})
+            time.sleep(0.3)
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "g1", "status": "completed",
+                    "content": [{"type": "diff", "path": path, "oldText": "beta", "newText": "beta, edited"}]})
+            time.sleep(0.3)
+            with open(path, "w") as f:
+                f.write(old.replace("beta", "beta, edited"))
             end_turn(mid)
         elif "ask to edit" in text:
             path = os.path.join(cwd, "notes.txt")

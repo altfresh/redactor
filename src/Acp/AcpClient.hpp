@@ -194,6 +194,8 @@ struct AcpFileSnapshot
   std::string path;
   bool existed = true; // false: the agent created it, so rewinding deletes it
   std::string content;
+  std::string call_id;  // the edit it was taken for
+  bool checked = false; // compared with that edit's diffs once it finished
 };
 
 // What a prompt is about to change: the files its edit tool calls touched, as
@@ -423,6 +425,7 @@ private:
   auto CollectStderr() -> void;
   auto AddError(std::string text) -> void; // a notice that is also recorded in new_errors
   auto SnapshotToolPaths(const AcpToolCall &call) -> void;
+  auto CheckSnapshots(const AcpToolCall &call) -> void;
   auto RulesPath() const -> std::string;
   auto LoadPermissionRules() -> void;
   auto SavePermissionRules() const -> void;

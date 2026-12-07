@@ -592,6 +592,7 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
     bool finished = call->status == "completed" || call->status == "failed";
     bool was_finished = old_status == "completed" || old_status == "failed";
     if (finished && !was_finished) {
+      if (call->status == "completed") this->CheckSnapshots(*call);
       this->ApplyEditOverrides(id);
       // Its notices went into `entries`, which may have moved `call`.
       call = this->FindToolCall(id);
@@ -1149,6 +1150,7 @@ auto AcpClient::SnapshotToolPaths(const AcpToolCall &call) -> void
     if (seen) continue;
     AcpFileSnapshot snapshot;
     snapshot.path = path;
+    snapshot.call_id = call.id;
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
       snapshot.existed = false;
@@ -1160,6 +1162,62 @@ auto AcpClient::SnapshotToolPaths(const AcpToolCall &call) -> void
       snapshot.content = std::move(*data);
     }
     checkpoint.files.push_back(std::move(snapshot));
+  }
+}
+
+// `text` with `diffs` (of `path`) taken back out, newest first: each new
+// text, found once, becomes its old text again. Nullopt when that can't be
+// done (a whole-file write, or a new text that isn't there exactly once).
+static std::optional<std::string> _UnapplyDiffs(std::string text, const std::vector<AcpToolDiff> &diffs,
+                                                const std::string &path)
+{
+  for (size_t i = diffs.size(); i-- > 0;) {
+    const AcpToolDiff &diff = diffs[i];
+    if (diff.path != path) continue;
+    if (diff.old_text.empty() || diff.new_text.empty()) return std::nullopt;
+    size_t at = text.find(diff.new_text);
+    if (at == std::string::npos || text.find(diff.new_text, at + 1) != std::string::npos) return std::nullopt;
+    text.replace(at, diff.new_text.size(), diff.old_text);
+  }
+  return text;
+}
+
+// An agent may write a file before the client hears the edit is under way,
+// so a snapshot can already hold the new text. Once the edit is done its
+// diffs say what the file was: a snapshot still the same as the file, when
+// the edit changed it, was taken too late and is put right from them (or
+// dropped, when they can't say), so a rewind doesn't leave the edit in place.
+auto AcpClient::CheckSnapshots(const AcpToolCall &call) -> void
+{
+  if (this->checkpoints.empty() || call.diffs.empty()) return;
+  auto &files = this->checkpoints.back().files;
+  for (size_t i = 0; i < files.size();) {
+    AcpFileSnapshot &file = files[i];
+    i++;
+    if (file.call_id != call.id || file.checked) continue;
+    file.checked = true;
+    bool changes = false, created = true;
+    for (const auto &diff : call.diffs) {
+      if (diff.path != file.path) continue;
+      changes = changes || diff.old_text != diff.new_text;
+      created = created && diff.old_text.empty();
+    }
+    std::optional<std::string> now = FS::ReadRawFileString(file.path);
+    if (!changes || !file.existed || !now || *now != file.content) continue; // taken in time
+    if (created) {
+      file.existed = false;
+      file.content.clear();
+      continue;
+    }
+    std::optional<std::string> before = _UnapplyDiffs(*now, call.diffs, file.path);
+    if (before && AcpApplyDiffs(*before, call.diffs, file.path) == now) {
+      file.content = std::move(*before);
+    } else if (!AcpApplyDiffs(file.content, call.diffs, file.path)) {
+      // Neither before the edit (it doesn't apply) nor after it: what it was
+      // is unknown, and no rewind is better than a wrong one.
+      files.erase(files.begin() + (--i));
+    } // else not written yet, though reported done: the snapshot is right
+
   }
 }
 
