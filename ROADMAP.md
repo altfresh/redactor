@@ -19,9 +19,6 @@ Theme milestone: **Stability**
 
 Theme milestone: **Editing and data**
 
-- **Finish the RAII migration.** [#9](https://gitlab.com/vrzala.matej/redactor/-/issues/9) Most of `src/` is converted. The remaining
-  places (a Win32 attribute list, and a few intentional `shared_ptr` uses) are
-  tracked in the issue.
 - **Turn-level review of agent edits.** [#10](https://gitlab.com/vrzala.matej/redactor/-/issues/10) Review everything an agent changed in one
   turn, in one place, beyond the per-hunk accept and reject that exists today.
 
