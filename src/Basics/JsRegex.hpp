@@ -29,8 +29,10 @@ public:
   // The last search ran out of time and found nothing.
   bool TimedOut() const;
 
-  // Every non-empty match, left to right, as (byte offset, byte length).
-  auto FindAll(std::string_view text) -> std::vector<std::pair<size_t, size_t>>;
+  // Every match, left to right, as (byte offset, byte length). Empty ones (^,
+  // $, \b, x*) are left out unless `keep_empty`; either way the search steps
+  // past them, so it always ends.
+  auto FindAll(std::string_view text, bool keep_empty = false) -> std::vector<std::pair<size_t, size_t>>;
 
   // What the match starting at byte `pos` of `text` is replaced with: the
   // replacement with $1..$99, $<name>, $&, $` and $' filled in, and $$ a $.

@@ -28,8 +28,8 @@ struct SearchOptions
 
 // A query compiled once, for matching a text (a line, or a whole buffer joined
 // with '\n': then a regex match may run over line breaks, ^ and $ match at
-// every line's edge, and `.` stops at the end of a line). Matches are never
-// empty and don't overlap; offsets are bytes. A regular expression is
+// every line's edge, and `.` stops at the end of a line). Matches don't overlap and are
+// never empty unless FindAll is asked to keep a regex's empty ones; offsets are bytes. A regular expression is
 // ECMAScript's, run by JsRegex: one that doesn't compile makes Ok() false,
 // Error() say why, and FindAll() match nothing; one that backtracks past its
 // time budget does the same with TimedOut() true. Case-insensitive plain
@@ -43,7 +43,9 @@ public:
   const std::string &Error() const { return error_; }
   bool TimedOut() const { return (regex_ && regex_->TimedOut()) || (folding_ && folding_->TimedOut()); }
 
-  auto FindAll(std::string_view text) const -> std::vector<std::pair<size_t, size_t>>;
+  // `keep_empty`: also the zero-width matches of a regex (^, $, \b), as
+  // (offset, 0); only the find bar wants them.
+  auto FindAll(std::string_view text, bool keep_empty = false) const -> std::vector<std::pair<size_t, size_t>>;
 
   // What replaces the match that starts at byte `pos` of `text`. A regex
   // replacement may use $1..$99, $<name>, $&, $` , $' and $$; a plain one is

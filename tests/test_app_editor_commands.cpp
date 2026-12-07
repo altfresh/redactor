@@ -619,23 +619,56 @@ void test_app_replace_current_moves_past_the_replacement()
 }
 REGISTER_TEST(test_app_replace_current_moves_past_the_replacement);
 
+static void _ZeroWidthFind(RedactorWindow &w, const char *pattern, const char *replacement)
+{
+  w.ShowFind(true);
+  w.search.use_regex = true;
+  w.search.buf.buf = pattern;
+  w.search.replace_buf.buf = replacement;
+  w.UpdateSearchMatches();
+}
+
+// ^ matches at every line start: found as carets, and Replace All inserts there.
 void test_app_replace_all_zero_width_regex()
 {
   TestApp t({{"a.txt", "one\ntwo\n"}}, "a.txt");
   Editor *ed = _OpenText(t, "one\ntwo\n");
   RedactorWindow &w = t.Window();
-  w.ShowFind(true);
-  w.search.use_regex = true;
-  w.search.buf.buf = "^";
-  w.search.replace_buf.buf = "> ";
-  w.UpdateSearchMatches();
-  // Empty matches aren't found yet, so nothing changes, and
-  // nothing loops or corrupts the text.
-  assert(w.search.matches.empty());
+  _ZeroWidthFind(w, "^", "> ");
+  assert(w.search.matches.size() == 3);  // the empty last line too
+  assert(w.search.matches[1].from.line == 1 && w.search.matches[1].from == w.search.matches[1].to);
   w.ReplaceAllMatches();
-  assert(TestApp::Text(*ed) == "one\ntwo\n");
+  assert(TestApp::Text(*ed) == "> one\n> two\n> ");
 }
 REGISTER_TEST(test_app_replace_all_zero_width_regex);
+
+void test_app_replace_all_zero_width_end_of_line()
+{
+  TestApp t({{"a.txt", "one\ntwo"}}, "a.txt");
+  Editor *ed = _OpenText(t, "one\ntwo");
+  RedactorWindow &w = t.Window();
+  _ZeroWidthFind(w, "$", ";");
+  assert(w.search.matches.size() == 2);
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "one;\ntwo;");
+}
+REGISTER_TEST(test_app_replace_all_zero_width_end_of_line);
+
+// Replace one with an empty match moves on to the next line, not the same spot.
+void test_app_replace_current_zero_width_moves_on()
+{
+  TestApp t({{"a.txt", "a\nb\n"}}, "a.txt");
+  Editor *ed = _OpenText(t, "a\nb\n");
+  RedactorWindow &w = t.Window();
+  _ZeroWidthFind(w, "$", "!");
+  w.search.match_index = 0;
+  w.ReplaceCurrentMatch();
+  w.ReplaceCurrentMatch();
+  w.ReplaceCurrentMatch();
+  assert(TestApp::Text(*ed) == "a!\nb!\n!");
+  w.ReplaceCurrentMatch();  // nothing past the last one: wraps, still terminates
+}
+REGISTER_TEST(test_app_replace_current_zero_width_moves_on);
 
 void test_app_find_ignores_case_past_ascii()
 {
