@@ -176,6 +176,14 @@ struct AgentView
   U64 bottom_hash = 0;
   size_t permissions_shown = 0; // questions drawn last frame: one more or fewer scrolls the box to the top
   // Find in transcript: while open, only the entries containing the text show.
+  // The newest turn's files still to review, one tab after another (Review
+  // all, or at the end of a turn). reviews_total: in this run, 0 when none.
+  std::vector<std::string> review_queue;
+  size_t reviews_total = 0;
+  bool review_next = false; // open the next next frame, not from inside the last one's on_finish
+  void StartTurnReview(RedactorWindow &window, std::vector<std::string> paths);
+  void ReviewNextTurnFile(RedactorWindow &window);
+  void StopTurnReview();
   bool find_open = false;
   TextInput find_input;
 

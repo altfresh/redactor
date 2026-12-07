@@ -436,6 +436,7 @@ auto AcpClient::HandleRequest(JsonRpcMsg &msg) -> void
         request = std::move(asked);
       }
     }
+    this->asked_calls.push_back(request.tool_call_id);
     this->permissions.push_back(std::move(request));
     this->revision++;
     if (this->delegates.permissionAsked) {
@@ -809,6 +810,7 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   }
   this->entries.push_back(std::move(entry));
   this->checkpoints.push_back({this->entries.size() - 1, {}});
+  this->asked_calls.clear();
   // The plan is the to-do list for the whole task, so a follow-up ("continue",
   // "fix step 3") keeps it; the agent's next plan replaces it. /clear starts over.
   if (text == "/clear") this->plan.clear();
@@ -1302,6 +1304,35 @@ auto AcpClient::TurnSnapshot(const std::string &path) const -> const AcpFileSnap
     if (file.path == path) return &file;
   }
   return nullptr;
+}
+
+auto AcpClient::TurnFilesToReview(bool unseen_only) const -> std::vector<std::string>
+{
+  std::vector<std::string> paths;
+  if (this->state != AcpState::READY || this->checkpoints.empty()) return paths;
+  const AcpCheckpoint &checkpoint = this->checkpoints.back();
+  for (const AcpFileSnapshot &file : checkpoint.files) {
+    std::optional<std::string> now = FS::ReadRawFileString(file.path);
+    if (!now) continue; // deleted: Revert, not a review
+    if (file.existed && *now == file.content) continue;
+    if (unseen_only) {
+      // Seen when each finished edit of it this turn was asked about.
+      bool touched = false, all_asked = true;
+      for (size_t i = checkpoint.entry + 1; i < this->entries.size(); i++) {
+        const AcpToolCall &call = this->entries[i].tool;
+        if (this->entries[i].kind != AcpEntryKind::TOOL_CALL || call.status != "completed") continue;
+        bool touches = false;
+        for (const auto &diff : call.diffs) touches = touches || diff.path == file.path;
+        for (const auto &location : call.locations) touches = touches || location.path == file.path;
+        if (!touches) continue;
+        touched = true;
+        all_asked = all_asked && std::find(this->asked_calls.begin(), this->asked_calls.end(), call.id) != this->asked_calls.end();
+      }
+      if (touched && all_asked) continue;
+    }
+    paths.push_back(file.path);
+  }
+  return paths;
 }
 
 auto AcpClient::KeepReviewedTurnFile(const std::string &path, size_t turn_entry, const std::string &reviewed,

@@ -904,8 +904,8 @@ void test_app_agent_turn_review_new_file()
 }
 REGISTER_TEST(test_app_agent_turn_review_new_file);
 
-// A review saved after the file changed on disk, or after another prompt,
-// writes nothing and says why; closing the tab changes nothing either.
+// A review saved after the file changed on disk writes nothing and says why;
+// another prompt closes the review; closing the tab changes nothing either.
 void test_app_agent_turn_review_out_of_date_or_closed()
 {
   TestApp::UserConfig("agent_enabled = true");
@@ -924,12 +924,10 @@ void test_app_agent_turn_review_out_of_date_or_closed()
   std::ofstream(notes, std::ios::binary) << TURN_BEFORE;
   _ReviewTurnFile(t, view, "change two lines", 2);
   assert(t.Command("merge.acceptAllCurrent"));
-  _Prompt(t, view, "hello again");
+  _Prompt(t, view, "hello again"); // the review can't be saved any more: it closes
   assert(_TurnEnds(t, view));
-  assert(t.Command("review.save"));
-  t.Frames(3);
+  assert(t.FramesUntil([&] { return !t.ActiveEditor() || !t.ActiveEditor()->review; }));
   assert(TestApp::ReadFile(notes) == TURN_AFTER);
-  assert(_Said(view, AcpEntryKind::NOTICE).find("the agent has had another prompt since") != std::string::npos);
 
   std::ofstream(notes, std::ios::binary) << TURN_BEFORE;
   _ReviewTurnFile(t, view, "change two lines", 2);
@@ -1005,3 +1003,82 @@ void test_app_agent_snapshot_kept_when_reported_before_write()
   assert(TestApp::ReadFile(notes) == before);
 }
 REGISTER_TEST(test_app_agent_snapshot_kept_when_reported_before_write);
+
+namespace {
+
+// The open review tab's file name, "" when the active tab isn't a review.
+std::string _ReviewingFile(TestApp &t)
+{
+  Editor *editor = t.ActiveEditor();
+  if (!editor || !editor->review || editor->review->finished) return "";
+  return std::filesystem::path(editor->review->target_path).filename().string();
+}
+
+} // namespace
+
+// A turn whose edits weren't asked about opens their review when it ends,
+// one file after another, and says when all are reviewed.
+void test_app_agent_turn_review_opens_at_turn_end()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "change two files");
+  assert(_TurnEnds(t, view));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("review.save")); // kept
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "other.txt"; }));
+  assert(t.Command("review.discard")); // taken back
+  assert(t.FramesUntil([&] { return TestApp::ReadFile(t.workspace / "other.txt") == "one\n"; }));
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::NOTICE).find("Reviewed all 2 changed files.") != std::string::npos; }));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "alpha\nadded\n");
+  t.Frames(5);
+  assert(_ReviewingFile(t).empty());
+}
+REGISTER_TEST(test_app_agent_turn_review_opens_at_turn_end);
+
+// Closing a review undecided sets the rest aside; Review all starts again
+// from the first file. A new prompt closes them.
+void test_app_agent_turn_review_closed_then_review_all()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "change two files");
+  assert(_TurnEnds(t, view));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("workbench.action.closeTab"));
+  t.Frames(5);
+  assert(_ReviewingFile(t).empty());
+  assert(view.review_queue.empty() && view.reviews_total == 0);
+
+  _ClickElement(t, "agent_turn_review_all");
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("review.save"));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "other.txt"; }));
+
+  _Prompt(t, view, "hello");
+  assert(_TurnEnds(t, view));
+  t.Frames(3);
+  assert(_ReviewingFile(t).empty());
+  assert(view.reviews_total == 0);
+  assert(TestApp::ReadFile(t.workspace / "other.txt") == "one\nadded\n");
+}
+REGISTER_TEST(test_app_agent_turn_review_closed_then_review_all);
+
+// Edits the user was asked about, in their own review tabs, aren't shown
+// again at the end of the turn.
+void test_app_agent_turn_review_skips_asked_edits()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\ngamma\ndelta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _AskToEdit(t, view);
+  assert(t.Command("review.save"));
+  assert(_TurnEnds(t, view));
+  t.Frames(10);
+  assert(_ReviewingFile(t).empty());
+  assert(view.client->TurnFilesToReview(true).empty());
+  assert(view.client->TurnFilesToReview(false).size() == 1); // Review all still offers it
+}
+REGISTER_TEST(test_app_agent_turn_review_skips_asked_edits);

@@ -7,6 +7,8 @@
 #             reported in progress a moment before it writes (so the client
 #             snapshots the file first)
 #   make a new file  writes <cwd>/new.txt, reported the same way
+#   change two files  appends a line to <cwd>/notes.txt, then to <cwd>/other.txt,
+#             one edit each, reported the same way
 #   write first  changes "beta" and "delta" in <cwd>/notes.txt, writing before it
 #             says the edit is under way (as a fast agent can)
 #   create first  the same for a new <cwd>/new.txt
@@ -162,6 +164,22 @@ for line in sys.stdin:
         text = text_of(params)
         if "markdown" in text:
             say(MARKDOWN)
+            end_turn(mid)
+        elif "change two files" in text:
+            for name in ("notes.txt", "other.txt"):
+                path = os.path.join(cwd, name)
+                old = open(path).read()
+                new = old + "added\n"
+                calls += 1
+                tid = "w%d" % calls
+                update({"sessionUpdate": "tool_call", "toolCallId": tid, "title": "Edit " + name,
+                        "kind": "edit", "status": "in_progress", "locations": [{"path": path}]})
+                time.sleep(0.3)
+                with open(path, "w") as f:
+                    f.write(new)
+                update({"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed",
+                        "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]})
+            say("Changed both.")
             end_turn(mid)
         elif "change two lines" in text or "make a new file" in text:
             if "change two lines" in text:

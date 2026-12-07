@@ -522,6 +522,7 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
   // to it hunk by hunk, Revert puts it back as it was before the turn.
   auto turn_changes = _AgentTurnChanges(agent);
   std::string revert_path, review_path; // acted on after the list: they add notices to the agent
+  bool review_all = false;
   if (!turn_changes.empty()) {
     const size_t shown = 8;
     ui.InsertGap(0, 6);
@@ -530,7 +531,20 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
       ui.SetPadding(8, 4);
       ui.SetColor(AGENT_CARD_BG);
       ui.SetBorder(AGENT_BORDER);
-      ui.MediaText("font.ui", std::to_string(turn_changes.size()) + (turn_changes.size() == 1 ? " file changed" : " files changed"), AGENT_DIM);
+      // As many as have Review below (TurnFilesToReview reads them: only on a click).
+      size_t reviewable = 0;
+      for (const auto &change : turn_changes) {
+        std::error_code ec;
+        if (agent.CanRevertFile(change.path) && std::filesystem::exists(change.path, ec)) reviewable++;
+      }
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.MediaText("font.ui", std::to_string(turn_changes.size()) + (turn_changes.size() == 1 ? " file changed" : " files changed"), AGENT_DIM);
+        ui.End();
+        if (reviewable > 1 && _AgentButton(ui, "Review all", "agent_turn_review_all", AGENT_LINK)) review_all = true;
+      ui.End();
       for (size_t i = 0; i < turn_changes.size() && i < shown; i++) {
         const auto &[path, lines, first_line] = turn_changes[i];
         std::string stat = "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
@@ -579,6 +593,7 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
   }
   if (!revert_path.empty()) agent.RevertFile(revert_path);
   if (!review_path.empty()) _AgentOpenTurnReview(window, *this, agent, review_path);
+  if (review_all) this->StartTurnReview(window, agent.TurnFilesToReview(false));
 }
 
 void AgentView::DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width)

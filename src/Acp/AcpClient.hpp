@@ -307,6 +307,8 @@ struct AcpClient
   std::vector<AcpAutoDecision> auto_decisions; // this session's, oldest first
   // One per prompt sent in this session (not for replayed history), oldest first.
   std::vector<AcpCheckpoint> checkpoints;
+  // This turn's tool calls the user was asked about (not answered by a rule).
+  std::vector<std::string> asked_calls;
 
   // Sent while the agent couldn't take it (starting, opening a session, or
   // mid-turn); sent as soon as it can. Cancel() drops it.
@@ -393,6 +395,10 @@ struct AcpClient
   auto RevertFile(const std::string &path) -> bool;
   // The newest prompt's snapshot of `path`, while it can be reverted (as above).
   auto TurnSnapshot(const std::string &path) const -> const AcpFileSnapshot *;
+  // The files the newest prompt changed and that are still there to review,
+  // in the order it first touched them. `unseen_only`: leaves out those whose
+  // every edit the user was asked about.
+  auto TurnFilesToReview(bool unseen_only) const -> std::vector<std::string>;
   // Writes `kept`: what the user kept of the newest prompt's edits to `path`
   // after reviewing them. `turn_entry` is that prompt's USER entry and
   // `reviewed` the file as the review showed it. Nothing kept is a Revert; all
@@ -427,9 +433,10 @@ struct AcpClient
   auto FindToolCall(const std::string &id) -> AcpToolCall *;
 
   auto HandleMessage(JsonRpcMsg &msg) -> void;
+  // A line in the transcript from the editor, not the agent.
+  auto AddNotice(std::string text) -> void;
 
 private:
-  auto AddNotice(std::string text) -> void;
   auto UpdateState() -> void;
   auto CollectStderr() -> void;
   auto AddError(std::string text) -> void; // a notice that is also recorded in new_errors
