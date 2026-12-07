@@ -389,6 +389,15 @@ struct AcpClient
   // that file's snapshot. Only the newest checkpoint, between turns.
   auto CanRevertFile(const std::string &path) const -> bool;
   auto RevertFile(const std::string &path) -> bool;
+  // The newest prompt's snapshot of `path`, while it can be reverted (as above).
+  auto TurnSnapshot(const std::string &path) const -> const AcpFileSnapshot *;
+  // Writes `kept`: what the user kept of the newest prompt's edits to `path`
+  // after reviewing them. `turn_entry` is that prompt's USER entry and
+  // `reviewed` the file as the review showed it. Nothing kept is a Revert; all
+  // of it, nothing to write. Refused, with a notice, when another prompt or a
+  // change to the file came since. The agent is told with the next prompt.
+  auto KeepReviewedTurnFile(const std::string &path, size_t turn_entry, const std::string &reviewed,
+                            const std::string &kept) -> bool;
   auto CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *;
   // Tool calls that haven't finished, oldest first. They can outlive the turn
   // that started them (a command run in the background), so this is not the same as busy.

@@ -3,6 +3,10 @@
 #   markdown  answers with headings, lists, code, a table, a quote and a link
 #   ask to edit  asks permission to change "beta" and "delta" in <cwd>/notes.txt
 #             (two hunks), writes it only if allowed, then says what it was told
+#   change two lines  changes "beta" and "delta" in <cwd>/notes.txt in one edit,
+#             reported in progress a moment before it writes (so the client
+#             snapshots the file first)
+#   make a new file  writes <cwd>/new.txt, reported the same way
 #   two edits changes "delta", then "beta" in <cwd>/notes.txt: two edit tool calls
 #   edit      changes "beta" in <cwd>/notes.txt, reporting it as an edit tool call
 #   perm      asks permission to run a command, then says what it was told
@@ -31,6 +35,7 @@ waiting_prompt = None  # the prompt's id while a permission question is out
 waiting_tool = "p1"    # the tool call the question is about
 waiting_write = None   # (path, text) to write if allowed: an edit's question
 PERMISSION_ID = 9001
+calls = 0  # tool calls made, for ids that are new each turn
 
 MARKDOWN = """# Plan
 
@@ -152,6 +157,24 @@ for line in sys.stdin:
         text = text_of(params)
         if "markdown" in text:
             say(MARKDOWN)
+            end_turn(mid)
+        elif "change two lines" in text or "make a new file" in text:
+            if "change two lines" in text:
+                path = os.path.join(cwd, "notes.txt")
+                old = open(path).read()
+                new = old.replace("beta", "beta, edited").replace("delta", "delta, edited")
+            else:
+                path, old, new = os.path.join(cwd, "new.txt"), "", "fresh\nlines\n"
+            calls += 1
+            tid = "w%d" % calls
+            update({"sessionUpdate": "tool_call", "toolCallId": tid, "title": "Edit " + os.path.basename(path),
+                    "kind": "edit", "status": "in_progress", "locations": [{"path": path}]})
+            time.sleep(0.3)  # the client snapshots the file now, before it changes
+            with open(path, "w") as f:
+                f.write(new)
+            update({"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed",
+                    "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]})
+            say("Changed " + os.path.basename(path) + ".")
             end_turn(mid)
         elif "ask to edit" in text:
             path = os.path.join(cwd, "notes.txt")
