@@ -1,6 +1,8 @@
 # A small ACP agent for tests: newline-delimited JSON-RPC over stdio, offline.
 # What it does depends on words in the prompt:
 #   markdown  answers with headings, lists, code, a table, a quote and a link
+#   ask to edit  asks permission to change "beta" and "delta" in <cwd>/notes.txt
+#             (two hunks), writes it only if allowed, then says what it was told
 #   two edits changes "delta", then "beta" in <cwd>/notes.txt: two edit tool calls
 #   edit      changes "beta" in <cwd>/notes.txt, reporting it as an edit tool call
 #   perm      asks permission to run a command, then says what it was told
@@ -9,7 +11,8 @@
 #   fail      answers the prompt with a JSON-RPC error
 #   crash     exits mid-turn
 #   anything else is echoed back, with a "Linked: <uri>" line for each file
-#   linked to the prompt.
+#   linked to the prompt and a "Noted: <note>" line for each note from the editor.
+# The words are looked for in the user's text only, not in the editor's notes.
 # `--hang METHOD` (repeatable) never answers requests of METHOD, like a hung
 # agent, for testing request timeouts.
 import json
@@ -21,6 +24,8 @@ HANG = {sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i] == "
 SESSION = f"s{os.getpid()}"
 cwd = "."
 waiting_prompt = None  # the prompt's id while a permission question is out
+waiting_tool = "p1"    # the tool call the question is about
+waiting_write = None   # (path, text) to write if allowed: an edit's question
 PERMISSION_ID = 9001
 
 MARKDOWN = """# Plan
@@ -74,8 +79,16 @@ def end_turn(mid):
     send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
 
 
+NOTE = "[Note from the editor] "
+
+
+def texts_of(params):
+    return [b.get("text", "") for b in params.get("prompt", []) if b.get("type") == "text"]
+
+
 def text_of(params):
-    return "".join(b.get("text", "") for b in params.get("prompt", []) if b.get("type") == "text")
+    """The user's words: the prompt's text without the editor's notes."""
+    return "".join(t for t in texts_of(params) if not t.startswith(NOTE))
 
 
 for line in sys.stdin:
@@ -87,10 +100,18 @@ for line in sys.stdin:
 
     if method is None and mid == PERMISSION_ID:  # the client's answer to the permission question
         outcome = (msg.get("result") or {}).get("outcome") or {}
-        update({"sessionUpdate": "tool_call_update", "toolCallId": "p1", "status": "completed"})
-        say("Permission: " + str(outcome.get("optionId", outcome.get("outcome", "none"))))
+        answer = str(outcome.get("optionId", outcome.get("outcome", "none")))
+        status = "completed"
+        if waiting_write is not None:
+            if answer == "allow":
+                with open(waiting_write[0], "w") as f:
+                    f.write(waiting_write[1])
+            else:
+                status = "failed"
+        update({"sessionUpdate": "tool_call_update", "toolCallId": waiting_tool, "status": status})
+        say("Permission: " + answer)
         end_turn(waiting_prompt)
-        waiting_prompt = None
+        waiting_prompt, waiting_tool, waiting_write = None, "p1", None
         continue
 
     if method in HANG:
@@ -116,6 +137,18 @@ for line in sys.stdin:
         if "markdown" in text:
             say(MARKDOWN)
             end_turn(mid)
+        elif "ask to edit" in text:
+            path = os.path.join(cwd, "notes.txt")
+            old = open(path).read()
+            new = old.replace("beta", "beta, edited").replace("delta", "delta, edited")
+            waiting_prompt, waiting_tool, waiting_write = mid, "r1", (path, new)
+            tool = {"toolCallId": "r1", "title": "Edit notes.txt", "kind": "edit", "status": "pending",
+                    "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]}
+            update(dict(tool, sessionUpdate="tool_call"))
+            send({"jsonrpc": "2.0", "id": PERMISSION_ID, "method": "session/request_permission", "params": {
+                "sessionId": SESSION, "toolCall": tool, "options": [
+                    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
         elif "two edits" in text:
             # Two edits of notes.txt in one turn: "delta" (line 4) first, then
             # "beta" (line 2), which also adds a line above the first edit.
@@ -172,11 +205,13 @@ for line in sys.stdin:
             os._exit(3)
         else:
             links = [b["uri"] for b in params.get("prompt", []) if b.get("type") == "resource_link"]
-            say("Echo: " + text + "".join("\nLinked: " + uri for uri in links))
+            notes = [t[len(NOTE):] for t in texts_of(params) if t.startswith(NOTE)]
+            say("Echo: " + text + "".join("\nLinked: " + uri for uri in links) +
+                "".join("\nNoted: " + note for note in notes))
             end_turn(mid)
     elif method == "session/cancel":
         if waiting_prompt is not None:
             send({"jsonrpc": "2.0", "id": waiting_prompt, "result": {"stopReason": "cancelled"}})
-            waiting_prompt = None
+            waiting_prompt, waiting_tool, waiting_write = None, "p1", None
     elif mid is not None:
         send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "not supported"}})
