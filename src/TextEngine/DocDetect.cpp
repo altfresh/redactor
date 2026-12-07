@@ -2,6 +2,7 @@
 #include "Doctor/Doctor.hpp"
 #include <cassert>
 #include <cstdio>
+#include <functional>
 
 static auto TryGetCh(std::string_view doc, UZ idx) -> U8
 {
@@ -95,8 +96,79 @@ auto DocConvNext(DocConv &conv) -> U8
   return 0;
 }
 
+static auto LineHash(std::string_view line) -> U64
+{
+  return std::hash<std::string_view>{}(line);
+}
+
+// The line endings of a CRLF file that has lone LFs, else null.
+static auto DocLineEndsRead(std::string_view doc) -> std::shared_ptr<const DocLineEnds>
+{
+  auto ends = std::make_shared<DocLineEnds>();
+  bool any_lf = false;
+  std::string line;
+  DocConv conv = DocConvBegin(doc, DocConvDir::READ, DocLineEndings::CRLF);
+  while (conv.idx < conv.doc.size()) {
+    bool lone = conv.doc[conv.idx] == '\n';  // a CRLF starts at its CR
+    U8 ch = DocConvNext(conv);
+    if (ch == '\n') {
+      ends->hashes.push_back(LineHash(line));
+      ends->lone_lf.push_back(lone);
+      any_lf |= lone;
+      line.clear();
+    } else {
+      line += (char)ch;
+    }
+  }
+  ends->hashes.push_back(LineHash(line));
+  ends->lone_lf.push_back(false);
+  if (!any_lf) return nullptr;
+  return ends;
+}
+
+// Writes `doc` as CRLF, except for the lines that ended in LF when read and
+// are still there: they are found by their text in the lines kept from the
+// start and from the end, so lines edited or added between them get CRLF.
+static auto DocConvWriteMixed(std::string_view doc, const DocLineEnds &old) -> std::string
+{
+  std::vector<std::string_view> lines;
+  for (UZ start = 0;;) {
+    UZ nl = doc.find('\n', start);
+    if (nl == std::string_view::npos) {
+      lines.push_back(doc.substr(start));
+      break;
+    }
+    lines.push_back(doc.substr(start, nl - start));
+    start = nl + 1;
+  }
+  UZ n = lines.size(), m = old.hashes.size();
+  UZ prefix = 0;
+  while (prefix < n && prefix < m && LineHash(lines[prefix]) == old.hashes[prefix]) prefix++;
+  UZ suffix = 0;
+  while (suffix < n - prefix && suffix < m - prefix &&
+         LineHash(lines[n - 1 - suffix]) == old.hashes[m - 1 - suffix]) {
+    suffix++;
+  }
+
+  std::string buf;
+  buf.reserve(doc.size() + n);
+  for (UZ i = 0; i < n; i++) {
+    buf.append(lines[i]);
+    if (i + 1 == n) break;
+    bool lf = false;
+    if (i < prefix) lf = old.lone_lf[i];
+    else if (i >= n - suffix) lf = old.lone_lf[m - (n - i)];
+    buf += lf ? "\n" : "\r\n";
+  }
+  return buf;
+}
+
 auto DocConvToStr(std::string_view doc, DocConvDir dir, DocInfo info) -> std::string
 {
+  if (dir == DocConvDir::WRITE && info.line_ending == DocLineEndings::CRLF && info.line_ends) {
+    return DocConvWriteMixed(doc, *info.line_ends);
+  }
+
   std::string buf;
 
   buf.reserve(doc.size());
@@ -166,6 +238,8 @@ auto DocDetect(std::string_view doc) -> DocInfo
     }
   }
   
+  if (info.line_ending == DocLineEndings::CRLF) info.line_ends = DocLineEndsRead(doc);
+
   // Detect indentation style
   DocConv conv = DocConvBegin(doc, DocConvDir::READ, info.line_ending);
   U8 ch;
