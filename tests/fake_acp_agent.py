@@ -9,15 +9,19 @@
 #   long command  reports a finished six-line command
 #   run       leaves a command, a subagent and a plan in progress, with no answer
 #   fail      answers the prompt with a JSON-RPC error
+#   crash soon  exits mid-turn after a moment (time to see the turn running)
 #   crash     exits mid-turn
 #   anything else is echoed back, with a "Linked: <uri>" line for each file
 #   linked to the prompt and a "Noted: <note>" line for each note from the editor.
 # The words are looked for in the user's text only, not in the editor's notes.
+# It lists two sessions (an older "Fix the parser" one and its own) and takes
+# changes to its options, except Effort, which it refuses.
 # `--hang METHOD` (repeatable) never answers requests of METHOD, like a hung
 # agent, for testing request timeouts.
 import json
 import os
 import sys
+import time
 
 HANG = {sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i] == "--hang"}
 
@@ -119,7 +123,8 @@ for line in sys.stdin:
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": 1,
-            "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}},
+            "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True},
+                                  "sessionCapabilities": {"list": {}}},
             "authMethods": []}})
     elif method == "session/new":
         cwd = params.get("cwd", ".")
@@ -127,6 +132,17 @@ for line in sys.stdin:
         update({"sessionUpdate": "available_commands_update", "availableCommands": [
             {"name": "compact", "description": "Summarize the context"},
             {"name": "clear", "description": "Start over"}]})
+    elif method == "session/list":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessions": [
+            {"sessionId": "older1", "title": "Fix the parser", "updatedAt": "2026-12-01T10:00:00Z"},
+            {"sessionId": SESSION, "title": "This one"}]}})
+    elif method == "session/set_config_option":
+        option = next((o for o in CONFIG_OPTIONS if o["id"] == params.get("configId")), None)
+        if option is None or option["id"] == "effort":
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Effort is fixed for this model"}})
+        else:
+            option["currentValue"] = params.get("value")
+            send({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": CONFIG_OPTIONS}})
     elif method == "session/load":
         SESSION = params.get("sessionId", SESSION)
         update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "earlier question"}})
@@ -200,6 +216,10 @@ for line in sys.stdin:
                 {"content": "Fix failures", "priority": "medium", "status": "pending"}]})
         elif "fail" in text:
             send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Overloaded, try later"}})
+        elif "crash soon" in text:
+            say("Crashing soon.")
+            time.sleep(0.3)
+            os._exit(3)
         elif "crash" in text:
             say("Crashing now.")
             os._exit(3)

@@ -663,3 +663,139 @@ void test_app_agent_edit_review_closes_when_answered_or_stopped()
   assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_ORIGINAL);
 }
 REGISTER_TEST(test_app_agent_edit_review_closes_when_answered_or_stopped);
+
+// Find in transcript: typing goes to the find bar, only the entries holding
+// the text (any case) are drawn, and Escape shows them all again.
+void test_app_agent_find_in_transcript()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "apple pie");
+  assert(_TurnEnds(t, view));
+  _Prompt(t, view, "banana split");
+  assert(_TurnEnds(t, view));
+  size_t apple = 0, banana = 0;
+  for (size_t i = 0; i < view.client->entries.size(); i++) {
+    const AcpEntry &entry = view.client->entries[i];
+    if (entry.kind != AcpEntryKind::USER) continue;
+    if (entry.text == "apple pie") apple = i;
+    if (entry.text == "banana split") banana = i;
+  }
+  assert(banana > apple);
+  // A user entry's lines are wrapped under key index * 8 when it's drawn.
+  auto drawn = [&](size_t index) {
+    view.wrap_cache.clear();
+    t.Frames(2);
+    return view.wrap_cache.count(index * 8) > 0;
+  };
+  assert(drawn(apple) && drawn(banana));
+
+  assert(t.Command("agent.find"));
+  assert(view.find_open && view.find_input.focused && !view.prompt_input.focused);
+  t.Type("BANANA");
+  assert(view.find_input.buf == "BANANA");
+  assert(view.prompt_input.buf.empty());
+  assert(!drawn(apple) && drawn(banana));
+
+  t.Key(SDLK_ESCAPE);
+  assert(!view.find_open);
+  assert(view.prompt_input.focused);
+  assert(drawn(apple) && drawn(banana));
+}
+REGISTER_TEST(test_app_agent_find_in_transcript);
+
+// An agent that has exited past its automatic restarts waits for Restart,
+// which starts it again on the same session.
+void test_app_agent_restart_button_after_exit()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::string session = view.client->session_id;
+  AcpClient *exited = view.client.get();
+  _Prompt(t, view, "crash soon");
+  assert(view.client->state == AcpState::PROMPTING);
+  view.auto_restarts = AgentView::MAX_AUTO_RESTARTS; // used up (READY sets it back to 0)
+  assert(t.FramesUntil([&] { return view.client->state == AcpState::EXITED; }, 3000));
+  t.Frames(5);
+  assert(view.client.get() == exited); // not restarted on its own
+  _ClickElement(t, "agent_restart");
+  assert(t.FramesUntil([&] { return view.client.get() != exited && view.client->state == AcpState::READY; }, 3000));
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::AGENT).find("earlier answer") != std::string::npos; }, 3000));
+  assert(view.client->session_id == session);
+  assert(view.recovery_note.find("Reopened the earlier session") != std::string::npos);
+  _Prompt(t, view, "back again");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: back again") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_restart_button_after_exit);
+
+// History lists the agent's sessions, its own marked; picking another one
+// replaces the transcript with that session's.
+void test_app_agent_history_reopens_session()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "hello there");
+  assert(_TurnEnds(t, view));
+  t.Frames(2);
+  _ClickElement(t, "agent_history");
+  assert(view.open_picker == AgentView::PICKER_SESSIONS);
+  assert(t.FramesUntil([&] { return view.client->sessions.size() == 2; }, 3000));
+  t.Frames(2);
+  assert(view.picker_highlight == 1); // its own session
+  t.Key(SDLK_UP);
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::AGENT).find("earlier answer") != std::string::npos; }, 3000));
+  assert(view.client->session_id == "older1");
+  assert(view.open_picker == AgentView::PICKER_NONE);
+  assert(_Said(view, AcpEntryKind::USER).find("hello there") == std::string::npos);
+  assert(_TurnEnds(t, view));
+  _Prompt(t, view, "continue");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: continue") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_history_reopens_session);
+
+// An option picked from its chip is changed and remembered for the next
+// session; one the agent refuses goes back, with the reason.
+void test_app_agent_option_chip_changes_setting()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  t.Window().layout.sidebar_width = 900;
+  t.Frames(3);
+  assert(view.chips_shown == 3);
+  assert(view.client->config_options[0].value == "default");
+
+  _ClickElement(t, "agent_option_0"); // Mode
+  assert(view.open_picker == 0);
+  t.Frames(2);
+  t.Key(SDLK_DOWN);
+  t.Key(SDLK_RETURN);
+  assert(view.open_picker == AgentView::PICKER_NONE);
+  assert(view.client->config_options[0].value == "acceptEdits");
+  assert(t.FramesUntil([&] { return view.client->pending_changes.empty(); }, 3000));
+  assert(view.client->config_options[0].value == "acceptEdits");
+  assert(t.app->agent_option_prefs["Custom/mode"] == "acceptEdits");
+
+  _ClickElement(t, "agent_option_2"); // Effort, refused
+  t.Frames(2);
+  t.Key(SDLK_DOWN);
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return view.client->pending_changes.empty(); }, 3000));
+  assert(view.client->config_options[2].value == "high");
+  assert(_Said(view, AcpEntryKind::NOTICE).find("Couldn't change the setting: Effort is fixed") != std::string::npos);
+
+  assert(t.Command("agent.newSession"));
+  AgentView &second = t.Window().ActiveAgentView();
+  assert(&second != &view);
+  assert(t.FramesUntil([&] {
+    return second.client && second.client->state == AcpState::READY && second.client->pending_changes.empty() &&
+           !second.client->config_options.empty() && second.client->config_options[0].value == "acceptEdits";
+  }, 3000));
+}
+REGISTER_TEST(test_app_agent_option_chip_changes_setting);
