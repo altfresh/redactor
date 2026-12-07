@@ -145,6 +145,9 @@ struct Config
   // Off unless turned on: the agent runs as a local process (npx), which the
   // editor doesn't need. Enable it in redactor.toml with a working agent.
   bool agent_enabled = false;
+  // Whether the files an agent's turn changed open for review, one after
+  // another, when the turn ends. Off, the turn's "Review all" button still does.
+  bool agent_review_after_turn = true;
   // Whether the IDE bridge starts with the app: a local WebSocket server Claude
   // Code connects to (and a lock file under ~/.claude/ide/). "Reconnect IDE
   // Bridge" starts it for the session either way.

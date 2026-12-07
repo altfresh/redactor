@@ -391,7 +391,8 @@ void UpdateAgentViews(RedactorWindow &window)
                          failed ? Toast::Level::FAILED : Toast::Level::INFO, open);
       }
     }
-    if (view.was_busy && !busy && view.client->state == AcpState::READY) {
+    if (view.was_busy && !busy && view.client->state == AcpState::READY &&
+        window.app->config.agent_review_after_turn) {
       std::vector<std::string> unseen = view.client->TurnFilesToReview(true);
       if (!unseen.empty()) view.StartTurnReview(window, std::move(unseen));
     }

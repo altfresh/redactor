@@ -12,6 +12,8 @@ ui_scale = 1.25
 # claude_acp_package = "@agentclientprotocol/claude-agent-acp@0.90.0"
 # the Agent panel (Claude Code, OpenCode over ACP); true adds it
 agent_enabled = false
+# review the files an agent's turn changed when it ends; false leaves it to "Review all"
+# agent_review_after_turn = true
 # the IDE bridge Claude Code connects to; true starts it with the app
 claude_bridge = false
 # plugins turned on or off by name, over their own setting (see Extensions)

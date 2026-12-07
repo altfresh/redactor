@@ -1067,6 +1067,27 @@ void test_app_agent_turn_review_closed_then_review_all()
 }
 REGISTER_TEST(test_app_agent_turn_review_closed_then_review_all);
 
+// With agent_review_after_turn off, a turn's end opens no review; Review all
+// still does.
+void test_app_agent_turn_review_setting_off()
+{
+  TestApp::UserConfig("agent_enabled = true\nagent_review_after_turn = false");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  assert(!t.app->config.agent_review_after_turn);
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "change two files");
+  assert(_TurnEnds(t, view));
+  t.Frames(10);
+  assert(_ReviewingFile(t).empty());
+  assert(view.reviews_total == 0);
+
+  _ClickElement(t, "agent_turn_review_all");
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("review.save"));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "other.txt"; }));
+}
+REGISTER_TEST(test_app_agent_turn_review_setting_off);
+
 // Edits the user was asked about, in their own review tabs, aren't shown
 // again at the end of the turn.
 void test_app_agent_turn_review_skips_asked_edits()
