@@ -2352,11 +2352,11 @@ void test_c_library_raii_wrappers()
     {
       TomlRawString raw(s);
       assert(raw);
-      assert(strcmp(raw.c_str(), "hello_toml") == 0);
+      assert(strcmp(raw.get(), "hello_toml") == 0);
       TomlRawString moved = std::move(raw);
       assert(!raw);
       assert(moved);
-      assert(strcmp(moved.c_str(), "hello_toml") == 0);
+      assert(strcmp(moved.get(), "hello_toml") == 0);
     } // freed here
 
     // TomlString conversion

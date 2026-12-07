@@ -1,6 +1,7 @@
 #include "Treesitter.hpp"
 #include "Basics/Paths.hpp"
 #include "Basics/Defer.hpp"
+#include "Basics/Owned.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
@@ -45,41 +46,17 @@ struct TsQueryCursor
   explicit operator bool() const { return ptr != nullptr; }
 };
 
-// RAII wrapper for TSRange buffer returned by ts_tree_get_changed_ranges
+// The ranges ts_tree_get_changed_ranges allocates, freed with them.
 struct TsChangedRanges
 {
-  TSRange *ranges = nullptr;
-  uint32_t count = 0;
+  uint32_t count = 0; // before `ranges`: their initializer fills it in
+  Owned<TSRange *, [](TSRange *p) { free(p); }> ranges;
 
-  TsChangedRanges(const TSTree *old_tree, const TSTree *new_tree) {
-    ranges = ts_tree_get_changed_ranges(old_tree, new_tree, &count);
-  }
-  ~TsChangedRanges() {
-    if (ranges) free(ranges);
-  }
+  TsChangedRanges(const TSTree *old_tree, const TSTree *new_tree)
+    : ranges(ts_tree_get_changed_ranges(old_tree, new_tree, &count)) {}
 
-  TsChangedRanges(const TsChangedRanges &) = delete;
-  TsChangedRanges &operator=(const TsChangedRanges &) = delete;
-
-  TsChangedRanges(TsChangedRanges &&other) noexcept : ranges(other.ranges), count(other.count) {
-    other.ranges = nullptr;
-    other.count = 0;
-  }
-  TsChangedRanges &operator=(TsChangedRanges &&other) noexcept {
-    if (this != &other) {
-      if (ranges) free(ranges);
-      ranges = other.ranges;
-      count = other.count;
-      other.ranges = nullptr;
-      other.count = 0;
-    }
-    return *this;
-  }
-
-  const TSRange *get() const { return ranges; }
-  const TSRange &operator[](size_t i) const { return ranges[i]; }
+  const TSRange &operator[](size_t i) const { return ranges.get()[i]; }
   uint32_t size() const { return count; }
-  explicit operator bool() const { return ranges != nullptr; }
 };
 #include <regex>
 #include <tuple>

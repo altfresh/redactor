@@ -3,6 +3,7 @@
 #include "Basics/Fnv64.hpp"
 #include "Basics/Paths.hpp"
 #include "Basics/Defer.hpp"
+#include "Basics/Owned.hpp"
 #ifdef REDACTOR_WEB
 #include <emscripten.h>
 #else
@@ -203,10 +204,9 @@ void ResLoader::Load(SDL_Renderer *renderer)
           // so PNGs are decoded by the browser at preload time
           // (--use-preload-plugins) and fetched here as raw RGBA.
           int width = 0, height = 0;
-          char *pixels = emscripten_get_preloaded_image_data(path.c_str(), &width, &height);
+          Owned<char *, [](char *p) { free(p); }> pixels(emscripten_get_preloaded_image_data(path.c_str(), &width, &height));
           if (pixels) {
-            Defer free_pixels([&] { free(pixels); });
-            SDL_Surface *surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, pixels, width * 4);
+            SDL_Surface *surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, pixels.get(), width * 4);
             if (surface) {
               Defer free_surface([&] { SDL_DestroySurface(surface); });
               image->texture = SDL_CreateTextureFromSurface(renderer, surface);
