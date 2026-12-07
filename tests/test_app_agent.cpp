@@ -500,3 +500,166 @@ void test_app_agent_added_file_and_selection_sent()
   assert(said.find("other.txt") == std::string::npos);
 }
 REGISTER_TEST(test_app_agent_added_file_and_selection_sent);
+
+namespace {
+
+const char *REVIEW_ORIGINAL = "alpha\nbeta\ngamma\ndelta\n";
+const char *REVIEW_PROPOSED = "alpha\nbeta, edited\ngamma\ndelta, edited\n";
+
+// Starts the fake agent, sends "ask to edit" and waits for the review tab of
+// its edit to be the active one; that tab.
+Editor *_AskToEdit(TestApp &t, AgentView &view)
+{
+  _Prompt(t, view, "ask to edit");
+  assert(t.FramesUntil([&] { return !view.client->permissions.empty(); }, 3000));
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->review; }));
+  Editor *review = t.ActiveEditor();
+  assert(review->review->tab_name.starts_with("agent:"));
+  assert(review->Hunks().size() == 2);
+  t.Frames(2); // drawn
+  return review;
+}
+
+// Whether a review tab of the agent's is still open.
+bool _ReviewOpen(TestApp &t)
+{
+  for (const auto &view : t.Window().agent_views) {
+    if (view->client && view->host.hasOpenReview("agent:" + std::to_string(view->id) + ":r1")) return true;
+  }
+  return false;
+}
+
+} // namespace
+
+// Saving the review with every hunk kept allows the edit as the agent made it,
+// and the file's tab shows it.
+void test_app_agent_edit_review_saved_allows()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", REVIEW_ORIGINAL}}, "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *notes = t.ActiveEditor();
+  AgentView &view = _StartFakeAgent(t);
+  _AskToEdit(t, view);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_ORIGINAL); // nothing written while asking
+  assert(t.Command("review.save"));
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: allow") != std::string::npos);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_PROPOSED);
+  assert(_Said(view, AcpEntryKind::NOTICE).find("reviewed version") == std::string::npos);
+  assert(t.FramesUntil([&] { return !_ReviewOpen(t); }));
+  assert(t.FramesUntil([&] { return TestApp::Text(*notes) == REVIEW_PROPOSED; }));
+}
+REGISTER_TEST(test_app_agent_edit_review_saved_allows);
+
+// Discarding the review rejects the edit: the file stays as it was.
+void test_app_agent_edit_review_discarded_rejects()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", REVIEW_ORIGINAL}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _AskToEdit(t, view);
+  assert(t.Command("review.discard"));
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: reject") != std::string::npos);
+  assert(view.client->FindToolCall("r1")->status == "failed");
+  assert(t.FramesUntil([&] { return !_ReviewOpen(t); }));
+  t.Frames(5);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_ORIGINAL);
+}
+REGISTER_TEST(test_app_agent_edit_review_discarded_rejects);
+
+// One hunk undone and the rest saved: the edit is allowed, then the file is
+// put back to what the review kept, the file's tab shows that, and the
+// agent's next prompt says the file isn't what it wrote.
+void test_app_agent_edit_review_partly_kept()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", REVIEW_ORIGINAL}}, "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *notes = t.ActiveEditor();
+  AgentView &view = _StartFakeAgent(t);
+  Editor *review = _AskToEdit(t, view);
+  assert(review->cursor_a.line == review->Hunks().front().Start()); // at "beta"
+  assert(t.Command("merge.acceptCurrent")); // keep "beta" as it was
+  assert(review->Hunks().size() == 1);
+  assert(t.Command("review.save"));
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: allow") != std::string::npos);
+  const char *kept = "alpha\nbeta\ngamma\ndelta, edited\n";
+  assert(t.FramesUntil([&] { return TestApp::ReadFile(t.workspace / "notes.txt") == kept; }));
+  assert(_Said(view, AcpEntryKind::NOTICE).find("Saved your reviewed version of notes.txt") != std::string::npos);
+  assert(t.FramesUntil([&] { return TestApp::Text(*notes) == kept; }));
+  assert(!notes->is_dirty);
+
+  view.prompt_input.focused = true;
+  _Prompt(t, view, "go on");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: go on\nNoted: The user changed your edit") != std::string::npos);
+  t.Frames(5);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == kept);
+}
+REGISTER_TEST(test_app_agent_edit_review_partly_kept);
+
+// Saved with every hunk undone, nothing of the edit is wanted: it's rejected,
+// not allowed and written back over.
+void test_app_agent_edit_review_all_undone_rejects()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", REVIEW_ORIGINAL}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  Editor *review = _AskToEdit(t, view);
+  assert(t.Command("merge.acceptAllCurrent"));
+  assert(review->Hunks().empty());
+  assert(t.Command("review.save"));
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: reject") != std::string::npos);
+  t.Frames(5);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_ORIGINAL);
+}
+REGISTER_TEST(test_app_agent_edit_review_all_undone_rejects);
+
+// Closing the review tab undecided leaves the question to the panel, which
+// can still allow the edit.
+void test_app_agent_edit_review_closed_panel_still_asks()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", REVIEW_ORIGINAL}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _AskToEdit(t, view);
+  assert(t.Command("workbench.action.closeTab"));
+  assert(t.FramesUntil([&] { return !_ReviewOpen(t); }));
+  t.Frames(5);
+  assert(view.client->permissions.size() == 1);
+  assert(view.client->IsBusy());
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_ORIGINAL);
+  assert(view.client->AnswerPermissionFor("r1", true));
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_PROPOSED);
+}
+REGISTER_TEST(test_app_agent_edit_review_closed_panel_still_asks);
+
+// Answered from the panel, the review tab has nothing left to decide and
+// closes; Stop closes it too, and the file stays as it was.
+void test_app_agent_edit_review_closes_when_answered_or_stopped()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", REVIEW_ORIGINAL}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _AskToEdit(t, view);
+  assert(view.client->AnswerPermissionFor("r1", true));
+  assert(t.FramesUntil([&] { return !_ReviewOpen(t); }));
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_PROPOSED);
+
+  // Back to the start for the second question.
+  std::ofstream(t.workspace / "notes.txt", std::ios::binary) << REVIEW_ORIGINAL;
+  _AskToEdit(t, view);
+  assert(t.Command("agent.stop"));
+  assert(t.FramesUntil([&] { return !_ReviewOpen(t); }));
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Permission: cancelled") != std::string::npos);
+  t.Frames(5);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == REVIEW_ORIGINAL);
+}
+REGISTER_TEST(test_app_agent_edit_review_closes_when_answered_or_stopped);
