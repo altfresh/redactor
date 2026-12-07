@@ -587,6 +587,38 @@ auto GitService::GetFileAtHead(std::string_view repo_root, std::string_view rel_
   return RunGitCmd(repo_root, {"show", spec});
 }
 
+auto GitService::GetChangedPaths(std::string_view repo_root) -> std::vector<std::string>
+{
+  std::vector<std::string> paths;
+  if (GetRemoteClient()) return paths;
+  // -z: paths as they are (no quoting), each entry ending in NUL; a rename or
+  // copy is followed by its original path as one more entry.
+  std::string raw = RunGitCmd(repo_root, {"status", "--porcelain=v1", "-z", "--untracked-files=all"});
+  for (size_t start = 0; start < raw.size();) {
+    size_t end = raw.find('\0', start);
+    if (end == std::string::npos) end = raw.size();
+    std::string_view entry(raw.data() + start, end - start);
+    start = end + 1;
+    if (entry.size() < 4) continue;
+    paths.emplace_back(entry.substr(3));
+    if (entry[0] == 'R' || entry[0] == 'C') {
+      end = raw.find('\0', start);
+      if (end == std::string::npos) end = raw.size();
+      if (end > start) paths.emplace_back(raw.substr(start, end - start));
+      start = end + 1;
+    }
+  }
+  return paths;
+}
+
+auto GitService::GetCommittedFile(std::string_view repo_root, std::string_view rel_path) -> std::optional<std::string>
+{
+  if (GetRemoteClient()) return std::nullopt;
+  std::string out;
+  if (!RunGit(repo_root, {"show", "HEAD:" + std::filesystem::path(rel_path).generic_string()}, &out)) return std::nullopt;
+  return out;
+}
+
 auto GitService::Local::GetAheadBehind(std::string_view repo_root) -> GitAheadBehind
 {
   GitAheadBehind ab;

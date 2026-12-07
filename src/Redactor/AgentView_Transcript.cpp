@@ -521,6 +521,28 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
   // Files changed this turn: a click opens one, Review shows the turn's changes
   // to it hunk by hunk, Revert puts it back as it was before the turn.
   auto turn_changes = _AgentTurnChanges(agent);
+  // And what the turn's commands changed, found at its end: measured once,
+  // since the files have to be read for it.
+  size_t turn_start = agent.entries.size();
+  while (turn_start > 0 && agent.entries[turn_start - 1].kind != AcpEntryKind::USER) turn_start--;
+  if (turn_start > 0 && !agent.checkpoints.empty() && agent.checkpoints.back().entry == turn_start - 1) {
+    for (const AcpFileSnapshot &file : agent.checkpoints.back().files) {
+      if (!file.by_command) continue;
+      std::string key = "command\n" + std::to_string(turn_start) + "\n" + file.path;
+      auto cached = this->whole_file_stats.find(key);
+      if (cached == this->whole_file_stats.end()) {
+        std::string now = FS::ReadRawFileString(file.path).value_or("");
+        std::string before = _AgentWithoutCR(file.content);
+        auto [added, removed] = _AgentDiffStat(before, _AgentWithoutCR(now));
+        int line = _AgentFirstDiffLine(before, _AgentWithoutCR(now));
+        cached = this->whole_file_stats.emplace(key, TempStringBuf::Fmt("%zu %zu %d", added, removed, line).data).first;
+      }
+      size_t added = 0, removed = 0;
+      int line = 1;
+      sscanf(cached->second.c_str(), "%zu %zu %d", &added, &removed, &line);
+      turn_changes.push_back({file.path, {added, removed}, line});
+    }
+  }
   std::string revert_path, review_path; // acted on after the list: they add notices to the agent
   bool review_all = false;
   if (!turn_changes.empty()) {

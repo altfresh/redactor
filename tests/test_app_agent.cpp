@@ -1,6 +1,7 @@
 // The Agent panel on a real window (test_app.hpp), talking to the offline
 // fake agent in fake_acp_agent.py.
 #include "test_app.hpp"
+#include "test_git_repo.hpp"
 #include "Redactor/AgentFeature.hpp"
 #include "Redactor/AgentView.hpp"
 
@@ -1082,3 +1083,60 @@ void test_app_agent_turn_review_skips_asked_edits()
   assert(view.client->TurnFilesToReview(false).size() == 1); // Review all still offers it
 }
 REGISTER_TEST(test_app_agent_turn_review_skips_asked_edits);
+
+// Files a turn's commands changed, in a git project: found at the turn's end
+// and reviewed and reverted like edited ones. A file already changed when the
+// turn started goes back to how it was then, not to its commit.
+void test_app_agent_command_changes_found_with_git()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}, {"untouched.txt", "same\n"}}, "notes.txt");
+  TestGit(t.workspace, "init -q -b main");
+  TestGit(t.workspace, "config user.email test@example.com");
+  TestGit(t.workspace, "config user.name Test");
+  TestGit(t.workspace, "config commit.gpgsign false");
+  TestGit(t.workspace, "add -A");
+  TestGit(t.workspace, "commit -q -m start");
+  std::ofstream(t.workspace / "other.txt", std::ios::binary) << "one\nmine\n";   // not committed
+  std::ofstream(t.workspace / "untouched.txt", std::ios::binary) << "same\nmine\n"; // nor this, left alone
+
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "format with a command");
+  assert(_TurnEnds(t, view));
+  std::string notes = (t.workspace / "notes.txt").string(), other = (t.workspace / "other.txt").string();
+  std::string gen = (t.workspace / "gen.txt").string(), untouched = (t.workspace / "untouched.txt").string();
+  assert(view.client->CanRevertFile(notes));
+  assert(view.client->CanRevertFile(other));
+  assert(view.client->CanRevertFile(gen));
+  assert(!view.client->CanRevertFile(untouched));
+
+  // Not asked about: their review opens, the first of three.
+  assert(t.FramesUntil([&] { return !_ReviewingFile(t).empty(); }));
+  assert(view.reviews_total == 3);
+  t.Frames(3);
+  U64 row = Fnv64::HashStr(Fnv64::HashInit(), "agent_turn_file_2");
+  assert(t.Window().focus.elements.count(row)); // three rows on the card
+
+  assert(view.client->RevertFile(other));
+  assert(TestApp::ReadFile(other) == "one\nmine\n");
+  assert(view.client->RevertFile(notes));
+  assert(TestApp::ReadFile(notes) == "alpha\n");
+  assert(view.client->RevertFile(gen));
+  assert(!std::filesystem::exists(gen));
+  assert(TestApp::ReadFile(untouched) == "same\nmine\n");
+}
+REGISTER_TEST(test_app_agent_command_changes_found_with_git);
+
+// Without git, what commands change isn't known: only edits are listed.
+void test_app_agent_command_changes_need_git()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "format with a command");
+  assert(_TurnEnds(t, view));
+  assert(!view.client->CanRevertFile((t.workspace / "notes.txt").string()));
+  assert(view.client->checkpoints.back().files.empty());
+}
+REGISTER_TEST(test_app_agent_command_changes_need_git);

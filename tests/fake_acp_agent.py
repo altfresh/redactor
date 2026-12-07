@@ -7,6 +7,8 @@
 #             reported in progress a moment before it writes (so the client
 #             snapshots the file first)
 #   make a new file  writes <cwd>/new.txt, reported the same way
+#   format with a command  as a command (not an edit tool call), appends
+#             "formatted" to <cwd>/notes.txt and <cwd>/other.txt and writes <cwd>/gen.txt
 #   change two files  appends a line to <cwd>/notes.txt, then to <cwd>/other.txt,
 #             one edit each, reported the same way
 #   write first  changes "beta" and "delta" in <cwd>/notes.txt, writing before it
@@ -164,6 +166,17 @@ for line in sys.stdin:
         text = text_of(params)
         if "markdown" in text:
             say(MARKDOWN)
+            end_turn(mid)
+        elif "format with a command" in text:
+            update({"sessionUpdate": "tool_call", "toolCallId": "x1", "title": "make format",
+                    "kind": "execute", "status": "in_progress", "rawInput": {"command": "make format"}})
+            for name in ("notes.txt", "other.txt"):
+                with open(os.path.join(cwd, name), "a") as f:
+                    f.write("formatted\n")
+            with open(os.path.join(cwd, "gen.txt"), "w") as f:
+                f.write("generated\n")
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "x1", "status": "completed"})
+            say("Formatted.")
             end_turn(mid)
         elif "change two files" in text:
             for name in ("notes.txt", "other.txt"):

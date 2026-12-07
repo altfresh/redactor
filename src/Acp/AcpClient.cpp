@@ -343,6 +343,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     this->ClearPermissions();
     // Edits the user changed but whose tool call never reported finishing.
     this->ApplyEditOverrides("");
+    this->AddCommandChanges(); // before a queued prompt starts the next turn
     if (msg.error) {
       this->AddError("Error: " + _ErrorMessage(msg.error));
       this->SendQueuedPrompt();
@@ -811,6 +812,7 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   this->entries.push_back(std::move(entry));
   this->checkpoints.push_back({this->entries.size() - 1, {}});
   this->asked_calls.clear();
+  this->NoteChangesAtStart();
   // The plan is the to-do list for the whole task, so a follow-up ("continue",
   // "fix step 3") keeps it; the agent's next plan replaces it. /clear starts over.
   if (text == "/clear") this->plan.clear();
@@ -1226,6 +1228,85 @@ auto AcpClient::CheckSnapshots(const AcpToolCall &call) -> void
       files.erase(files.begin() + (--i));
     } // else not written yet, though reported done: the snapshot is right
 
+  }
+}
+
+// How many changed files a turn looks at, at its start and at its end: past
+// that (an unignored build folder, say) the rest go unnoticed.
+static constexpr size_t MAX_COMMAND_FILES = 500;
+
+auto AcpClient::NoteChangesAtStart() -> void
+{
+  this->changed_at_start.clear();
+  this->tracking_commands = false;
+  if (!this->delegates.changedFiles) return;
+  std::optional<std::vector<std::string>> changed = this->delegates.changedFiles(this->cwd);
+  if (!changed) return;
+  this->tracking_commands = true;
+  for (const std::string &path : *changed) {
+    if (this->changed_at_start.size() >= MAX_COMMAND_FILES) break;
+    AcpFileSnapshot snapshot;
+    snapshot.path = path;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+      snapshot.existed = false; // deleted, not yet committed
+    } else {
+      auto size = std::filesystem::file_size(path, ec);
+      if (ec || size > CHECKPOINT_MAX_FILE) continue;
+      std::optional<std::string> data = FS::ReadRawFileString(path);
+      if (!data) continue;
+      snapshot.content = std::move(*data);
+    }
+    this->changed_at_start.push_back(std::move(snapshot));
+  }
+}
+
+// The files the turn changed that no edit tool call named: those whose git
+// state or content moved since NoteChangesAtStart. A file unchanged from its
+// commit then was as the commit has it.
+auto AcpClient::AddCommandChanges() -> void
+{
+  bool tracking = std::exchange(this->tracking_commands, false);
+  std::vector<AcpFileSnapshot> at_start = std::move(this->changed_at_start);
+  this->changed_at_start.clear();
+  if (!tracking || this->checkpoints.empty() || !this->delegates.changedFiles) return;
+  std::optional<std::vector<std::string>> changed = this->delegates.changedFiles(this->cwd);
+  if (!changed) return;
+  std::vector<std::string> paths;
+  for (const auto &file : at_start) paths.push_back(file.path);
+  for (const auto &path : *changed) {
+    if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
+  }
+  AcpCheckpoint &checkpoint = this->checkpoints.back();
+  size_t looked = 0;
+  for (const std::string &path : paths) {
+    bool known = false;
+    for (const auto &file : checkpoint.files) known = known || file.path == path;
+    if (known || looked++ >= MAX_COMMAND_FILES) continue;
+    AcpFileSnapshot before;
+    auto started = std::find_if(at_start.begin(), at_start.end(), [&](const AcpFileSnapshot &f) { return f.path == path; });
+    if (started != at_start.end()) {
+      before = *started;
+    } else {
+      before.path = path;
+      std::optional<std::string> committed = this->delegates.committedText ? this->delegates.committedText(path)
+                                                                            : std::nullopt;
+      if (committed) before.content = std::move(*committed);
+      else before.existed = false; // untracked: new this turn
+    }
+    std::error_code ec;
+    bool exists = std::filesystem::exists(path, ec);
+    if (exists) {
+      auto size = std::filesystem::file_size(path, ec);
+      if (ec || size > CHECKPOINT_MAX_FILE) continue;
+    }
+    std::optional<std::string> now = exists ? FS::ReadRawFileString(path) : std::nullopt;
+    if (exists != before.existed || (now && *now != before.content)) {
+      before.by_command = true;
+      before.checked = true;
+      checkpoint.files.push_back(std::move(before));
+      if (this->delegates.fileChanged) this->delegates.fileChanged(path);
+    }
   }
 }
 
