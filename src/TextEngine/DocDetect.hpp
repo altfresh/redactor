@@ -3,6 +3,8 @@
 #include "Basics/Types.hpp"
 #include <string_view>
 #include <string>
+#include <memory>
+#include <vector>
 
 enum class DocLineEndings
 {
@@ -31,12 +33,22 @@ enum class DocConvDir
   WRITE
 };
 
+// What a CRLF file's lines ended with when it was read, kept only when some
+// ended in a lone LF. A save gives untouched lines their own ending back:
+// the lines are matched to the read ones by their text, from both ends.
+struct DocLineEnds
+{
+  std::vector<U64> hashes;   // of each line's text, as read
+  std::vector<bool> lone_lf; // the line ended in LF, not CRLF
+};
+
 struct DocInfo
 {
   DocType type;
   DocLineEndings line_ending;
   DocIndentStyle indent_style;
   U32 indent_size; // only for spaces, 0 if unknown
+  std::shared_ptr<const DocLineEnds> line_ends; // null unless a CRLF file has LF lines
 };
 
 // to iterate with normalized line endings

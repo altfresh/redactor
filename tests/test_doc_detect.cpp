@@ -77,6 +77,37 @@ void test_doc_conv_keeps_nul_bytes()
 }
 REGISTER_TEST(test_doc_conv_keeps_nul_bytes);
 
+// A CRLF file with some LF lines: a save gives each untouched line its own
+// ending back, and a new line the file's (CRLF).
+void test_doc_conv_keeps_mixed_line_endings()
+{
+  auto round = [](const std::string &file, auto edit) {
+    DocInfo info = DocDetect(file);
+    assert(info.line_ending == DocLineEndings::CRLF);
+    std::string text = DocConvToStr(file, DocConvDir::READ, info);
+    return DocConvToStr(edit(text), DocConvDir::WRITE, info);
+  };
+  auto same = [](std::string t) { return t; };
+
+  assert(round("a\r\nb\nc\r\n", same) == "a\r\nb\nc\r\n");
+  assert(round("a\r\nb\nc", same) == "a\r\nb\nc");
+  assert(round("a\r\nb\n", same) == "a\r\nb\n");
+  assert(round("a\r\n\nb\r\n\n", same) == "a\r\n\nb\r\n\n");
+  // An edit inside a line, a line added, a line removed.
+  assert(round("a\r\nb\nc\r\n", [](std::string t) { return t.replace(0, 1, "A"); }) == "A\r\nb\nc\r\n");
+  assert(round("a\r\nb\nc\r\n", [](std::string t) { return t.insert(2, "new\n"); }) == "a\r\nnew\r\nb\nc\r\n");
+  assert(round("a\r\nb\nc\r\n", [](std::string t) { return t + "d\n"; }) == "a\r\nb\nc\r\nd\r\n");
+  assert(round("a\r\nb\nc\r\n", [](std::string t) { return t.erase(0, 2); }) == "b\nc\r\n");
+  // A file with a uniform ending is as before.
+  assert(DocDetect("a\r\nb\r\n").line_ends == nullptr);
+  assert(DocDetect("a\nb\n").line_ends == nullptr);
+  // Another ending set for the document wins over what was read.
+  DocInfo info = DocDetect("a\r\nb\nc\r\n");
+  info.line_ending = DocLineEndings::LF;
+  assert(DocConvToStr("a\nb\nc\n", DocConvDir::WRITE, info) == "a\nb\nc\n");
+}
+REGISTER_TEST(test_doc_conv_keeps_mixed_line_endings);
+
 void test_doc_detect_indentation()
 {
   DocInfo two = DocDetect("a\n  b\n  c\n    d\n");

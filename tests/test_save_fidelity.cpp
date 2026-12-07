@@ -60,6 +60,7 @@ void test_save_round_trips_bytes()
     {"no final newline", "a\nb"},
     {"crlf", "a\r\nb\r\n"},
     {"crlf no final newline", "a\r\nb"},
+    {"mixed crlf and lf", "a\r\nb\nc\r\n\nd"},
     {"cr", "a\rb\r"},
     {"bom", "\xEF\xBB\xBF" "a\nb\n"},
     {"tabs and trailing space", "\tx  \n\t\ty\t\n"},
@@ -67,8 +68,7 @@ void test_save_round_trips_bytes()
     {"empty", ""},
   };
   // Not here: bytes that aren't UTF-8 or a NUL open in the hex view, which
-  // saves bytes as they are; and mixed line endings, which a save makes all
-  // the same (the most common one).
+  // saves bytes as they are.
   int failures = 0;
   for (const Case &c : cases) {
     fs::path path = dir / "file.txt";
@@ -82,6 +82,21 @@ void test_save_round_trips_bytes()
   assert(failures == 0);
 }
 REGISTER_TEST(test_save_round_trips_bytes);
+
+// An edit keeps the untouched lines' own endings; a new line gets the file's.
+void test_save_mixed_endings_after_edit()
+{
+  EditorDeps d;
+  fs::path path = TestTempDir("save_mixed_edit") / "file.txt";
+  _Write(path, "a\r\nb\nc\r\n");
+  {
+    Editor ed(d.lsp, d.hl, d.res, d.registry, path.string());
+    ed.buffer.Insert({0, 1}, "X\nnew");
+    assert(ed.Save());
+  }
+  assert(_Read(path) == "aX\r\nnew\r\nb\nc\r\n");
+}
+REGISTER_TEST(test_save_mixed_endings_after_edit);
 
 void test_save_keeps_mode_and_symlink()
 {
