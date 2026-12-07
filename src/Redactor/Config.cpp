@@ -554,6 +554,7 @@ static auto TopRows()
       {.strict = true, .choices = OPTION_AS_ALT, .choices_on_validate = true}},
     Key<C, std::string>{"terminal_word_delimiters", FIELD(c.terminal_word_delimiters), {.strict = true}},
     Key<C, bool>{"agent_enabled", FIELD(c.agent_enabled)},
+    Key<C, bool>{"agent_review_after_turn", FIELD(c.agent_review_after_turn)},
     Key<C, bool>{"claude_bridge", FIELD(c.claude_bridge)},
     Key<C, Strings>{"agent_cmd", FIELD(c.agent_cmd)},
     Key<C, std::string>{"claude_acp_package", FIELD(c.claude_acp_package)},

@@ -92,6 +92,13 @@ namespace GitService
   // Contents of `rel_path` (relative to the repo root) at HEAD; empty if the
   // file isn't tracked there.
   auto GetFileAtHead(std::string_view repo_root, std::string_view rel_path) -> std::string;
+  // Every file that differs from HEAD or is untracked (not ignored), relative
+  // to the repo root, one per file (untracked folders are listed file by
+  // file; both sides of a rename). Local repositories only: empty for a remote one.
+  auto GetChangedPaths(std::string_view repo_root) -> std::vector<std::string>;
+  // Like GetFileAtHead, but nullopt when the file isn't in HEAD (an empty
+  // committed file is ""). Local repositories only.
+  auto GetCommittedFile(std::string_view repo_root, std::string_view rel_path) -> std::optional<std::string>;
   auto GetCommitFileDiff(std::string_view repo_root, std::string_view hash, std::string_view rel_path) -> std::string;
   // One entry per line of the file (0-indexed, matching BufferCurs::line),
   // in the file's current line order. Only meaningful for content that

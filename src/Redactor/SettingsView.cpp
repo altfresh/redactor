@@ -4,6 +4,7 @@
 #include "RedactorApp.hpp"
 #include "Redactor_Views.hpp"
 #include "Button.hpp"
+#include "AgentFeature.hpp"
 #include "Basics/FS.hpp"
 #include "Gfx/SystemFonts.hpp"
 #include <algorithm>
@@ -601,6 +602,16 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui, bool terminal_onl
     ui.End();
 
     ui.MediaText("font.ui", "Provider: " + config.llm.provider + " (" + config.llm.model + ")", 0xAAAAAAFF);
+
+    if (AgentEnabled(*window.app)) {
+      ui.InsertGap(0, 10);
+      PutSettingsRow(ui, "Review agent changes after a turn", text_color);
+        if (PutToggle(ui, "toggle_agent_review_after_turn", config.agent_review_after_turn)) {
+          config.agent_review_after_turn = !config.agent_review_after_turn;
+          window.app->SaveConfig();
+        }
+      ui.End();
+    }
 
     ui.InsertGap(0, 25);
 

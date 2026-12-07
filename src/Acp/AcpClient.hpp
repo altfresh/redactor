@@ -194,6 +194,9 @@ struct AcpFileSnapshot
   std::string path;
   bool existed = true; // false: the agent created it, so rewinding deletes it
   std::string content;
+  std::string call_id;  // the edit it was taken for
+  bool checked = false; // compared with that edit's diffs once it finished
+  bool by_command = false; // changed by something other than an edit tool call (a command), found at the turn's end
 };
 
 // What a prompt is about to change: the files its edit tool calls touched, as
@@ -246,6 +249,12 @@ struct AcpClientDelegates
   // the question went away: answered, cancelled, or the turn ended.
   std::function<void(const AcpPermissionRequest &request, const AcpToolCall *tool)> permissionAsked;
   std::function<void(const std::string &tool_call_id)> permissionSettled;
+  // The project's changed files, to find what a turn's commands changed:
+  // every file under `dir`'s git repository that differs from its last
+  // commit or is untracked (absolute paths). nullopt: not in a repository.
+  std::function<std::optional<std::vector<std::string>>(const std::string &dir)> changedFiles;
+  // A file as its last commit has it; nullopt when it isn't in it.
+  std::function<std::optional<std::string>(const std::string &path)> committedText;
 };
 
 // How long an ACP request waits for its answer, in ms (0: forever); the
@@ -305,6 +314,12 @@ struct AcpClient
   std::vector<AcpAutoDecision> auto_decisions; // this session's, oldest first
   // One per prompt sent in this session (not for replayed history), oldest first.
   std::vector<AcpCheckpoint> checkpoints;
+  // This turn's tool calls the user was asked about (not answered by a rule).
+  std::vector<std::string> asked_calls;
+  // The project's changed files when the turn started, as they were then:
+  // compared with them at its end to find what its commands changed.
+  std::vector<AcpFileSnapshot> changed_at_start;
+  bool tracking_commands = false; // changedFiles answered when the turn started
 
   // Sent while the agent couldn't take it (starting, opening a session, or
   // mid-turn); sent as soon as it can. Cancel() drops it.
@@ -391,6 +406,10 @@ struct AcpClient
   auto RevertFile(const std::string &path) -> bool;
   // The newest prompt's snapshot of `path`, while it can be reverted (as above).
   auto TurnSnapshot(const std::string &path) const -> const AcpFileSnapshot *;
+  // The files the newest prompt changed and that are still there to review,
+  // in the order it first touched them. `unseen_only`: leaves out those whose
+  // every edit the user was asked about.
+  auto TurnFilesToReview(bool unseen_only) const -> std::vector<std::string>;
   // Writes `kept`: what the user kept of the newest prompt's edits to `path`
   // after reviewing them. `turn_entry` is that prompt's USER entry and
   // `reviewed` the file as the review showed it. Nothing kept is a Revert; all
@@ -425,13 +444,17 @@ struct AcpClient
   auto FindToolCall(const std::string &id) -> AcpToolCall *;
 
   auto HandleMessage(JsonRpcMsg &msg) -> void;
+  // A line in the transcript from the editor, not the agent.
+  auto AddNotice(std::string text) -> void;
 
 private:
-  auto AddNotice(std::string text) -> void;
   auto UpdateState() -> void;
   auto CollectStderr() -> void;
   auto AddError(std::string text) -> void; // a notice that is also recorded in new_errors
   auto SnapshotToolPaths(const AcpToolCall &call) -> void;
+  auto CheckSnapshots(const AcpToolCall &call) -> void;
+  auto NoteChangesAtStart() -> void;
+  auto AddCommandChanges() -> void;
   auto RulesPath() const -> std::string;
   auto LoadPermissionRules() -> void;
   auto SavePermissionRules() const -> void;

@@ -5,6 +5,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "Services/GitService.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <iterator>
@@ -838,3 +839,39 @@ void test_git_network_blocked_in_tests()
   assert(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 }
 REGISTER_TEST(test_git_network_blocked_in_tests);
+
+// Every changed file, one per file: an untracked folder's files, both sides
+// of a rename, a name with a space; ignored files left out. The committed
+// text of a file, and none for one not in HEAD.
+void test_git_changed_paths_and_committed_file()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  std::filesystem::path repo = TestGitInit("changed_paths");
+  auto write = [&](const std::string &rel, const std::string &text) {
+    std::filesystem::create_directories((repo / rel).parent_path());
+    std::ofstream(repo / rel, std::ios::binary) << text;
+  };
+  write("a.txt", "a\n");
+  write("c.txt", "c\n");
+  write("empty.txt", "");
+  write(".gitignore", "*.log\n");
+  TestGit(repo, "add -A");
+  TestGit(repo, "commit -q -m start");
+  TestGit(repo, "mv a.txt b.txt");
+  write("c.txt", "c changed\n");
+  write("new dir/deep/x y.txt", "x\n");
+  write("build.log", "ignored\n");
+
+  std::vector<std::string> paths = GitService::GetChangedPaths(repo.string());
+  auto has = [&](const std::string &p) { return std::find(paths.begin(), paths.end(), p) != paths.end(); };
+  assert(has("b.txt") && has("a.txt"));
+  assert(has("c.txt"));
+  assert(has("new dir/deep/x y.txt"));
+  assert(!has("build.log") && !has("empty.txt"));
+  assert(paths.size() == 4);
+
+  assert(GitService::GetCommittedFile(repo.string(), "c.txt") == "c\n");
+  assert(GitService::GetCommittedFile(repo.string(), "empty.txt") == "");
+  assert(!GitService::GetCommittedFile(repo.string(), "new dir/deep/x y.txt"));
+}
+REGISTER_TEST(test_git_changed_paths_and_committed_file);

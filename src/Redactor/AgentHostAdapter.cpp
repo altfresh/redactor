@@ -5,6 +5,7 @@
 #include "Basics/FS.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "Services/GitService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Editor.hpp"
 #include <filesystem>
@@ -190,4 +191,22 @@ void WireAgentFileDelegates(const AgentHost &host, AcpClientDelegates &delegates
   // now rather than at the next check (Editor::CheckDisk reloads, or flags a tab
   // with unsaved changes of its own).
   delegates.fileChanged = [host](const std::string &path) { host.checkOpenFile(path); };
+  // What a turn's commands changed is found through git (AcpClient::AddCommandChanges).
+  delegates.changedFiles = [](const std::string &dir) -> std::optional<std::vector<std::string>> {
+    std::optional<std::string> root = GitService::DetectRepo(dir);
+    if (!root) return std::nullopt;
+    std::vector<std::string> paths;
+    for (const std::string &rel : GitService::GetChangedPaths(*root)) {
+      paths.push_back((std::filesystem::path(*root) / rel).lexically_normal().string());
+    }
+    return paths;
+  };
+  delegates.committedText = [](const std::string &path) -> std::optional<std::string> {
+    std::optional<std::string> root = GitService::DetectRepo(std::filesystem::path(path).parent_path().string());
+    if (!root) return std::nullopt;
+    std::error_code ec;
+    std::string rel = std::filesystem::relative(path, *root, ec).generic_string();
+    if (ec || rel.empty() || rel.starts_with("..")) return std::nullopt;
+    return GitService::GetCommittedFile(*root, rel);
+  };
 }

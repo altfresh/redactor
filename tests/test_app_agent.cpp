@@ -1,6 +1,7 @@
 // The Agent panel on a real window (test_app.hpp), talking to the offline
 // fake agent in fake_acp_agent.py.
 #include "test_app.hpp"
+#include "test_git_repo.hpp"
 #include "Redactor/AgentFeature.hpp"
 #include "Redactor/AgentView.hpp"
 
@@ -904,8 +905,8 @@ void test_app_agent_turn_review_new_file()
 }
 REGISTER_TEST(test_app_agent_turn_review_new_file);
 
-// A review saved after the file changed on disk, or after another prompt,
-// writes nothing and says why; closing the tab changes nothing either.
+// A review saved after the file changed on disk writes nothing and says why;
+// another prompt closes the review; closing the tab changes nothing either.
 void test_app_agent_turn_review_out_of_date_or_closed()
 {
   TestApp::UserConfig("agent_enabled = true");
@@ -924,12 +925,10 @@ void test_app_agent_turn_review_out_of_date_or_closed()
   std::ofstream(notes, std::ios::binary) << TURN_BEFORE;
   _ReviewTurnFile(t, view, "change two lines", 2);
   assert(t.Command("merge.acceptAllCurrent"));
-  _Prompt(t, view, "hello again");
+  _Prompt(t, view, "hello again"); // the review can't be saved any more: it closes
   assert(_TurnEnds(t, view));
-  assert(t.Command("review.save"));
-  t.Frames(3);
+  assert(t.FramesUntil([&] { return !t.ActiveEditor() || !t.ActiveEditor()->review; }));
   assert(TestApp::ReadFile(notes) == TURN_AFTER);
-  assert(_Said(view, AcpEntryKind::NOTICE).find("the agent has had another prompt since") != std::string::npos);
 
   std::ofstream(notes, std::ios::binary) << TURN_BEFORE;
   _ReviewTurnFile(t, view, "change two lines", 2);
@@ -940,3 +939,225 @@ void test_app_agent_turn_review_out_of_date_or_closed()
   assert(view.client->CanRevertFile(notes.string()));
 }
 REGISTER_TEST(test_app_agent_turn_review_out_of_date_or_closed);
+// An agent that writes a file before saying the edit is under way: the
+// client's snapshot of it is put right from the edit's diffs, so Revert takes
+// the edit back rather than doing nothing.
+void test_app_agent_snapshot_after_write_put_right()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  const char *before = "alpha\nbeta\ngamma\ndelta\n";
+  TestApp t({{"notes.txt", before}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+  _Prompt(t, view, "write first");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(notes) == "alpha\nbeta, edited\ngamma\ndelta, edited\n");
+  assert(view.client->CanRevertFile(notes.string()));
+  assert(view.client->RevertFile(notes.string()));
+  assert(TestApp::ReadFile(notes) == before);
+}
+REGISTER_TEST(test_app_agent_snapshot_after_write_put_right);
+
+// The same for a file the edit created: rewinding the prompt deletes it.
+void test_app_agent_snapshot_after_create_put_right()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "create first");
+  assert(_TurnEnds(t, view));
+  assert(std::filesystem::exists(t.workspace / "new.txt"));
+  assert(view.client->checkpoints.size() == 1);
+  assert(view.client->Rewind(0) == 1);
+  assert(!std::filesystem::exists(t.workspace / "new.txt"));
+}
+REGISTER_TEST(test_app_agent_snapshot_after_create_put_right);
+
+// When the diffs don't say what the file was, its late snapshot is dropped:
+// no Revert is offered, rather than one that does nothing.
+void test_app_agent_snapshot_after_write_unknown_dropped()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\ngamma\ndelta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+  _Prompt(t, view, "write first oddly");
+  assert(_TurnEnds(t, view));
+  assert(!view.client->CanRevertFile(notes.string()));
+  assert(TestApp::ReadFile(notes) == "alpha\nbeta, edited\ngamma\ndelta, edited\n");
+}
+REGISTER_TEST(test_app_agent_snapshot_after_write_unknown_dropped);
+
+// An edit said to be done before it's written: the snapshot, taken in time,
+// is kept as it is.
+void test_app_agent_snapshot_kept_when_reported_before_write()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  const char *before = "alpha\nbeta\ngamma\n";
+  TestApp t({{"notes.txt", before}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+  _Prompt(t, view, "report first");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(notes) == "alpha\nbeta, edited\ngamma\n");
+  assert(view.client->RevertFile(notes.string()));
+  assert(TestApp::ReadFile(notes) == before);
+}
+REGISTER_TEST(test_app_agent_snapshot_kept_when_reported_before_write);
+
+namespace {
+
+// The open review tab's file name, "" when the active tab isn't a review.
+std::string _ReviewingFile(TestApp &t)
+{
+  Editor *editor = t.ActiveEditor();
+  if (!editor || !editor->review || editor->review->finished) return "";
+  return std::filesystem::path(editor->review->target_path).filename().string();
+}
+
+} // namespace
+
+// A turn whose edits weren't asked about opens their review when it ends,
+// one file after another, and says when all are reviewed.
+void test_app_agent_turn_review_opens_at_turn_end()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "change two files");
+  assert(_TurnEnds(t, view));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("review.save")); // kept
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "other.txt"; }));
+  assert(t.Command("review.discard")); // taken back
+  assert(t.FramesUntil([&] { return TestApp::ReadFile(t.workspace / "other.txt") == "one\n"; }));
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::NOTICE).find("Reviewed all 2 changed files.") != std::string::npos; }));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "alpha\nadded\n");
+  t.Frames(5);
+  assert(_ReviewingFile(t).empty());
+}
+REGISTER_TEST(test_app_agent_turn_review_opens_at_turn_end);
+
+// Closing a review undecided sets the rest aside; Review all starts again
+// from the first file. A new prompt closes them.
+void test_app_agent_turn_review_closed_then_review_all()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "change two files");
+  assert(_TurnEnds(t, view));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("workbench.action.closeTab"));
+  t.Frames(5);
+  assert(_ReviewingFile(t).empty());
+  assert(view.review_queue.empty() && view.reviews_total == 0);
+
+  _ClickElement(t, "agent_turn_review_all");
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("review.save"));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "other.txt"; }));
+
+  _Prompt(t, view, "hello");
+  assert(_TurnEnds(t, view));
+  t.Frames(3);
+  assert(_ReviewingFile(t).empty());
+  assert(view.reviews_total == 0);
+  assert(TestApp::ReadFile(t.workspace / "other.txt") == "one\nadded\n");
+}
+REGISTER_TEST(test_app_agent_turn_review_closed_then_review_all);
+
+// With agent_review_after_turn off, a turn's end opens no review; Review all
+// still does.
+void test_app_agent_turn_review_setting_off()
+{
+  TestApp::UserConfig("agent_enabled = true\nagent_review_after_turn = false");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  assert(!t.app->config.agent_review_after_turn);
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "change two files");
+  assert(_TurnEnds(t, view));
+  t.Frames(10);
+  assert(_ReviewingFile(t).empty());
+  assert(view.reviews_total == 0);
+
+  _ClickElement(t, "agent_turn_review_all");
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(t.Command("review.save"));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "other.txt"; }));
+}
+REGISTER_TEST(test_app_agent_turn_review_setting_off);
+
+// Edits the user was asked about, in their own review tabs, aren't shown
+// again at the end of the turn.
+void test_app_agent_turn_review_skips_asked_edits()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\ngamma\ndelta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _AskToEdit(t, view);
+  assert(t.Command("review.save"));
+  assert(_TurnEnds(t, view));
+  t.Frames(10);
+  assert(_ReviewingFile(t).empty());
+  assert(view.client->TurnFilesToReview(true).empty());
+  assert(view.client->TurnFilesToReview(false).size() == 1); // Review all still offers it
+}
+REGISTER_TEST(test_app_agent_turn_review_skips_asked_edits);
+
+// Files a turn's commands changed, in a git project: found at the turn's end
+// and reviewed and reverted like edited ones. A file already changed when the
+// turn started goes back to how it was then, not to its commit.
+void test_app_agent_command_changes_found_with_git()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}, {"untouched.txt", "same\n"}}, "notes.txt");
+  TestGit(t.workspace, "init -q -b main");
+  TestGit(t.workspace, "config user.email test@example.com");
+  TestGit(t.workspace, "config user.name Test");
+  TestGit(t.workspace, "config commit.gpgsign false");
+  TestGit(t.workspace, "add -A");
+  TestGit(t.workspace, "commit -q -m start");
+  std::ofstream(t.workspace / "other.txt", std::ios::binary) << "one\nmine\n";   // not committed
+  std::ofstream(t.workspace / "untouched.txt", std::ios::binary) << "same\nmine\n"; // nor this, left alone
+
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "format with a command");
+  assert(_TurnEnds(t, view));
+  std::string notes = (t.workspace / "notes.txt").string(), other = (t.workspace / "other.txt").string();
+  std::string gen = (t.workspace / "gen.txt").string(), untouched = (t.workspace / "untouched.txt").string();
+  assert(view.client->CanRevertFile(notes));
+  assert(view.client->CanRevertFile(other));
+  assert(view.client->CanRevertFile(gen));
+  assert(!view.client->CanRevertFile(untouched));
+
+  // Not asked about: their review opens, the first of three.
+  assert(t.FramesUntil([&] { return !_ReviewingFile(t).empty(); }));
+  assert(view.reviews_total == 3);
+  t.Frames(3);
+  U64 row = Fnv64::HashStr(Fnv64::HashInit(), "agent_turn_file_2");
+  assert(t.Window().focus.elements.count(row)); // three rows on the card
+
+  assert(view.client->RevertFile(other));
+  assert(TestApp::ReadFile(other) == "one\nmine\n");
+  assert(view.client->RevertFile(notes));
+  assert(TestApp::ReadFile(notes) == "alpha\n");
+  assert(view.client->RevertFile(gen));
+  assert(!std::filesystem::exists(gen));
+  assert(TestApp::ReadFile(untouched) == "same\nmine\n");
+}
+REGISTER_TEST(test_app_agent_command_changes_found_with_git);
+
+// Without git, what commands change isn't known: only edits are listed.
+void test_app_agent_command_changes_need_git()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "format with a command");
+  assert(_TurnEnds(t, view));
+  assert(!view.client->CanRevertFile((t.workspace / "notes.txt").string()));
+  assert(view.client->checkpoints.back().files.empty());
+}
+REGISTER_TEST(test_app_agent_command_changes_need_git);

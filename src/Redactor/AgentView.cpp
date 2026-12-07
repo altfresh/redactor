@@ -134,25 +134,60 @@ static void _AgentOpenEditReview(RedactorWindow &window, const AgentHost &host, 
 // the prompt against the file now) as Accept/Reject hunks in a review tab.
 // Saving writes what was kept; discarding takes every change back, as Revert
 // does; closing the tab changes nothing.
-static void _AgentOpenTurnReview(RedactorWindow &window, AgentView &view, AcpClient &agent, const std::string &path)
+// Whether it opened (not when nothing is left to review in the file).
+static bool _AgentOpenTurnReview(RedactorWindow &window, AgentView &view, AcpClient &agent, const std::string &path)
 {
   const AcpFileSnapshot *before = agent.TurnSnapshot(path);
   std::optional<std::string> now = FS::ReadRawFileString(path);
-  if (!before || !now) return;
+  if (!before || !now) return false;
   std::string original = before->existed ? before->content : std::string();
-  if (*now == original) return;
+  if (*now == original) return false;
   std::string tab_name = _AgentReviewPrefix(view.id) + "turn:" + path;
   view.host.closeReview(tab_name); // opened again: from the file as it is now
   size_t turn_entry = agent.checkpoints.back().entry;
-  view.host.openReview(path, tab_name, original, *now,
+  return view.host.openReview(path, tab_name, original, *now,
     [&window, view_id = view.id, path, turn_entry, reviewed = *now](AgentReviewOutcome outcome, const std::string &written) {
       AgentView *view = window.FindAgentView(view_id);
-      if (outcome == AgentReviewOutcome::CLOSED || !view || !view->client) return;
+      if (!view || !view->client) return;
+      if (outcome == AgentReviewOutcome::CLOSED) {
+        view->StopTurnReview(); // set aside: the rest wait for Review all
+        return;
+      }
       const AcpFileSnapshot *snapshot = view->client->TurnSnapshot(path);
       std::string kept = written;
       if (outcome == AgentReviewOutcome::REJECTED) kept = snapshot && snapshot->existed ? snapshot->content : std::string();
       view->client->KeepReviewedTurnFile(path, turn_entry, reviewed, kept);
+      if (view->reviews_total > 0) view->review_next = true;
     });
+}
+
+void AgentView::StartTurnReview(RedactorWindow &window, std::vector<std::string> paths)
+{
+  this->StopTurnReview();
+  this->review_queue = std::move(paths);
+  this->reviews_total = this->review_queue.size();
+  this->ReviewNextTurnFile(window);
+}
+
+void AgentView::ReviewNextTurnFile(RedactorWindow &window)
+{
+  while (this->client && !this->review_queue.empty()) {
+    std::string path = this->review_queue.front();
+    this->review_queue.erase(this->review_queue.begin());
+    if (_AgentOpenTurnReview(window, *this, *this->client, path)) return;
+  }
+  if (this->client && this->reviews_total > 0) {
+    this->client->AddNotice(this->reviews_total == 1 ? "Reviewed the changed file."
+                            : "Reviewed all " + std::to_string(this->reviews_total) + " changed files.");
+  }
+  this->reviews_total = 0;
+}
+
+void AgentView::StopTurnReview()
+{
+  this->review_queue.clear();
+  this->reviews_total = 0;
+  this->review_next = false;
 }
 
 static void _AgentCloseReviews(const AgentHost &host, U64 view_id)
@@ -356,6 +391,12 @@ void UpdateAgentViews(RedactorWindow &window)
                          failed ? Toast::Level::FAILED : Toast::Level::INFO, open);
       }
     }
+    if (view.was_busy && !busy && view.client->state == AcpState::READY &&
+        window.app->config.agent_review_after_turn) {
+      std::vector<std::string> unseen = view.client->TurnFilesToReview(true);
+      if (!unseen.empty()) view.StartTurnReview(window, std::move(unseen));
+    }
+    if (std::exchange(view.review_next, false)) view.ReviewNextTurnFile(window);
     view.was_busy = busy;
     view.was_waiting = waiting;
   }
@@ -856,6 +897,8 @@ bool AgentView::Submit(RedactorWindow &window)
   this->attachments.clear();
   this->recovery_note.clear();
   this->queue_note.clear();
+  this->StopTurnReview();
+  this->host.closeReviews(_AgentReviewPrefix(this->id) + "turn:"); // they'd be refused now
   if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
   this->history_pos = -1;
   this->history_draft.clear();
