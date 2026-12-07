@@ -940,3 +940,68 @@ void test_app_agent_turn_review_out_of_date_or_closed()
   assert(view.client->CanRevertFile(notes.string()));
 }
 REGISTER_TEST(test_app_agent_turn_review_out_of_date_or_closed);
+// An agent that writes a file before saying the edit is under way: the
+// client's snapshot of it is put right from the edit's diffs, so Revert takes
+// the edit back rather than doing nothing.
+void test_app_agent_snapshot_after_write_put_right()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  const char *before = "alpha\nbeta\ngamma\ndelta\n";
+  TestApp t({{"notes.txt", before}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+  _Prompt(t, view, "write first");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(notes) == "alpha\nbeta, edited\ngamma\ndelta, edited\n");
+  assert(view.client->CanRevertFile(notes.string()));
+  assert(view.client->RevertFile(notes.string()));
+  assert(TestApp::ReadFile(notes) == before);
+}
+REGISTER_TEST(test_app_agent_snapshot_after_write_put_right);
+
+// The same for a file the edit created: rewinding the prompt deletes it.
+void test_app_agent_snapshot_after_create_put_right()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "create first");
+  assert(_TurnEnds(t, view));
+  assert(std::filesystem::exists(t.workspace / "new.txt"));
+  assert(view.client->checkpoints.size() == 1);
+  assert(view.client->Rewind(0) == 1);
+  assert(!std::filesystem::exists(t.workspace / "new.txt"));
+}
+REGISTER_TEST(test_app_agent_snapshot_after_create_put_right);
+
+// When the diffs don't say what the file was, its late snapshot is dropped:
+// no Revert is offered, rather than one that does nothing.
+void test_app_agent_snapshot_after_write_unknown_dropped()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\ngamma\ndelta\n"}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+  _Prompt(t, view, "write first oddly");
+  assert(_TurnEnds(t, view));
+  assert(!view.client->CanRevertFile(notes.string()));
+  assert(TestApp::ReadFile(notes) == "alpha\nbeta, edited\ngamma\ndelta, edited\n");
+}
+REGISTER_TEST(test_app_agent_snapshot_after_write_unknown_dropped);
+
+// An edit said to be done before it's written: the snapshot, taken in time,
+// is kept as it is.
+void test_app_agent_snapshot_kept_when_reported_before_write()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  const char *before = "alpha\nbeta\ngamma\n";
+  TestApp t({{"notes.txt", before}}, "notes.txt");
+  AgentView &view = _StartFakeAgent(t);
+  std::filesystem::path notes = t.workspace / "notes.txt";
+  _Prompt(t, view, "report first");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(notes) == "alpha\nbeta, edited\ngamma\n");
+  assert(view.client->RevertFile(notes.string()));
+  assert(TestApp::ReadFile(notes) == before);
+}
+REGISTER_TEST(test_app_agent_snapshot_kept_when_reported_before_write);
