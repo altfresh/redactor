@@ -1138,6 +1138,8 @@ bool Editor::Save()
     DiskRecordBytes(this->disk, DiskStampOf(this->file_target.filename), buf_conv);
     this->disk_notice = DiskNotice::NONE;
     if (!existed) this->Raise(EditorEvent::Kind::CreatedFile);
+    this->events.push_back({EditorEvent::Kind::Saved, this->file_target.filename,
+                            RefCnt<const std::string>::Make(std::move(buf_conv))});
     if (LspClient *lsp_client = this->GetLSP()) {
       lsp_client->SendSaveFile({.path = this->file_target.filename, .file = *text});
     }

@@ -4,6 +4,7 @@
 #include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
 #include "Redactor/RedactorWindow.hpp"
+#include "Redactor/AgentFeature.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/UmkaExtension.hpp"
@@ -776,6 +777,8 @@ void RedactorApp::DrainEditorEvents()
     for (auto &event : events) {
       if (event.kind == EditorEvent::Kind::CreatedFile) {
         this->FilesChanged(); // every window's file tree
+      } else if (event.kind == EditorEvent::Kind::Saved) {
+        AgentNoteSave(*this, event.path, *event.saved);
       } else if (target) {
         target->HandleEditorEvent(event);
       }
