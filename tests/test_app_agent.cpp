@@ -1161,3 +1161,42 @@ void test_app_agent_command_changes_need_git()
   assert(view.client->checkpoints.back().files.empty());
 }
 REGISTER_TEST(test_app_agent_command_changes_need_git);
+
+// What the user saves during a turn is theirs: a file still as they saved it
+// isn't the turn's change, and one a command changed after their save is,
+// from what they saved.
+void test_app_agent_command_changes_leave_user_saves()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
+  TestGit(t.workspace, "init -q -b main");
+  TestGit(t.workspace, "config user.email test@example.com");
+  TestGit(t.workspace, "config user.name Test");
+  TestGit(t.workspace, "config commit.gpgsign false");
+  TestGit(t.workspace, "add -A");
+  TestGit(t.workspace, "commit -q -m start");
+  std::string notes = (t.workspace / "notes.txt").string(), other = (t.workspace / "other.txt").string();
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *notes_tab = t.ActiveEditor();
+
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "format after go");
+  assert(t.FramesUntil([&] { return view.client->FindToolCall("x2") != nullptr; }));
+  assert(notes_tab->ReplaceFileText("alpha\nmine\n"));
+  OpenFile(t.Window(), other);
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile(other); }));
+  assert(t.ActiveEditor()->ReplaceFileText("one\nmine\n"));
+  t.Frames(2); // the saves reach the agent's turn
+  std::ofstream(t.workspace / ".git" / "go") << "";
+  assert(_TurnEnds(t, view));
+
+  assert(!view.client->CanRevertFile(other)); // only the user changed it
+  assert(view.client->CanRevertFile(notes));
+  assert(t.FramesUntil([&] { return _ReviewingFile(t) == "notes.txt"; }));
+  assert(view.reviews_total == 1);
+  assert(view.client->RevertFile(notes)); // back to the user's save, not the commit
+  assert(TestApp::ReadFile(notes) == "alpha\nmine\n");
+  assert(TestApp::ReadFile(other) == "one\nmine\n");
+}
+REGISTER_TEST(test_app_agent_command_changes_leave_user_saves);

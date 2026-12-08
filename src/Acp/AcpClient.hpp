@@ -320,6 +320,8 @@ struct AcpClient
   // compared with them at its end to find what its commands changed.
   std::vector<AcpFileSnapshot> changed_at_start;
   bool tracking_commands = false; // changedFiles answered when the turn started
+  // What the user saved during this turn, the latest per file (paths made canonical).
+  std::vector<AcpFileSnapshot> user_saves;
 
   // Sent while the agent couldn't take it (starting, opening a session, or
   // mid-turn); sent as soon as it can. Cancel() drops it.
@@ -410,6 +412,9 @@ struct AcpClient
   // in the order it first touched them. `unseen_only`: leaves out those whose
   // every edit the user was asked about.
   auto TurnFilesToReview(bool unseen_only) const -> std::vector<std::string>;
+  // The user saved `content` to `path` (in the editor). During a turn, a file
+  // still as they saved it at the turn's end is theirs, not a command's.
+  auto NoteUserSave(const std::string &path, const std::string &content) -> void;
   // Writes `kept`: what the user kept of the newest prompt's edits to `path`
   // after reviewing them. `turn_entry` is that prompt's USER entry and
   // `reviewed` the file as the review showed it. Nothing kept is a Revert; all

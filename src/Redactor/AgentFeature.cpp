@@ -9,6 +9,16 @@ bool AgentEnabled(const RedactorApp &app)
   return app.agent_only || app.config.agent_enabled;
 }
 
+void AgentNoteSave(RedactorApp &app, const std::string &path, const std::string &content)
+{
+  if (!AgentEnabled(app)) return;
+  for (auto &window : app.windows) {
+    for (auto &view : window->agent_views) {
+      if (view->client) view->client->NoteUserSave(path, content);
+    }
+  }
+}
+
 void AgentTick(RedactorWindow &window)
 {
   if (!AgentEnabled(*window.app)) return;

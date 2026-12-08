@@ -1238,6 +1238,7 @@ static constexpr size_t MAX_COMMAND_FILES = 500;
 auto AcpClient::NoteChangesAtStart() -> void
 {
   this->changed_at_start.clear();
+  this->user_saves.clear();
   this->tracking_commands = false;
   if (!this->delegates.changedFiles) return;
   std::optional<std::vector<std::string>> changed = this->delegates.changedFiles(this->cwd);
@@ -1261,14 +1262,39 @@ auto AcpClient::NoteChangesAtStart() -> void
   }
 }
 
+static auto _CanonicalPath(const std::string &path) -> std::string
+{
+  std::error_code ec;
+  std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+  return ec ? std::filesystem::path(path).lexically_normal().string() : canonical.string();
+}
+
+auto AcpClient::NoteUserSave(const std::string &path, const std::string &content) -> void
+{
+  if (!this->tracking_commands) return; // no turn running, or no way to tell what commands changed
+  std::string canonical = _CanonicalPath(path);
+  for (auto &saved : this->user_saves) {
+    if (saved.path == canonical) {
+      saved.content = content;
+      return;
+    }
+  }
+  if (this->user_saves.size() >= MAX_COMMAND_FILES) return;
+  this->user_saves.push_back({.path = canonical, .content = content});
+}
+
 // The files the turn changed that no edit tool call named: those whose git
 // state or content moved since NoteChangesAtStart. A file unchanged from its
-// commit then was as the commit has it.
+// commit then was as the commit has it. One the user saved during the turn
+// is compared with what they saved: still that, it's their change, not the
+// turn's; changed since, the turn's change is what came after their save.
 auto AcpClient::AddCommandChanges() -> void
 {
   bool tracking = std::exchange(this->tracking_commands, false);
   std::vector<AcpFileSnapshot> at_start = std::move(this->changed_at_start);
   this->changed_at_start.clear();
+  std::vector<AcpFileSnapshot> user_saves = std::move(this->user_saves);
+  this->user_saves.clear();
   if (!tracking || this->checkpoints.empty() || !this->delegates.changedFiles) return;
   std::optional<std::vector<std::string>> changed = this->delegates.changedFiles(this->cwd);
   if (!changed) return;
@@ -1285,7 +1311,17 @@ auto AcpClient::AddCommandChanges() -> void
     if (known || looked++ >= MAX_COMMAND_FILES) continue;
     AcpFileSnapshot before;
     auto started = std::find_if(at_start.begin(), at_start.end(), [&](const AcpFileSnapshot &f) { return f.path == path; });
-    if (started != at_start.end()) {
+    const AcpFileSnapshot *user_saved = nullptr;
+    if (!user_saves.empty()) {
+      std::string canonical = _CanonicalPath(path);
+      for (const auto &saved : user_saves) {
+        if (saved.path == canonical) user_saved = &saved;
+      }
+    }
+    if (user_saved) {
+      before.path = path;
+      before.content = user_saved->content;
+    } else if (started != at_start.end()) {
       before = *started;
     } else {
       before.path = path;

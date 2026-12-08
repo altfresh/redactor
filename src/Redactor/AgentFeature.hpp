@@ -18,6 +18,10 @@ bool AgentEnabled(const RedactorApp &app);
 // Per frame: advances the sessions' clients.
 void AgentTick(RedactorWindow &window);
 
+// The user saved `content` to `path`: every session's running turn notes it,
+// so the turn doesn't count the change as its own (AcpClient::NoteUserSave).
+void AgentNoteSave(RedactorApp &app, const std::string &path, const std::string &content);
+
 // Whether the panel has the keyboard: the prompt box, the Find bar, or an
 // open picker.
 bool AgentWantsKeyboard(const RedactorWindow &window);
