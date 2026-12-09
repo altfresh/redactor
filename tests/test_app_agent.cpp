@@ -760,6 +760,48 @@ void test_app_agent_history_reopens_session()
 }
 REGISTER_TEST(test_app_agent_history_reopens_session);
 
+// The app quits and starts again on the same project: its new agent process
+// has an empty panel, History still lists the sessions, and reopening one
+// brings its transcript back and carries on. (The app keeps no sessions of
+// its own: they live with the agent.)
+void test_app_agent_session_survives_app_restart()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  std::filesystem::path workspace;
+  {
+    TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+    workspace = t.workspace;
+    AgentView &view = _StartFakeAgent(t);
+    _Prompt(t, view, "hello there");
+    assert(_TurnEnds(t, view));
+    SDL_Event close{};
+    close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    close.window.windowID = t.WindowID();
+    t.Send(close);
+    assert(t.Frames(1) == SDL_APP_SUCCESS);
+  } // the app, and with it the agent process, is gone
+
+  TestApp t({}, "", {}, workspace);
+  assert(TestApp::ReadFile(workspace / "notes.txt") == "alpha\nbeta\n");
+  AgentView &view = _StartFakeAgent(t);
+  assert(_Said(view, AcpEntryKind::USER).find("hello there") == std::string::npos);
+
+  _ClickElement(t, "agent_history");
+  assert(view.open_picker == AgentView::PICKER_SESSIONS);
+  assert(t.FramesUntil([&] { return view.client->sessions.size() == 2; }, 3000));
+  t.Frames(2);
+  t.Key(SDLK_UP);
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return _Said(view, AcpEntryKind::AGENT).find("earlier answer") != std::string::npos; }, 3000));
+  assert(view.client->session_id == "older1");
+  assert(_Said(view, AcpEntryKind::USER).find("earlier question") != std::string::npos);
+  assert(_TurnEnds(t, view));
+  _Prompt(t, view, "after restart");
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: after restart") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_session_survives_app_restart);
+
 // An option picked from its chip is changed and remembered for the next
 // session; one the agent refuses goes back, with the reason.
 void test_app_agent_option_chip_changes_setting()

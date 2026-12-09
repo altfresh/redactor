@@ -31,9 +31,13 @@ struct TestApp
   // The workspace is always the project: with no folder open the app falls
   // back to the working directory, the source checkout, and its git commands
   // would stash and pop the developer's own changes.
-  explicit TestApp(const Files &files = {}, const std::string &open = "", std::vector<std::string> extra_args = {})
+  //
+  // `reuse` starts the app on an existing workspace as it is (a restart of an
+  // earlier TestApp, which must be gone): nothing is wiped or written.
+  explicit TestApp(const Files &files = {}, const std::string &open = "", std::vector<std::string> extra_args = {},
+                   const std::filesystem::path &reuse = {})
   {
-    this->workspace = std::filesystem::canonical(TestTempDir("workspace"));
+    this->workspace = reuse.empty() ? std::filesystem::canonical(TestTempDir("workspace")) : reuse;
     for (const auto &[rel, text] : files) {
       std::filesystem::create_directories((this->workspace / rel).parent_path());
       std::ofstream(this->workspace / rel, std::ios::binary) << text;
