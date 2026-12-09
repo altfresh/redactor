@@ -1200,3 +1200,84 @@ void test_app_agent_command_changes_leave_user_saves()
   assert(TestApp::ReadFile(other) == "one\nmine\n");
 }
 REGISTER_TEST(test_app_agent_command_changes_leave_user_saves);
+
+// The agent edits a file twice in one turn while its tab has unsaved changes:
+// the tab keeps the user's text and says the file changed on disk, the file
+// holds the agent's edits, and the turn lists the file. Nothing of either is
+// lost; reloading is the user's choice.
+void test_app_agent_edits_over_unsaved_changes()
+{
+  TestApp::UserConfig("agent_enabled = true");
+  const char *original = "alpha\nbeta\ngamma\ndelta\n";
+  TestApp t({{"notes.txt", original}}, "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  t.Type("MINE ");
+  assert(editor->is_dirty);
+  const std::string mine = TestApp::Text(*editor);
+  assert(mine == std::string("MINE ") + original);
+
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "two edits please");
+  assert(_TurnEnds(t, view));
+  const std::string agents = "alpha\nbeta, edited\nbeta again\ngamma\ndelta, edited\n";
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == agents);
+
+  // What the user sees: their own text, flagged as changed on disk.
+  assert(t.FramesUntil([&] { return editor->disk_notice == Editor::DiskNotice::CHANGED; }));
+  t.Frames(5);
+  assert(TestApp::Text(*editor) == mine);
+  assert(editor->is_dirty);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == agents); // not written over
+  U64 row = Fnv64::HashStr(Fnv64::HashInit(), "agent_turn_file_0");
+  assert(t.Window().focus.elements.count(row)); // the turn lists notes.txt
+
+  // The agent's edits are one click away: reloading takes them.
+  editor->ReloadFromFile();
+  assert(TestApp::Text(*editor) == agents);
+  assert(editor->disk_notice == Editor::DiskNotice::NONE);
+}
+REGISTER_TEST(test_app_agent_edits_over_unsaved_changes);
+
+// An agent that can't start is reported in the panel, which stays usable:
+// text can still be typed, and Restart, with a working agent configured,
+// starts it.
+void test_app_agent_missing_binary_reported_then_restarted()
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake agent");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\nbeta\n"}}, "notes.txt");
+  t.app->config.agent_cmd = {"/nonexistent/redactor-no-such-agent"};
+  RedactorWindow &w = t.Window();
+  w.layout.show_sidebar = true;
+  w.layout.show_sidebar_panel = true;
+  w.sidebar_view = SidebarViewKind::AGENT;
+  StartAgent(w, "Custom");
+  AgentView &view = w.ActiveAgentView();
+  assert(t.FramesUntil([&] { return view.client->state == AcpState::FAILED; }, 3000));
+  t.Frames(3);
+  assert(view.client->status.find("Couldn't start") != std::string::npos);
+  assert(view.client->status.find("redactor-no-such-agent") != std::string::npos);
+  assert(w.focus.elements.count(Fnv64::HashStr(Fnv64::HashInit(), "agent_restart"))); // drawn, with Restart
+
+  // Still usable: typing lands in the prompt box and survives Enter (nothing to send it to).
+  view.prompt_input.focused = true;
+  t.Type("hello");
+  assert(view.prompt_input.buf == "hello");
+  t.Key(SDLK_RETURN);
+  assert(t.Frames(3) == SDL_APP_CONTINUE);
+  assert(view.client->state == AcpState::FAILED);
+  assert(_Said(view, AcpEntryKind::AGENT).empty());
+
+  // A working agent configured: Restart starts it, and the prompt goes through.
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_acp_agent.py";
+  t.app->config.agent_cmd = {"python3", "-I", script.string()};
+  _ClickElement(t, "agent_restart");
+  assert(t.FramesUntil([&] { return view.client->state == AcpState::READY; }, 3000));
+  assert(view.prompt_input.buf == "hello"); // what was typed is still there
+  view.prompt_input.focused = true;
+  t.Key(SDLK_RETURN);
+  assert(_TurnEnds(t, view));
+  assert(_Said(view, AcpEntryKind::AGENT).find("Echo: hello") != std::string::npos);
+}
+REGISTER_TEST(test_app_agent_missing_binary_reported_then_restarted);
