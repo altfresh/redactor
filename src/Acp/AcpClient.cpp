@@ -1280,7 +1280,7 @@ auto AcpClient::NoteUserSave(const std::string &path, const std::string &content
     }
   }
   if (this->user_saves.size() >= MAX_COMMAND_FILES) return;
-  this->user_saves.push_back({.path = canonical, .content = content});
+  this->user_saves.push_back({.path = canonical, .content = content, .call_id = {}});
 }
 
 // The files the turn changed that no edit tool call named: those whose git
@@ -1293,7 +1293,7 @@ auto AcpClient::AddCommandChanges() -> void
   bool tracking = std::exchange(this->tracking_commands, false);
   std::vector<AcpFileSnapshot> at_start = std::move(this->changed_at_start);
   this->changed_at_start.clear();
-  std::vector<AcpFileSnapshot> user_saves = std::move(this->user_saves);
+  std::vector<AcpFileSnapshot> saves = std::move(this->user_saves);
   this->user_saves.clear();
   if (!tracking || this->checkpoints.empty() || !this->delegates.changedFiles) return;
   std::optional<std::vector<std::string>> changed = this->delegates.changedFiles(this->cwd);
@@ -1312,9 +1312,9 @@ auto AcpClient::AddCommandChanges() -> void
     AcpFileSnapshot before;
     auto started = std::find_if(at_start.begin(), at_start.end(), [&](const AcpFileSnapshot &f) { return f.path == path; });
     const AcpFileSnapshot *user_saved = nullptr;
-    if (!user_saves.empty()) {
+    if (!saves.empty()) {
       std::string canonical = _CanonicalPath(path);
-      for (const auto &saved : user_saves) {
+      for (const auto &saved : saves) {
         if (saved.path == canonical) user_saved = &saved;
       }
     }

@@ -590,7 +590,7 @@ void test_app_drain_created_file_event()
   Editor *editor = _OpenFile(t, "notes.txt");
   U64 before = t.app->files_generation;
 
-  editor->events.push_back(EditorEvent{EditorEvent::Kind::CreatedFile, ""});
+  editor->events.push_back(EditorEvent{EditorEvent::Kind::CreatedFile, "", {}});
   t.app->DrainEditorEvents();
   assert(t.app->files_generation == before + 1);
   assert(editor->events.empty());
@@ -610,14 +610,14 @@ void test_app_drain_open_file_requests()
   assert(t.ActiveEditor()->file_target.filename == (t.workspace / "b.txt").string());
 
   // a.txt is now a background tab: its request is dropped.
-  a->events.push_back(EditorEvent{EditorEvent::Kind::OpenFile, (t.workspace / "c.txt").string()});
+  a->events.push_back(EditorEvent{EditorEvent::Kind::OpenFile, (t.workspace / "c.txt").string(), {}});
   t.app->DrainEditorEvents();
   assert(a->events.empty());
   assert(t.ActiveEditor()->file_target.filename == (t.workspace / "b.txt").string());
   assert(TestApp::Text(*t.ActiveEditor()) == "beta\n");
 
   // The active tab's request opens the file.
-  t.ActiveEditor()->events.push_back(EditorEvent{EditorEvent::Kind::OpenFile, (t.workspace / "c.txt").string()});
+  t.ActiveEditor()->events.push_back(EditorEvent{EditorEvent::Kind::OpenFile, (t.workspace / "c.txt").string(), {}});
   t.app->DrainEditorEvents();
   t.Frames(2);
   assert(t.ActiveEditor()->file_target.filename == (t.workspace / "c.txt").string());
