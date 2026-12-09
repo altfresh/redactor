@@ -794,3 +794,110 @@ void test_app_editing_multi_cursor_paste_positions()
   assert((all[2].active == BufferCurs{3, 1}));
 }
 REGISTER_TEST(test_app_editing_multi_cursor_paste_positions);
+
+namespace {
+
+// A pointer move at window coordinates, left button held or not, then a frame.
+void _MouseMove(TestApp &t, float x, float y, bool held)
+{
+  SDL_Event e{};
+  e.type = SDL_EVENT_MOUSE_MOTION;
+  e.motion.windowID = t.WindowID();
+  e.motion.x = x;
+  e.motion.y = y;
+  e.motion.state = held ? SDL_BUTTON_LMASK : 0;
+  t.Send(e);
+  t.Frames(1);
+}
+
+void _LeftButton(TestApp &t, float x, float y, bool down)
+{
+  // What the pointer is over is worked out while drawing: arrive a frame before.
+  if (down) _MouseMove(t, x, y, false);
+  SDL_Event e{};
+  e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+  e.button.windowID = t.WindowID();
+  e.button.button = SDL_BUTTON_LEFT;
+  e.button.down = down;
+  e.button.clicks = 1;
+  e.button.x = x;
+  e.button.y = y;
+  t.Send(e);
+  t.Frames(1);
+}
+
+} // namespace
+
+// Dragging with the left button selects from where it went down to where the
+// pointer is, in either direction; releasing keeps the selection.
+void test_app_editing_mouse_drag_selects()
+{
+  std::string text;
+  for (int i = 0; i < 20; i++) text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"notes.txt", text}}, "notes.txt");
+  Editor *ed = _Open(t);
+  t.Frames(2);
+  ResourcePack &pack = t.Window().res.pack;
+  // Far right of a line: its end.
+  float x = ed->rect.x + ed->rect.w * 0.8f;
+  auto row_y = [&](int line) {
+    Rect r = ed->LineRect(pack, line);
+    return r.y + r.h / 2;
+  };
+
+  _LeftButton(t, x, row_y(2), true);
+  assert(_CursorAt(ed, 2, 6));
+  _MouseMove(t, x, row_y(4), true);
+  assert(_CursorAt(ed, 4, 6));
+  assert(ed->cursor_b.line == 2 && ed->cursor_b.column == 6);
+  assert(ed->buffer.GetRange({ed->cursor_b, ed->cursor_a}) == "\nline 3\nline 4");
+  // Back up past the start: the selection turns around.
+  _MouseMove(t, x, row_y(1), true);
+  assert(_CursorAt(ed, 1, 6));
+  assert(ed->cursor_b.line == 2 && ed->cursor_b.column == 6);
+  _LeftButton(t, x, row_y(1), false);
+  assert(ed->buffer.GetRange({ed->cursor_a, ed->cursor_b}) == "\nline 2");
+  // After the release, moving the pointer changes nothing.
+  _MouseMove(t, x, row_y(8), false);
+  assert(_CursorAt(ed, 1, 6));
+  // Typing replaces what was dragged over.
+  t.Type("X");
+  assert(_TextIs(ed, "line 0\nline 1X\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\n"
+                     "line 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\n"));
+}
+REGISTER_TEST(test_app_editing_mouse_drag_selects);
+
+// Dragging below the editor scrolls the text and carries the selection on to
+// lines that were out of sight.
+void test_app_editing_mouse_drag_below_scrolls()
+{
+  std::string text;
+  for (int i = 0; i < 300; i++) text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"notes.txt", text}}, "notes.txt");
+  Editor *ed = _Open(t);
+  t.Frames(2);
+  ResourcePack &pack = t.Window().res.pack;
+  float x = ed->rect.x + ed->rect.w * 0.8f;
+  Rect first = ed->LineRect(pack, 0);
+  float start_y = first.y + first.h / 2;
+  _At(ed, 0, 0);
+  F32 scroll_before = ed->target_scroll;
+
+  _LeftButton(t, x, start_y, true);
+  assert(ed->cursor_b.line == 0);
+  float below = ed->rect.y + ed->rect.h + 40;
+  int last_line = 0;
+  for (int i = 0; i < 30; i++) {
+    _MouseMove(t, x, below, true);
+    last_line = ed->cursor_a.line;
+  }
+  t.Frames(10);  // the scroll animation catches up
+  assert(ed->target_scroll > scroll_before);
+  assert(last_line > 15);
+  assert(ed->cursor_b.line == 0 && ed->cursor_b.column == 6);
+  _LeftButton(t, x, below, false);
+  std::string selected = ed->buffer.GetRange({ed->cursor_b, ed->cursor_a});
+  assert(selected.starts_with("\nline 1\nline 2\n"));
+  assert(std::count(selected.begin(), selected.end(), '\n') == ed->cursor_a.line);
+}
+REGISTER_TEST(test_app_editing_mouse_drag_below_scrolls);
