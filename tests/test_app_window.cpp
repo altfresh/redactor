@@ -384,6 +384,46 @@ void test_app_dropped_file_opens()
 }
 REGISTER_TEST(test_app_dropped_file_opens);
 
+static void _DropPath(TestApp &t, const std::string &path)
+{
+  SDL_Event drop{};
+  drop.type = SDL_EVENT_DROP_FILE;
+  drop.drop.windowID = t.WindowID();
+  drop.drop.x = 900;
+  drop.drop.y = 400;
+  drop.drop.data = path.c_str();
+  t.Send(drop);
+  t.Frames(3);
+}
+
+// A folder dropped on the window is not opened as a file: it becomes the
+// project folder, and no tab is added.
+void test_app_dropped_folder_becomes_project()
+{
+  TestApp t({{"notes.txt", "hello\n"}, {"sub/inner.txt", "inner\n"}}, "notes.txt");
+  _OpenNotes(t);
+  size_t editors = t.app->editor_controller.editors.size();
+  std::string dir = (t.workspace / "sub").string();
+  _DropPath(t, dir);
+  assert(t.FramesUntil([&] { return std::filesystem::equivalent(GetProjectRoot(t.Window()), dir); }));
+  assert(t.app->editor_controller.editors.size() == editors);
+}
+REGISTER_TEST(test_app_dropped_folder_becomes_project);
+
+// A path that doesn't exist doesn't crash and leaves the project alone.
+void test_app_dropped_missing_path_is_harmless()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  std::string project = GetProjectRoot(t.Window());
+  std::string missing = (t.workspace / "nope" / "gone.txt").string();
+  _DropPath(t, missing);
+  assert(GetProjectRoot(t.Window()) == project);
+  assert(!std::filesystem::exists(missing));
+  assert(t.Frames(2) == SDL_APP_CONTINUE);
+}
+REGISTER_TEST(test_app_dropped_missing_path_is_harmless);
+
 // Every main view opens and draws without bringing the app down, one after
 // another in the same window.
 void test_app_views_open_and_draw()
