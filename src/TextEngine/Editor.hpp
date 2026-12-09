@@ -41,9 +41,11 @@ struct EditorEvent {
     OpenFile,        // ":e path"
     CreatedFile,     // Save() wrote a file that wasn't on disk: file trees are stale
     SaveConflict,    // ":w" would overwrite someone else's version: ask first
+    Saved,           // Save() wrote `path`: `saved` is what it wrote
   };
   Kind kind;
-  std::string path; // OpenFile
+  std::string path; // OpenFile, Saved
+  RefCnt<const std::string> saved; // Saved: the bytes written
 };
 
 struct MergeView; // TextEngine/MergeView.hpp

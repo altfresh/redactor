@@ -1247,6 +1247,7 @@ void RedactorWindow::HandleEditorEvent(const EditorEvent &event)
       TryOpenFile(*this, event.path);
       break;
     case EditorEvent::Kind::CreatedFile:
+    case EditorEvent::Kind::Saved:
       break; // the app's: see RedactorApp::DrainEditorEvents
     case EditorEvent::Kind::SaveConflict:
       if (Editor *ed = this->GetEditor()) AskSaveOverwrite(*this, *ed);

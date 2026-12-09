@@ -167,6 +167,21 @@ for line in sys.stdin:
         if "markdown" in text:
             say(MARKDOWN)
             end_turn(mid)
+        elif "format after go" in text:
+            # Runs a formatter once the test has saved its own changes: it
+            # signals by making .git/go (which git status doesn't list).
+            update({"sessionUpdate": "tool_call", "toolCallId": "x2", "title": "make format",
+                    "kind": "execute", "status": "in_progress", "rawInput": {"command": "make format"}})
+            go = os.path.join(cwd, ".git", "go")
+            for _ in range(200):
+                if os.path.exists(go):
+                    break
+                time.sleep(0.05)
+            with open(os.path.join(cwd, "notes.txt"), "a") as f:
+                f.write("formatted\n")
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "x2", "status": "completed"})
+            say("Formatted.")
+            end_turn(mid)
         elif "format with a command" in text:
             update({"sessionUpdate": "tool_call", "toolCallId": "x1", "title": "make format",
                     "kind": "execute", "status": "in_progress", "rawInput": {"command": "make format"}})
