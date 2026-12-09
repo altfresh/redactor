@@ -147,17 +147,17 @@ static bool _AgentOpenTurnReview(RedactorWindow &window, AgentView &view, AcpCli
   size_t turn_entry = agent.checkpoints.back().entry;
   return view.host.openReview(path, tab_name, original, *now,
     [&window, view_id = view.id, path, turn_entry, reviewed = *now](AgentReviewOutcome outcome, const std::string &written) {
-      AgentView *view = window.FindAgentView(view_id);
-      if (!view || !view->client) return;
+      AgentView *live = window.FindAgentView(view_id);
+      if (!live || !live->client) return;
       if (outcome == AgentReviewOutcome::CLOSED) {
-        view->StopTurnReview(); // set aside: the rest wait for Review all
+        live->StopTurnReview(); // set aside: the rest wait for Review all
         return;
       }
-      const AcpFileSnapshot *snapshot = view->client->TurnSnapshot(path);
+      const AcpFileSnapshot *snapshot = live->client->TurnSnapshot(path);
       std::string kept = written;
       if (outcome == AgentReviewOutcome::REJECTED) kept = snapshot && snapshot->existed ? snapshot->content : std::string();
-      view->client->KeepReviewedTurnFile(path, turn_entry, reviewed, kept);
-      if (view->reviews_total > 0) view->review_next = true;
+      live->client->KeepReviewedTurnFile(path, turn_entry, reviewed, kept);
+      if (live->reviews_total > 0) live->review_next = true;
     });
 }
 

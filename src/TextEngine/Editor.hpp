@@ -206,7 +206,7 @@ struct Editor
   // What the editor asks of its surroundings (see EditorEvent). Raised here,
   // drained once per frame by RedactorApp::DrainEditorEvents().
   std::vector<EditorEvent> events;
-  void Raise(EditorEvent::Kind kind, std::string path = {}) { this->events.push_back({kind, std::move(path)}); }
+  void Raise(EditorEvent::Kind kind, std::string path = {}) { this->events.push_back({kind, std::move(path), {}}); }
 
 
   // Code folding
