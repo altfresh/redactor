@@ -19,8 +19,11 @@ Theme milestone: **Stability**
 
 Theme milestone: **Editing and data**
 
-- **Turn-level review of agent edits.** [#10](https://gitlab.com/vrzala.matej/redactor/-/issues/10) Review everything an agent changed in one
-  turn, in one place, beyond the per-hunk accept and reject that exists today.
+- **Turn-level review of agent edits.** [#10](https://gitlab.com/vrzala.matej/redactor/-/issues/10) Mostly done: when a turn ends, the panel
+  reviews every file it changed, file after file and hunk by hunk, including
+  files its commands changed (found through git) and leaving out files the user
+  saved during the turn. Left: files the agent changed with its own edit tool
+  still count the user's saves during the turn as part of the turn.
 
 ## Later: ideas
 
