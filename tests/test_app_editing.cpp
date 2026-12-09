@@ -764,6 +764,31 @@ void test_app_editing_accept_ai_edit_is_undoable()
 }
 REGISTER_TEST(test_app_editing_accept_ai_edit_is_undoable);
 
+// Rejecting an inline AI edit (Escape on its diff preview) closes the preview
+// and leaves the buffer, cursor and undo history untouched.
+void test_app_editing_reject_ai_edit_leaves_buffer()
+{
+  TestApp t({{"notes.txt", "keep\nold code\nkeep\n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  bool changed = false;
+  auto on_changed = editor->on_document_changed;
+  editor->on_document_changed = [&](const std::string &file) {
+    changed = true;
+    if (on_changed) on_changed(file);
+  };
+  RedactorWindow &w = t.Window();
+  w.ai_edit.open = true;
+  w.ai_edit.show_diff_preview = true;
+  w.ai_edit.target_range = {{1, 0}, {1, 8}};
+  w.ai_edit.original_code = "old code";
+  w.ai_edit.proposed_code = "new\ncode";
+  t.Key(SDLK_ESCAPE);
+  assert(!w.ai_edit.open);
+  assert(_TextIs(editor, "keep\nold code\nkeep\n"));
+  assert(!editor->is_dirty && !changed);
+}
+REGISTER_TEST(test_app_editing_reject_ai_edit_leaves_buffer);
+
 // Multi-cursor paste with several cursors on one line, one clipboard line
 // per cursor or the whole text at each: every cursor ends after its own paste.
 void test_app_editing_multi_cursor_paste_positions()
