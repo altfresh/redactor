@@ -188,6 +188,15 @@ struct AcpUsage
   auto Any() const -> bool { return context_used || input_tokens || output_tokens || !currency.empty(); }
 };
 
+// A file the user saved during a turn: what they saved, shared with the
+// editor's save rather than copied. Null when it wasn't kept (too large, or
+// too many files): the file is still theirs, its content just unknown.
+struct AcpUserSave
+{
+  std::string path; // canonical
+  RefCnt<const std::string> content;
+};
+
 // A file as it was before the agent first touched it in a turn.
 struct AcpFileSnapshot
 {
@@ -320,8 +329,8 @@ struct AcpClient
   // compared with them at its end to find what its commands changed.
   std::vector<AcpFileSnapshot> changed_at_start;
   bool tracking_commands = false; // changedFiles answered when the turn started
-  // What the user saved during this turn, the latest per file (paths made canonical).
-  std::vector<AcpFileSnapshot> user_saves;
+  // What the user saved in the project during this turn, the latest per file.
+  std::vector<AcpUserSave> user_saves;
 
   // Sent while the agent couldn't take it (starting, opening a session, or
   // mid-turn); sent as soon as it can. Cancel() drops it.
@@ -414,7 +423,8 @@ struct AcpClient
   auto TurnFilesToReview(bool unseen_only) const -> std::vector<std::string>;
   // The user saved `content` to `path` (in the editor). During a turn, a file
   // still as they saved it at the turn's end is theirs, not a command's.
-  auto NoteUserSave(const std::string &path, const std::string &content) -> void;
+  // Files outside the project (cwd) are ignored: git won't list them.
+  auto NoteUserSave(const std::string &path, RefCnt<const std::string> content) -> void;
   // Writes `kept`: what the user kept of the newest prompt's edits to `path`
   // after reviewing them. `turn_entry` is that prompt's USER entry and
   // `reviewed` the file as the review showed it. Nothing kept is a Revert; all

@@ -62,7 +62,7 @@ AgentHost MakeAgentHost(RedactorWindow &window)
     if (!ed) return false;
     BufferCurs end = ed->buffer.GetEndCursor();
     ed->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, content}});
-    error = ed->Save() ? "" : "Couldn't save " + path;
+    error = ed->Save(Editor::SaveBy::TOOL) ? "" : "Couldn't save " + path;
     return true;
   };
   host.replaceOpenFile = [&app](const std::string &path, const std::string &content, bool &unsaved_kept,

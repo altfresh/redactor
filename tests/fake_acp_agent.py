@@ -167,6 +167,19 @@ for line in sys.stdin:
         if "markdown" in text:
             say(MARKDOWN)
             end_turn(mid)
+        elif "write through the editor" in text:
+            # Writes notes.txt with fs/write_text_file, as an agent can
+            # without an edit tool call naming the file, and waits for the
+            # editor's answer before ending the turn.
+            path = os.path.join(cwd, "notes.txt")
+            send({"jsonrpc": "2.0", "id": "w1", "method": "fs/write_text_file",
+                  "params": {"sessionId": SESSION, "path": path, "content": "alpha\nby the agent\n"}})
+            while True:
+                reply = json.loads(sys.stdin.readline())
+                if reply.get("id") == "w1":
+                    break
+            say("Wrote notes.txt.")
+            end_turn(mid)
         elif "format after go" in text:
             # Runs a formatter once the test has saved its own changes: it
             # signals by making .git/go (which git status doesn't list).

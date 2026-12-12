@@ -41,7 +41,7 @@ struct EditorEvent {
     OpenFile,        // ":e path"
     CreatedFile,     // Save() wrote a file that wasn't on disk: file trees are stale
     SaveConflict,    // ":w" would overwrite someone else's version: ask first
-    Saved,           // Save() wrote `path`: `saved` is what it wrote
+    Saved,           // the user's Save() wrote `path`: `saved` is what it wrote
   };
   Kind kind;
   std::string path; // OpenFile, Saved
@@ -342,7 +342,8 @@ struct Editor
   // Without unsaved changes the buffer takes it too (one undoable edit) and
   // is saved; unsaved changes are never written over: only the file gets
   // `text`, and the tab sees it as any other outside write (CheckDisk).
-  // Returns false if the file couldn't be written.
+  // Returns false if the file couldn't be written. A tool's write (the
+  // agent's): it raises no EditorEvent::Saved.
   bool ReplaceFileText(const std::string &text);
 
   // DAP Breakpoints & Stepping
@@ -399,7 +400,10 @@ struct Editor
 
   ~Editor();
 
-  bool Save();
+  // Who a save is for. Only a USER save raises EditorEvent::Saved: the
+  // agent's writes to an open tab (TOOL) are its own changes, not the user's.
+  enum class SaveBy { USER, TOOL };
+  bool Save(SaveBy by = SaveBy::USER);
   // The user's save (Ctrl+S, :w): when format on save is on for this file
   // (LspService::FormatOnSave), formats it first, then Save().
   bool SaveFormatted();
