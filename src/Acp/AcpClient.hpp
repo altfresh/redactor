@@ -329,7 +329,7 @@ struct AcpClient
   // compared with them at its end to find what its commands changed.
   std::vector<AcpFileSnapshot> changed_at_start;
   bool tracking_commands = false; // changedFiles answered when the turn started
-  // What the user saved in the project during this turn, the latest per file.
+  // What the user saved during this turn, the latest per file.
   std::vector<AcpUserSave> user_saves;
 
   // Sent while the agent couldn't take it (starting, opening a session, or
@@ -423,7 +423,6 @@ struct AcpClient
   auto TurnFilesToReview(bool unseen_only) const -> std::vector<std::string>;
   // The user saved `content` to `path` (in the editor). During a turn, a file
   // still as they saved it at the turn's end is theirs, not a command's.
-  // Files outside the project (cwd) are ignored: git won't list them.
   auto NoteUserSave(const std::string &path, RefCnt<const std::string> content) -> void;
   // Writes `kept`: what the user kept of the newest prompt's edits to `path`
   // after reviewing them. `turn_entry` is that prompt's USER entry and

@@ -1272,15 +1272,12 @@ static auto _CanonicalPath(const std::string &path) -> std::string
 auto AcpClient::NoteUserSave(const std::string &path, RefCnt<const std::string> content) -> void
 {
   if (!this->tracking_commands) return; // no turn running, or no way to tell what commands changed
+  // Any file, not only those under cwd: git lists the whole repository's
+  // changes (changedFiles asks from its root), and cwd may be a subfolder.
   std::string canonical = _CanonicalPath(path);
-  std::string root = _CanonicalPath(this->cwd);
-  if (root.empty() || canonical.size() <= root.size() || canonical.compare(0, root.size(), root) != 0 ||
-      (root.back() != '/' && canonical[root.size()] != '/')) {
-    return;
-  }
   // Too large to compare, or past the cap: kept as saved with no content,
   // which leaves the file out of the turn's changes rather than taking the
-  // user's save for the turn's.
+  // user's save for the turn's. Past ten times the cap, saves are dropped.
   if (content && content->size() > CHECKPOINT_MAX_FILE) content = RefCnt<const std::string>();
   for (auto &saved : this->user_saves) {
     if (saved.path == canonical) {
@@ -1288,6 +1285,7 @@ auto AcpClient::NoteUserSave(const std::string &path, RefCnt<const std::string> 
       return;
     }
   }
+  if (this->user_saves.size() >= 10 * MAX_COMMAND_FILES) return;
   if (this->user_saves.size() >= MAX_COMMAND_FILES) content = RefCnt<const std::string>();
   this->user_saves.push_back({.path = std::move(canonical), .content = std::move(content)});
 }
