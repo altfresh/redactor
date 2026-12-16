@@ -1269,18 +1269,25 @@ static auto _CanonicalPath(const std::string &path) -> std::string
   return ec ? std::filesystem::path(path).lexically_normal().string() : canonical.string();
 }
 
-auto AcpClient::NoteUserSave(const std::string &path, const std::string &content) -> void
+auto AcpClient::NoteUserSave(const std::string &path, RefCnt<const std::string> content) -> void
 {
   if (!this->tracking_commands) return; // no turn running, or no way to tell what commands changed
+  // Any file, not only those under cwd: git lists the whole repository's
+  // changes (changedFiles asks from its root), and cwd may be a subfolder.
   std::string canonical = _CanonicalPath(path);
+  // Too large to compare, or past the cap: kept as saved with no content,
+  // which leaves the file out of the turn's changes rather than taking the
+  // user's save for the turn's. Past ten times the cap, saves are dropped.
+  if (content && content->size() > CHECKPOINT_MAX_FILE) content = RefCnt<const std::string>();
   for (auto &saved : this->user_saves) {
     if (saved.path == canonical) {
-      saved.content = content;
+      saved.content = std::move(content);
       return;
     }
   }
-  if (this->user_saves.size() >= MAX_COMMAND_FILES) return;
-  this->user_saves.push_back({.path = canonical, .content = content, .call_id = {}});
+  if (this->user_saves.size() >= 10 * MAX_COMMAND_FILES) return;
+  if (this->user_saves.size() >= MAX_COMMAND_FILES) content = RefCnt<const std::string>();
+  this->user_saves.push_back({.path = std::move(canonical), .content = std::move(content)});
 }
 
 // The files the turn changed that no edit tool call named: those whose git
@@ -1293,7 +1300,7 @@ auto AcpClient::AddCommandChanges() -> void
   bool tracking = std::exchange(this->tracking_commands, false);
   std::vector<AcpFileSnapshot> at_start = std::move(this->changed_at_start);
   this->changed_at_start.clear();
-  std::vector<AcpFileSnapshot> saves = std::move(this->user_saves);
+  std::vector<AcpUserSave> saves = std::move(this->user_saves);
   this->user_saves.clear();
   if (!tracking || this->checkpoints.empty() || !this->delegates.changedFiles) return;
   std::optional<std::vector<std::string>> changed = this->delegates.changedFiles(this->cwd);
@@ -1311,16 +1318,18 @@ auto AcpClient::AddCommandChanges() -> void
     if (known || looked++ >= MAX_COMMAND_FILES) continue;
     AcpFileSnapshot before;
     auto started = std::find_if(at_start.begin(), at_start.end(), [&](const AcpFileSnapshot &f) { return f.path == path; });
-    const AcpFileSnapshot *user_saved = nullptr;
+    const AcpUserSave *user_saved = nullptr;
     if (!saves.empty()) {
       std::string canonical = _CanonicalPath(path);
       for (const auto &saved : saves) {
         if (saved.path == canonical) user_saved = &saved;
       }
     }
-    if (user_saved) {
+    if (user_saved && !user_saved->content) {
+      continue; // saved by the user, content not kept: theirs, not the turn's
+    } else if (user_saved) {
       before.path = path;
-      before.content = user_saved->content;
+      before.content = *user_saved->content;
     } else if (started != at_start.end()) {
       before = *started;
     } else {

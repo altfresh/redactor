@@ -9,7 +9,7 @@ bool AgentEnabled(const RedactorApp &app)
   return app.agent_only || app.config.agent_enabled;
 }
 
-void AgentNoteSave(RedactorApp &app, const std::string &path, const std::string &content)
+void AgentNoteSave(RedactorApp &app, const std::string &path, RefCnt<const std::string> content)
 {
   if (!AgentEnabled(app)) return;
   for (auto &window : app.windows) {
@@ -19,9 +19,26 @@ void AgentNoteSave(RedactorApp &app, const std::string &path, const std::string 
   }
 }
 
+void AgentNoteQueuedSaves(RedactorApp &app)
+{
+  for (auto &editor : app.editor_controller.editors) {
+    auto &events = editor->events;
+    for (size_t i = 0; i < events.size();) {
+      if (events[i].kind != EditorEvent::Kind::Saved) {
+        i++;
+        continue;
+      }
+      EditorEvent event = std::move(events[i]);
+      events.erase(events.begin() + (std::ptrdiff_t)i);
+      AgentNoteSave(app, event.path, std::move(event.saved));
+    }
+  }
+}
+
 void AgentTick(RedactorWindow &window)
 {
   if (!AgentEnabled(*window.app)) return;
+  AgentNoteQueuedSaves(*window.app);
   UpdateAgentViews(window);
 }
 

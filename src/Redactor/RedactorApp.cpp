@@ -778,7 +778,7 @@ void RedactorApp::DrainEditorEvents()
       if (event.kind == EditorEvent::Kind::CreatedFile) {
         this->FilesChanged(); // every window's file tree
       } else if (event.kind == EditorEvent::Kind::Saved) {
-        AgentNoteSave(*this, event.path, *event.saved);
+        AgentNoteSave(*this, event.path, std::move(event.saved));
       } else if (target) {
         target->HandleEditorEvent(event);
       }

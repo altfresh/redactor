@@ -9,6 +9,11 @@
 #   make a new file  writes <cwd>/new.txt, reported the same way
 #   format with a command  as a command (not an edit tool call), appends
 #             "formatted" to <cwd>/notes.txt and <cwd>/other.txt and writes <cwd>/gen.txt
+#   format after go  as "format with a command", but waits for .git/go in the
+#             repository holding cwd first, then appends "formatted" to
+#             <cwd>/notes.txt only
+#   write through the editor  writes <cwd>/notes.txt with fs/write_text_file,
+#             no edit tool call naming it, and ends once the editor answers
 #   change two files  appends a line to <cwd>/notes.txt, then to <cwd>/other.txt,
 #             one edit each, reported the same way
 #   write first  changes "beta" and "delta" in <cwd>/notes.txt, writing before it
@@ -167,12 +172,30 @@ for line in sys.stdin:
         if "markdown" in text:
             say(MARKDOWN)
             end_turn(mid)
+        elif "write through the editor" in text:
+            # Writes notes.txt with fs/write_text_file, as an agent can
+            # without an edit tool call naming the file, and waits for the
+            # editor's answer before ending the turn.
+            path = os.path.join(cwd, "notes.txt")
+            send({"jsonrpc": "2.0", "id": "w1", "method": "fs/write_text_file",
+                  "params": {"sessionId": SESSION, "path": path, "content": "alpha\nby the agent\n"}})
+            while True:
+                reply = sys.stdin.readline()
+                if not reply:
+                    sys.exit(0)  # the editor went away
+                if json.loads(reply).get("id") == "w1":
+                    break  # (nothing else is sent while it waits in these tests)
+            say("Wrote notes.txt.")
+            end_turn(mid)
         elif "format after go" in text:
             # Runs a formatter once the test has saved its own changes: it
             # signals by making .git/go (which git status doesn't list).
             update({"sessionUpdate": "tool_call", "toolCallId": "x2", "title": "make format",
                     "kind": "execute", "status": "in_progress", "rawInput": {"command": "make format"}})
-            go = os.path.join(cwd, ".git", "go")
+            top = os.path.abspath(cwd)  # the repository's, cwd maybe a subfolder
+            while not os.path.isdir(os.path.join(top, ".git")) and os.path.dirname(top) != top:
+                top = os.path.dirname(top)
+            go = os.path.join(top, ".git", "go")
             for _ in range(200):
                 if os.path.exists(go):
                     break

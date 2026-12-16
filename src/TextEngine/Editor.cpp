@@ -1125,7 +1125,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 }
 
-bool Editor::Save()
+bool Editor::Save(SaveBy by)
 {
   if (this->file_target.is_file && !this->IsHex()) {
     auto text = RefCnt<const std::string>::Make(buffer.GetRange(buffer.GetWholeRange()));
@@ -1138,8 +1138,10 @@ bool Editor::Save()
     DiskRecordBytes(this->disk, DiskStampOf(this->file_target.filename), buf_conv);
     this->disk_notice = DiskNotice::NONE;
     if (!existed) this->Raise(EditorEvent::Kind::CreatedFile);
-    this->events.push_back({EditorEvent::Kind::Saved, this->file_target.filename,
-                            RefCnt<const std::string>::Make(std::move(buf_conv))});
+    if (by == SaveBy::USER) {
+      this->events.push_back({EditorEvent::Kind::Saved, this->file_target.filename,
+                              RefCnt<const std::string>::Make(std::move(buf_conv))});
+    }
     if (LspClient *lsp_client = this->GetLSP()) {
       lsp_client->SendSaveFile({.path = this->file_target.filename, .file = *text});
     }
@@ -2490,7 +2492,7 @@ bool Editor::ReplaceFileText(const std::string &text)
   if (!this->is_dirty) {
     BufferCurs end = this->buffer.GetEndCursor();
     this->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, text}});
-    return this->Save();
+    return this->Save(SaveBy::TOOL);
   }
   if (!FS::WriteRawFile(this->file_target.filename, {(U8*)text.data(), text.size()})) return false;
   this->CheckDisk();

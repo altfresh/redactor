@@ -1204,6 +1204,26 @@ void test_app_agent_command_changes_need_git()
 }
 REGISTER_TEST(test_app_agent_command_changes_need_git);
 
+// Saves `text` into the open tab `ed` as the user would (Ctrl+S): a user
+// save, unlike ReplaceFileText, which is the agent's write.
+static void _UserSaves(Editor *ed, const std::string &text)
+{
+  BufferCurs end = ed->buffer.GetEndCursor();
+  ed->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, text}});
+  assert(ed->Save());
+}
+
+// A git repository of `t`'s workspace, its files committed.
+static void _CommitWorkspace(TestApp &t)
+{
+  TestGit(t.workspace, "init -q -b main");
+  TestGit(t.workspace, "config user.email test@example.com");
+  TestGit(t.workspace, "config user.name Test");
+  TestGit(t.workspace, "config commit.gpgsign false");
+  TestGit(t.workspace, "add -A");
+  TestGit(t.workspace, "commit -q -m start");
+}
+
 // What the user saves during a turn is theirs: a file still as they saved it
 // isn't the turn's change, and one a command changed after their save is,
 // from what they saved.
@@ -1212,12 +1232,7 @@ void test_app_agent_command_changes_leave_user_saves()
   if (TestRun("git --version") != 0) TestSkip("no git");
   TestApp::UserConfig("agent_enabled = true");
   TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "notes.txt");
-  TestGit(t.workspace, "init -q -b main");
-  TestGit(t.workspace, "config user.email test@example.com");
-  TestGit(t.workspace, "config user.name Test");
-  TestGit(t.workspace, "config commit.gpgsign false");
-  TestGit(t.workspace, "add -A");
-  TestGit(t.workspace, "commit -q -m start");
+  _CommitWorkspace(t);
   std::string notes = (t.workspace / "notes.txt").string(), other = (t.workspace / "other.txt").string();
   assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
   Editor *notes_tab = t.ActiveEditor();
@@ -1225,10 +1240,10 @@ void test_app_agent_command_changes_leave_user_saves()
   AgentView &view = _StartFakeAgent(t);
   _Prompt(t, view, "format after go");
   assert(t.FramesUntil([&] { return view.client->FindToolCall("x2") != nullptr; }));
-  assert(notes_tab->ReplaceFileText("alpha\nmine\n"));
+  _UserSaves(notes_tab, "alpha\nmine\n");
   OpenFile(t.Window(), other);
   assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile(other); }));
-  assert(t.ActiveEditor()->ReplaceFileText("one\nmine\n"));
+  _UserSaves(t.ActiveEditor(), "one\nmine\n");
   t.Frames(2); // the saves reach the agent's turn
   std::ofstream(t.workspace / ".git" / "go") << "";
   assert(_TurnEnds(t, view));
@@ -1323,3 +1338,101 @@ void test_app_agent_missing_binary_reported_then_restarted()
   assert(_Said(view, AcpEntryKind::AGENT).find("Echo: hello") != std::string::npos);
 }
 REGISTER_TEST(test_app_agent_missing_binary_reported_then_restarted);
+// A save made in the frame the turn ends, before the agent's tick (a click,
+// the command palette), is still the user's: its event is queued until the
+// next frame, so the tick takes it from the queue first.
+void test_app_agent_user_save_in_turns_last_frame()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}, {"other.txt", "one\n"}}, "other.txt");
+  _CommitWorkspace(t);
+  std::string notes = (t.workspace / "notes.txt").string(), other = (t.workspace / "other.txt").string();
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile(other); }));
+  Editor *other_tab = t.ActiveEditor();
+
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "format after go");
+  assert(t.FramesUntil([&] { return view.client->FindToolCall("x2") != nullptr; }));
+  std::ofstream(t.workspace / ".git" / "go") << "";
+  // No frame runs until the turn has ended: each save is followed only by
+  // the agent's tick, as in a frame, so RedactorApp::DrainEditorEvents never
+  // hands one over, and the save in the tick that ends the turn counts.
+  bool ended = false;
+  for (int i = 0; i < 500 && !ended; i++) {
+    _UserSaves(other_tab, "one\nmine\n");
+    AgentTick(t.Window());
+    ended = view.client->state == AcpState::READY && !view.client->IsBusy();
+    if (!ended) SDL_Delay(10);
+  }
+  assert(ended);
+  assert(TestApp::ReadFile(notes) == "alpha\nformatted\n");
+  t.Frames(2);
+
+  assert(!view.client->CanRevertFile(other));
+  assert(view.client->CanRevertFile(notes));
+  assert(TestApp::ReadFile(other) == "one\nmine\n");
+}
+REGISTER_TEST(test_app_agent_user_save_in_turns_last_frame);
+
+// The project is a subfolder of a repository: git lists changes in the whole
+// repository, so a file the user saves outside the project during a turn is
+// still theirs, not the turn's.
+void test_app_agent_user_save_outside_subfolder_project()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}}, "notes.txt");
+  // The repository holds the workspace and shared.txt beside it; the rest of
+  // the test's temp directory (its HOME, logs) is ignored.
+  fs::path repo = t.workspace.parent_path();
+  std::ofstream(repo / ".gitignore") << "/*\n!/.gitignore\n!/shared.txt\n!/" << t.workspace.filename().string() << "/\n";
+  std::ofstream(repo / "shared.txt") << "one\n";
+  TestGit(repo, "init -q -b main");
+  TestGit(repo, "config user.email test@example.com");
+  TestGit(repo, "config user.name Test");
+  TestGit(repo, "config commit.gpgsign false");
+  TestGit(repo, "add -A");
+  TestGit(repo, "commit -q -m start");
+  std::string notes = (t.workspace / "notes.txt").string(), shared = (repo / "shared.txt").string();
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile(notes); }));
+
+  AgentView &view = _StartFakeAgent(t);
+  assert(view.client->cwd == t.workspace.string());
+  _Prompt(t, view, "format after go");
+  assert(t.FramesUntil([&] { return view.client->FindToolCall("x2") != nullptr; }));
+  OpenFile(t.Window(), shared);
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile(shared); }));
+  _UserSaves(t.ActiveEditor(), "one\nmine\n");
+  t.Frames(2); // the save reaches the agent's turn
+  std::ofstream(repo / ".git" / "go") << "";
+  assert(_TurnEnds(t, view));
+
+  assert(TestApp::ReadFile(notes) == "alpha\nformatted\n");
+  assert(view.client->CanRevertFile(notes));
+  assert(!view.client->CanRevertFile(shared)); // only the user changed it
+  assert(TestApp::ReadFile(shared) == "one\nmine\n");
+}
+REGISTER_TEST(test_app_agent_user_save_outside_subfolder_project);
+
+// The agent writing an open tab's file (fs/write_text_file) saves the tab,
+// but that save is the agent's change, not the user's: found through git,
+// it can be reviewed and reverted.
+void test_app_agent_write_to_open_tab_is_turns_change()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  TestApp::UserConfig("agent_enabled = true");
+  TestApp t({{"notes.txt", "alpha\n"}}, "notes.txt");
+  _CommitWorkspace(t);
+  std::string notes = (t.workspace / "notes.txt").string();
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->IsFile(notes); }));
+
+  AgentView &view = _StartFakeAgent(t);
+  _Prompt(t, view, "write through the editor");
+  assert(_TurnEnds(t, view));
+  assert(TestApp::ReadFile(notes) == "alpha\nby the agent\n");
+  assert(view.client->CanRevertFile(notes));
+  assert(view.client->RevertFile(notes));
+  assert(TestApp::ReadFile(notes) == "alpha\n");
+}
+REGISTER_TEST(test_app_agent_write_to_open_tab_is_turns_change);

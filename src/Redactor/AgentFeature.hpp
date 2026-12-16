@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 
 #include <SDL3/SDL_events.h>
@@ -20,7 +21,13 @@ void AgentTick(RedactorWindow &window);
 
 // The user saved `content` to `path`: every session's running turn notes it,
 // so the turn doesn't count the change as its own (AcpClient::NoteUserSave).
-void AgentNoteSave(RedactorApp &app, const std::string &path, const std::string &content);
+void AgentNoteSave(RedactorApp &app, const std::string &path, RefCnt<const std::string> content);
+
+// Hands the user saves still queued in the editors (EditorEvent::Saved) to
+// the sessions now, taking them out of the queues. AgentTick does it before
+// a turn can end: a save made earlier in the frame isn't drained until the
+// next one (RedactorApp::DrainEditorEvents).
+void AgentNoteQueuedSaves(RedactorApp &app);
 
 // Whether the panel has the keyboard: the prompt box, the Find bar, or an
 // open picker.
