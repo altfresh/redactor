@@ -2,6 +2,7 @@
 
 #include "Basics/FS.hpp"
 #include "Services/RemoteClient.hpp"
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <mutex>
@@ -20,6 +21,13 @@ struct RemoteVfs : public FS::IVFS
 
   void SetClient(RemoteClient *c);
 
+  // Where the served folder appears among this machine's absolute paths, for
+  // code that makes its paths absolute (the file tree does): what is under
+  // `dir` is the served folder's, like a relative path. Empty (the default):
+  // every absolute path is this machine's. Set before the first use.
+  void SetMount(std::string_view dir);
+  std::string mount;
+
   bool IsDir(std::string_view path) override;
   auto ListDir(std::string_view path) -> std::vector<FS::Entry> override;
   auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> override;
@@ -34,5 +42,7 @@ struct RemoteVfs : public FS::IVFS
   void ClearCache();
 
 private:
-  static std::string NormalizeRemotePath(std::string_view p);
+  bool IsLocalPath(std::string_view path) const;
+  auto UnderMount(std::string_view path) const -> std::optional<std::string>;
+  std::string NormalizeRemotePath(std::string_view p) const;
 };

@@ -1,4 +1,5 @@
 #include "CommandRegistry.cpp"
+#include "WebSocketThread.cpp"
 #include "RemoteClient.cpp"
 #include "GitService.cpp"
 #include "GhCli.cpp"

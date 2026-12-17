@@ -69,6 +69,19 @@ if(EMSCRIPTEN)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
 endif()
 
+# The web build with threads. It is the one that can connect to `redactor
+# --serve` (--connect): the socket needs a thread of its own, see
+# src/Services/WebSocketThread.hpp. Its page only runs cross-origin isolated
+# (COOP and COEP headers, see scripts/serve_web.py), which plain static hosting
+# can't do, so the default build stays without threads.
+option(REDACTOR_WEB_THREADS "Web build with threads, to connect to redactor --serve" OFF)
+if(EMSCRIPTEN AND REDACTOR_WEB_THREADS)
+  add_compile_options(-pthread)
+  # A thread started and joined before the page gets back to its event loop
+  # needs a worker that already exists. The default thread stack is 64 KB.
+  add_link_options(-pthread -sPTHREAD_POOL_SIZE=8 -sDEFAULT_PTHREAD_STACK_SIZE=1MB)
+endif()
+
 option(REDACTOR_USE_ASAN "Enable Address and Undefined Behavior Sanitizers" OFF)
 
 if(REDACTOR_USE_ASAN)

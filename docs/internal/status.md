@@ -401,9 +401,16 @@ icons (#121).
 
 ### 3.9 Web build
 
-The browser build has no terminal, LSP, DAP, git, or AI. `redactor --serve`
-exists to provide those over WebSocket, but connecting the web build to it has
-not been verified (see `doc/server-prd.md`).
+On its own the browser build has no terminal, LSP, DAP, git, or AI. The build
+with threads (`-DREDACTOR_WEB_THREADS=ON`) connects to a `redactor --serve`
+for them: opened as `redactor.html#connect=<server url>`, it shows the
+server's folder. Checked in headless Chromium against a local server: the file
+tree, opening and saving a file, git status, a terminal, and completions (from
+typescript-language-server). Not checked: debugging, reconnecting after the
+connection drops, other browsers. In that mode creating, renaming and deleting
+files from the file tree don't reach the server (they use `std::filesystem`,
+not `FS`), and saves go as base64 in JSON, not as binary frames. See
+`docs/user/installation.md` and `src/Services/WebSocketThread.hpp`.
 
 ### 3.10 Agent panel
 

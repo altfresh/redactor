@@ -102,3 +102,62 @@ void test_remote_vfs_basic_dispatch()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_remote_vfs_basic_dispatch);
+
+// A mount point: absolute paths under it are the served folder's, like
+// relative ones (the web build's file tree makes its paths absolute); any
+// other absolute path is still this machine's.
+void test_remote_vfs_mount_point()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "test_remote_vfs_mount_point";
+  fs::remove_all(root);
+  fs::create_directories(root / "folder");
+  std::ofstream(root / "greeting.txt") << "served\n";
+  std::ofstream(root / "folder" / "child.txt") << "child\n";
+  fs::path local = fs::temp_directory_path() / "test_remote_vfs_mount_point_local.txt";
+  std::ofstream(local) << "local\n";
+
+  assert(RemotePathUnderMount("/remote", "/remote") == std::optional<std::string>("."));
+  assert(RemotePathUnderMount("/remote", "/remote/") == std::optional<std::string>("."));
+  assert(RemotePathUnderMount("/remote", "/remote/a/b.txt") == std::optional<std::string>("a/b.txt"));
+  assert(RemotePathUnderMount("/remote", "/remote/a/../b.txt") == std::optional<std::string>("b.txt"));
+  assert(!RemotePathUnderMount("/remote", "/remote/../etc/passwd"));
+  assert(!RemotePathUnderMount("/remote", "/remotely/a.txt"));
+  assert(!RemotePathUnderMount("/remote", "/other/a.txt"));
+  assert(!RemotePathUnderMount("", "/remote/a.txt"));
+
+  RedactorServer server;
+  server.workspace_dir = fs::weakly_canonical(root).string();
+  RemoteClient client;
+  client.SetDirectDispatcher([&server](const std::string &raw, const std::string &cid) {
+    return server.HandleJsonRpc(raw, cid);
+  }, "test-vfs-mount-cid");
+
+  RemoteVfs remote_vfs(&client);
+  // Nowhere on this machine: nothing local can answer for these paths.
+  const std::string mount = "/redactor-test-mount-that-does-not-exist";
+  remote_vfs.SetMount(mount + "/");
+  assert(client.mount == mount);
+  assert(client.ServerPath(mount + "/folder/child.txt") == "folder/child.txt");
+  assert(client.ServerPath(local.string()) == local.string());
+  assert(client.ServerPath("folder/child.txt") == "folder/child.txt");
+
+  assert(remote_vfs.IsDir(mount));
+  assert(remote_vfs.IsDir(mount + "/folder"));
+  assert(!remote_vfs.IsDir(mount + "/greeting.txt"));
+  assert(remote_vfs.ReadRawFileString(mount + "/greeting.txt") == std::optional<std::string>("served\n"));
+  assert(remote_vfs.ReadRawFileString("greeting.txt") == std::optional<std::string>("served\n"));
+  assert(remote_vfs.ListDir(mount + "/folder").size() == 1);
+  assert(remote_vfs.SamePath(mount + "/folder/child.txt", "folder/child.txt"));
+
+  std::string text = "written under the mount\n";
+  assert(remote_vfs.WriteRawFile(mount + "/folder/new.txt", std::span<const U8>((const U8 *)text.data(), text.size())));
+  assert(FS::Local::ReadRawFileString((root / "folder" / "new.txt").string()) == std::optional<std::string>(text));
+
+  // Outside the mount point: this machine's.
+  assert(remote_vfs.ReadRawFileString(local.string()) == std::optional<std::string>("local\n"));
+
+  fs::remove_all(root);
+  fs::remove(local);
+}
+REGISTER_TEST(test_remote_vfs_mount_point);

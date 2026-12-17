@@ -543,6 +543,10 @@ struct RedactorWindow
   void PumpTerminals();
   static std::string TerminalCwd(const TerminalUI &term);
   void OpenTerminalsInFolder(const std::string &dir);
+  // Called when the connection to a server comes up. The terminals made
+  // before it are local ones (in the browser, ones that can't run at all):
+  // those the user hasn't typed into become shells on the server.
+  void MoveIdleTerminalsToRemote();
   // Shows the terminal panel and gives `term` the keyboard: the editor and
   // every text field let go, as on a click in the terminal.
   void FocusTerminal(TerminalUI *term);

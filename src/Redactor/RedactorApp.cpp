@@ -528,18 +528,26 @@ RedactorApp::RedactorApp(std::span<char*> args)
   }
 }
 
+#if defined(REDACTOR_WEB)
+// Where the web build shows a server's folder (see ConnectRemote).
+static constexpr const char *kWebRemoteMount = "/remote";
+#endif
+
 bool RedactorApp::ConnectRemote(const std::string &url)
 {
   std::string u = url;
   // Parse ws://host:port/?token=... or http://... or host:port
+  bool secure = false;
   if (u.rfind("ws://", 0) == 0) {
     u = u.substr(5);
   } else if (u.rfind("wss://", 0) == 0) {
     u = u.substr(6);
+    secure = true;
   } else if (u.rfind("http://", 0) == 0) {
     u = u.substr(7);
   } else if (u.rfind("https://", 0) == 0) {
     u = u.substr(8);
+    secure = true;
   }
 
   std::string host_port = u;
@@ -564,7 +572,7 @@ bool RedactorApp::ConnectRemote(const std::string &url)
   }
 
   std::string host = "127.0.0.1";
-  int port = 8080;
+  int port = secure ? 443 : 8080;
   auto cpos = host_port.rfind(':');
   if (cpos != std::string::npos) {
     host = host_port.substr(0, cpos);
@@ -577,6 +585,18 @@ bool RedactorApp::ConnectRemote(const std::string &url)
 
   this->remote_client = Box<RemoteClient>::Make();
   this->remote_vfs = Box<RemoteVfs>::Make(this->remote_client.get());
+#if defined(REDACTOR_WEB)
+  // The browser has no folder of its own to keep apart from the served one,
+  // and the file tree's paths are absolute: the served folder is mounted on
+  // an empty directory, which becomes the working directory, so "." and the
+  // absolute paths made from it both mean the served folder.
+  {
+    std::error_code ec;
+    std::filesystem::create_directories(kWebRemoteMount, ec);
+    std::filesystem::current_path(kWebRemoteMount, ec);
+    this->remote_vfs->SetMount(kWebRemoteMount);
+  }
+#endif
 
   // Both come on the socket's thread: queued for the main thread.
   this->remote_client->on_term_output = [this](const std::string &session_id, const std::string &bytes) {
@@ -586,7 +606,18 @@ bool RedactorApp::ConnectRemote(const std::string &url)
     this->PostRemoteTermExit(session_id, exit_code);
   };
 
-  bool ok = this->remote_client->Connect(host, port, token);
+  // Connect only starts the connection. What was read before it is up (the
+  // file tree, git status) came back empty, so read it again once it is, and
+  // after every reconnect. On the socket's thread, or this one.
+  this->remote_client->on_state_change = [this](RemoteConnectionState state) {
+    if (state != RemoteConnectionState::Connected) return;
+    this->main_inbox.Post([this] {
+      this->FilesChanged();
+      for (auto &window : this->windows) window->MoveIdleTerminalsToRemote();
+    });
+  };
+
+  bool ok = this->remote_client->Connect(host, port, token, secure);
   if (ok) {
     FS::SetBackend(this->remote_vfs.get());
     GitService::SetRemoteClient(this->remote_client.get());

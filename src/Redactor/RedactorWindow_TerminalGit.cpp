@@ -276,6 +276,24 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
   return this->terminal_ui;
 }
 
+void RedactorWindow::MoveIdleTerminalsToRemote()
+{
+  RemoteClient *remote = this->app->remote_client.get();
+  if (!remote || !remote->IsConnected()) return;
+
+  for (size_t i = 0; i < this->terminals.size(); i++) {
+    TerminalUI &old_term = *this->terminals[i];
+    if (old_term.has_input || !old_term.remote_session_id.empty()) continue;
+    auto sid = remote->TermStart(80, 25);
+    if (!sid) return; // the server starts none: the others would fail too
+    Box<TerminalUI> term = Box<TerminalUI>::Make(remote, *sid, old_term.colorscheme);
+    term->title = old_term.title;
+    term->is_focused = old_term.is_focused;
+    if (this->terminal_ui == &old_term) this->terminal_ui = term.get();
+    this->terminals[i] = std::move(term);
+  }
+}
+
 // Called when a folder is opened. A local terminal the user hasn't typed into
 // is restarted in the folder (typing `cd` would clash with a running program);
 // one in use keeps its session and a new terminal opens in the folder instead.

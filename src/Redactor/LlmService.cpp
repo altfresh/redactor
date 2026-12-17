@@ -12,6 +12,12 @@
 #if !defined(REDACTOR_WEB)
 #include <ixwebsocket/IXHttpClient.h>
 #include <ixwebsocket/IXHttp.h>
+
+// Aborts the transfer of a request that is running.
+static void CancelTransfer(ix::HttpRequestArgs *transfer) { transfer->cancel = true; }
+#else
+// The web build makes no requests, so there is never one to abort.
+static void CancelTransfer(ix::HttpRequestArgs *) {}
 #endif
 
 LlmService::LlmService(MainInbox &main_inbox) : inbox(main_inbox) {}
@@ -51,7 +57,7 @@ void LlmService::Stop() {
     pending_requests.clear();
     // The worker may be inside a blocking HTTP call: ixwebsocket checks this
     // between reads (every 1 ms), so the join below is prompt.
-    if (in_flight) in_flight->cancel = true;
+    if (in_flight) CancelTransfer(in_flight);
   }
   if (was_running) {
     req_cv.notify_all();
@@ -132,7 +138,7 @@ void LlmService::Cancel(uint64_t id) {
 
   std::lock_guard<std::mutex> lock(req_mutex);
   std::erase_if(pending_requests, [id](const LlmRequest &req) { return req.id == id; });
-  if (in_flight && in_flight_id == id) in_flight->cancel = true;
+  if (in_flight && in_flight_id == id) CancelTransfer(in_flight);
 }
 
 void LlmService::PostChunk(const LlmRequest &req, LlmChunk chunk) {

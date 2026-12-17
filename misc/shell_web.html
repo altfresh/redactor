@@ -68,12 +68,25 @@
     // the file /embed/<name> (misc/web_embed), for embedding in a page. That
     // mode doesn't mount the workspace: it's a throwaway demo, and leaving
     // IndexedDB alone keeps it from racing a full editor open in another frame.
+    //
+    // redactor.html#connect=<url> opens the folder a `redactor --serve` has,
+    // over a WebSocket, instead of the browser's own workspace. <url> is the
+    // server's, with its token: ws://127.0.0.1:9000/?token=... It is read
+    // from the fragment, which the browser doesn't send to the page's host
+    // (?connect= works too). Needs the threaded build (REDACTOR_WEB_THREADS).
     var WORKSPACE = '/workspace';
     var SEEDED_KEY = 'redactor.workspace.seeded';
     var EMBED_FILE = (function() {
       var name = new URLSearchParams(location.search).get('embed');
       return name ? '/embed/' + name.split('/').pop() : null;
     })();
+
+    var CONNECT_URL = (function() {
+      var fragment = new URLSearchParams(location.hash.replace(/^#/, '')).get('connect');
+      return fragment || new URLSearchParams(location.search).get('connect');
+    })();
+    // No workspace of the browser's own: an embed's file, or a server's folder.
+    var NO_WORKSPACE = !!(EMBED_FILE || CONNECT_URL);
 
     function copyTree(FS, from, to) {
       FS.readdir(from).forEach(function(name) {
@@ -101,7 +114,7 @@
 
     var syncing = false, syncQueued = false;
     function persist() {
-      if (EMBED_FILE) return;
+      if (NO_WORKSPACE) return;
       if (syncing) { syncQueued = true; return; }
       syncing = true;
       Module.FS.syncfs(false, function(err) {
@@ -116,9 +129,9 @@
         var canvas = document.getElementById('canvas');
         return canvas;
       })(),
-      arguments: EMBED_FILE ? ['--embed', EMBED_FILE] : [WORKSPACE],
+      arguments: EMBED_FILE ? ['--embed', EMBED_FILE] : CONNECT_URL ? ['--connect', CONNECT_URL, '.'] : [WORKSPACE],
       preRun: [function() {
-        if (EMBED_FILE) return;
+        if (NO_WORKSPACE) return;
         var FS = Module.FS;
         FS.mkdir(WORKSPACE);
         // autoPersist syncs to IndexedDB after every write, rename or delete.
@@ -133,7 +146,7 @@
         var FS = Module.FS;
         // Seed only once per browser, so a visitor who deletes every file
         // doesn't get the samples back on the next load.
-        if (!EMBED_FILE) {
+        if (!NO_WORKSPACE) {
           if (!storageGet(SEEDED_KEY) && isEmptyDir(FS, WORKSPACE)) {
             copyTree(FS, '/seed', WORKSPACE);
             persist();

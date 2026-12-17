@@ -164,6 +164,16 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   CloseHandle(pi.hThread);
   return res;
 }
+#elif defined(__EMSCRIPTEN__)
+// A browser starts no processes (and Emscripten's libc has no posix_spawnp).
+static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &, std::unordered_map<int, ProcessHandle> &)
+{
+  TaskResult res;
+  res.task_id = req.task_id;
+  res.exit_code = -1;
+  res.output = "Tasks can't run in the browser";
+  return res;
+}
 #else
 static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_mutex, std::unordered_map<int, ProcessHandle> &active_pids)
 {

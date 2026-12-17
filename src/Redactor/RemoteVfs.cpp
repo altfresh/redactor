@@ -5,10 +5,27 @@
 // The served folder is reached by relative paths (listings give relative
 // paths, and the server refuses absolute ones outside its folder), so an
 // absolute path is this machine's: the local project stays readable while
-// connected (#433).
-static bool IsLocalPath(std::string_view path)
+// connected (#433). The one exception is the mount point, if there is one:
+// what is under it is the served folder's too.
+bool RemoteVfs::IsLocalPath(std::string_view path) const
 {
-  return std::filesystem::path(path).is_absolute();
+  if (!std::filesystem::path(path).is_absolute()) return false;
+  return !UnderMount(path).has_value();
+}
+
+auto RemoteVfs::UnderMount(std::string_view path) const -> std::optional<std::string>
+{
+  return RemotePathUnderMount(mount, path);
+}
+
+void RemoteVfs::SetMount(std::string_view dir)
+{
+  std::string m = std::filesystem::path(dir).lexically_normal().generic_string();
+  while (m.size() > 1 && m.back() == '/') m.pop_back();
+  std::lock_guard<std::mutex> lock(mtx);
+  this->mount = std::move(m);
+  if (client) client->mount = this->mount;
+  cache.clear();
 }
 
 RemoteVfs::RemoteVfs(RemoteClient *c) : client(c)
@@ -26,9 +43,10 @@ void RemoteVfs::SetClient(RemoteClient *c)
   cache.clear();
 }
 
-std::string RemoteVfs::NormalizeRemotePath(std::string_view p)
+std::string RemoteVfs::NormalizeRemotePath(std::string_view p) const
 {
   if (p.empty() || p == ".") return ".";
+  if (auto under = UnderMount(p)) return *under;
 
   std::string s(p);
   std::replace(s.begin(), s.end(), '\\', '/');

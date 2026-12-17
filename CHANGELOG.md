@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **The browser build opens a server's folder**: built with `-DREDACTOR_WEB_THREADS=ON` and opened as `redactor.html#connect=ws://host:port/?token=...`, the web build shows the folder of a `redactor --serve`, with its files, git status, language servers and terminals. The WebSocket runs on a worker thread of its own (`src/Services/WebSocketThread.cpp`); `scripts/serve_web.py` serves the page with the headers a threaded build needs. See `docs/user/installation.md`.
 - **Plugin sidebar panels and `storage.um`**: a plugin can declare a `[[panels]]` view in the sidebar, built with `ui.um` and clickable through `panel.um`, and keep its own files under `.redactor/plugins/<plugin>/` with `storage.um` (manifest `permissions = ["storage"]`). `extensions/kanban` is a board built on both: cards come from the editor selection, and buttons move and delete them. See `docs/plugins/umka-api.md`.
 - **Pull Requests sidebar**: the open PRs of the folder's GitHub repository as stacks (via `gh`), with draft/checks/conflict badges, a merge plan, and a merge of a linear stack through GitHub's merge-async API after a confirmation that shows the exact commands. `getPullRequests` and `planPrMerge` are read-only tools of the Claude Code bridge. Plugins can read pull requests through the new `github.um` module (manifest `permissions = ["github"]` plus the user's consent; `extensions/pr-stack` uses it). Settings under `[pr]`. See `doc/Features.md`.
 - **Full Vim tutorial**: the Vim Tutorial plugin now teaches every command of Vim mode in nine chapters (motions, operators, counts, search, text objects, Visual mode, macros, `:` commands), and each exercise is checked against the Vim engine by a test.
@@ -36,6 +37,8 @@ All notable changes to this project will be documented in this file.
 - **Insert Color** (Edit: Insert Color...): a color picker with a row of hues and the shades of the picked one, and its `#RRGGBB` hex, which can be typed; Enter or Insert puts the hex at the cursor (`src/Redactor/ColorPicker.hpp`).
 
 ### Fixed
+- **The web build compiles and links again**: `RedactorServer`, `LlmService` and the plugin task host used things Emscripten's libraries don't have (`std::chrono::clock_cast`, ixwebsocket's HTTP types, `posix_spawnp`).
+- **Remote sessions read the folder once connected**: with `--connect` the file tree could be listed before the connection was up, and then stayed empty; it is read again when the connection comes up, and terminals not yet typed into become shells on the server.
 - **Tabs are kept** (#234): opening and saving a file no longer turns each tab into 8 spaces. Tabs are drawn up to the next tab stop, `tab_size` in `[editor]` columns apart (default 4, was an unused setting with default 2); Up/Down keep the column a cursor is drawn at.
 - Opening a file could freeze the editor until its language server quit: when the server started while a git command ran, it inherited the pipe git's output comes through, and the editor waited for that pipe to close (#248).
 - Tree-sitter is told where an edit is in byte columns, as it expects, not character columns: after non-ASCII text on a line, the edited tree's positions were off, and a removal's end was looked up on lines it had just removed (#153).

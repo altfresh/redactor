@@ -97,6 +97,39 @@ Redactor can be compiled to run entirely in the browser using Emscripten.
    firefox redactor.html
    ```
 
+### Opening a server's folder in the browser
+
+The build above keeps its files in the browser. To edit a folder on a machine
+instead, with its git, language servers and terminals, the browser build
+connects to `redactor --serve` running there. That takes the build with
+threads:
+
+1. Build it:
+   ```bash
+   mkdir build-web-threads
+   cd build-web-threads
+   emcmake cmake .. -DREDACTOR_WEB_THREADS=ON
+   emmake make redactor
+   ```
+2. Start the server on the folder (the native build):
+   ```bash
+   redactor --serve=9000 --workspace=/path/to/project
+   ```
+   Its token is the `authToken` in `~/.redactor/server/9000.lock`.
+3. Serve the page. The build with threads only runs on a page that is
+   cross-origin isolated, so it can't be opened as a file; the script sends
+   the two headers that takes:
+   ```bash
+   scripts/serve_web.py build-web-threads
+   ```
+4. Open the page with the server's address and token after `#connect=`:
+   ```
+   http://127.0.0.1:8000/redactor.html#connect=ws://127.0.0.1:9000/?token=<token>
+   ```
+
+The server listens on this machine only (127.0.0.1) and without TLS, so the
+browser has to run on the same machine, or reach it through a tunnel.
+
 ## Next Steps
 
 - Check out the **[Features & Usage Guide](features.md)** to learn about the command palette, AI integration, and keybindings.

@@ -122,7 +122,7 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
       // were the old connection's: they go first. (Job-pool tasks may still
       // Call meanwhile; RemoteClient guards its socket for that.)
       if (this->lsp_service) this->lsp_service->DropRemoteBridges();
-      this->remote_client->Connect(this->remote_client->host, this->remote_client->port, this->remote_client->token);
+      this->remote_client->Connect(this->remote_client->host, this->remote_client->port, this->remote_client->token, this->remote_client->secure);
     }
   }
 

@@ -9,6 +9,7 @@
 #include "cJSON.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <optional>
 #include <unordered_map>
@@ -19,11 +20,26 @@
 #include <span>
 #include <chrono>
 
+#include "Services/WebSocketThread.hpp"
+
+// The socket RemoteClient talks through: ixwebsocket's natively, a browser
+// WebSocket on a thread of its own in the threaded web build, and none in the
+// web build without threads (there only a direct dispatcher works).
 #if !defined(REDACTOR_WEB)
 namespace ix {
   class WebSocket;
 }
+using RemoteSocket = ix::WebSocket;
+#define REDACTOR_REMOTE_SOCKET 1
+#elif defined(REDACTOR_WEB_SOCKET)
+using RemoteSocket = WebSocketThread;
+#define REDACTOR_REMOTE_SOCKET 1
 #endif
+
+// `path` relative to `mount` ("." for `mount` itself) if it is under it. Both
+// are absolute; `mount` is normalized, without a trailing separator. See
+// RemoteClient::mount.
+auto RemotePathUnderMount(std::string_view mount, std::string_view path) -> std::optional<std::string>;
 
 enum class RemoteConnectionState {
   Disconnected,
@@ -49,6 +65,13 @@ struct RemoteClient
   std::string host = "127.0.0.1";
   int port = 0;
   std::string token;
+  bool secure = false; // wss:// instead of ws://
+  // Where the served folder appears among this machine's absolute paths, or
+  // empty (see RemoteVfs::SetMount, which sets it). ServerPath takes a path
+  // under it to the server's, relative to the served folder; any other path
+  // is returned as it is.
+  std::string mount;
+  auto ServerPath(std::string_view path) const -> std::string;
   std::string connection_id;
   std::atomic<RemoteConnectionState> state{RemoteConnectionState::Disconnected};
 
@@ -77,8 +100,8 @@ struct RemoteClient
   DirectDispatchFn direct_dispatch;
   DirectBinaryDispatchFn direct_binary_dispatch;
 
-#if !defined(REDACTOR_WEB)
-  Box<ix::WebSocket> ws;
+#if defined(REDACTOR_REMOTE_SOCKET)
+  Box<RemoteSocket> ws;
 #endif
 
   // Guards ws, direct_dispatch, direct_binary_dispatch and connection_id:
@@ -120,8 +143,10 @@ struct RemoteClient
   RemoteClient(const RemoteClient &) = delete;
   RemoteClient &operator=(const RemoteClient &) = delete;
 
-  // Connect via real WebSocket to ws://<host>:<port>/?token=<token>
-  bool Connect(const std::string &host, int port, const std::string &token);
+  // Connect via real WebSocket to ws://<host>:<port>/?token=<token>, or to
+  // wss:// when `secure`. Returns once the connection is started: the state
+  // (and on_state_change) says when it is up.
+  bool Connect(const std::string &host, int port, const std::string &token, bool secure = false);
 
   // Set direct in-memory dispatcher (bypasses socket, ideal for testing and embed)
   void SetDirectDispatcher(DirectDispatchFn fn, const std::string &cid = "direct-client", DirectBinaryDispatchFn bfn = nullptr);
@@ -244,6 +269,10 @@ struct RemoteClient
 
 private:
   void SetState(RemoteConnectionState new_state);
+  // The socket's events, on its thread, whichever kind of socket it is.
+  void OnSocketOpen();
+  void OnSocketClose(int code, std::string_view reason);
+  void OnSocketError(std::string_view reason);
   std::string BuildRequestJson(UZ id, const std::string &method, cJSON *params);
   bool SendSessionRequest(const std::string &method, const std::string &session_id);
   // The connection went: wakes the waiting Calls and fails the CallAsyncs.

@@ -22,7 +22,8 @@ auto FindResourceRoot(std::string_view cwd, std::string_view exe_dir) -> std::st
 auto ResourceRoot() -> const std::string &;
 
 // Resolves a bundled-file path such as "assets/logo.png" against the resource
-// root. Absolute paths and everything on the web build pass through unchanged.
+// root (on the web build "/", where the files are preloaded). Absolute paths
+// pass through unchanged.
 auto Resource(std::string_view rel) -> std::string;
 
 // A program that ships with the app (the `umka` command): next to the

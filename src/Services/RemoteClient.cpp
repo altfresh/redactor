@@ -9,6 +9,23 @@
 #endif
 
 #include <chrono>
+#include <filesystem>
+
+auto RemotePathUnderMount(std::string_view mount, std::string_view path) -> std::optional<std::string>
+{
+  if (mount.empty()) return std::nullopt;
+  std::string p = std::filesystem::path(path).lexically_normal().generic_string();
+  while (p.size() > 1 && p.back() == '/') p.pop_back();
+  if (p == mount) return std::string(".");
+  if (p.size() > mount.size() && p.starts_with(mount) && p[mount.size()] == '/') return p.substr(mount.size() + 1);
+  return std::nullopt;
+}
+
+auto RemoteClient::ServerPath(std::string_view path) const -> std::string
+{
+  if (auto under = RemotePathUnderMount(mount, path)) return *under;
+  return std::string(path);
+}
 
 RemoteClient::RemoteClient()
 {
@@ -27,19 +44,59 @@ void RemoteClient::SetState(RemoteConnectionState new_state)
   }
 }
 
-bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
+// Sends on the socket, whichever kind it is.
+#if !defined(REDACTOR_WEB)
+static void SocketSend(ix::WebSocket &socket, const std::string &text) { socket.sendText(text); }
+static void SocketStop(ix::WebSocket &socket) { socket.stop(); }
+#elif defined(REDACTOR_WEB_SOCKET)
+static void SocketSend(WebSocketThread &socket, const std::string &text) { socket.SendText(text); }
+static void SocketStop(WebSocketThread &socket) { socket.Stop(); }
+#endif
+
+void RemoteClient::OnSocketOpen()
+{
+  Doctor::LogInfo("RemoteClient: Connected to %s:%d", host.c_str(), port);
+  SetState(RemoteConnectionState::Connected);
+  RecoverSessions();
+}
+
+void RemoteClient::OnSocketClose(int code, std::string_view reason)
+{
+  Doctor::LogInfo("RemoteClient: Connection closed (code=%d, reason=%.*s)", code, (int)reason.size(), reason.data());
+  if (state.load() == RemoteConnectionState::Connected) {
+    SetState(RemoteConnectionState::Reconnecting);
+  }
+  // Answers to this connection's requests went with it (the server sends
+  // them to the old connection), so nothing waits for them past here.
+  FailPendingCalls();
+}
+
+void RemoteClient::OnSocketError(std::string_view reason)
+{
+  Doctor::LogError("RemoteClient: Error: %.*s", (int)reason.size(), reason.data());
+  if (state.load() == RemoteConnectionState::Connecting) {
+    SetState(RemoteConnectionState::Failed);
+  }
+}
+
+bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok, bool use_tls)
 {
   Disconnect();
 
   this->host = h;
   this->port = p;
   this->token = tok;
+  this->secure = use_tls;
 
-#if !defined(REDACTOR_WEB)
+#if defined(REDACTOR_REMOTE_SOCKET)
   SetState(RemoteConnectionState::Connecting);
 
-  std::string url = "ws://" + host + ":" + std::to_string(port) + "/?token=" + token;
-  Box<ix::WebSocket> socket = Box<ix::WebSocket>::Make();
+  std::string url = std::string(secure ? "wss://" : "ws://") + host + ":" + std::to_string(port) + "/?token=" + token;
+  Box<RemoteSocket> socket = Box<RemoteSocket>::Make();
+  // Only Disconnect frees it, on this (the main) thread.
+  RemoteSocket *started = socket.get();
+
+#if !defined(REDACTOR_WEB)
   socket->setUrl(url);
 
   // Enable auto-reconnection for resilience on mobile / dropped connections
@@ -49,30 +106,16 @@ bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
 
   socket->setOnMessageCallback([this](const ix::WebSocketMessagePtr &msg) {
     if (msg->type == ix::WebSocketMessageType::Open) {
-      Doctor::LogInfo("RemoteClient: Connected to %s:%d", host.c_str(), port);
-      SetState(RemoteConnectionState::Connected);
-      RecoverSessions();
+      OnSocketOpen();
     } else if (msg->type == ix::WebSocketMessageType::Close) {
-      Doctor::LogInfo("RemoteClient: Connection closed (code=%d, reason=%s)",
-                      msg->closeInfo.code, msg->closeInfo.reason.c_str());
-      if (state.load() == RemoteConnectionState::Connected) {
-        SetState(RemoteConnectionState::Reconnecting);
-      }
-      // Answers to this connection's requests went with it (the server sends
-      // them to the old connection), so nothing waits for them past here.
-      FailPendingCalls();
+      OnSocketClose(msg->closeInfo.code, msg->closeInfo.reason);
     } else if (msg->type == ix::WebSocketMessageType::Error) {
-      Doctor::LogError("RemoteClient: Error: %s", msg->errorInfo.reason.c_str());
-      if (state.load() == RemoteConnectionState::Connecting) {
-        SetState(RemoteConnectionState::Failed);
-      }
+      OnSocketError(msg->errorInfo.reason);
     } else if (msg->type == ix::WebSocketMessageType::Message) {
       HandleIncomingMessage(msg->str);
     }
   });
 
-  // Only Disconnect frees it, on this (the main) thread.
-  ix::WebSocket *started = socket.get();
   {
     std::lock_guard<std::mutex> conn_lock(conn_mtx);
     ws = std::move(socket);
@@ -80,7 +123,34 @@ bool RemoteClient::Connect(const std::string &h, int p, const std::string &tok)
   started->start();
   return true;
 #else
-  Doctor::LogError("RemoteClient: WebSocket client not built under REDACTOR_WEB");
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mtx);
+    ws = std::move(socket);
+  }
+  // The thread reconnects by itself, as ixwebsocket does.
+  bool ok = started->Start(url, [this](WebSocketThread::Event event, std::string_view text, int code) {
+    switch (event) {
+    case WebSocketThread::Event::OPEN:
+      OnSocketOpen();
+      break;
+    case WebSocketThread::Event::CLOSE:
+      OnSocketClose(code, text);
+      // A wrong token: the socket won't try again, so this is final.
+      if (code == WebSocketThread::kCloseUnauthorized) SetState(RemoteConnectionState::Failed);
+      break;
+    case WebSocketThread::Event::ERROR:
+      OnSocketError(text);
+      break;
+    case WebSocketThread::Event::MESSAGE:
+      HandleIncomingMessage(std::string(text));
+      break;
+    }
+  });
+  if (!ok) SetState(RemoteConnectionState::Failed);
+  return ok;
+#endif
+#else
+  Doctor::LogError("RemoteClient: no WebSocket in the web build without threads (REDACTOR_WEB_THREADS)");
   SetState(RemoteConnectionState::Failed);
   return false;
 #endif
@@ -103,14 +173,14 @@ void RemoteClient::Disconnect()
   // Taken out under conn_mtx, so no other thread is (or will be) sending
   // through them; freed here, outside it. A dispatcher another thread's Call
   // is running right now is that Call's own copy, and stays until it returns.
-#if !defined(REDACTOR_WEB)
-  Box<ix::WebSocket> old_ws;
+#if defined(REDACTOR_REMOTE_SOCKET)
+  Box<RemoteSocket> old_ws;
 #endif
   DirectDispatchFn old_dispatch;
   DirectBinaryDispatchFn old_binary_dispatch;
   {
     std::lock_guard<std::mutex> conn_lock(conn_mtx);
-#if !defined(REDACTOR_WEB)
+#if defined(REDACTOR_REMOTE_SOCKET)
     old_ws = std::move(ws);
 #endif
     old_dispatch = std::move(direct_dispatch);
@@ -118,9 +188,9 @@ void RemoteClient::Disconnect()
     direct_dispatch = nullptr;
     direct_binary_dispatch = nullptr;
   }
-#if !defined(REDACTOR_WEB)
+#if defined(REDACTOR_REMOTE_SOCKET)
   // Joins the socket's thread. Not under conn_mtx: its callbacks Send.
-  if (old_ws) old_ws->stop();
+  if (old_ws) SocketStop(*old_ws);
 #endif
   SetState(RemoteConnectionState::Disconnected);
   FailPendingCalls();
@@ -207,7 +277,7 @@ RefCnt<JsonDocument> RemoteClient::Call(const std::string &method, cJSON *params
     return RefCnt<JsonDocument>();
   }
 
-#if !defined(REDACTOR_WEB)
+#if defined(REDACTOR_REMOTE_SOCKET)
   std::unique_lock<std::mutex> lock(mtx);
   UZ generation = conn_generation;
   {
@@ -218,7 +288,7 @@ RefCnt<JsonDocument> RemoteClient::Call(const std::string &method, cJSON *params
     }
     pending_done[id] = false;
     pending_responses[id] = RefCnt<JsonDocument>();
-    ws->sendText(req);
+    SocketSend(*ws, req);
   }
 
   bool ok = cv_response.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, id, generation] {
@@ -266,7 +336,7 @@ bool RemoteClient::CallAsync(const std::string &method, cJSON *params, ReplyFn o
     return true;
   }
 
-#if !defined(REDACTOR_WEB)
+#if defined(REDACTOR_REMOTE_SOCKET)
   {
     std::lock_guard<std::mutex> lock(mtx);
     std::lock_guard<std::mutex> conn_lock(conn_mtx);
@@ -274,7 +344,7 @@ bool RemoteClient::CallAsync(const std::string &method, cJSON *params, ReplyFn o
       // In the map before it's sent, so the answer finds it.
       auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
       pending_async[id] = PendingAsync{method, std::move(on_reply), deadline};
-      ws->sendText(req);
+      SocketSend(*ws, req);
       return true;
     }
   }
@@ -427,10 +497,10 @@ bool RemoteClient::Send(const std::string &method, cJSON *params)
   std::string cid;
   {
     std::lock_guard<std::mutex> conn_lock(conn_mtx);
-#if !defined(REDACTOR_WEB)
+#if defined(REDACTOR_REMOTE_SOCKET)
     if (ws && state.load() == RemoteConnectionState::Connected) {
       // The answer finds no pending slot and is dropped by HandleIncomingMessage.
-      ws->sendText(req);
+      SocketSend(*ws, req);
       return true;
     }
 #endif
@@ -746,7 +816,7 @@ bool RemoteClient::GitCommit(const std::string &message)
 auto RemoteClient::LspOpen(const std::string &path, const std::string &content, const std::string &lang) -> std::optional<std::string>
 {
   cJSON *params = cJSON_CreateObject();
-  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddStringToObject(params, "path", ServerPath(path).c_str());
   cJSON_AddStringToObject(params, "content", content.c_str());
   if (!lang.empty()) {
     cJSON_AddStringToObject(params, "language", lang.c_str());
@@ -811,7 +881,7 @@ auto RemoteClient::LspComplete(const std::string &session_id, int line, int colu
 auto RemoteClient::LspOpenRelay(const std::string &path) -> std::optional<LspRelaySession>
 {
   cJSON *params = cJSON_CreateObject();
-  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddStringToObject(params, "path", ServerPath(path).c_str());
   cJSON_AddStringToObject(params, "content", "");
   cJSON_AddBoolToObject(params, "relay", true);
   auto doc = Call("lsp.open", params);
