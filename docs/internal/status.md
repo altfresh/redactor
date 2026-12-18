@@ -412,6 +412,14 @@ files from the file tree don't reach the server (they use `std::filesystem`,
 not `FS`), and saves go as base64 in JSON, not as binary frames. See
 `docs/user/installation.md` and `src/Services/WebSocketThread.hpp`.
 
+The server can listen beyond loopback (`--host=`), take its token from
+`REDACTOR_SERVER_TOKEN` or `--token-file=`, answers `GET /health`, and stops
+cleanly on SIGTERM. Checked: the page, the socket and `/health` through a
+reverse proxy on one origin (a Node `http-proxy`, in headless Chromium). The
+socket has no TLS of its own. `cloud/Dockerfile` (two stages, SDL from
+`vendored/` without display backends) has not been built: its cmake options
+were built and run outside Docker only.
+
 ### 3.10 Agent panel
 
 Markdown has no images, code blocks are highlighted only when the fence names

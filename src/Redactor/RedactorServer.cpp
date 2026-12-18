@@ -24,7 +24,8 @@
 #endif
 
 #if !defined(REDACTOR_WEB)
-#include <ixwebsocket/IXWebSocketServer.h>
+#include <ixwebsocket/IXHttpServer.h>
+#include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXWebSocket.h>
 #include <ixwebsocket/IXGetFreePort.h>
 #endif
@@ -226,10 +227,77 @@ RedactorServer::~RedactorServer()
   Stop();
 }
 
-bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
+bool RedactorServer::IsUsableToken(std::string_view token)
+{
+  if (token.size() < kMinTokenLength) return false;
+  for (char c : token) {
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+           || c == '-' || c == '.' || c == '_' || c == '~';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+auto RedactorServer::PresetToken(const std::string &token_file, std::string &error) -> std::optional<std::string>
+{
+  std::string given;
+  std::string from;
+  if (!token_file.empty()) {
+    auto content = FS::Local::ReadRawFileString(token_file);
+    if (!content) {
+      error = "can't read the token file " + token_file;
+      return std::nullopt;
+    }
+    // The first line: `echo token > file` leaves a newline behind.
+    given = content->substr(0, content->find_first_of("\r\n"));
+    from = "the token file " + token_file;
+  } else if (const char *env = getenv(kTokenEnv)) {
+    given = env;
+    from = std::string("$") + kTokenEnv;
+    if (given.empty()) return std::string(); // set but empty: same as unset
+  } else {
+    return std::string();
+  }
+  if (!IsUsableToken(given)) {
+    error = "the token in " + from + " must be at least " + std::to_string(kMinTokenLength)
+          + " characters, only letters, digits and -._~";
+    return std::nullopt;
+  }
+  return given;
+}
+
+int RedactorServer::HttpStatusFor(const std::string &method, const std::string &uri, std::string &body_out) const
+{
+  std::string path = uri.substr(0, uri.find('?'));
+  if ((method == "GET" || method == "HEAD") && path == "/health" && this->running) {
+    body_out = "ok\n";
+    return 200;
+  }
+  body_out = "not found\n";
+  return 404;
+}
+
+// Not ==: how long that takes says how many leading characters matched,
+// which matters once the port is reachable from other machines.
+static bool SameToken(const std::string &supplied, const std::string &expected)
+{
+  unsigned char diff = supplied.size() == expected.size() ? 0 : 1;
+  for (UZ i = 0; i < expected.size(); i++) {
+    diff |= (unsigned char)(expected[i] ^ (i < supplied.size() ? supplied[i] : 0));
+  }
+  return diff == 0;
+}
+
+bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
+                           const std::string &listen_host, const std::string &preset_token)
 {
   std::lock_guard<std::mutex> lock(mtx);
   if (running) return true;
+
+  if (!preset_token.empty() && !IsUsableToken(preset_token)) {
+    Doctor::LogError("RedactorServer: the given token is too short or has characters a URL can't carry");
+    return false;
+  }
 
   // Canonicalized (symlink-resolved), not just made absolute: unlike
   // ClaudeBridge (which only ever uses workspace_dir informationally),
@@ -245,15 +313,19 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
     this->workspace_dir = ec ? base.lexically_normal().string() : canon.string();
   }
 
-  this->token = GenerateServerToken();
+  this->token = preset_token.empty() ? GenerateServerToken() : preset_token;
+  this->host = listen_host.empty() ? std::string(kLoopbackHost) : listen_host;
 
 #if !defined(REDACTOR_WEB)
   int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
-  server = Box<ix::WebSocketServer>::Make(listen_port, "127.0.0.1");
+  int family = this->host.find(':') != std::string::npos ? AF_INET6 : AF_INET;
+  server = Box<ix::HttpServer>::Make(listen_port, this->host,
+                                     ix::SocketServer::kDefaultTcpBacklog,
+                                     ix::SocketServer::kDefaultMaxConnections, family);
   auto res = server->listen();
   if (!res.first) {
-    Doctor::LogError("RedactorServer: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
-    server = Box<ix::WebSocketServer>();
+    Doctor::LogError("RedactorServer: Failed to listen on %s:%d: %s", this->host.c_str(), listen_port, res.second.c_str());
+    server = Box<ix::HttpServer>();
     return false;
   }
 
@@ -301,7 +373,22 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
   // side-channel into one running editor), this server IS the backend for
   // the UI: every connected browser tab/window needs to keep working
   // independently, so all connections that pass the token check stay live.
-  server->setOnConnectionCallback([this](std::weak_ptr<ix::WebSocket> weak_ws,
+  // Requests that don't ask for a WebSocket: a health check for whatever
+  // runs the server (a container runtime, a proxy). Reads only `running`,
+  // which Start sets before the first connection can be served.
+  server->setOnConnectionCallback([this](ix::HttpRequestPtr request,
+                                         std::shared_ptr<ix::ConnectionState>) -> ix::HttpResponsePtr {
+    std::string body;
+    int status = this->HttpStatusFor(request->method, request->uri, body);
+    ix::WebSocketHttpHeaders headers;
+    headers["Content-Type"] = "text/plain";
+    if (request->method == "HEAD") body.clear();
+    return std::make_shared<ix::HttpResponse>(status, status == 200 ? "OK" : "Not Found",
+                                              ix::HttpErrorCode::Ok, headers, body);
+  });
+
+  // HttpServer's own setOnConnectionCallback (above) hides this one.
+  server->ix::WebSocketServer::setOnConnectionCallback([this](std::weak_ptr<ix::WebSocket> weak_ws,
                                          std::shared_ptr<ix::ConnectionState> connection_state) {
     auto ws = weak_ws.lock();
     if (!ws) return;
@@ -324,7 +411,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
           UZ end = uri.find('&', start);
           supplied_token = uri.substr(start, end == std::string::npos ? std::string::npos : end - start);
         }
-        if (supplied_token != this->token) {
+        if (!SameToken(supplied_token, this->token)) {
           Doctor::LogError("RedactorServer: rejecting connection, token mismatch");
           ws_conn->close(4001, "Unauthorized token");
           return;
@@ -360,11 +447,17 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
     });
   });
 
+  // Before start(): the health check reads it from the server's threads.
+  this->running = true;
   server->start();
+#else
+  this->running = true;
 #endif
 
-  this->running = true;
-  Doctor::LogInfo("RedactorServer: Started on port %d, workspace=%s", this->port, this->workspace_dir.c_str());
+  Doctor::LogInfo("RedactorServer: Started on %s:%d, workspace=%s", this->host.c_str(), this->port, this->workspace_dir.c_str());
+  if (this->host != kLoopbackHost && this->host != "::1" && this->host != "localhost") {
+    Doctor::LogInfo("RedactorServer: listening beyond this machine without encryption; put a proxy that adds TLS in front");
+  }
   return true;
 }
 
@@ -378,7 +471,7 @@ void RedactorServer::Stop()
 
 #if !defined(REDACTOR_WEB)
   // Its destructor stops it; not stop() first as well (see ClaudeBridge::Stop).
-  server = Box<ix::WebSocketServer>();
+  server = Box<ix::HttpServer>();
 #endif
 
   std::lock_guard<std::mutex> lock(mtx);

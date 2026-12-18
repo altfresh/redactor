@@ -1,50 +1,68 @@
-FROM ubuntu:24.04
+# The image for one workspace: `redactor --serve` on /workspace.
+#
+# Build from the repository root, with the submodules checked out (SDL,
+# SDL_ttf and SDL_image are built from vendored/, at the releases the
+# repository pins):
+#
+#   git submodule update --init --recursive
+#   docker build -f cloud/Dockerfile -t redactor-server .
+#
+# See cloud/README.md for running it.
 
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    cmake \
-    git \
-    pkg-config \
-    libasound2-dev libpulse-dev libaudio-dev libjack-dev libsndio-dev \
-    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
-    libxi-dev libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev \
-    libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
-    libdbus-1-dev libibus-1.0-dev libudev-dev fcitx-libs-dev \
-    libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev \
-    libfreetype-dev libharfbuzz-dev libxtst-dev
+FROM debian:trixie-slim AS build
 
-# Clone and install SDL3
-RUN git clone https://github.com/libsdl-org/SDL.git -b main /tmp/SDL && \
-    cd /tmp/SDL && mkdir build && cd build && \
-    cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release && \
-    make -j$(nproc) && make install && rm -rf /tmp/SDL
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates cmake git libsqlite3-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
-# Clone and install SDL3_ttf
-RUN git clone https://github.com/libsdl-org/SDL_ttf.git -b main /tmp/SDL_ttf && \
-    cd /tmp/SDL_ttf && mkdir build && cd build && \
-    cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release && \
-    make -j$(nproc) && make install && rm -rf /tmp/SDL_ttf
-
-# Clone and install SDL3_image
-RUN git clone https://github.com/libsdl-org/SDL_image.git -b main /tmp/SDL_image && \
-    cd /tmp/SDL_image && mkdir build && cd build && \
-    cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release && \
-    make -j$(nproc) && make install && rm -rf /tmp/SDL_image
-
-# Copy Redactor source code
-WORKDIR /app
+WORKDIR /src
 COPY . .
 
-# Build Redactor
-RUN mkdir build && cd build && \
-    cmake .. -DCMAKE_BUILD_TYPE=Release && \
-    make -j$(nproc) redactor
+# The server opens no window, so SDL is built without its display backends
+# (SDL_UNIX_CONSOLE_BUILD lets it configure without the X11 and Wayland
+# headers), which also keeps their libraries out of the runtime image.
+# BUILD_NATIVE=OFF: wasm3 otherwise compiles with -march=native, and the
+# image would only run on CPUs like the one that built it.
+RUN cmake -S . -B /build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+      -DSDL_UNIX_CONSOLE_BUILD=ON \
+      -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF \
+      -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF \
+      -DBUILD_NATIVE=OFF \
+    && cmake --build /build --target redactor -j"$(nproc)" \
+    && strip /build/redactor
 
-# Setup isolated workspace
-RUN mkdir -p /workspace
 
+FROM debian:trixie-slim
+
+# git for the source control panel, the language servers the editor looks
+# for by default (clangd, typescript-language-server, pyright), and tini to
+# reap what terminals and language servers leave behind.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates clangd curl git libsqlite3-0 nodejs npm openssh-client tini \
+    && npm install --global \
+      typescript-language-server@4.3.3 typescript@5.3.3 pyright@1.1.414 \
+    && npm cache clean --force \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --create-home --uid 1000 --shell /bin/bash redactor \
+    && mkdir /workspace \
+    && chown redactor:redactor /workspace
+
+COPY --from=build /build/redactor /usr/local/bin/redactor
+
+USER redactor
+ENV SHELL=/bin/bash
+WORKDIR /workspace
+VOLUME /workspace
 EXPOSE 9000
 
-# Run redactor in serve mode
-CMD ["/app/build/redactor", "--serve=9000", "--workspace=/workspace"]
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD curl -fsS http://127.0.0.1:9000/health || exit 1
+
+# The token comes from REDACTOR_SERVER_TOKEN, or from a file named with
+# --token-file=. Without either the server makes a random one, which nothing
+# outside the container can read.
+ENTRYPOINT ["tini", "--"]
+CMD ["redactor", "--serve=9000", "--host=0.0.0.0", "--workspace=/workspace"]

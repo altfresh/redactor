@@ -13,10 +13,12 @@
 #include <vector>
 #include <chrono>
 #include <memory>
+#include <atomic>
+#include <string_view>
 
 #if !defined(REDACTOR_WEB)
 namespace ix {
-  class WebSocketServer;
+  class HttpServer;
   class WebSocket;
 }
 #endif
@@ -122,13 +124,16 @@ struct TermSession
 struct RedactorServer
 {
   int port = 0;
+  std::string host;
   std::string token;
   std::string lockfile_path;
   std::string workspace_dir;
-  bool running = false;
+  std::atomic<bool> running{false}; // read by the boot loop and the health check without mtx
 
 #if !defined(REDACTOR_WEB)
-  Box<ix::WebSocketServer> server;
+  // An HTTP server that upgrades to WebSocket: plain GET /health answers
+  // without a token (see Start), everything else is the JSON-RPC socket.
+  Box<ix::HttpServer> server;
 #endif
   mutable std::mutex mtx;
 
@@ -178,8 +183,32 @@ struct RedactorServer
 
   // workspace_dir becomes the root every fs.*/git.* path is validated
   // against (see ResolveWorkspacePath). explicit_port==0 picks a free port.
-  bool Start(const std::string &workspace_dir, int explicit_port = 0);
+  // host is the address to listen on: loopback unless a deployment says
+  // otherwise (a container has to listen on 0.0.0.0 for its published port
+  // to reach it). The socket is plain ws either way, so anything beyond
+  // loopback belongs behind a proxy that adds TLS. preset_token is the token
+  // clients must present; "" makes a random one, as before. Start refuses a
+  // preset token that IsUsableToken rejects.
+  bool Start(const std::string &workspace_dir, int explicit_port = 0,
+             const std::string &host = kLoopbackHost, const std::string &preset_token = "");
   void Stop();
+
+  static constexpr const char *kLoopbackHost = "127.0.0.1";
+  static constexpr const char *kTokenEnv = "REDACTOR_SERVER_TOKEN";
+  static constexpr UZ kMinTokenLength = 16;
+  // A token a deployment may hand the server: at least kMinTokenLength
+  // characters, all of them ones a URL query carries unescaped (letters,
+  // digits, "-._~"), since the server compares it with the raw ?token=.
+  static bool IsUsableToken(std::string_view token);
+  // The token a deployment handed the server: the first line of token_file
+  // if one is named, else $REDACTOR_SERVER_TOKEN, else "" (none: Start makes
+  // a random one). nullopt, with error set, when one was given and can't be
+  // used; the caller should then refuse to start, not fall back to random.
+  static auto PresetToken(const std::string &token_file, std::string &error) -> std::optional<std::string>;
+  // What a plain HTTP GET on the server's port answers: 200 for /health
+  // while the server runs, 404 for anything else. No token: it says nothing
+  // about the workspace. Returns the status, the body through body_out.
+  int HttpStatusFor(const std::string &method, const std::string &uri, std::string &body_out) const;
 
   // Dispatches one JSON-RPC 2.0 request and returns the serialized
   // response ("" for a notification, which per spec gets no response).

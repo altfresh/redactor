@@ -127,8 +127,15 @@ threads:
    http://127.0.0.1:8000/redactor.html#connect=ws://127.0.0.1:9000/?token=<token>
    ```
 
-The server listens on this machine only (127.0.0.1) and without TLS, so the
-browser has to run on the same machine, or reach it through a tunnel.
+The server listens on this machine only (127.0.0.1) unless started with
+`--host=<address>`, and without TLS either way. To reach it from another
+machine, put a reverse proxy that adds TLS in front of it, or use a tunnel.
+
+To choose the token instead of reading it from the lock file, set
+`REDACTOR_SERVER_TOKEN`, or name a file that holds it with
+`--token-file=<path>`. It must be at least 16 characters, from letters, digits
+and `-._~`. `GET /health` on the server's port answers `200 ok` without a
+token. `cloud/README.md` describes running the server in a container.
 
 ## Next Steps
 

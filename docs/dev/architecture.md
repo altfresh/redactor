@@ -45,7 +45,7 @@ Redactor supports plugins via embedded runtimes in `src/Ext/`: **Umka** (statica
 
 ## 7. Cloud Daemon Mode
 
-Redactor can run headlessly via `redactor --serve --port=9000 --workspace=/path/`. This spins up a WebSocket server (`src/Redactor/RedactorServer.cpp`) that exposes the File System, Git, LSP, DAP, and a PTY Terminal, allowing a browser-based frontend to connect and edit files remotely. Each connection gets its own `LspService`, and `RemoteClient` and `RemoteLspBridge` (`src/Services/`) handle the remote side.
+Redactor can run headlessly via `redactor --serve=9000 --workspace=/path/`. This spins up a WebSocket server (`src/Redactor/RedactorServer.cpp`) that exposes the File System, Git, LSP, DAP, and a PTY Terminal, allowing a browser-based frontend to connect and edit files remotely. Each connection gets its own `LspService`, and `RemoteClient` and `RemoteLspBridge` (`src/Services/`) handle the remote side.
 
 ## 8. Threads and the Main Inbox
 

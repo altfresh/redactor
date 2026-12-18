@@ -1,28 +1,23 @@
-version: '3.8'
-
+# One workspace container. Set a token first:
+#
+#   export REDACTOR_SERVER_TOKEN=$(openssl rand -hex 24)
+#   docker compose up -d
+#
+# The port is published on this machine only, and the socket is not
+# encrypted: to reach it from another machine, put a reverse proxy that adds
+# TLS in front of it (see README.md).
 services:
-  # Example instance for User 1
-  user1-ide:
+  workspace:
     build:
       context: ..
       dockerfile: cloud/Dockerfile
+    environment:
+      REDACTOR_SERVER_TOKEN: ${REDACTOR_SERVER_TOKEN:?set REDACTOR_SERVER_TOKEN to at least 16 letters, digits or -._~}
     ports:
-      - "9001:9000"
+      - "127.0.0.1:9000:9000"
     volumes:
-      - user1-data:/workspace
-    restart: unless-stopped
-
-  # Example instance for User 2
-  user2-ide:
-    build:
-      context: ..
-      dockerfile: cloud/Dockerfile
-    ports:
-      - "9002:9000"
-    volumes:
-      - user2-data:/workspace
+      - workspace:/workspace
     restart: unless-stopped
 
 volumes:
-  user1-data:
-  user2-data:
+  workspace:

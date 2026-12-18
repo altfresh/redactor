@@ -38,6 +38,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   bool serve_mode = false;
   int serve_port = 0;
   std::string serve_workspace;
+  std::string serve_host = RedactorServer::kLoopbackHost;
+  std::string serve_token_file;
   for (int i = 1; i < argc; i++) {
     std::string_view a = argv[i];
     if (a == "--serve") {
@@ -47,6 +49,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
       serve_port = std::atoi(std::string(a.substr(8)).c_str());
     } else if (a.rfind("--workspace=", 0) == 0) {
       serve_workspace = std::string(a.substr(12));
+    } else if (a.rfind("--host=", 0) == 0) {
+      serve_host = std::string(a.substr(7));
+    } else if (a.rfind("--token-file=", 0) == 0) {
+      serve_token_file = std::string(a.substr(13));
     }
   }
 
@@ -62,12 +68,22 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     SDL_Init(SDL_INIT_EVENTS);
 
     state->server = Box<RedactorServer>::Make();
-    if (!state->server->Start(serve_workspace, serve_port)) {
+    // A token the deployment chose (--token-file, or the environment), so
+    // whatever starts the server already knows it. One that was given but
+    // can't be used stops the start: falling back to a random token would
+    // leave a server nobody can log in to.
+    std::string token_error;
+    auto preset_token = RedactorServer::PresetToken(serve_token_file, token_error);
+    if (!preset_token) {
+      Doctor::LogError("redactor --serve: %s", token_error.c_str());
+      return SDL_APP_FAILURE;
+    }
+    if (!state->server->Start(serve_workspace, serve_port, serve_host, *preset_token)) {
       Doctor::LogError("redactor --serve: failed to start");
       return SDL_APP_FAILURE;
     }
-    Doctor::LogInfo("redactor --serve: listening on 127.0.0.1:%d, workspace=%s",
-                     state->server->port, state->server->workspace_dir.c_str());
+    Doctor::LogInfo("redactor --serve: listening on %s:%d, workspace=%s",
+                     state->server->host.c_str(), state->server->port, state->server->workspace_dir.c_str());
     return SDL_APP_CONTINUE;
   }
 

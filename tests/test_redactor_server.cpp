@@ -6,6 +6,7 @@
 #include "Basics/Base64.hpp"
 #include "Basics/FS.hpp"
 #include "cJSON.h"
+#include <ixwebsocket/IXHttpClient.h>
 #include <cassert>
 #include <cstdlib>
 #include <string>
@@ -840,6 +841,137 @@ void test_redactor_server_lifecycle()
   }
 }
 REGISTER_TEST(test_redactor_server_lifecycle);
+
+static void SetTestEnv(const char *name, const char *value)
+{
+#ifdef _WIN32
+  _putenv_s(name, value ? value : "");
+#else
+  if (value) setenv(name, value, 1);
+  else unsetenv(name);
+#endif
+}
+
+// What a deployment needs from the server (docs/internal/cloud-ide-plan.md,
+// phase 2): a token it chose itself, and a health check that needs none.
+void test_redactor_server_preset_token()
+{
+  namespace fs = std::filesystem;
+  assert(!RedactorServer::IsUsableToken(""));
+  assert(!RedactorServer::IsUsableToken("short"));
+  assert(!RedactorServer::IsUsableToken("0123456789abcde"));       // one too few
+  assert(RedactorServer::IsUsableToken("0123456789abcdef"));
+  assert(RedactorServer::IsUsableToken("Aa0-._~Aa0-._~Aa0"));
+  assert(!RedactorServer::IsUsableToken("0123456789abcdef&x=1"));  // would split the query
+  assert(!RedactorServer::IsUsableToken("0123456789 abcdef"));
+
+  fs::path dir = fs::temp_directory_path() / "redactor server test token";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  auto write = [&](const char *name, const std::string &text) {
+    std::ofstream(dir / name, std::ios::binary) << text;
+    return (dir / name).string();
+  };
+
+  const char *saved_env = getenv(RedactorServer::kTokenEnv);
+  std::string saved = saved_env ? saved_env : "";
+  SetTestEnv(RedactorServer::kTokenEnv, nullptr);
+
+  std::string error;
+  // Nothing given: no preset token, and no error.
+  auto none = RedactorServer::PresetToken("", error);
+  assert(none && none->empty() && error.empty());
+
+  // A file: its first line, without the newline `echo` leaves.
+  auto from_file = RedactorServer::PresetToken(write("good", "file-token-0123456789\n"), error);
+  assert(from_file && *from_file == "file-token-0123456789");
+  auto crlf = RedactorServer::PresetToken(write("crlf", "file-token-0123456789\r\nsecond line\r\n"), error);
+  assert(crlf && *crlf == "file-token-0123456789");
+
+  // Given but unusable: an error, never a silent fall back to a random token.
+  assert(!RedactorServer::PresetToken(write("short", "short\n"), error));
+  assert(error.find("at least 16") != std::string::npos);
+  error.clear();
+  assert(!RedactorServer::PresetToken(write("empty", ""), error) && !error.empty());
+  error.clear();
+  assert(!RedactorServer::PresetToken((dir / "missing").string(), error));
+  assert(error.find("can't read") != std::string::npos);
+  error.clear();
+
+  // The environment, and the file winning over it.
+  SetTestEnv(RedactorServer::kTokenEnv, "env-token-0123456789");
+  auto from_env = RedactorServer::PresetToken("", error);
+  assert(from_env && *from_env == "env-token-0123456789");
+  auto file_wins = RedactorServer::PresetToken((dir / "good").string(), error);
+  assert(file_wins && *file_wins == "file-token-0123456789");
+  SetTestEnv(RedactorServer::kTokenEnv, "bad token");
+  assert(!RedactorServer::PresetToken("", error) && !error.empty());
+  SetTestEnv(RedactorServer::kTokenEnv, "");
+  auto empty_env = RedactorServer::PresetToken("", error);
+  assert(empty_env && empty_env->empty());
+
+  SetTestEnv(RedactorServer::kTokenEnv, saved_env ? saved.c_str() : nullptr);
+
+  // Start uses the preset token as it is, and refuses an unusable one.
+  {
+    RedactorServer srv;
+    assert(srv.Start(dir.string(), 0, RedactorServer::kLoopbackHost, "preset-token-0123456789"));
+    assert(srv.token == "preset-token-0123456789");
+    assert(srv.host == RedactorServer::kLoopbackHost);
+    srv.Stop();
+  }
+  {
+    RedactorServer srv;
+    assert(!srv.Start(dir.string(), 0, RedactorServer::kLoopbackHost, "short"));
+    assert(!srv.running);
+  }
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_redactor_server_preset_token);
+
+void test_redactor_server_health()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test health";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  std::string body;
+  // Not started: nothing is healthy yet.
+  assert(srv.HttpStatusFor("GET", "/health", body) == 404);
+
+  assert(srv.Start(root.string()));
+  assert(srv.HttpStatusFor("GET", "/health", body) == 200 && body == "ok\n");
+  assert(srv.HttpStatusFor("HEAD", "/health", body) == 200);
+  assert(srv.HttpStatusFor("GET", "/health?probe=1", body) == 200);
+  assert(srv.HttpStatusFor("POST", "/health", body) == 404);
+  assert(srv.HttpStatusFor("GET", "/", body) == 404);
+  assert(srv.HttpStatusFor("GET", "/healthy", body) == 404);
+  // Nothing about the workspace or the token leaks into an answer.
+  assert(srv.HttpStatusFor("GET", "/?token=" + srv.token, body) == 404);
+  assert(body.find(srv.token) == std::string::npos && body.find(root.filename().string()) == std::string::npos);
+
+  // And over the wire: the port that takes WebSocket upgrades also answers
+  // a plain GET.
+  {
+    ix::HttpClient http;
+    auto args = http.createRequest();
+    args->connectTimeout = 5;
+    args->transferTimeout = 5;
+    std::string base = "http://127.0.0.1:" + std::to_string(srv.port);
+    auto health = http.get(base + "/health", args);
+    assert(health->statusCode == 200);
+    assert(health->body == "ok\n");
+    auto other = http.get(base + "/", args);
+    assert(other->statusCode == 404);
+  }
+
+  srv.Stop();
+  assert(srv.HttpStatusFor("GET", "/health", body) == 404);
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_health);
 
 // Every method the remote client calls has a route on the server. The client
 // names each one as a literal in Call("..."), so this reads its source; the

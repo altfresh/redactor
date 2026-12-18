@@ -1,0 +1,12 @@
+# Keeps the build context for cloud/Dockerfile small. The vendored
+# submodules stay in: the image builds SDL from them.
+.git
+build
+build-*
+.cache
+.claude
+.vscode
+.idea
+dist
+compile_commands.json
+*.db
