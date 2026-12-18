@@ -121,14 +121,18 @@ This is usable by us and by early users, and it is the test bed for the rest.
 Phases 1 to 3 are well-defined work in this repository. Phases 4 to 7 are a
 separate service.
 
+## Decided
+
+- **Audience (2026-12-18): self-hosted first.** The work stops after phase 3
+  or 4. Phase 3 is needed either way and is the test bed, so nothing built
+  for it is lost if a hosted public service follows. Most of phases 5 and 7
+  wait for that decision.
+
 ## Open decisions
 
-1. **Audience.** A hosted public service, or self-hosted for teams?
-   Self-hosted can stop after phase 3 or 4 and skips most of 5 and 7.
-   Suggested: start self-hosted.
-2. **Agents in the cloud.** Does the agent panel run in the workspace, and
+1. **Agents in the cloud.** Does the agent panel run in the workspace, and
    whose API keys does it use? This changes the cost and the security model.
-3. **Orchestrator.** One host with Docker is enough to begin. Kubernetes or
+2. **Orchestrator.** One host with Docker is enough to begin. Kubernetes or
    Fly Machines matter only once there are many hosts.
-4. **One server, many roots?** Still open in `server-prd.md` (§8.3). With one
+3. **One server, many roots?** Still open in `server-prd.md` (§8.3). With one
    container per workspace, one root per server is enough.
