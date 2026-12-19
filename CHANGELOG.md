@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-19
+
 ### Added
 - **A deployable `redactor --serve`**: `--host=<address>` listens beyond 127.0.0.1 (for a container; put a TLS proxy in front), the token can be chosen with `REDACTOR_SERVER_TOKEN` or `--token-file=<path>` (at least 16 characters, letters, digits and `-._~`; an unusable one stops the start), and `GET /health` on the server's port answers `200 ok` without a token. `cloud/Dockerfile` is now two stages on Debian 13: it builds SDL from the pinned `vendored/` submodules without display backends, and the runtime image has git, clangd, typescript-language-server and pyright, and runs as a non-root user under tini. `cloud/docker-compose.yml` is one workspace with a required token, published on 127.0.0.1. See `cloud/README.md`.
 - **The browser build opens a server's folder**: built with `-DREDACTOR_WEB_THREADS=ON` and opened as `redactor.html#connect=ws://host:port/?token=...`, the web build shows the folder of a `redactor --serve`, with its files, git status, language servers and terminals. The WebSocket runs on a worker thread of its own (`src/Services/WebSocketThread.cpp`); `scripts/serve_web.py` serves the page with the headers a threaded build needs. See `docs/user/installation.md`.
