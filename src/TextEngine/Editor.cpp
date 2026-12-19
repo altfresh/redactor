@@ -26,6 +26,7 @@
 #include "Services/GitService.hpp"
 #include <cctype>
 #include <chrono>
+#include <exception>
 #include <stdexcept>
 
 using namespace std::chrono_literals;
