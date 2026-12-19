@@ -568,7 +568,7 @@ if(EMSCRIPTEN)
   # Files that redactor.html?embed=<name> shows on their own, editor only
   # (the landing page's hero). They are opened in place, not persisted.
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/misc/web_embed@/embed")
-  target_link_options(${PROJECT_NAME} PRIVATE "-lidbfs.js" "-sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency")
+  target_link_options(${PROJECT_NAME} PRIVATE "-lidbfs.js" "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,addRunDependency,removeRunDependency")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
