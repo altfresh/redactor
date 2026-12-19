@@ -135,7 +135,8 @@
         var FS = Module.FS;
         FS.mkdir(WORKSPACE);
         // autoPersist syncs to IndexedDB after every write, rename or delete.
-        FS.mount(FS.filesystems.IDBFS, { autoPersist: true }, WORKSPACE);
+        // Emscripten 4+ has no FS.filesystems; IDBFS is exported on Module instead.
+        FS.mount(Module.IDBFS || FS.filesystems.IDBFS, { autoPersist: true }, WORKSPACE);
         Module.addRunDependency('idbfs-load');
         FS.syncfs(true, function(err) {
           if (err) console.warn('Redactor: loading the workspace from IndexedDB failed', err);
