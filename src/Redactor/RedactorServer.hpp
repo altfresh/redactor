@@ -239,6 +239,10 @@ struct RedactorServer
   // later per-user sandbox (doc §6) enforces against, kept in place from
   // the start so the API/path shape doesn't change when that lands.
   auto ResolveWorkspacePath(const std::string &requested_path) const -> std::optional<std::string>;
+  // The same for an entry to create, rename or remove: only its folder's
+  // symlinks are resolved, so a symlink means itself and not its target.
+  // nullopt for the workspace root too, which stays where it is.
+  auto ResolveWorkspaceEntry(const std::string &requested_path) const -> std::optional<std::string>;
 
 private:
   struct Route;
@@ -256,6 +260,10 @@ private:
   cJSON *FsReadFile(cJSON *params, cJSON *&error_out);
   cJSON *FsWriteFile(cJSON *params, cJSON *&error_out);
   cJSON *FsStat(cJSON *params, cJSON *&error_out);
+  cJSON *FsCreateDir(cJSON *params, cJSON *&error_out);
+  cJSON *FsRename(cJSON *params, cJSON *&error_out);
+  cJSON *FsCopy(cJSON *params, cJSON *&error_out);
+  cJSON *FsRemove(cJSON *params, cJSON *&error_out);
 
   cJSON *GitStatus(cJSON *params, cJSON *&error_out);
   cJSON *GitDiff(cJSON *params, cJSON *&error_out);

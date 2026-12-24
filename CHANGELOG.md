@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **File tree operations reach the server in the browser**: creating a folder, renaming, moving, copying and deleting in the file tree of a connected web build changed only the browser's own filesystem, as did dropping a file on the window. They go through `FS` and new `fs.createDir`, `fs.rename`, `fs.copy` and `fs.remove` calls now; a symlink is acted on itself, and the server refuses its workspace folder and anything outside it.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

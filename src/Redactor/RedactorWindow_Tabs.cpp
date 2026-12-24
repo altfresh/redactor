@@ -75,12 +75,13 @@ static std::string ImportDroppedFile(const std::string &dir, const std::string &
 
   std::string stem = from.stem().string(), ext = from.extension().string();
   fs::path to = fs::path(dir) / from.filename();
-  for (int n = 2; fs::exists(to, ec); n++) {
+  for (int n = 2; FS::Exists(to.string()); n++) {
     to = fs::path(dir) / (stem + " (" + std::to_string(n) + ")" + ext);
   }
-  // A copy, not a rename: the source is on a different mount (EXDEV).
-  if (!fs::copy_file(from, to, ec)) {
-    Doctor::LogWarning("Couldn't import dropped file %s: %s", src.c_str(), ec.message().c_str());
+  // The drop is in the browser's filesystem; `dir` may be on a server.
+  auto bytes = FS::Local::ReadRawFile(src);
+  if (!bytes || !FS::WriteRawFile(to.string(), *bytes)) {
+    Doctor::LogWarning("Couldn't import dropped file %s", src.c_str());
     return src;
   }
   fs::remove(from, ec);
