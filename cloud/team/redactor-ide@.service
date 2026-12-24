@@ -1,0 +1,42 @@
+# One Redactor server per person: redactor-ide@anna serves /home/anna/work as
+# the user anna. Installed and enabled by cloud/team/team-ide.
+[Unit]
+Description=Redactor IDE for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=%i
+# PORT=
+EnvironmentFile=/etc/redactor-ide/users/%i.env
+Environment=PATH=/home/%i/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+# Only root can read the token's file; systemd hands this service a copy.
+LoadCredential=token:/etc/redactor-ide/users/%i.token
+WorkingDirectory=/home/%i
+ExecStart=/opt/redactor/redactor --serve=${PORT} --host=127.0.0.1 --workspace=/home/%i/work --token-file=%d/token
+UMask=0077
+
+# Everything the person runs in the IDE counts here: shells, builds, language
+# servers. Change it for one person with `systemctl edit redactor-ide@<name>`.
+MemoryHigh=5G
+MemoryMax=6G
+CPUQuota=400%
+TasksMax=1024
+# Out of memory kills the greedy process, not the whole session.
+OOMPolicy=continue
+
+# No sudo or other setuid programs from the terminal, a /tmp of one's own,
+# and no view of other people's processes.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectProc=invisible
+
+# SIGTERM to the server, which stops its terminals and language servers.
+KillMode=mixed
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

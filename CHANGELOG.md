@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Redactor for a team on one server**: `cloud/team/team-ide` gives each person a Linux account, a `redactor --serve` with memory and CPU limits, and a password-protected HTTPS address through Caddy. See `cloud/team/README.md`.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added
