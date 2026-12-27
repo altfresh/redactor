@@ -80,7 +80,9 @@ struct SqliteHostApi {
   // The error text for an Access other than ALLOWED.
   static const char *Refusal(Access access);
 
-  // Opens or creates a SQLite database. Relative paths resolve against workspace_root.
+  // Opens or creates a SQLite database. A relative path is inside workspace_root
+  // and may not lead out of it; an absolute one is opened where it is. SQL on it
+  // reaches no other file (no ATTACH, no VACUUM INTO).
   // Returns handle > 0 on success, or -1 on error.
   static int Open(void *runner_ptr, const std::string &path, const std::string &workspace_root, std::string &err_out);
 

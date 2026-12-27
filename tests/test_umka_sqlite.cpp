@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <filesystem>
 
 namespace {
 
@@ -149,3 +150,66 @@ void test_umka_sqlite_handle_belongs_to_its_plugin()
   assert(!SqliteHostApi::IsOpen(handle));
 }
 REGISTER_TEST(test_umka_sqlite_handle_belongs_to_its_plugin);
+
+#if !defined(_WIN32)
+// A plugin's database stays where it was opened. Relative paths are inside
+// the workspace: `..` and symlinked directories out of it are refused, and
+// nothing is created outside. SQL on an open database reaches no other file:
+// ATTACH and VACUUM INTO are refused. An absolute path, the user's choice of
+// file, still opens.
+void test_sqlite_plugin_paths_stay_put()
+{
+  namespace fs = std::filesystem;
+  fs::path base = TestTempDir("sqlite_plugin_paths_stay_put");
+  fs::path ws = base / "ws";
+  fs::path outside = base / "outside";
+  fs::create_directories(ws / "data");
+  fs::create_directories(outside);
+  fs::create_directory_symlink(outside, ws / "out");
+  fs::create_symlink(outside / "linked.db", ws / "linked.db");
+  std::string root = ws.string();
+  int owner_tag = 0;
+  auto open = [&](const std::string &path, std::string &err) { err.clear(); return SqliteHostApi::Open(&owner_tag, path, root, err); };
+  auto outside_entries = [&] { int n = 0; for (auto &e : fs::recursive_directory_iterator(outside)) { (void)e; n++; } return n; };
+
+  std::string err;
+  for (const char *bad : {"../escape.db", "data/../../escape.db", "out/x.db", "out/new/dir/x.db", "linked.db", ""}) {
+    int h = open(bad, err);
+    if (h > 0) fprintf(stderr, "opened: %s\n", bad);
+    assert(h == -1);
+    assert(!err.empty());
+  }
+  assert(!fs::exists(base / "escape.db"));
+  assert(outside_entries() == 0);
+
+  // No workspace: only absolute paths and :memory:.
+  err.clear();
+  assert(SqliteHostApi::Open(&owner_tag, "x.db", "", err) == -1);
+
+  // Inside the workspace, missing folders are made.
+  int h = open("data/sub/plugin.db", err);
+  assert(h > 0);
+  assert(fs::exists(ws / "data" / "sub" / "plugin.db"));
+  assert(SqliteHostApi::Execute(h, "CREATE TABLE t(x); INSERT INTO t VALUES(1)").success);
+  for (const std::string &sql : std::vector<std::string>{"ATTACH '" + (outside / "a.db").string() + "' AS o",
+                          "VACUUM INTO '" + (outside / "v.db").string() + "'",
+                          "PRAGMA temp_store_directory = '" + outside.string() + "'",
+                          "SELECT load_extension('x')"}) {
+    if (SqliteHostApi::Execute(h, sql).success) fprintf(stderr, "ran: %s\n", sql.c_str());
+    assert(!SqliteHostApi::Execute(h, sql).success);
+  }
+  assert(outside_entries() == 0);
+  assert(SqliteHostApi::Close(h));
+
+  // An absolute path the user chose opens, and is held to the same SQL rules.
+  fs::path chosen = base / "chosen.db";
+  h = open(chosen.string(), err);
+  assert(h > 0);
+  assert(!SqliteHostApi::Execute(h, "VACUUM INTO '" + (outside / "v2.db").string() + "'").success);
+  assert(SqliteHostApi::Close(h));
+  assert(outside_entries() == 0);
+
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_sqlite_plugin_paths_stay_put);
+#endif
