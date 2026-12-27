@@ -814,6 +814,33 @@ void test_table_filter()
 }
 REGISTER_TEST(test_table_filter);
 
+// Ctrl+Shift+L reaches the filter row from the keyboard: it shows the row and
+// types into the active column's filter; Esc hands the keys back to the cells.
+void test_table_filter_shortcut()
+{
+  TableFixture f("name,qty\nann,1\nbob,2\nAnna,3\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  f.Draw();
+  f.Key(SDLK_RIGHT);
+  assert(!tv.filter_row && tv.active_col == 1);
+
+  f.Key(SDLK_L, SDL_KMOD_CTRL);  // without Shift: not ours
+  assert(!tv.filter_row && tv.editing_filter == -1);
+  f.Key(SDLK_L, (SDL_Keymod)(SDL_KMOD_CTRL | SDL_KMOD_SHIFT));
+  assert(tv.filter_row && tv.editing_filter == 1);
+  f.Type("3");
+  assert(tv.filters[1] == "3" && tv.ShownRowCount() == 2);
+
+  f.Key(SDLK_TAB, SDL_KMOD_SHIFT);  // on to the name filter
+  assert(tv.editing_filter == 0);
+  f.Key(SDLK_ESCAPE);
+  assert(tv.editing_filter == -1 && tv.filters[1] == "3");
+  f.Key(SDLK_LEFT);  // the arrows move the cell again
+  assert(tv.active_col == 0);
+}
+REGISTER_TEST(test_table_filter_shortcut);
+
 void test_table_edits_through_a_sorted_view()
 {
   TableFixture f("k,v\n3,c\n1,a\n2,b\n");
