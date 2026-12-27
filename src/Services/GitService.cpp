@@ -1,4 +1,5 @@
 #include "GitService.hpp"
+#include "Basics/SpawnHygiene.hpp"
 #include "Basics/PosixSpawnShim.hpp"
 #include "Services/RemoteClient.hpp"
 #include "LSP/JsonWriter.hpp"
@@ -106,6 +107,13 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   } else {
     posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+  }
+  // Git runs hooks and repository-configured programs: none of them gets
+  // the editor's sockets or files.
+  if (!AddCloseInheritedFds(&actions)) {
+    posix_spawn_file_actions_destroy(&actions);
+    if (out) { close(pipe_fds[0]); close(pipe_fds[1]); }
+    return false;
   }
 
   pid_t pid = -1;
