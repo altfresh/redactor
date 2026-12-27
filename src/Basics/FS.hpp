@@ -68,6 +68,12 @@ namespace Local
   auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>>;
   auto GetFileSize(std::string_view path) -> std::optional<U64>;
   bool WriteRawFile(std::string_view path, std::span<const U8> data);
+  // WriteRawFile for a file that holds a secret (a token): on POSIX it is
+  // created 0600, readable by its owner alone, whatever the umask.
+  bool WritePrivateFile(std::string_view path, std::span<const U8> data);
+  // create_directories, then (on POSIX) the last folder becomes 0700. Folders
+  // above it keep their permissions. False if either step fails.
+  bool CreatePrivateDir(std::string_view path);
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;
   bool SamePath(std::string_view a, std::string_view b);
 }

@@ -2,6 +2,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/QueryParam.hpp"
+#include "Basics/SameToken.hpp"
 #include "Basics/Base64.hpp"
 #include "Services/GitService.hpp"
 #include "LSP/LspClient.hpp"
@@ -278,17 +279,6 @@ int RedactorServer::HttpStatusFor(const std::string &method, const std::string &
   return 404;
 }
 
-// Not ==: how long that takes says how many leading characters matched,
-// which matters once the port is reachable from other machines.
-static bool SameToken(const std::string &supplied, const std::string &expected)
-{
-  unsigned char diff = supplied.size() == expected.size() ? 0 : 1;
-  for (UZ i = 0; i < expected.size(); i++) {
-    diff |= (unsigned char)(expected[i] ^ (i < supplied.size() ? supplied[i] : 0));
-  }
-  return diff == 0;
-}
-
 bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
                            const std::string &listen_host, const std::string &preset_token)
 {
@@ -344,10 +334,9 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
 #endif
 
   if (!home_dir.empty()) {
+    // The lockfile holds the auth token: only this user may read it.
     std::string dir = home_dir + "/.redactor/server";
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (!ec) {
+    if (FS::Local::CreatePrivateDir(dir)) {
       lockfile_path = dir + "/" + std::to_string(port) + ".lock";
 
       JsonDocument root_doc(cJSON_CreateObject());
@@ -365,7 +354,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
       cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
       if (auto s = JsonPrint(root)) {
-        FS::Local::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
+        FS::Local::WritePrivateFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
     }
   }
@@ -406,7 +395,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
         // client, e.g. ws://127.0.0.1:<port>/?token=...).
         // The parameter must be named exactly "token" and appear once.
         auto supplied = QueryParam(msg->openInfo.uri, "token");
-        if (!supplied || !SameToken(std::string(*supplied), this->token)) {
+        if (!supplied || !SameToken(*supplied, this->token)) {
           Doctor::LogError("RedactorServer: rejecting connection, token mismatch");
           ws_conn->close(4001, "Unauthorized token");
           return;
