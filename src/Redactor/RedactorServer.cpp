@@ -582,17 +582,6 @@ auto RedactorServer::ResolveWorkspacePath(const std::string &requested_path) con
   return resolved.string();
 }
 
-auto RedactorServer::ResolveWorkspaceEntry(const std::string &requested_path) const -> std::optional<std::string>
-{
-  fs::path req(requested_path);
-  if (!req.has_filename()) req = req.parent_path(); // "dir/"
-  fs::path name = req.filename();
-  if (name.empty() || name == "." || name == "..") return std::nullopt;
-  auto folder = ResolveWorkspacePath(req.has_parent_path() ? req.parent_path().string() : ".");
-  if (!folder) return std::nullopt;
-  return (fs::path(*folder) / name).string();
-}
-
 auto RedactorServer::DetectRepoRoot() const -> std::optional<std::string>
 {
   return GitService::Local::DetectRepo(workspace_dir);
@@ -684,10 +673,10 @@ cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
   // "noFollow": only whether there is an entry, be it a symlink that leads
   // nowhere or out of the workspace.
   if (GetBoolParam(params, "noFollow", false)) {
-    auto entry = ResolveWorkspaceEntry(req_path);
-    if (!entry) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+    auto exists = WorkspaceFs::EntryExists(workspace_dir, req_path);
+    if (!exists) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
     cJSON *result = cJSON_CreateObject();
-    cJSON_AddBoolToObject(result, "exists", FS::Local::Exists(*entry));
+    cJSON_AddBoolToObject(result, "exists", *exists);
     return result;
   }
   auto st = WorkspaceFs::StatPath(workspace_dir, req_path);
@@ -715,35 +704,47 @@ static cJSON *FsOutcome(const std::string &error, cJSON *&error_out)
   return result;
 }
 
+// Whether `path` names an entry inside the workspace, and not the workspace
+// folder itself (which none of these act on).
+static bool IsWorkspaceEntry(const std::string &root, const std::string &path)
+{
+  auto rel = WorkspaceFs::Relative(root, path);
+  return rel && *rel != ".";
+}
+
 cJSON *RedactorServer::FsCreateDir(cJSON *params, cJSON *&error_out)
 {
-  auto entry = ResolveWorkspaceEntry(GetStringParam(params, "path"));
-  if (!entry) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  return FsOutcome(FS::Local::CreateDir(*entry), error_out);
+  std::string path = GetStringParam(params, "path");
+  if (!IsWorkspaceEntry(workspace_dir, path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(WorkspaceFs::CreateDir(workspace_dir, path), error_out);
 }
 
 cJSON *RedactorServer::FsRename(cJSON *params, cJSON *&error_out)
 {
-  auto from = ResolveWorkspaceEntry(GetStringParam(params, "from"));
-  auto to = ResolveWorkspaceEntry(GetStringParam(params, "to"));
-  if (!from || !to) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  return FsOutcome(FS::Local::Rename(*from, *to), error_out);
+  std::string from = GetStringParam(params, "from"), to = GetStringParam(params, "to");
+  if (!IsWorkspaceEntry(workspace_dir, from) || !IsWorkspaceEntry(workspace_dir, to)) {
+    error_out = MakeError(-32001, "Path escapes workspace root");
+    return nullptr;
+  }
+  return FsOutcome(WorkspaceFs::Rename(workspace_dir, from, to), error_out);
 }
 
 cJSON *RedactorServer::FsCopy(cJSON *params, cJSON *&error_out)
 {
-  auto from = ResolveWorkspaceEntry(GetStringParam(params, "from"));
-  auto to = ResolveWorkspaceEntry(GetStringParam(params, "to"));
-  if (!from || !to) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  // Following a symlink could bring in files from outside the workspace.
-  return FsOutcome(FS::Local::CopyKeepingLinks(*from, *to), error_out);
+  std::string from = GetStringParam(params, "from"), to = GetStringParam(params, "to");
+  if (!IsWorkspaceEntry(workspace_dir, from) || !IsWorkspaceEntry(workspace_dir, to)) {
+    error_out = MakeError(-32001, "Path escapes workspace root");
+    return nullptr;
+  }
+  // Links are copied as links: following one could bring in files from outside.
+  return FsOutcome(WorkspaceFs::CopyKeepingLinks(workspace_dir, from, to), error_out);
 }
 
 cJSON *RedactorServer::FsRemove(cJSON *params, cJSON *&error_out)
 {
-  auto entry = ResolveWorkspaceEntry(GetStringParam(params, "path"));
-  if (!entry) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  return FsOutcome(FS::Local::Remove(*entry), error_out);
+  std::string path = GetStringParam(params, "path");
+  if (!IsWorkspaceEntry(workspace_dir, path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(WorkspaceFs::Remove(workspace_dir, path), error_out);
 }
 
 // ---- git.* ----

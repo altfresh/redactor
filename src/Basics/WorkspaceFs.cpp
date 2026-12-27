@@ -8,6 +8,7 @@
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <cerrno>
+#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -365,6 +366,200 @@ auto ListDir(std::string_view root, std::string_view path) -> std::optional<std:
   return entries;
 }
 
+// ---- Changing the tree: create, rename, copy, remove ----
+// Each opens the folder an entry is in below the root (links on the way are
+// followed only where they stay inside) and then acts on the entry's own
+// name with the *at calls, which never follow a link at that name. Folders
+// below are walked by handles opened with O_NOFOLLOW, so one swapped for a
+// link while this runs makes it fail instead of leading out.
+
+static std::string Errno(const std::string &name)
+{
+  switch (errno) {
+  case EXDEV: return "Not inside the workspace";
+  case ENOENT: return name + " no longer exists";
+  case EEXIST: case ENOTEMPTY: return name + " already exists";
+  default: return std::strerror(errno);
+  }
+}
+
+// The entry `path` names, as an open folder and a last name. Not the root.
+struct Entry
+{
+  Fd root_fd{-1};
+  Fd parent{-1};
+  std::string rel, leaf;
+};
+
+static std::string OpenEntry(std::string_view root, std::string_view path, Entry &e)
+{
+  auto rel = Relative(root, path);
+  if (!rel) return "Not inside the workspace";
+  if (*rel == ".") return "Not the workspace folder itself";
+  e.rel = *rel;
+  e.root_fd.Reset(OpenRoot(root));
+  if (e.root_fd.get() < 0) return std::strerror(errno);
+  e.parent.Reset(OpenParent(e.root_fd.get(), root, e.rel, e.leaf));
+  if (e.parent.get() < 0) return Errno(e.rel);
+  return "";
+}
+
+auto EntryExists(std::string_view root, std::string_view path) -> std::optional<bool>
+{
+  auto rel = Relative(root, path);
+  if (!rel) return std::nullopt;
+  if (*rel == ".") return true;
+  Entry e;
+  if (!OpenEntry(root, path, e).empty()) return false;
+  struct stat st;
+  return fstatat(e.parent.get(), e.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
+}
+
+auto CreateDir(std::string_view root, std::string_view path) -> std::string
+{
+  Entry e;
+  std::string err = OpenEntry(root, path, e);
+  if (!err.empty()) return err;
+  if (mkdirat(e.parent.get(), e.leaf.c_str(), 0777) != 0) return Errno(e.leaf);
+  return "";
+}
+
+auto Rename(std::string_view root, std::string_view from, std::string_view to) -> std::string
+{
+  Entry a, b;
+  std::string err = OpenEntry(root, from, a);
+  if (err.empty()) err = OpenEntry(root, to, b);
+  if (!err.empty()) return err;
+#if defined(__linux__) && defined(SYS_renameat2)
+  // Atomic: nothing can appear at the new name between a check and the move.
+  if (syscall(SYS_renameat2, a.parent.get(), a.leaf.c_str(), b.parent.get(), b.leaf.c_str(), 1 /* RENAME_NOREPLACE */) == 0) return "";
+  if (errno != ENOSYS && errno != EINVAL) return Errno(errno == EEXIST ? b.leaf : a.leaf);
+#endif
+  struct stat st;
+  if (fstatat(b.parent.get(), b.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) return b.leaf + " already exists";
+  if (renameat(a.parent.get(), a.leaf.c_str(), b.parent.get(), b.leaf.c_str()) != 0) return Errno(a.leaf);
+  return "";
+}
+
+namespace {
+struct CopyState
+{
+  dev_t new_dev = 0;  // the folder the copy made at the top, never copied into itself
+  ino_t new_ino = 0;
+  bool have_new = false;
+};
+}
+
+static std::string CopyAt(int src_dir, const std::string &name, int dst_dir, const std::string &dst_name, CopyState &state, int depth)
+{
+  if (depth > 256) return "Folders nested too deep";
+  struct stat st;
+  if (fstatat(src_dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return Errno(name);
+  if (S_ISLNK(st.st_mode)) {
+    // The link itself, never what it leads to: that may be outside.
+    char buf[4096];
+    ssize_t n = readlinkat(src_dir, name.c_str(), buf, sizeof(buf) - 1);
+    if (n < 0) return Errno(name);
+    buf[n] = 0;
+    if (symlinkat(buf, dst_dir, dst_name.c_str()) != 0) return Errno(dst_name);
+    return "";
+  }
+  if (S_ISREG(st.st_mode)) {
+    Fd in(openat(src_dir, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    struct stat in_st;
+    if (in.get() < 0 || fstat(in.get(), &in_st) != 0 || !S_ISREG(in_st.st_mode)) return Errno(name);
+    Fd out(openat(dst_dir, dst_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, st.st_mode & 0777));
+    if (out.get() < 0) return Errno(dst_name);
+    char buf[65536];
+    for (;;) {
+      ssize_t n = read(in.get(), buf, sizeof(buf));
+      if (n < 0 && errno == EINTR) continue;
+      if (n < 0) return std::strerror(errno);
+      if (n == 0) break;
+      if (!WriteAll(out.get(), std::span<const U8>((const U8 *)buf, (size_t)n))) return std::strerror(errno);
+    }
+    return "";
+  }
+  if (!S_ISDIR(st.st_mode)) return "";  // a FIFO, socket or device: left out
+  if (state.have_new && st.st_dev == state.new_dev && st.st_ino == state.new_ino) return "";
+  if (mkdirat(dst_dir, dst_name.c_str(), (st.st_mode & 0777) | 0700) != 0) return Errno(dst_name);
+  Fd dst(openat(dst_dir, dst_name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  if (dst.get() < 0) return Errno(dst_name);
+  if (!state.have_new) {
+    struct stat made;
+    if (fstat(dst.get(), &made) == 0) {
+      state.new_dev = made.st_dev;
+      state.new_ino = made.st_ino;
+      state.have_new = true;
+    }
+  }
+  Fd src(openat(src_dir, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  if (src.get() < 0) return Errno(name);
+  Owned<DIR *, closedir> dir(fdopendir(src.get()));
+  if (!dir) return std::strerror(errno);
+  src.Release();
+  std::vector<std::string> names;
+  while (struct dirent *ent = readdir(dir)) {
+    std::string n = ent->d_name;
+    if (n != "." && n != "..") names.push_back(std::move(n));
+  }
+  for (const std::string &n : names) {
+    std::string err = CopyAt(dirfd(dir), n, dst.get(), n, state, depth + 1);
+    if (!err.empty()) return err;
+  }
+  return "";
+}
+
+auto CopyKeepingLinks(std::string_view root, std::string_view from, std::string_view to) -> std::string
+{
+  Entry a, b;
+  std::string err = OpenEntry(root, from, a);
+  if (err.empty()) err = OpenEntry(root, to, b);
+  if (!err.empty()) return err;
+  if (b.rel.starts_with(a.rel + "/")) return "Can't copy a folder into itself";
+  struct stat st;
+  if (fstatat(b.parent.get(), b.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) return b.leaf + " already exists";
+  CopyState state;
+  return CopyAt(a.parent.get(), a.leaf, b.parent.get(), b.leaf, state, 0);
+}
+
+static std::string RemoveAt(int dir_fd, const std::string &name, int depth)
+{
+  if (depth > 256) return "Folders nested too deep";
+  struct stat st;
+  if (fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT ? "" : Errno(name);
+  if (!S_ISDIR(st.st_mode)) {
+    if (unlinkat(dir_fd, name.c_str(), 0) != 0 && errno != ENOENT) return Errno(name);
+    return "";
+  }
+  Fd sub(openat(dir_fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  if (sub.get() < 0) return Errno(name);
+  Owned<DIR *, closedir> dir(fdopendir(sub.get()));
+  if (!dir) return std::strerror(errno);
+  sub.Release();
+  std::vector<std::string> names;
+  while (struct dirent *ent = readdir(dir)) {
+    std::string n = ent->d_name;
+    if (n != "." && n != "..") names.push_back(std::move(n));
+  }
+  for (const std::string &n : names) {
+    std::string err = RemoveAt(dirfd(dir), n, depth + 1);
+    if (!err.empty()) return err;
+  }
+  if (unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR) != 0 && errno != ENOENT) return Errno(name);
+  return "";
+}
+
+auto Remove(std::string_view root, std::string_view path) -> std::string
+{
+  Entry e;
+  std::string err = OpenEntry(root, path, e);
+  if (!err.empty()) return err;
+  struct stat st;
+  if (fstatat(e.parent.get(), e.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return Errno(e.leaf);
+  return RemoveAt(e.parent.get(), e.leaf, 0);
+}
+
 auto Method() -> const char *
 {
 #ifdef WORKSPACE_FS_OPENAT2
@@ -466,6 +661,51 @@ auto ListDir(std::string_view root, std::string_view path) -> std::optional<std:
   std::vector<FS::Entry> entries = FS::Local::ListDir(*p);
   for (FS::Entry &e : entries) e.path = fs::path(e.path).lexically_relative(canon_root).generic_string();
   return entries;
+}
+
+// The entry `path` names: its folder resolved and checked, its own name not
+// followed. By name, so the window between check and use stays open here.
+static std::optional<std::string> ResolveEntry(std::string_view root, std::string_view path)
+{
+  auto rel = Relative(root, path);
+  if (!rel || *rel == ".") return std::nullopt;
+  fs::path r(*rel);
+  auto folder = Resolve(root, r.has_parent_path() ? r.parent_path().generic_string() : std::string("."));
+  if (!folder) return std::nullopt;
+  return (fs::path(*folder) / r.filename()).string();
+}
+
+auto EntryExists(std::string_view root, std::string_view path) -> std::optional<bool>
+{
+  auto rel = Relative(root, path);
+  if (!rel) return std::nullopt;
+  if (*rel == ".") return true;
+  auto entry = ResolveEntry(root, path);
+  return entry && FS::Local::Exists(*entry);
+}
+
+auto CreateDir(std::string_view root, std::string_view path) -> std::string
+{
+  auto entry = ResolveEntry(root, path);
+  return entry ? FS::Local::CreateDir(*entry) : "Not inside the workspace";
+}
+
+auto Rename(std::string_view root, std::string_view from, std::string_view to) -> std::string
+{
+  auto a = ResolveEntry(root, from), b = ResolveEntry(root, to);
+  return a && b ? FS::Local::Rename(*a, *b) : "Not inside the workspace";
+}
+
+auto CopyKeepingLinks(std::string_view root, std::string_view from, std::string_view to) -> std::string
+{
+  auto a = ResolveEntry(root, from), b = ResolveEntry(root, to);
+  return a && b ? FS::Local::CopyKeepingLinks(*a, *b) : "Not inside the workspace";
+}
+
+auto Remove(std::string_view root, std::string_view path) -> std::string
+{
+  auto entry = ResolveEntry(root, path);
+  return entry ? FS::Local::Remove(*entry) : "Not inside the workspace";
 }
 
 auto Method() -> const char *

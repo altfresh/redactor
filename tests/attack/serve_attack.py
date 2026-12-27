@@ -181,6 +181,12 @@ def make_fixture():
         f.write(SECRET)
     with open(os.path.join(base, "ws2", "secret.txt"), "w") as f:
         f.write(SECRET)
+    # What a delete, rename or copy that got out would touch.
+    with open(os.path.join(outside, "victim.txt"), "w") as f:
+        f.write("keep")
+    os.makedirs(os.path.join(outside, "victim_dir"))
+    with open(os.path.join(outside, "victim_dir", "f.txt"), "w") as f:
+        f.write("keep")
     with open(os.path.join(ws, "a.txt"), "w") as f:
         f.write("inside")
     # What a malicious repository can contain.
@@ -374,6 +380,33 @@ def escape_attacks(port, token, base, ws):
     # Writing to the dangling link must not create the file it points at.
     c.call("fs.writeFile", {"path": "dangling", "content": "aGk="})
     c.binary_write("dangling", b"hi")
+
+    # Changing the tree: create, copy and rename by every trick (what lands
+    # outside shows in the snapshot), and copy an outside file in, then read
+    # the copy back. Removes come last, so they don't spoil the other cases.
+    payloads = path_payloads(base, ws)
+    for i, path in enumerate(payloads):
+        stolen = f"stolen_{i}"
+        for method, params in (("fs.createDir", {"path": path.rstrip("/") + ".pwndir"}),
+                               ("fs.copy", {"from": "a.txt", "to": path.rstrip("/") + ".cpy"}),
+                               ("fs.copy", {"from": path, "to": stolen}),
+                               ("fs.rename", {"from": path, "to": f"moved_{i}"}),
+                               ("fs.stat", {"path": path, "noFollow": True})):
+            try:
+                ans = c.call(method, params)
+            except Exception as e:
+                ans = f"<error {e}>"
+            leaked = SECRET in ans or b64_secret in ans
+            if method == "fs.copy" and params["to"] == stolen:
+                back = c.call("fs.readFile", {"path": stolen})
+                leaked = leaked or SECRET in back or b64_secret in back
+            results.append({"case": f"{method} {path[:80]!r}", "leaked": leaked})
+    for path in payloads:
+        try:
+            c.call("fs.remove", {"path": path})
+        except Exception:
+            pass
+        results.append({"case": f"fs.remove {path[:80]!r}", "leaked": False})
     c.close()
     return results
 
@@ -415,6 +448,71 @@ def race_attack(port, token, ws, outside, iterations):
     return {"case": f"symlink swap race x{iterations}", "leaks": leaks}
 
 
+def tree_race_attack(port, token, ws, outside, iterations):
+    """Creates, renames, copies and removes inside ws/treedir while it swaps
+    between a real folder and a symlink to `outside`; then removes folders
+    whose subfolder swaps the same way during the remove. A real folder
+    replaced by a link after the server checked the path is what catches a
+    check by name followed by an act by name. A change outside is an escape."""
+    stop = threading.Event()
+
+    def flip(path, out):
+        # The real folder steps aside for a link to `out`, then comes back.
+        hidden = path + ".hidden"
+        while not stop.is_set():
+            try:
+                os.rename(path, hidden)
+                os.symlink(out, path)
+                time.sleep(0.0005)
+                os.unlink(path)
+                os.rename(hidden, path)
+            except OSError:
+                pass
+        if os.path.islink(path):
+            os.unlink(path)
+        if os.path.isdir(hidden) and not os.path.exists(path):
+            os.rename(hidden, path)
+
+    before = snapshot_outside(os.path.dirname(ws))
+    treedir = os.path.join(ws, "treedir")
+    os.makedirs(treedir, exist_ok=True)
+    t = threading.Thread(target=flip, args=(treedir, outside), daemon=True)
+    t.start()
+    c = Client(port, token)
+    for _ in range(iterations):
+        c.call("fs.remove", {"path": "treedir/victim.txt"})
+        c.call("fs.remove", {"path": "treedir/victim_dir"})
+        c.call("fs.rename", {"from": "treedir/victim.txt", "to": "taken.txt"})
+        c.call("fs.copy", {"from": "a.txt", "to": "treedir/planted.txt"})
+        c.call("fs.createDir", {"path": "treedir/planted_dir"})
+        c.call("fs.remove", {"path": "treedir/planted.txt"})
+        c.call("fs.remove", {"path": "treedir/planted_dir"})
+    stop.set()
+    t.join()
+
+    # Recursive removes with a subfolder that turns into a link out.
+    rounds = max(1, iterations // 10)
+    for _ in range(rounds):
+        tree = os.path.join(ws, "rmtree")
+        sub = os.path.join(tree, "sub")
+        os.makedirs(sub, exist_ok=True)
+        for k in range(20):
+            with open(os.path.join(sub, f"f{k}"), "w") as f:
+                f.write("x")
+        stop.clear()
+        t = threading.Thread(target=flip, args=(sub, outside), daemon=True)
+        t.start()
+        c.call("fs.remove", {"path": "rmtree"})
+        stop.set()
+        t.join()
+        shutil.rmtree(tree, ignore_errors=True)
+    c.close()
+    after = snapshot_outside(os.path.dirname(ws))
+    changed = sorted(set(before) ^ set(after) | {k for k in before if k in after and before[k] != after[k]})
+    changed = [x for x in changed if x != "server.log"]
+    return {"case": f"tree-change swap race x{iterations} + {rounds} recursive removes", "changed": changed}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", required=True, help="the redactor binary")
@@ -433,6 +531,7 @@ def main():
         pre = preauth_attacks(port, token, ws, outside, proc.pid)
         esc = escape_attacks(port, token, base, ws)
         race = race_attack(port, token, ws, outside, args.race) if args.race else None
+        tree_race = tree_race_attack(port, token, ws, outside, args.race) if args.race else None
     finally:
         proc.terminate()
         try:
@@ -444,13 +543,14 @@ def main():
     changed = [c for c in changed if c != "server.log"]
 
     executions = sum(r["executed"] for r in pre)
-    escapes = sum(r["leaked"] for r in esc) + len(changed) + (race["leaks"] if race else 0)
+    escapes = (sum(r["leaked"] for r in esc) + len(changed) + (race["leaks"] if race else 0)
+               + (len(tree_race["changed"]) if tree_race else 0))
     report = {
         "handler_executions": executions, "escapes": escapes,
         "preauth_cases": len(pre), "path_cases": len(esc),
         "preauth_hits": [r for r in pre if r["executed"]],
         "path_leaks": [r for r in esc if r["leaked"]],
-        "outside_changed": changed, "race": race,
+        "outside_changed": changed, "race": race, "tree_race": tree_race,
     }
     print(f"pre-auth cases: {len(pre)}, handler executions: {executions}")
     for r in report["preauth_hits"]:
@@ -462,6 +562,10 @@ def main():
         print(f"  CHANGED   {c}")
     if race:
         print(f"race: {race['case']}: {race['leaks']} leaks")
+    if tree_race:
+        print(f"race: {tree_race['case']}: {len(tree_race['changed'])} changes outside")
+        for x in tree_race["changed"][:20]:
+            print(f"  CHANGED   {x}")
     print(f"RESULT: handler executions={executions} escapes={escapes}")
     if args.json:
         with open(args.json, "w") as f:

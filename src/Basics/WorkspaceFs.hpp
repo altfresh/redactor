@@ -59,6 +59,21 @@ auto StatPath(std::string_view root, std::string_view path) -> std::optional<Sta
 // folder that can be reached.
 auto ListDir(std::string_view root, std::string_view path) -> std::optional<std::vector<FS::Entry>>;
 
+// Changing the tree. Each acts on the entry itself, never through a link at
+// its name: a link is created, renamed, copied and removed as a link. None
+// acts on the workspace folder itself. "" on success, else what went wrong.
+// EntryExists: whether there is an entry, a link that leads nowhere or out
+// included; nothing if the path leads out.
+auto EntryExists(std::string_view root, std::string_view path) -> std::optional<bool>;
+auto CreateDir(std::string_view root, std::string_view path) -> std::string;
+// Refuses to replace an entry already at `to`.
+auto Rename(std::string_view root, std::string_view from, std::string_view to) -> std::string;
+// A folder with all it holds; links copied as links, never followed (one
+// could lead outside). FIFOs, sockets and devices are left out.
+auto CopyKeepingLinks(std::string_view root, std::string_view from, std::string_view to) -> std::string;
+// A folder with all it holds.
+auto Remove(std::string_view root, std::string_view path) -> std::string;
+
 // Which way paths are resolved here: "openat2", "walk" or "path".
 auto Method() -> const char *;
 

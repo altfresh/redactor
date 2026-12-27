@@ -48,8 +48,11 @@ struct Fixture
   {
     std::set<std::string> names;
     for (auto &e : fs::recursive_directory_iterator(outside)) {
-      std::ifstream in(e.path());
-      std::string body((std::istreambuf_iterator<char>(in)), {});
+      std::string body = "<folder or link>";
+      if (e.is_regular_file() && !e.is_symlink()) {
+        std::ifstream in(e.path());
+        body.assign(std::istreambuf_iterator<char>(in), {});
+      }
       names.insert(e.path().string() + "=" + body);
     }
     return names;
@@ -215,4 +218,136 @@ void test_workspace_fs_symlink_race()
   WorkspaceFs::UseWalkForTesting(false);
 }
 REGISTER_TEST(test_workspace_fs_symlink_race);
+// Creating, renaming, copying and removing act on the entry itself and stay
+// inside: a link at the name is the link, links on the way may not lead out,
+// and the workspace folder itself is never the target.
+static void CheckTreeOps(bool walk)
+{
+  WorkspaceFs::UseWalkForTesting(walk);
+  Fixture fx(walk ? "workspace_fs_tree_ops_walk" : "workspace_fs_tree_ops");
+  std::string root = fx.ws.string();
+  std::set<std::string> before = fx.OutsideNow();
+  auto fails = [&](const std::string &err, const char *what) {
+    if (err.empty()) fprintf(stderr, "allowed: %s (walk=%d)\n", what, walk);
+    assert(!err.empty());
+  };
+
+  // Through a link out, or out by name: refused.
+  for (const char *p : {"out/new", "sub/up/new", "magic/new", "../outside/new"}) fails(WorkspaceFs::CreateDir(root, p), p);
+  fails(WorkspaceFs::Rename(root, "a.txt", "out/a.txt"), "rename into a link out");
+  fails(WorkspaceFs::Rename(root, "out/secret.txt", "stolen.txt"), "rename out of a link out");
+  fails(WorkspaceFs::CopyKeepingLinks(root, "out/secret.txt", "stolen.txt"), "copy through a link out");
+  fails(WorkspaceFs::CopyKeepingLinks(root, "a.txt", "sub/up/a.txt"), "copy into a link out");
+  fails(WorkspaceFs::Remove(root, "out/secret.txt"), "remove through a link out");
+  fails(WorkspaceFs::Remove(root, "sub/up/secret.txt"), "remove through a link out, below");
+  for (const char *p : {".", "", "sub/..", "/"}) fails(WorkspaceFs::Remove(root, p), p);
+  fails(WorkspaceFs::Remove(root, root), "the root by its full path");
+  assert(!WorkspaceFs::EntryExists(root, "../outside/secret.txt"));
+  assert(WorkspaceFs::EntryExists(root, "dangling") == true);  // the link is there
+  assert(WorkspaceFs::EntryExists(root, "out/secret.txt") == false);
+  assert(fx.OutsideNow() == before);
+
+  // Inside: works.
+  assert(WorkspaceFs::CreateDir(root, "made").empty());
+  assert(fs::is_directory(fx.ws / "made"));
+  fails(WorkspaceFs::CreateDir(root, "made"), "create twice");
+  assert(WorkspaceFs::Rename(root, "sub/b.txt", "made/b.txt").empty());
+  assert(fs::exists(fx.ws / "made" / "b.txt") && !fs::exists(fx.ws / "sub" / "b.txt"));
+  fails(WorkspaceFs::Rename(root, "a.txt", "made/b.txt"), "rename over an entry");
+  assert(fs::exists(fx.ws / "a.txt"));
+  // A folder with a link out inside it: copied with the link as a link.
+  fs::create_directory_symlink(fx.outside, fx.ws / "made" / "inner_out");
+  assert(WorkspaceFs::CopyKeepingLinks(root, "made", "copy").empty());
+  assert(fs::exists(fx.ws / "copy" / "b.txt") && fs::is_symlink(fx.ws / "copy" / "inner_out"));
+  fails(WorkspaceFs::CopyKeepingLinks(root, "made", "made/again"), "copy into itself");
+  fails(WorkspaceFs::CopyKeepingLinks(root, "made", "copy"), "copy over an entry");
+  // A link at the name is the link: copied, renamed and removed as one.
+  assert(WorkspaceFs::CopyKeepingLinks(root, "out", "out_copy").empty());
+  assert(fs::is_symlink(fx.ws / "out_copy"));
+  assert(WorkspaceFs::Rename(root, "out_copy", "out_moved").empty());
+  assert(fs::is_symlink(fx.ws / "out_moved"));
+  assert(WorkspaceFs::Remove(root, "out_moved").empty());
+  assert(WorkspaceFs::Remove(root, "dangling").empty());
+  assert(!fs::is_symlink(fx.ws / "dangling") && !fs::exists(fx.ws / "out_moved"));
+  // A folder with a link out inside: removed, the link with it, not what it leads to.
+  assert(WorkspaceFs::Remove(root, "copy").empty());
+  assert(WorkspaceFs::Remove(root, "made").empty());
+  assert(!fs::exists(fx.ws / "copy") && !fs::exists(fx.ws / "made"));
+  assert(fx.OutsideNow() == before);
+  WorkspaceFs::UseWalkForTesting(false);
+}
+
+void test_workspace_fs_tree_ops()
+{
+  CheckTreeOps(false);
+  CheckTreeOps(true);
+}
+REGISTER_TEST(test_workspace_fs_tree_ops);
+
+// The same against a real folder that steps aside for a link out after the
+// path was checked: `swap` while entries in it are made, renamed, copied and
+// removed, and `tree/sub` while `tree` is removed. Nothing outside changes.
+// (Checking by name and then acting by name deletes outside files here.)
+static void FlipDirAndLink(const fs::path &dir, const fs::path &out, std::atomic<bool> &stop)
+{
+  fs::path hidden = dir;
+  hidden += ".hidden";
+  while (!stop) {
+    std::error_code ec;
+    fs::rename(dir, hidden, ec);
+    if (ec) continue;
+    fs::create_directory_symlink(out, dir, ec);
+    fs::remove(dir, ec);
+    fs::rename(hidden, dir, ec);
+  }
+  std::error_code ec;
+  if (fs::is_symlink(fs::symlink_status(dir, ec))) fs::remove(dir, ec);
+  if (fs::is_directory(hidden, ec) && !fs::exists(fs::symlink_status(dir, ec))) fs::rename(hidden, dir, ec);
+}
+
+void test_workspace_fs_tree_ops_race()
+{
+  for (bool walk : {false, true}) {
+    WorkspaceFs::UseWalkForTesting(walk);
+    Fixture fx(walk ? "workspace_fs_tree_race_walk" : "workspace_fs_tree_race");
+    std::string root = fx.ws.string();
+    std::ofstream(fx.outside / "victim.txt") << "keep";
+    fs::create_directories(fx.outside / "victim_dir");
+    std::ofstream(fx.outside / "victim_dir" / "f.txt") << "keep";
+    fs::create_directories(fx.ws / "swap");
+    std::set<std::string> before = fx.OutsideNow();
+
+    std::atomic<bool> stop{false};
+    std::thread flipper(FlipDirAndLink, fx.ws / "swap", fx.outside, std::ref(stop));
+    for (int i = 0; i < 1500; i++) {
+      WorkspaceFs::Remove(root, "swap/victim.txt");
+      WorkspaceFs::Remove(root, "swap/victim_dir");
+      WorkspaceFs::Rename(root, "swap/victim.txt", "taken.txt");
+      WorkspaceFs::CopyKeepingLinks(root, "a.txt", "swap/planted.txt");
+      WorkspaceFs::CreateDir(root, "swap/planted_dir");
+      WorkspaceFs::Remove(root, "swap/planted.txt");
+      WorkspaceFs::Remove(root, "swap/planted_dir");
+    }
+    stop = true;
+    flipper.join();
+    if (fx.OutsideNow() != before) fprintf(stderr, "outside changed by a swap (walk=%d)\n", walk);
+    assert(fx.OutsideNow() == before);
+
+    for (int round = 0; round < 200; round++) {
+      fs::create_directories(fx.ws / "tree" / "sub");
+      for (int k = 0; k < 10; k++) std::ofstream(fx.ws / "tree" / "sub" / ("f" + std::to_string(k))) << k;
+      std::atomic<bool> stop_tree{false};
+      std::thread tree_flipper(FlipDirAndLink, fx.ws / "tree" / "sub", fx.outside, std::ref(stop_tree));
+      WorkspaceFs::Remove(root, "tree");
+      stop_tree = true;
+      tree_flipper.join();
+      std::error_code ec;
+      fs::remove_all(fx.ws / "tree", ec);
+    }
+    if (fx.OutsideNow() != before) fprintf(stderr, "outside changed by a remove (walk=%d)\n", walk);
+    assert(fx.OutsideNow() == before);
+  }
+  WorkspaceFs::UseWalkForTesting(false);
+}
+REGISTER_TEST(test_workspace_fs_tree_ops_race);
 #endif
