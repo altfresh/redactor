@@ -26,6 +26,17 @@ struct JsonRpcHdr
   UZ content_length;
 };
 
+// What a server may send. Its numbers are its own to choose, so they are
+// held to these: a Content-Length of 10^11 would otherwise be allocated in
+// one go and the bad_alloc would end the editor. The largest real messages
+// (a huge file's semantic tokens, a workspace's symbols) are tens of MiB.
+static constexpr UZ kJsonRpcMaxHeader = 64 * 1024;
+static constexpr UZ kJsonRpcMaxMessage = 256 * 1024 * 1024;
+
+// How a read went: a message, nothing yet (or the stream ended), or a server
+// that broke the framing, after which its stream can't be followed.
+enum class JsonRpcRead { GOT, NONE, BROKEN };
+
 static auto _DupString(ScratchArena &arena, std::string_view str) -> char *
 {
   char *copy = (char*)arena.Alloc(str.size() + 1);
@@ -59,56 +70,58 @@ static auto JsonRpcFmtPayload(JsonRpcFraming framing, std::string data) -> std::
   return data.insert(0, header);
 }
 
+// Reads up to and including `chk`, at most `max` bytes. NONE when nothing is
+// there yet or the stream ended, BROKEN when `max` came first.
 [[nodiscard]]
-static auto IoReadUntil(SDL_IOStream *stream, ConstCStr chk, std::vector<U8> &buf) -> bool
+static auto IoReadUntil(SDL_IOStream *stream, ConstCStr chk, std::vector<U8> &buf, UZ max) -> JsonRpcRead
 {
   buf.clear();
 
   UZ chk_i = 0;
-  UZ buf_i = 0;
+  // Matches one more byte. On a mismatch the byte may still start `chk`
+  // ("\r\r\n\r\n"); neither "\r\n\r\n" nor "\n" overlaps itself otherwise.
+  auto step = [&](U8 byte) {
+    buf.push_back(byte);
+    if ((U8)chk[chk_i] == byte) chk_i++;
+    else chk_i = ((U8)chk[0] == byte) ? 1 : 0;
+  };
 
   if (chk[chk_i]) {
     U8 byte;
     if (SDL_ReadU8(stream, &byte)==0) {
-      return false;
+      return JsonRpcRead::NONE;
     }
-
-    buf.push_back(byte);
-    if (chk[chk_i] == buf[buf_i])
-      chk_i++;
-    else
-      chk_i=0;
-    buf_i++;
+    step(byte);
   }
 
   while (chk[chk_i]) {
+    if (buf.size() >= max) return JsonRpcRead::BROKEN;
     SDL_Delay(1);
     U8 byte;
-    while (chk[chk_i] && SDL_ReadU8(stream, &byte)!=0) {
-      buf.push_back(byte);
-      if (chk[chk_i] == buf[buf_i])
-        chk_i++;
-      else
-        chk_i=0;
-      buf_i++;
+    while (chk[chk_i] && buf.size() < max && SDL_ReadU8(stream, &byte)!=0) {
+      step(byte);
     }
 
-    if (SDL_GetIOStatus(stream) == SDL_IO_STATUS_EOF) {
-      return false;
+    if (chk[chk_i] && SDL_GetIOStatus(stream) == SDL_IO_STATUS_EOF) {
+      return JsonRpcRead::NONE;
     }
   }
 
-  return true;
+  return JsonRpcRead::GOT;
 }
 
 [[nodiscard]]
 static auto IoReadN(SDL_IOStream *stream, std::vector<U8> &buf, UZ n) -> bool
 {
-  buf.resize(n);
+  // Grown as bytes arrive, not to `n` up front: what a message takes in
+  // memory follows what the server really sent.
+  static constexpr UZ kChunk = 1 << 20;
+  buf.clear();
   UZ total_read = 0;
-  
+
   while (total_read < n) {
-    size_t read_bytes = SDL_ReadIO(stream, buf.data() + total_read, n - total_read);
+    if (buf.size() == total_read) buf.resize(std::min(n, total_read + kChunk));
+    size_t read_bytes = SDL_ReadIO(stream, buf.data() + total_read, buf.size() - total_read);
     if (read_bytes > 0) {
       total_read += read_bytes;
     } else {
@@ -167,13 +180,16 @@ static auto JsonRpcHdrParse(const std::vector<U8> &hdr, JsonRpcHdr &header) -> b
           while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1);
           while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) val.remove_suffix(1);
 
-          char *endptr = nullptr;
-          std::string val_str(val);
-          unsigned long long len = strtoull(val_str.c_str(), &endptr, 10);
-          if (endptr != val_str.c_str()) {
-            header.content_length = (UZ)len;
-            return true;
+          // Digits only: strtoull would take "-1" as 2^64-1.
+          if (val.empty() || val.size() > 10) return false;
+          U64 len = 0;
+          for (char c : val) {
+            if (c < '0' || c > '9') return false;
+            len = len * 10 + (U64)(c - '0');
           }
+          if (len > kJsonRpcMaxMessage) return false;
+          header.content_length = (UZ)len;
+          return true;
         }
       }
     }
@@ -183,54 +199,61 @@ static auto JsonRpcHdrParse(const std::vector<U8> &hdr, JsonRpcHdr &header) -> b
 }
 
 static inline
-auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8> &data) -> bool
+auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8> &data) -> JsonRpcRead
 {
   data.clear();
 
   std::vector<U8> header_data;
-  if (!IoReadUntil(stream, "\r\n\r\n", header_data)) {
+  JsonRpcRead got = IoReadUntil(stream, "\r\n\r\n", header_data, kJsonRpcMaxHeader);
+  if (got == JsonRpcRead::BROKEN) {
+    _RPCAt().Error("JsonRpc: header longer than %d bytes", (int)kJsonRpcMaxHeader);
+    return got;
+  }
+  if (got == JsonRpcRead::NONE) {
     if (header_data.size() > 0) {
       _RPCAt().Error("JsonRpc: IO Error: %d '%.*s' %s",
         (int)header_data.size(),
-        (int)header_data.size(),
+        (int)std::min<UZ>(header_data.size(), 200),
         header_data.data(),
         SDL_GetError());
     }
-    return false;
+    return got;
   }
 
   if (!JsonRpcHdrParse(header_data, header)) {
-    _RPCAt().Error("JsonRpc: Header parsing error");
-    return false;
+    _RPCAt().Error("JsonRpc: no usable Content-Length (at most %d bytes)", (int)kJsonRpcMaxMessage);
+    return JsonRpcRead::BROKEN;
   }
 
   if (!IoReadN(stream, data, header.content_length)) {
     _RPCAt().Error("JsonRpc: IO error: %s", SDL_GetError());
-    return false;
+    return JsonRpcRead::NONE;
   }
 
-  return true;
+  return JsonRpcRead::GOT;
 }
 
 // One message per line; blank lines between messages are skipped.
 static inline
-auto JsonRpcReadLine(SDL_IOStream *stream, std::vector<U8> &data) -> bool
+auto JsonRpcReadLine(SDL_IOStream *stream, std::vector<U8> &data) -> JsonRpcRead
 {
   for (;;) {
-    if (!IoReadUntil(stream, "\n", data)) {
-      return false;
+    JsonRpcRead got = IoReadUntil(stream, "\n", data, kJsonRpcMaxMessage);
+    if (got == JsonRpcRead::BROKEN) {
+      _RPCAt().Error("JsonRpc: line longer than %d bytes", (int)kJsonRpcMaxMessage);
     }
+    if (got != JsonRpcRead::GOT) return got;
     while (!data.empty() && (data.back() == '\n' || data.back() == '\r')) {
       data.pop_back();
     }
     if (!data.empty()) {
-      return true;
+      return JsonRpcRead::GOT;
     }
   }
 }
 
 static inline
-auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vector<U8> &data) -> bool
+auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vector<U8> &data) -> JsonRpcRead
 {
   if (framing == JsonRpcFraming::NEWLINE) {
     return JsonRpcReadLine(stream, data);
@@ -384,15 +407,24 @@ static auto JsonRpcThreadHandler(void *data) -> int
     drain_stderr();
 
     std::vector<U8> packet_data;
-    while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) {
+    JsonRpcRead got;
+    while ((got = JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) == JsonRpcRead::GOT) {
       rpc->msg_out.Send({packet_data.data(), packet_data.size()});
+    }
+    if (got == JsonRpcRead::BROKEN) {
+      // Its stream can't be followed past this: stopped, and told as a crash.
+      _RPCAt().Error("JsonRpc: the server broke the message framing; stopping it");
+      drain_stderr();
+      rpc->exit_code = -1;
+      rpc->has_exited = true;
+      break;
     }
 
     int exit_code = 0;
     if (!rpc->has_exited && SDL_WaitProcess(proc, false, &exit_code)) {
       // Its last words, before anyone is told it's gone: what it wrote
       // between the read above and its exit would be lost otherwise.
-      while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) {
+      while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data) == JsonRpcRead::GOT) {
         rpc->msg_out.Send({packet_data.data(), packet_data.size()});
       }
       drain_stderr();
