@@ -1,9 +1,9 @@
 #pragma once
 
 #include "Basics/Types.hpp"
+#include "Basics/RefCnt.hpp"
 #include <string_view>
 #include <string>
-#include <memory>
 #include <vector>
 
 enum class DocLineEndings
@@ -48,7 +48,7 @@ struct DocInfo
   DocLineEndings line_ending;
   DocIndentStyle indent_style;
   U32 indent_size; // only for spaces, 0 if unknown
-  std::shared_ptr<const DocLineEnds> line_ends; // null unless a CRLF file has LF lines
+  RefCnt<const DocLineEnds> line_ends; // null unless a CRLF file has LF lines
 };
 
 // to iterate with normalized line endings

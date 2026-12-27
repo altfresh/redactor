@@ -99,8 +99,8 @@ void test_doc_conv_keeps_mixed_line_endings()
   assert(round("a\r\nb\nc\r\n", [](std::string t) { return t + "d\n"; }) == "a\r\nb\nc\r\nd\r\n");
   assert(round("a\r\nb\nc\r\n", [](std::string t) { return t.erase(0, 2); }) == "b\nc\r\n");
   // A file with a uniform ending is as before.
-  assert(DocDetect("a\r\nb\r\n").line_ends == nullptr);
-  assert(DocDetect("a\nb\n").line_ends == nullptr);
+  assert(!DocDetect("a\r\nb\r\n").line_ends);
+  assert(!DocDetect("a\nb\n").line_ends);
   // Another ending set for the document wins over what was read.
   DocInfo info = DocDetect("a\r\nb\nc\r\n");
   info.line_ending = DocLineEndings::LF;
