@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Security
-- **`redactor --serve` checks the Origin of browser connections**: a web page from another site can no longer open the server's socket through the visitor's browser, even before the token is checked. By default only pages served from this machine (`http(s)://127.0.0.1`, `localhost` or `[::1]`, any port) may connect; `--allow-origin=<origin>` (repeatable, or comma-separated in `REDACTOR_SERVER_ALLOWED_ORIGINS`) lists the origins instead, for a page served from its own domain. Others are closed with 4003. Native clients such as `--connect` are unaffected. A malformed origin stops the start.
+- **`redactor --serve` checks the Origin of browser connections**: a web page from another site can no longer open the server's socket through the visitor's browser, even before the token is checked. By default only pages served from this machine (`http(s)://127.0.0.1`, `localhost` or `[::1]`, any port) may connect; `--allow-origin=<origin>` (repeatable, or comma-separated in `REDACTOR_SERVER_ALLOWED_ORIGINS`) lists the origins instead, for a page served from its own domain. Others are closed with 4003. Native clients such as `--connect` are unaffected. A malformed origin stops the start. (#649)
+- **Auth tokens stay out of the log**: the Claude Code bridge no longer logs the expected token when it rejects a connection, and no longer prints the `x-claude-code-ide-authorization` header it receives. It compares tokens in constant time, like `redactor --serve`. (#646)
+- **Lockfiles are private**: `~/.claude/ide/<port>.lock` and `~/.redactor/server/<port>.lock`, which hold the auth token, are now created readable by their owner only (0600, from the moment they exist), and their folders are made 0700. Before, they followed the umask, usually 0644, so other users on the machine could read the token. Windows is unchanged. (#646)
+- **The Claude Code bridge requires its auth header**: a connection without `x-claude-code-ide-authorization` was accepted; it is now closed with 4001, like a wrong token. Claude Code always sends the header. (#647)
+- **The token is read only from the `token` query parameter**: `redactor --serve` and the `--connect` client took the token from the first `token=` anywhere in the URL, so `?notatoken=...` or a path containing `token=` counted. Only a parameter named exactly `token`, given once, counts now. (#648)
 
 ## [1.0.0] - 2026-12-19
 
