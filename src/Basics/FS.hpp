@@ -39,6 +39,16 @@ struct IVFS
   virtual bool WriteRawFile(std::string_view path, std::span<const U8> data) = 0;
   virtual auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> = 0;
   virtual bool SamePath(std::string_view a, std::string_view b) = 0;
+
+  // The operations below act on the entry itself: a symlink, not what it
+  // points to. Each returns "", or why it failed.
+  virtual bool Exists(std::string_view path) = 0;
+  virtual auto CreateDir(std::string_view path) -> std::string = 0;
+  // Neither of these replaces a `to` that exists.
+  virtual auto Rename(std::string_view from, std::string_view to) -> std::string = 0;
+  virtual auto Copy(std::string_view from, std::string_view to) -> std::string = 0;
+  // A folder goes with everything in it.
+  virtual auto Remove(std::string_view path) -> std::string = 0;
 };
 
 void SetBackend(IVFS *backend);
@@ -76,6 +86,14 @@ namespace Local
   bool CreatePrivateDir(std::string_view path);
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;
   bool SamePath(std::string_view a, std::string_view b);
+  bool Exists(std::string_view path);
+  auto CreateDir(std::string_view path) -> std::string;
+  auto Rename(std::string_view from, std::string_view to) -> std::string;
+  auto Copy(std::string_view from, std::string_view to) -> std::string;
+  // Copy, but symlinks (`from`, or inside it) are copied as symlinks instead
+  // of as what they point to.
+  auto CopyKeepingLinks(std::string_view from, std::string_view to) -> std::string;
+  auto Remove(std::string_view path) -> std::string;
 }
 
 auto ResolveVirtualPath(std::filesystem::path path) -> std::string;
@@ -93,6 +111,13 @@ auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
 auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>>;
 auto GetFileSize(std::string_view path) -> std::optional<U64>;
 bool WriteRawFile(std::string_view path, std::span<const U8> data);
+
+// See IVFS.
+bool Exists(std::string_view path);
+auto CreateDir(std::string_view path) -> std::string;
+auto Rename(std::string_view from, std::string_view to) -> std::string;
+auto Copy(std::string_view from, std::string_view to) -> std::string;
+auto Remove(std::string_view path) -> std::string;
 
 auto GetFileName(std::string_view path) -> std::string;
 auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;

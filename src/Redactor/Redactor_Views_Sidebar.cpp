@@ -497,7 +497,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           FocusElement *fe = window.focus.Get(ui.current->hash);
           SDL_FPoint mp = {(F32)window.focus.mouse_x, (F32)window.focus.mouse_y};
           std::string root = window.file_tree->GetRoot()->path.string();
-          if (fe && SDL_PointInRectFloat(&mp, &fe->rect) && FileTree::CanMove(window.file_tree_drag.drag_path, root)) {
+          if (fe && SDL_PointInRectFloat(&mp, &fe->rect) && window.file_tree_drag.CanDropOn(root)) {
             window.file_tree_drag.drop_target = root;
           }
         }

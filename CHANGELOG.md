@@ -12,6 +12,9 @@ All notable changes to this project will be documented in this file.
 - **The Claude Code bridge requires its auth header**: a connection without `x-claude-code-ide-authorization` was accepted; it is now closed with 4001, like a wrong token. Claude Code always sends the header. (#647)
 - **The token is read only from the `token` query parameter**: `redactor --serve` and the `--connect` client took the token from the first `token=` anywhere in the URL, so `?notatoken=...` or a path containing `token=` counted. Only a parameter named exactly `token`, given once, counts now. (#648)
 
+### Fixed
+- **File tree operations reach the server in the browser**: creating a folder, renaming, moving, copying and deleting in the file tree of a connected web build changed only the browser's own filesystem, as did dropping a file on the window. They go through `FS` and new `fs.createDir`, `fs.rename`, `fs.copy` and `fs.remove` calls now; a symlink is acted on itself, and the server refuses its workspace folder and anything outside it.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

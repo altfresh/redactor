@@ -196,6 +196,13 @@ struct RemoteClient
   bool FsWriteFile(const std::string &path, std::string_view content);
   bool FsWriteFileBinary(const std::string &path, std::span<const U8> bytes);
   auto FsStat(const std::string &path) -> std::optional<FS::Entry>;
+  // Whether there is an entry at `path`, a symlink that leads nowhere included.
+  bool FsExists(const std::string &path);
+  // Each returns "", or why it failed (see FS::IVFS).
+  auto FsCreateDir(const std::string &path) -> std::string;
+  auto FsRename(const std::string &from, const std::string &to) -> std::string;
+  auto FsCopy(const std::string &from, const std::string &to) -> std::string;
+  auto FsRemove(const std::string &path) -> std::string;
 
   // git.*
   auto GitStatus() -> std::optional<std::string>;
@@ -268,6 +275,7 @@ struct RemoteClient
   bool TermAttach(const std::string &session_id);
 
 private:
+  auto CallForError(const std::string &method, cJSON *params) -> std::string;
   void SetState(RemoteConnectionState new_state);
   // The socket's events, on its thread, whichever kind of socket it is.
   void OnSocketOpen();

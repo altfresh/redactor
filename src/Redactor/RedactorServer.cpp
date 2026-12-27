@@ -582,6 +582,17 @@ auto RedactorServer::ResolveWorkspacePath(const std::string &requested_path) con
   return resolved.string();
 }
 
+auto RedactorServer::ResolveWorkspaceEntry(const std::string &requested_path) const -> std::optional<std::string>
+{
+  fs::path req(requested_path);
+  if (!req.has_filename()) req = req.parent_path(); // "dir/"
+  fs::path name = req.filename();
+  if (name.empty() || name == "." || name == "..") return std::nullopt;
+  auto folder = ResolveWorkspacePath(req.has_parent_path() ? req.parent_path().string() : ".");
+  if (!folder) return std::nullopt;
+  return (fs::path(*folder) / name).string();
+}
+
 auto RedactorServer::DetectRepoRoot() const -> std::optional<std::string>
 {
   return GitService::Local::DetectRepo(workspace_dir);
@@ -670,6 +681,15 @@ cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
 cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path", ".");
+  // "noFollow": only whether there is an entry, be it a symlink that leads
+  // nowhere or out of the workspace.
+  if (GetBoolParam(params, "noFollow", false)) {
+    auto entry = ResolveWorkspaceEntry(req_path);
+    if (!entry) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "exists", FS::Local::Exists(*entry));
+    return result;
+  }
   auto st = WorkspaceFs::StatPath(workspace_dir, req_path);
   if (!st) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
@@ -685,6 +705,45 @@ cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
     }
   }
   return result;
+}
+
+static cJSON *FsOutcome(const std::string &error, cJSON *&error_out)
+{
+  if (!error.empty()) { error_out = MakeError(-32603, error); return nullptr; }
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::FsCreateDir(cJSON *params, cJSON *&error_out)
+{
+  auto entry = ResolveWorkspaceEntry(GetStringParam(params, "path"));
+  if (!entry) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(FS::Local::CreateDir(*entry), error_out);
+}
+
+cJSON *RedactorServer::FsRename(cJSON *params, cJSON *&error_out)
+{
+  auto from = ResolveWorkspaceEntry(GetStringParam(params, "from"));
+  auto to = ResolveWorkspaceEntry(GetStringParam(params, "to"));
+  if (!from || !to) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(FS::Local::Rename(*from, *to), error_out);
+}
+
+cJSON *RedactorServer::FsCopy(cJSON *params, cJSON *&error_out)
+{
+  auto from = ResolveWorkspaceEntry(GetStringParam(params, "from"));
+  auto to = ResolveWorkspaceEntry(GetStringParam(params, "to"));
+  if (!from || !to) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  // Following a symlink could bring in files from outside the workspace.
+  return FsOutcome(FS::Local::CopyKeepingLinks(*from, *to), error_out);
+}
+
+cJSON *RedactorServer::FsRemove(cJSON *params, cJSON *&error_out)
+{
+  auto entry = ResolveWorkspaceEntry(GetStringParam(params, "path"));
+  if (!entry) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(FS::Local::Remove(*entry), error_out);
 }
 
 // ---- git.* ----
@@ -1775,6 +1834,10 @@ auto RedactorServer::Routes() -> const std::vector<Route> &
     {"fs.readFile", Plain<&RedactorServer::FsReadFile>},
     {"fs.writeFile", Plain<&RedactorServer::FsWriteFile>},
     {"fs.stat", Plain<&RedactorServer::FsStat>},
+    {"fs.createDir", Plain<&RedactorServer::FsCreateDir>},
+    {"fs.rename", Plain<&RedactorServer::FsRename>},
+    {"fs.copy", Plain<&RedactorServer::FsCopy>},
+    {"fs.remove", Plain<&RedactorServer::FsRemove>},
     {"git.status", Plain<&RedactorServer::GitStatus>},
     {"git.diff", Plain<&RedactorServer::GitDiff>},
     {"git.commits", Plain<&RedactorServer::GitCommits>},
