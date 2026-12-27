@@ -93,6 +93,7 @@ Our documentation is organized by target audience in the `docs/` folder:
 ### 📋 Internal & Planning
 - [Project Status & Readiness](docs/internal/status.md)
 - [Server PRD](docs/internal/server-prd.md)
+- [Cloud IDE Plan](docs/internal/cloud-ide-plan.md)
 - [Terminal PRD](docs/internal/terminal-prd.md)
 - [Research Findings](docs/internal/findings.md)
 
