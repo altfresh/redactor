@@ -1,4 +1,5 @@
 #include "TaskHost.hpp"
+#include "Basics/SpawnHygiene.hpp"
 #include "Basics/PosixSpawnShim.hpp"
 #include "Basics/Owned.hpp"
 #include "LuaRunner.hpp"
@@ -234,6 +235,14 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
 #if defined(__GLIBC__) || defined(__APPLE__)
     posix_spawn_file_actions_addchdir_np(&actions, req.cwd.c_str());
 #endif
+  }
+
+  // A plugin's program gets none of the editor's sockets or files.
+  if (!AddCloseInheritedFds(&actions)) {
+    posix_spawn_file_actions_destroy(&actions);
+    res.exit_code = -1;
+    res.output = "Failed to prepare the program's file descriptors";
+    return res;
   }
 
   pid_t pid = -1;

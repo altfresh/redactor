@@ -91,27 +91,110 @@ const char *SqliteHostApi::Refusal(Access access)
   return "Permission denied: 'sqlite' or 'database' permission required, and the user must allow it";
 }
 
+// What SQL a plugin runs may not reach files other than the one it opened:
+// ATTACH opens (and creates) any file, VACUUM INTO writes one, and two pragmas
+// move where SQLite keeps its temporary files, for every connection.
+static int PluginSqlAuthorizer(void *, int action, const char *arg1, const char *, const char *, const char *)
+{
+  if (action == SQLITE_ATTACH || action == SQLITE_DETACH) return SQLITE_DENY;
+  if (action == SQLITE_PRAGMA && arg1 &&
+      (sqlite3_stricmp(arg1, "temp_store_directory") == 0 || sqlite3_stricmp(arg1, "data_store_directory") == 0)) {
+    return SQLITE_DENY;
+  }
+  return SQLITE_OK;
+}
+
+// Where a plugin's database goes, or an error. A relative path is inside the
+// workspace and stays there: no `..` out of it, no symlinked directory that
+// leads out (checked before any directory is made, and again after). Missing
+// directories are made only there. An absolute path is the user's choice of
+// file (`redactor --sqlite <file>`, a .db opened from the tree, a path typed in
+// the SQLite panel) and is opened where it is, with nothing created on the way.
+static bool ResolvePluginDbPath(const std::string &path, const std::string &workspace_root, std::string &full_path, std::string &err_out)
+{
+  namespace fs = std::filesystem;
+  if (path.empty()) {
+    err_out = "Database path cannot be empty";
+    return false;
+  }
+  if (path.find('\0') != std::string::npos) {
+    err_out = "Invalid database path";
+    return false;
+  }
+  fs::path p(path);
+  if (p.is_absolute()) {
+    full_path = p.lexically_normal().string();
+    return true;
+  }
+  if (p.has_root_name() || p.has_root_directory()) {
+    err_out = "Invalid database path";
+    return false;
+  }
+  if (workspace_root.empty()) {
+    err_out = "A relative database path needs an open workspace";
+    return false;
+  }
+  for (const fs::path &part : p) {
+    if (part == "..") {
+      err_out = "The database path leads out of the workspace";
+      return false;
+    }
+  }
+  std::error_code ec;
+  fs::path root = fs::weakly_canonical(fs::path(workspace_root), ec);
+  if (ec) {
+    err_out = "The workspace folder can't be read";
+    return false;
+  }
+  fs::path joined = (fs::path(workspace_root) / p).lexically_normal();
+  auto inside = [&](const fs::path &dir) {
+    std::error_code canon_ec;
+    fs::path real = fs::weakly_canonical(dir, canon_ec);
+    if (canon_ec) return false;
+    fs::path rel = real.lexically_relative(root);
+    return !rel.empty() && *rel.begin() != "..";
+  };
+  // A symlink at the database's own name is refused by SQLITE_OPEN_NOFOLLOW.
+  if (!inside(joined.parent_path())) {
+    err_out = "The database path leads out of the workspace";
+    return false;
+  }
+  fs::create_directories(joined.parent_path(), ec);
+  if (!inside(joined.parent_path())) {
+    err_out = "The database path leads out of the workspace";
+    return false;
+  }
+  full_path = joined.string();
+  return true;
+}
+
 int SqliteHostApi::Open(void *runner_ptr, const std::string &path, const std::string &workspace_root, std::string &err_out)
 {
   std::string full_path = path;
+  int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
   if (path != ":memory:") {
-    std::error_code ec;
-    std::filesystem::path p(path);
-    if (p.is_relative() && !workspace_root.empty()) {
-      p = std::filesystem::path(workspace_root) / p;
-    }
-    if (p.has_parent_path()) {
-      std::filesystem::create_directories(p.parent_path(), ec);
-    }
-    full_path = p.string();
+    if (!ResolvePluginDbPath(path, workspace_root, full_path, err_out)) return -1;
+    // Inside the workspace a symlink at the name could lead anywhere; a file
+    // the user chose by its full path may well be a link they made.
+    if (!std::filesystem::path(path).is_absolute()) flags |= SQLITE_OPEN_NOFOLLOW;
   }
 
   Owned<sqlite3 *, sqlite3_close> db;
-  int rc = sqlite3_open_v2(full_path.c_str(), db.Out(), SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+  int rc = sqlite3_open_v2(full_path.c_str(), db.Out(), flags, nullptr);
   if (rc != SQLITE_OK) {
     err_out = db ? sqlite3_errmsg(db) : "Failed to open sqlite database";
     return -1;
   }
+  // Two locks on other files, either enough alone: no database can be
+  // attached, and the authorizer refuses ATTACH and VACUUM INTO. Defensive
+  // mode stops SQL from corrupting the file through writable_schema and the
+  // like; untrusted schema stops a crafted database's views and triggers from
+  // calling functions with side effects.
+  sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
+  sqlite3_set_authorizer(db, PluginSqlAuthorizer, nullptr);
+  sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr);
+  sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr);
+  sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, nullptr);
 
   std::lock_guard<std::mutex> lock(g_sqlite_mutex);
   int handle = g_next_handle++;

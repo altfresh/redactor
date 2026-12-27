@@ -84,6 +84,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
       Doctor::LogError("redactor --serve: %s", token_error.c_str());
       return SDL_APP_FAILURE;
     }
+    // Read once, then gone from the environment: every process the server
+    // starts (terminals, git and its hooks, language servers, plugin tasks)
+    // would inherit it. SDL keeps its own copy, which processes started
+    // through SDL get, so it goes from there too. /proc/<pid>/environ still
+    // shows the value the process started with: --token-file avoids that.
+    SDL_unsetenv_unsafe(RedactorServer::kTokenEnv);  // no server threads yet
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), RedactorServer::kTokenEnv);
     // Browser pages allowed to connect: --allow-origin, else the environment,
     // else (none) pages served from this machine. A malformed one stops the
     // start, like a bad token: a typo would otherwise lock the page out.

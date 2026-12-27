@@ -1,4 +1,5 @@
 #include "GhCli.hpp"
+#include "Basics/SpawnHygiene.hpp"
 #include "Basics/PosixSpawnShim.hpp"
 #include "Basics/Fnv64.hpp"
 #include "Basics/Owned.hpp"
@@ -122,6 +123,13 @@ struct PrRealRunner : IProcessRunner
       close(fds[1]);
       return result;
 #endif
+    }
+
+    if (!AddCloseInheritedFds(&actions)) {
+      posix_spawn_file_actions_destroy(&actions);
+      close(fds[0]);
+      close(fds[1]);
+      return result;
     }
 
     pid_t pid = -1;

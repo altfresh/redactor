@@ -5,6 +5,12 @@
 #include <chrono>
 #include <map>
 #include <set>
+#include <sstream>
+#include <thread>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include "Ext/Extension.hpp"
 #include "Ext/WasmRunner.hpp"
 #include "Ext/UmkaRunner.hpp"
@@ -4389,6 +4395,76 @@ fn runTests*() {
   ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_tasks_module);
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// A plugin's program gets none of the editor's open files or sockets: with a
+// file left open at fd 250 without close-on-exec (as ixwebsocket leaves the
+// server's sockets), the task sees only stdin, stdout and stderr.
+void test_umka_task_gets_no_editor_fds()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  ConsentGate task_consent;
+  AllowTasks(task_host, task_consent);
+  ScriptHost::SetTaskHost(&task_host);
+  ScriptHost::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "fd_plugin";
+  runner->capabilities = CapsOf({"tasks"});
+  ScriptHost::SetActiveRunner(runner);
+  std::string script = R"(
+import (
+  "tasks.um"
+  "report.um"
+)
+fn onTaskResult*(taskId: int, exitCode: int, output: str) {
+  report::reportStr(output)
+}
+fn run*() {
+  args := make([]str, 2)
+  args[0] = "-c"
+  args[1] = "ls /proc/$$/fd"
+  report::reportBool(tasks::spawn("sh", args, "") > 0)
+}
+)";
+  assert(runner->Init("fd.um", script));
+  assert(UmkaHostApi::RegisterTasksModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  int tmp = open("/dev/null", O_RDONLY);  // no O_CLOEXEC on purpose
+  int leak = fcntl(tmp, F_DUPFD, 250);
+  close(tmp);
+  assert(leak == 250);
+
+  g_test_log.clear();
+  assert(runner->CallEntry("run"));
+  assert(g_test_log.size() == 1 && g_test_log[0] == "true");
+  int delivered = 0;
+  for (int i = 0; i < 250 && delivered == 0; i++) {
+    task_host.Pump(fake_win, [&](const RefCnt<UmkaRunner> &r, const TaskResult &res) {
+      delivered++;
+      ScriptHost::SetActiveRunner(r);
+      assert(r->CallEntryWithArgs("onTaskResult",
+        {UmkaArg::Int(res.task_id), UmkaArg::Int(res.exit_code), UmkaArg::Str(res.output)}));
+    });
+    if (delivered == 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  close(leak);
+  assert(delivered == 1 && g_test_log.size() == 2);
+  std::istringstream in(g_test_log[1]);
+  std::set<std::string> fds;
+  std::string word;
+  while (in >> word) fds.insert(word);
+  assert(fds == (std::set<std::string>{"0", "1", "2"}));
+
+  ScriptHost::SetTaskHost(nullptr);
+  ScriptHost::SetActiveRunner({});
+  ScriptHost::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_task_gets_no_editor_fds);
+#endif
 
 // What a plugin's program reads on stdin: spawnWithInput hands it the text, a
 // large one too (a pipe fed by a blocking write would deadlock once the output

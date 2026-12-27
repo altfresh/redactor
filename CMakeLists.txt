@@ -654,6 +654,7 @@ add_executable(unit_tests
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_workspace_fs.cpp
+  tests/test_spawn_hygiene.cpp
   tests/test_sessions.cpp
   tests/test_claude_bridge.cpp
   tests/test_redactor_server.cpp
@@ -794,3 +795,33 @@ add_custom_target(run_tests
   COMMENT "Running unit tests"
 )
 
+
+# libFuzzer targets in fuzz/ (see fuzz/README.md). Clang only; a build of its
+# own, since the whole core is compiled with ASan, UBSan and fuzzer coverage:
+#   CC=clang CXX=clang++ cmake -B build-fuzz -DREDACTOR_FUZZ=ON -DSDL_OPENGLES=OFF
+#   cmake --build build-fuzz --target fuzz_all
+option(REDACTOR_FUZZ "Build the libFuzzer targets in fuzz/ (clang, ASan + UBSan)" OFF)
+if(REDACTOR_FUZZ)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "REDACTOR_FUZZ needs clang (libFuzzer): configure with CC=clang CXX=clang++")
+  endif()
+  set(REDACTOR_FUZZ_SANITIZERS address,undefined)
+  target_compile_options(redactor_core PRIVATE
+    -fsanitize=fuzzer-no-link,${REDACTOR_FUZZ_SANITIZERS} -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
+  target_link_options(redactor_core INTERFACE -fsanitize=${REDACTOR_FUZZ_SANITIZERS})
+  set(REDACTOR_FUZZ_TARGETS vt csv query_origin server)
+  add_custom_target(fuzz_all)
+  foreach(name ${REDACTOR_FUZZ_TARGETS})
+    add_executable(fuzz_${name} fuzz/fuzz_${name}.cpp)
+    target_include_directories(fuzz_${name} PRIVATE src)
+    target_include_directories(fuzz_${name} SYSTEM PRIVATE vendored/cJSON vendored/toml-c)
+    target_link_libraries(fuzz_${name} PRIVATE redactor_core lua ${REDACTOR_QUICKJS_LIBRARIES} ${COMMON_LIBRARIES})
+    if(NOT WIN32)
+      target_link_libraries(fuzz_${name} PRIVATE m)
+    endif()
+    target_compile_options(fuzz_${name} PRIVATE
+      -fsanitize=fuzzer,${REDACTOR_FUZZ_SANITIZERS} -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
+    target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,${REDACTOR_FUZZ_SANITIZERS})
+    add_dependencies(fuzz_all fuzz_${name})
+  endforeach()
+endif()
