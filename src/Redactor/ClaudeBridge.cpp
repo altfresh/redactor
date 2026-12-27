@@ -170,15 +170,19 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
           Doctor::LogInfo("ClaudeBridge:   header %s = %s", kv.first.c_str(),
                           secret ? "<redacted>" : kv.second.c_str());
         }
+        // Claude Code always sends the lockfile's token in this header. Without
+        // it, any local process (or a web page, through the browser) that
+        // finds the port could drive the editor.
         auto it = msg->openInfo.headers.find("x-claude-code-ide-authorization");
-        if (it != msg->openInfo.headers.end()) {
-          if (!SameToken(it->second, this->token)) {
-            Doctor::LogError("ClaudeBridge: rejecting connection, token mismatch");
-            ws_conn->close(4001, "Unauthorized token");
-            return;
-          }
-        } else {
-          Doctor::LogInfo("ClaudeBridge: no auth header present on connection");
+        if (it == msg->openInfo.headers.end()) {
+          Doctor::LogError("ClaudeBridge: rejecting connection, no auth header");
+          ws_conn->close(4001, "Unauthorized token");
+          return;
+        }
+        if (!SameToken(it->second, this->token)) {
+          Doctor::LogError("ClaudeBridge: rejecting connection, token mismatch");
+          ws_conn->close(4001, "Unauthorized token");
+          return;
         }
         Doctor::LogInfo("ClaudeBridge: connection accepted");
         std::lock_guard<std::mutex> client_lock(this->mtx);
