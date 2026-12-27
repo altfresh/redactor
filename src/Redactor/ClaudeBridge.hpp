@@ -8,6 +8,7 @@
 #include <mutex>
 #include <functional>
 #include <optional>
+#include <unordered_set>
 
 #if !defined(REDACTOR_WEB)
 namespace ix {
@@ -63,6 +64,10 @@ struct ClaudeBridge {
 #if !defined(REDACTOR_WEB)
   Box<ix::WebSocketServer> server;
   std::weak_ptr<ix::WebSocket> active_client;
+  // Ids of the connections that passed the token check, guarded by mtx.
+  // Frames from any other connection are dropped: close() on a rejected
+  // handshake is asynchronous, so they can still arrive.
+  std::unordered_set<std::string> accepted_connections;
 #endif
   mutable std::mutex mtx;
 

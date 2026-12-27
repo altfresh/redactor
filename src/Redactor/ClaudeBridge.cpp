@@ -152,10 +152,11 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
   // they posted and is still waiting is dropped.
   this->session = CancelToken();
   server->setOnConnectionCallback([this, inbox = this->inbox, session = this->session](std::weak_ptr<ix::WebSocket> weak_ws,
-                                         std::shared_ptr<ix::ConnectionState>) {
+                                         std::shared_ptr<ix::ConnectionState> connection_state) {
     auto ws = weak_ws.lock();
     if (!ws) return;
-    ws->setOnMessageCallback([this, inbox, session, weak_ws](const ix::WebSocketMessagePtr &msg) {
+    std::string connection_id = connection_state->getId();
+    ws->setOnMessageCallback([this, inbox, session, weak_ws, connection_id](const ix::WebSocketMessagePtr &msg) {
       auto ws_conn = weak_ws.lock();
       if (!ws_conn) return;
       if (msg->type == ix::WebSocketMessageType::Open) {
@@ -186,17 +187,25 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
         }
         Doctor::LogInfo("ClaudeBridge: connection accepted");
         std::lock_guard<std::mutex> client_lock(this->mtx);
+        this->accepted_connections.insert(connection_id);
         this->active_client = weak_ws;
         // A new client hasn't seen any selection yet: let the next
         // NotifySelectionChanged through even if it matches the last one.
         this->has_last_selection = false;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
+        // Frames sent along with a rejected handshake arrive before its
+        // asynchronous close: drop them unread (and unlogged).
+        {
+          std::lock_guard<std::mutex> client_lock(this->mtx);
+          if (this->accepted_connections.count(connection_id) == 0) return;
+        }
         Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
         inbox->Post(session, [this, weak_ws, raw = msg->str] { this->HandleMessage(weak_ws, raw); });
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("ClaudeBridge: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
         std::lock_guard<std::mutex> client_lock(this->mtx);
+        this->accepted_connections.erase(connection_id);
         if (this->active_client.lock() == ws_conn) {
           this->active_client.reset();
         }
@@ -224,6 +233,7 @@ void ClaudeBridge::Stop() {
     session.Cancel();
 #if !defined(REDACTOR_WEB)
     active_client.reset();
+    accepted_connections.clear();
 #endif
   }
 
