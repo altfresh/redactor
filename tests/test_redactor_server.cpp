@@ -7,6 +7,10 @@
 #include "Basics/FS.hpp"
 #include "cJSON.h"
 #include <ixwebsocket/IXHttpClient.h>
+#include <ixwebsocket/IXWebSocket.h>
+#include "Basics/QueryParam.hpp"
+#include "test_raw_ws.hpp"
+#include <atomic>
 #include <cassert>
 #include <cstdlib>
 #include <string>
@@ -928,6 +932,218 @@ void test_redactor_server_preset_token()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_redactor_server_preset_token);
+
+void test_query_param()
+{
+  assert(QueryParam("/?token=abc", "token") == "abc");
+  assert(QueryParam("/?a=1&token=abc&b=2", "token") == "abc");
+  assert(QueryParam("host:1/?token=abc#frag", "token") == "abc");
+  assert(QueryParam("/?token=", "token") == "");
+  assert(QueryParam("/?token", "token") == "");
+  // A whole parameter name only, and only in the query.
+  assert(!QueryParam("/?notatoken=abc", "token"));
+  assert(!QueryParam("/?token_x=abc", "token"));
+  assert(!QueryParam("/token=abc", "token"));
+  assert(!QueryParam("/?a=token=abc", "token"));
+  assert(!QueryParam("/?a=1#token=abc", "token"));
+  assert(!QueryParam("/", "token"));
+  // Twice is ambiguous, even with the same value.
+  assert(!QueryParam("/?token=abc&token=def", "token"));
+  assert(!QueryParam("/?token=abc&token=abc", "token"));
+}
+REGISTER_TEST(test_query_param);
+
+// The socket takes the token only from a query parameter named exactly
+// "token", once; anything else is closed with 4001.
+void test_redactor_server_token_query()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test token query";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  assert(srv.Start(root.string()));
+
+  // 0 once the connection opens and stays open, else the close code.
+  auto try_path = [&](const std::string &path) -> int {
+    ix::WebSocket client;
+    std::atomic<int> result{-1};
+    client.setUrl("ws://127.0.0.1:" + std::to_string(srv.port) + path);
+    client.disableAutomaticReconnection();
+    client.setOnMessageCallback([&](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Close) result.store(msg->closeInfo.code);
+    });
+    client.start();
+    // An accepted connection gets no close; give a rejection time to arrive.
+    for (int i = 0; i < 50 && result.load() == -1; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // Read before stop(): stopping closes the client too (code 1000).
+    bool open = client.getReadyState() == ix::ReadyState::Open;
+    int code = result.load();
+    client.stop();
+    return code == -1 && open ? 0 : code;
+  };
+
+  const std::string &t = srv.token;
+  assert(try_path("/?token=" + t) == 0);
+  assert(try_path("/?a=1&token=" + t) == 0);
+  assert(try_path("/?notatoken=" + t) == 4001);
+  assert(try_path("/token=" + t) == 4001);
+  assert(try_path("/?token=" + t + "&token=" + t) == 4001);
+  assert(try_path("/?token=" + t + "x") == 4001);
+  assert(try_path("/") == 4001);
+
+  srv.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_token_query);
+
+void test_redactor_server_origin_rules()
+{
+  assert(RedactorServer::IsUsableOrigin("https://ide.example.com"));
+  assert(RedactorServer::IsUsableOrigin("http://127.0.0.1:8000"));
+  assert(RedactorServer::IsUsableOrigin("https://IDE.Example.com/"));
+  assert(RedactorServer::IsUsableOrigin("http://[::1]:8000"));
+  assert(!RedactorServer::IsUsableOrigin("ide.example.com"));
+  assert(!RedactorServer::IsUsableOrigin("https://ide.example.com/app"));
+  assert(!RedactorServer::IsUsableOrigin("ws://ide.example.com"));
+  assert(!RedactorServer::IsUsableOrigin("https://ide.example.com:port"));
+  assert(!RedactorServer::IsUsableOrigin("https://"));
+  assert(!RedactorServer::IsUsableOrigin("null"));
+
+  RedactorServer srv;
+  // Not a browser: no header, or ixwebsocket's own ws:// origin.
+  assert(srv.OriginAllowed(std::nullopt));
+  assert(srv.OriginAllowed("ws://203.0.113.5:9000"));
+  assert(srv.OriginAllowed("wss://ide.example.com"));
+  // Default: pages served from this machine only.
+  assert(srv.OriginAllowed("http://127.0.0.1:8000"));
+  assert(srv.OriginAllowed("http://localhost:8000"));
+  assert(srv.OriginAllowed("https://LOCALHOST"));
+  assert(srv.OriginAllowed("http://[::1]:8000"));
+  assert(!srv.OriginAllowed("https://evil.example"));
+  assert(!srv.OriginAllowed("http://127.0.0.1.evil.example"));
+  assert(!srv.OriginAllowed("http://localhost.evil.example:8000"));
+  assert(!srv.OriginAllowed("null"));
+  assert(!srv.OriginAllowed("file://"));
+  assert(!srv.OriginAllowed("chrome-extension://abcdef"));
+  assert(!srv.OriginAllowed(""));
+  // A list replaces the default.
+  srv.allowed_origins = {"https://ide.example.com"};
+  assert(srv.OriginAllowed("https://ide.example.com"));
+  assert(srv.OriginAllowed("https://IDE.example.com/"));
+  assert(!srv.OriginAllowed("https://ide.example.com:8443"));
+  assert(!srv.OriginAllowed("http://ide.example.com"));
+  assert(!srv.OriginAllowed("http://127.0.0.1:8000"));
+  assert(srv.OriginAllowed("ws://127.0.0.1:9000"));
+}
+REGISTER_TEST(test_redactor_server_origin_rules);
+
+// Over a real socket: a page from another site is closed with 4003 before
+// the token is looked at; a page from this machine and a native client get in.
+void test_redactor_server_origin_socket()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test origin";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  // 0 once the connection opens and stays open, else the close code.
+  auto try_origin = [](RedactorServer &srv, const char *origin) -> int {
+    ix::WebSocket client;
+    std::atomic<int> result{-1};
+    client.setUrl("ws://127.0.0.1:" + std::to_string(srv.port) + "/?token=" + srv.token);
+    if (origin) client.setExtraHeaders({{"Origin", origin}});
+    client.disableAutomaticReconnection();
+    client.setOnMessageCallback([&](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Close) result.store(msg->closeInfo.code);
+    });
+    client.start();
+    for (int i = 0; i < 50 && result.load() == -1; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // Read before stop(): stopping closes the client too (code 1000).
+    bool open = client.getReadyState() == ix::ReadyState::Open;
+    int code = result.load();
+    client.stop();
+    return code == -1 && open ? 0 : code;
+  };
+
+  {
+    RedactorServer srv;
+    assert(srv.Start(root.string()));
+    assert(try_origin(srv, nullptr) == 0);  // ixwebsocket's ws:// origin
+    assert(try_origin(srv, "http://127.0.0.1:8000") == 0);
+    assert(try_origin(srv, "https://evil.example") == 4003);
+    assert(try_origin(srv, "null") == 4003);
+    srv.Stop();
+  }
+  {
+    RedactorServer srv;
+    srv.allowed_origins = {"https://ide.example.com"};
+    assert(srv.Start(root.string()));
+    assert(try_origin(srv, "https://ide.example.com") == 0);
+    assert(try_origin(srv, "http://127.0.0.1:8000") == 4003);
+    srv.Stop();
+  }
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_origin_socket);
+
+#ifndef _WIN32
+// Frames that arrive with a rejected handshake (wrong token, or a page from
+// another site) must never reach a handler: no file is written, by JSON-RPC
+// or by the binary write frame, and no answer is sent.
+void test_redactor_server_preauth_frames_ignored()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test preauth";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  assert(srv.Start(root.string()));
+
+  auto frames = [](const std::string &name) {
+    std::string rpc = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"fs.writeFile\",\"params\":{\"path\":\"" +
+                      name + "-rpc.txt\",\"content\":\"aGk=\"}}";
+    std::string bin_name = name + "-bin.txt";
+    std::string bin;
+    bin += (char)0x02;
+    bin += (char)0; bin += (char)0; bin += (char)0; bin += (char)bin_name.size();
+    bin += bin_name + "hi";
+    return ClientFrame(0x1, rpc) + ClientFrame(0x2, bin);
+  };
+
+  std::string wrong = SendPipelined(srv.port, "/?token=" + srv.token + "x", {}, frames("wrong"));
+  std::string none = SendPipelined(srv.port, "/", {}, frames("none"));
+  std::string evil = SendPipelined(srv.port, "/?token=" + srv.token, {{"Origin", "https://evil.example"}}, frames("evil"));
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+  for (const char *name : {"wrong", "none", "evil"}) {
+    assert(!fs::exists(root / (std::string(name) + "-rpc.txt")));
+    assert(!fs::exists(root / (std::string(name) + "-bin.txt")));
+  }
+  for (const std::string *got : {&wrong, &none, &evil}) {
+    assert(got->find("\"id\":7") == std::string::npos);
+  }
+
+  // The same frames with the right token do run: the test can see a write.
+  SendPipelined(srv.port, "/?token=" + srv.token, {}, frames("ok"));
+  bool written = false;
+  for (int i = 0; i < 50 && !written; i++) {
+    written = fs::exists(root / "ok-rpc.txt") && fs::exists(root / "ok-bin.txt");
+    if (!written) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(written);
+
+  srv.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_preauth_frames_ignored);
+#endif
 
 void test_redactor_server_health()
 {

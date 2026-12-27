@@ -205,6 +205,25 @@ struct RedactorServer
   // a random one). nullopt, with error set, when one was given and can't be
   // used; the caller should then refuse to start, not fall back to random.
   static auto PresetToken(const std::string &token_file, std::string &error) -> std::optional<std::string>;
+  // Browser pages that may open the socket, by origin ("https://ide.example.com").
+  // A browser lets any web page open a WebSocket to 127.0.0.1, and sends the
+  // page's origin with it; this keeps pages from other sites out even before
+  // the token is checked. Empty: only pages served from this machine (http or
+  // https on 127.0.0.1, localhost or [::1], any port), which covers
+  // scripts/serve_web.py. Set before Start, from --allow-origin or
+  // $REDACTOR_SERVER_ALLOWED_ORIGINS (comma-separated).
+  std::vector<std::string> allowed_origins;
+  static constexpr const char *kAllowedOriginsEnv = "REDACTOR_SERVER_ALLOWED_ORIGINS";
+  // An origin a deployment may list: http:// or https://, a host, an optional
+  // :port, nothing after it (a trailing "/" is tolerated).
+  static bool IsUsableOrigin(std::string_view origin);
+  // Whether a connection whose Origin header is origin (nullopt: none) may go
+  // on to the token check. No header, or a ws:// or wss:// one (ixwebsocket,
+  // the native --connect client, adds that), means a client that isn't a
+  // browser: it could send any header, so the token alone decides. Anything
+  // else is a browser page and must match allowed_origins (or, with none
+  // listed, be served from this machine). "null" never matches.
+  bool OriginAllowed(std::optional<std::string_view> origin) const;
   // What a plain HTTP GET on the server's port answers: 200 for /health
   // while the server runs, 404 for anything else. No token: it says nothing
   // about the workspace. Returns the status, the body through body_out.
@@ -234,11 +253,16 @@ struct RedactorServer
 
   // Resolves a client-supplied path against workspace_dir and confirms the
   // result doesn't escape it (.. traversal, symlink escape, or an absolute
-  // path outside the root). Returns nullopt to reject. v1 has one trusted
-  // local user, so this isn't a security boundary yet — it's the seam the
-  // later per-user sandbox (doc §6) enforces against, kept in place from
-  // the start so the API/path shape doesn't change when that lands.
+  // path outside the root). Returns nullopt to reject. For paths handed on
+  // to other processes by name (language servers, debuggers, a terminal's
+  // folder), which open them later themselves. What the server reads and
+  // writes itself goes through WorkspaceFs instead, where a symlink swapped
+  // after the check can't lead out.
   auto ResolveWorkspacePath(const std::string &requested_path) const -> std::optional<std::string>;
+  // The same for an entry to create, rename or remove: only its folder's
+  // symlinks are resolved, so a symlink means itself and not its target.
+  // nullopt for the workspace root too, which stays where it is.
+  auto ResolveWorkspaceEntry(const std::string &requested_path) const -> std::optional<std::string>;
 
 private:
   struct Route;
@@ -256,6 +280,10 @@ private:
   cJSON *FsReadFile(cJSON *params, cJSON *&error_out);
   cJSON *FsWriteFile(cJSON *params, cJSON *&error_out);
   cJSON *FsStat(cJSON *params, cJSON *&error_out);
+  cJSON *FsCreateDir(cJSON *params, cJSON *&error_out);
+  cJSON *FsRename(cJSON *params, cJSON *&error_out);
+  cJSON *FsCopy(cJSON *params, cJSON *&error_out);
+  cJSON *FsRemove(cJSON *params, cJSON *&error_out);
 
   cJSON *GitStatus(cJSON *params, cJSON *&error_out);
   cJSON *GitDiff(cJSON *params, cJSON *&error_out);

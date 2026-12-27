@@ -56,6 +56,8 @@ To keep the token out of the environment, mount it as a file and name it:
 | `--workspace=<dir>` | The folder clients see. |
 | `--token-file=<path>` | Take the token from the first line of this file. |
 | `REDACTOR_SERVER_TOKEN` | Take the token from the environment (the file wins if both are set). |
+| `--allow-origin=<origin>` | A browser page that may connect, such as `https://ide.example.com`. Repeat it for several. Without it, only pages served from the same machine (`127.0.0.1`, `localhost`, `[::1]`) may connect. |
+| `REDACTOR_SERVER_ALLOWED_ORIGINS` | The same list, comma-separated (`--allow-origin` wins if both are set). |
 
 A token that is too short, or can't be read, stops the server from starting.
 With no token given it makes a random one and writes it to
@@ -84,6 +86,9 @@ adds TLS in front of it. Two things to know when configuring one:
 - The client always connects to `/?token=...` on the address it is given, so
   the proxy has to pick WebSocket requests by their `Upgrade` header, not by
   a path of their own.
+- Once the page is served from its own address, list that address with
+  `--allow-origin` (for example `--allow-origin=https://ide.example.com`).
+  Otherwise the server turns the page away with close code 4003.
 - The page with threads has to be served with
   `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`, over HTTPS (or from

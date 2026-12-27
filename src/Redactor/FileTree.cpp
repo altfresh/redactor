@@ -234,8 +234,7 @@ static auto _NameError(const std::filesystem::path &dir, std::string_view name) 
   if (n.empty() || n == "." || n == ".." || std::filesystem::path(n).filename().string() != n) {
     return "\"" + n + "\" isn't a valid name";
   }
-  std::error_code ec;
-  if (std::filesystem::exists(dir / n, ec)) {
+  if (FS::Exists((dir / n).string())) {
     return n + " already exists";
   }
   return "";
@@ -274,9 +273,8 @@ auto FileTree::NewFolder(std::string_view dir, std::string_view name) -> OpResul
     return {.error = error};
   }
   std::filesystem::path path = to_dir / name;
-  std::error_code ec;
-  if (!std::filesystem::create_directory(path, ec) || ec) {
-    return {.error = ec ? ec.message() : ("Could not create " + path.string())};
+  if (std::string error = FS::CreateDir(path.string()); !error.empty()) {
+    return {.error = error};
   }
   return {.path = path.string()};
 }
@@ -291,10 +289,8 @@ auto FileTree::Rename(std::string_view path, std::string_view new_name) -> OpRes
     return {.error = error};  // rename() would silently replace an existing one
   }
   std::filesystem::path to = from.parent_path() / new_name;
-  std::error_code ec;
-  std::filesystem::rename(from, to, ec);
-  if (ec) {
-    return {.error = ec.message()};
+  if (std::string error = FS::Rename(from.string(), to.string()); !error.empty()) {
+    return {.error = error};
   }
   return {.path = to.string()};
 }
@@ -303,9 +299,7 @@ auto FileTree::Copy(std::string_view src, std::string_view dst_dir) -> OpResult
 {
   std::filesystem::path from = _Normalize(src);
   std::filesystem::path to_dir = _Normalize(dst_dir);
-  std::error_code ec;
-  bool from_exists = std::filesystem::exists(from, ec) || std::filesystem::is_symlink(std::filesystem::symlink_status(from, ec));
-  if (!from_exists) {
+  if (!FS::Exists(from.string())) {
     return {.error = from.filename().string() + " no longer exists"};
   }
   if (_IsWithin(to_dir, from)) {
@@ -315,26 +309,23 @@ auto FileTree::Copy(std::string_view src, std::string_view dst_dir) -> OpResult
     return {.error = error};
   }
   std::filesystem::path to = to_dir / from.filename();
-  std::filesystem::copy(from, to, std::filesystem::copy_options::recursive, ec);
-  if (ec) {
-    return {.error = ec.message()};
+  if (std::string error = FS::Copy(from.string(), to.string()); !error.empty()) {
+    return {.error = error};
   }
   return {.path = to.string()};
 }
 
 auto FileTree::CanMove(std::string_view src, std::string_view dst_dir) -> bool
 {
-  std::error_code ec;
   std::filesystem::path from = _Normalize(src);
   std::filesystem::path to_dir = _Normalize(dst_dir);
-  bool from_exists = std::filesystem::exists(from, ec) || std::filesystem::is_symlink(std::filesystem::symlink_status(from, ec));
-  if (!from_exists || !std::filesystem::is_directory(to_dir, ec)) return false;
   if (to_dir == from.parent_path()) return false;
 
   if (_IsWithin(to_dir, from)) return false;  // into itself or one of its subfolders
 
-  // rename() would silently replace an existing file of the same name.
-  return !std::filesystem::exists(to_dir / from.filename(), ec);
+  // What only the filesystem knows comes last: it may be across a network.
+  return FS::Exists(from.string()) && FS::IsDir(to_dir.string())
+      && !FS::Exists((to_dir / from.filename()).string());
 }
 
 auto FileTree::Move(std::string_view src, std::string_view dst_dir) -> OpResult
@@ -344,20 +335,13 @@ auto FileTree::Move(std::string_view src, std::string_view dst_dir) -> OpResult
     return {.error = "Couldn't move " + from.filename().string() + " to " + std::string(dst_dir)};
   }
   std::filesystem::path to = _Normalize(dst_dir) / from.filename();
-  std::error_code ec;
-  std::filesystem::rename(from, to, ec);
-  if (ec) {
-    return {.error = ec.message()};
+  if (std::string error = FS::Rename(from.string(), to.string()); !error.empty()) {
+    return {.error = error};
   }
   return {.path = to.string()};
 }
 
 auto FileTree::Remove(std::string_view path) -> OpResult
 {
-  std::error_code ec;
-  std::filesystem::remove_all(_Normalize(path), ec);
-  if (ec) {
-    return {.error = ec.message()};
-  }
-  return {};
+  return {.error = FS::Remove(_Normalize(path).string())};
 }

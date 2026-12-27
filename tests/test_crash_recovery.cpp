@@ -124,6 +124,45 @@ void test_fs_write_error_handling()
 }
 REGISTER_TEST(test_fs_write_error_handling);
 
+// Lockfiles that hold an auth token go through WritePrivateFile and
+// CreatePrivateDir: other users on the machine must not be able to read them.
+void test_fs_private_file_and_dir()
+{
+#ifndef _WIN32
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor_fs_private_test";
+  fs::remove_all(root);
+  fs::path dir = root / "server";
+  fs::create_directories(dir);
+  fs::permissions(dir, fs::perms(0755), fs::perm_options::replace);
+
+  // An existing world-readable folder is narrowed to its owner.
+  assert(FS::Local::CreatePrivateDir(dir.string()));
+  assert((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all);
+
+  // A new file, and an existing 0644 one being replaced, both end up 0600.
+  std::string token = "{\"authToken\":\"secret\"}";
+  std::span<const U8> span((const U8 *)token.data(), token.size());
+  fs::path lock = dir / "1234.lock";
+  assert(FS::Local::WritePrivateFile(lock.string(), span));
+  auto owner_rw = fs::perms::owner_read | fs::perms::owner_write;
+  assert((fs::status(lock).permissions() & fs::perms::all) == owner_rw);
+  assert(FS::ReadRawFileString(lock.string()) == token);
+
+  fs::permissions(lock, fs::perms(0644), fs::perm_options::replace);
+  assert(FS::Local::WritePrivateFile(lock.string(), span));
+  assert((fs::status(lock).permissions() & fs::perms::all) == owner_rw);
+
+  // No temporary files are left beside it.
+  int entries = 0;
+  for (auto &e : fs::directory_iterator(dir)) { (void)e; entries++; }
+  assert(entries == 1);
+
+  fs::remove_all(root);
+#endif
+}
+REGISTER_TEST(test_fs_private_file_and_dir);
+
 void test_crash_recovery_disk_change_detection()
 {
   namespace fs = std::filesystem;

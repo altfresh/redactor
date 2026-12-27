@@ -13,6 +13,7 @@
 #include <io.h>
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -35,6 +36,69 @@ static bool SyncFile(FILE *f)
 #else
   return fsync(fileno(f)) == 0;
 #endif
+}
+
+static auto CopyLocal(std::string_view from, std::string_view to, std::filesystem::copy_options links) -> std::string
+{
+  namespace fs = std::filesystem;
+  if (!Local::Exists(from)) return GetFileName(from) + " no longer exists";
+  if (Local::Exists(to)) return GetFileName(to) + " already exists";
+  // Copying a folder into itself would never end.
+  fs::path rel = fs::path(to).lexically_normal().lexically_relative(fs::path(from).lexically_normal());
+  if (!rel.empty() && *rel.begin() != "..") return "Can't copy a folder into itself";
+  std::error_code ec;
+  fs::copy(from, to, fs::copy_options::recursive | links, ec);
+  return ec ? ec.message() : "";
+}
+
+// Atomic: the content goes to a temporary file beside the target, is
+// flushed and synced, and only then renamed over it. Any failure removes the
+// temporary file and leaves the target as it was. owner_only creates the file
+// readable and writable by its owner alone (0600) from the start, for files
+// that hold a secret; otherwise the existing file's permissions are kept.
+static bool AtomicWrite(std::string_view path, std::span<const U8> span, bool owner_only)
+{
+  namespace fs = std::filesystem;
+  static std::atomic<unsigned> s_counter{0};
+  std::error_code ec;
+  // Write through a symlink, not over it.
+  fs::path target = fs::weakly_canonical(fs::path(std::string(path)), ec);
+  if (ec) target = fs::path(std::string(path));
+  if (target.filename().empty()) return false;
+
+  fs::path tmp = target.parent_path() / ("." + target.filename().string() + ".tmp" +
+                                          std::to_string(CurrentProcessId()) + "-" +
+                                          std::to_string(s_counter.fetch_add(1)));
+  FILE *f = nullptr;
+#ifndef _WIN32
+  if (owner_only) {
+    // Not fopen then chmod: another user could open the file in between.
+    int fd = ::open(tmp.string().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+      f = fdopen(fd, "wb");
+      if (!f) ::close(fd);
+    }
+  } else
+#endif
+  {
+    f = fopen(tmp.string().c_str(), "wb");
+  }
+  if (!f) return false;
+
+  bool ok = span.empty() || fwrite(span.data(), 1, span.size(), f) == span.size();
+  ok = ok && fflush(f) == 0;
+  ok = ok && SyncFile(f);
+  ok = (fclose(f) == 0) && ok;
+  if (ok) {
+    // Keep the existing file's permissions where possible.
+    std::error_code perm_ec;
+    fs::file_status st = fs::status(target, perm_ec);
+    if (!owner_only && !perm_ec && fs::is_regular_file(st)) fs::permissions(tmp, st.permissions(), perm_ec);
+    fs::rename(tmp, target, ec);
+    ok = !ec;
+  }
+  if (!ok) fs::remove(tmp, ec);
+  return ok;
 }
 
 struct LocalVFS : public IVFS
@@ -157,37 +221,7 @@ struct LocalVFS : public IVFS
 
   bool WriteRawFile(std::string_view path, std::span<const U8> span) override
   {
-    // Atomic: the content goes to a temporary file beside the target, is
-    // flushed and synced, and only then renamed over it. Any failure removes
-    // the temporary file and leaves the target as it was.
-    namespace fs = std::filesystem;
-    static std::atomic<unsigned> s_counter{0};
-    std::error_code ec;
-    // Write through a symlink, not over it.
-    fs::path target = fs::weakly_canonical(fs::path(std::string(path)), ec);
-    if (ec) target = fs::path(std::string(path));
-    if (target.filename().empty()) return false;
-
-    fs::path tmp = target.parent_path() / ("." + target.filename().string() + ".tmp" +
-                                            std::to_string(CurrentProcessId()) + "-" +
-                                            std::to_string(s_counter.fetch_add(1)));
-    FILE *f = fopen(tmp.string().c_str(), "wb");
-    if (!f) return false;
-
-    bool ok = span.empty() || fwrite(span.data(), 1, span.size(), f) == span.size();
-    ok = ok && fflush(f) == 0;
-    ok = ok && SyncFile(f);
-    ok = (fclose(f) == 0) && ok;
-    if (ok) {
-      // Keep the existing file's permissions where possible.
-      std::error_code perm_ec;
-      fs::file_status st = fs::status(target, perm_ec);
-      if (!perm_ec && fs::is_regular_file(st)) fs::permissions(tmp, st.permissions(), perm_ec);
-      fs::rename(tmp, target, ec);
-      ok = !ec;
-    }
-    if (!ok) fs::remove(tmp, ec);
-    return ok;
+    return AtomicWrite(path, span, false);
   }
 
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> override
@@ -212,6 +246,39 @@ struct LocalVFS : public IVFS
       return ec ? absolute.lexically_normal() : resolved;
     };
     return resolve(a) == resolve(b);
+  }
+
+  bool Exists(std::string_view path) override
+  {
+    std::error_code ec;
+    return std::filesystem::exists(std::filesystem::symlink_status(path, ec));
+  }
+
+  auto CreateDir(std::string_view path) -> std::string override
+  {
+    std::error_code ec;
+    if (std::filesystem::create_directory(path, ec)) return "";
+    return ec ? ec.message() : GetFileName(path) + " already exists";
+  }
+
+  auto Rename(std::string_view from, std::string_view to) -> std::string override
+  {
+    if (this->Exists(to)) return GetFileName(to) + " already exists";
+    std::error_code ec;
+    std::filesystem::rename(from, to, ec);
+    return ec ? ec.message() : "";
+  }
+
+  auto Copy(std::string_view from, std::string_view to) -> std::string override
+  {
+    return CopyLocal(from, to, std::filesystem::copy_options::none);
+  }
+
+  auto Remove(std::string_view path) -> std::string override
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+    return ec ? ec.message() : "";
   }
 };
 
@@ -264,8 +331,27 @@ namespace Local
   auto ReadFileRange(std::string_view path, U64 offset, U64 length) -> std::optional<std::vector<U8>> { return s_local_vfs.ReadFileRange(path, offset, length); }
   auto GetFileSize(std::string_view path) -> std::optional<U64> { return s_local_vfs.GetFileSize(path); }
   bool WriteRawFile(std::string_view path, std::span<const U8> data) { return s_local_vfs.WriteRawFile(path, data); }
+  bool WritePrivateFile(std::string_view path, std::span<const U8> data) { return AtomicWrite(path, data, true); }
+  bool CreatePrivateDir(std::string_view path)
+  {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(std::string(path)), ec);
+    if (ec) return false;
+#ifndef _WIN32
+    std::filesystem::permissions(std::filesystem::path(std::string(path)), std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace, ec);
+    if (ec) return false;
+#endif
+    return true;
+  }
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> { return s_local_vfs.GetFileModTime(path); }
   bool SamePath(std::string_view a, std::string_view b) { return s_local_vfs.SamePath(a, b); }
+  bool Exists(std::string_view path) { return s_local_vfs.Exists(path); }
+  auto CreateDir(std::string_view path) -> std::string { return s_local_vfs.CreateDir(path); }
+  auto Rename(std::string_view from, std::string_view to) -> std::string { return s_local_vfs.Rename(from, to); }
+  auto Copy(std::string_view from, std::string_view to) -> std::string { return s_local_vfs.Copy(from, to); }
+  auto CopyKeepingLinks(std::string_view from, std::string_view to) -> std::string { return CopyLocal(from, to, std::filesystem::copy_options::copy_symlinks); }
+  auto Remove(std::string_view path) -> std::string { return s_local_vfs.Remove(path); }
 }
 
 auto ResolveVirtualPath(std::filesystem::path path) -> std::string
@@ -317,6 +403,31 @@ auto GetFileSize(std::string_view path) -> std::optional<U64>
 bool WriteRawFile(std::string_view path, std::span<const U8> span)
 {
   return GetBackend()->WriteRawFile(path, span);
+}
+
+bool Exists(std::string_view path)
+{
+  return GetBackend()->Exists(path);
+}
+
+auto CreateDir(std::string_view path) -> std::string
+{
+  return GetBackend()->CreateDir(path);
+}
+
+auto Rename(std::string_view from, std::string_view to) -> std::string
+{
+  return GetBackend()->Rename(from, to);
+}
+
+auto Copy(std::string_view from, std::string_view to) -> std::string
+{
+  return GetBackend()->Copy(from, to);
+}
+
+auto Remove(std::string_view path) -> std::string
+{
+  return GetBackend()->Remove(path);
 }
 
 auto GetFileName(std::string_view path) -> std::string

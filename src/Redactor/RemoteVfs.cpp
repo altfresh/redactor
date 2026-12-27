@@ -197,6 +197,66 @@ bool RemoteVfs::SamePath(std::string_view a, std::string_view b)
   return NormalizeRemotePath(a) == NormalizeRemotePath(b);
 }
 
+bool RemoteVfs::Exists(std::string_view path)
+{
+  if (IsLocalPath(path)) return FS::Local::Exists(path);
+  if (!client) return false;
+  std::string norm = NormalizeRemotePath(path);
+  return norm == "." || client->FsExists(norm);
+}
+
+static const char *const kNoServer = "Not connected to the server";
+static const char *const kAcrossMachines = "Can't do that between this machine and the server";
+
+auto RemoteVfs::CreateDir(std::string_view path) -> std::string
+{
+  if (IsLocalPath(path)) return FS::Local::CreateDir(path);
+  if (!client) return kNoServer;
+  return client->FsCreateDir(NormalizeRemotePath(path));
+}
+
+auto RemoteVfs::Rename(std::string_view from, std::string_view to) -> std::string
+{
+  if (IsLocalPath(from) != IsLocalPath(to)) return kAcrossMachines;
+  if (IsLocalPath(from)) return FS::Local::Rename(from, to);
+  if (!client) return kNoServer;
+  std::string norm_from = NormalizeRemotePath(from), norm_to = NormalizeRemotePath(to);
+  std::string error = client->FsRename(norm_from, norm_to);
+  // Even after an error: it may have happened without the answer arriving.
+  ForgetTree(norm_from);
+  ForgetTree(norm_to);
+  return error;
+}
+
+auto RemoteVfs::Copy(std::string_view from, std::string_view to) -> std::string
+{
+  if (IsLocalPath(from) != IsLocalPath(to)) return kAcrossMachines;
+  if (IsLocalPath(from)) return FS::Local::Copy(from, to);
+  if (!client) return kNoServer;
+  std::string norm_to = NormalizeRemotePath(to);
+  std::string error = client->FsCopy(NormalizeRemotePath(from), norm_to);
+  ForgetTree(norm_to);
+  return error;
+}
+
+auto RemoteVfs::Remove(std::string_view path) -> std::string
+{
+  if (IsLocalPath(path)) return FS::Local::Remove(path);
+  if (!client) return kNoServer;
+  std::string norm = NormalizeRemotePath(path);
+  std::string error = client->FsRemove(norm);
+  ForgetTree(norm);
+  return error;
+}
+
+void RemoteVfs::ForgetTree(const std::string &norm)
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  std::erase_if(cache, [&](const auto &item) {
+    return item.first == norm || item.first.starts_with(norm + "/");
+  });
+}
+
 void RemoteVfs::InvalidateCache(std::string_view path)
 {
   std::string norm = NormalizeRemotePath(path);

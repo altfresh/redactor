@@ -73,7 +73,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     if (ui.IsHovered() && window.file_tree_drag.is_dragging) {
       window.file_tree_drag.over_row = true;
       std::string target = is_dir ? path : std::filesystem::path(path).parent_path().string();
-      if (FileTree::CanMove(window.file_tree_drag.drag_path, target)) {
+      if (window.file_tree_drag.CanDropOn(target)) {
         window.file_tree_drag.drop_target = target;
       }
     }

@@ -2071,3 +2071,58 @@ void test_overlay_segments()
   }
 }
 REGISTER_TEST(test_overlay_segments);
+
+#if !defined(_WIN32)
+// A server's Content-Length is its own to choose, so it's capped: one that
+// names 10^11 bytes, a negative or non-numeric length, or a header that never
+// ends is stopped and reported as exited, instead of the editor allocating
+// what it named (a bad_alloc would end the editor) or waiting forever. A big
+// but real message still comes through whole, and so do the ones before a
+// bad one.
+static void _ExpectServerStopped(const char *script)
+{
+  JsonRpc rpc(RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"sh", "-c", script}));
+  for (int i = 0; i < 500 && !rpc.HasExited(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (!rpc.HasExited()) fprintf(stderr, "still running: %s\n", script);
+  assert(rpc.HasExited());
+  assert(rpc.ExitCode() == -1);  // stopped by us, not its own exit (it sleeps)
+}
+
+void test_json_rpc_caps_content_length()
+{
+  _ExpectServerStopped("printf 'Content-Length: 99999999999\\r\\n\\r\\n'; sleep 30");
+  _ExpectServerStopped("printf 'Content-Length: 268435457\\r\\n\\r\\n'; sleep 30");
+  _ExpectServerStopped("printf 'Content-Length: -1\\r\\n\\r\\n'; sleep 30");
+  _ExpectServerStopped("printf 'Content-Length: 12abc\\r\\n\\r\\n'; sleep 30");
+  _ExpectServerStopped("printf 'Content-Type: x\\r\\n\\r\\n'; sleep 30");
+  _ExpectServerStopped("head -c 70000 /dev/zero | tr '\\0' 'a'; sleep 30");
+
+  // 3 MiB of JSON after a good message, then a bad one: both good ones arrive.
+  const char *script =
+    "a='{\"jsonrpc\":\"2.0\",\"method\":\"a\",\"params\":{}}';"
+    "printf 'Content-Length: %d\\r\\n\\r\\n%s' ${#a} \"$a\";"
+    "body=$(head -c 3145728 /dev/zero | tr '\\0' 'x');"
+    "msg=\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"b\\\",\\\"params\\\":{\\\"s\\\":\\\"$body\\\"}}\";"
+    "printf 'Content-Length: %d\\r\\n\\r\\n%s' ${#msg} \"$msg\";"
+    "printf 'Content-Length: 99999999999\\r\\n\\r\\n'; sleep 30";
+  JsonRpc rpc(RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"sh", "-c", script}));
+  std::vector<std::string> methods;
+  size_t big = 0;
+  for (int i = 0; i < 1000 && methods.size() < 2; i++) {
+    JsonRpcMsg msg;
+    while (rpc.Recv(msg)) {
+      methods.push_back(msg.method);
+      if (msg.method == "b" && msg.params) {
+        const char *text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(msg.params, "s"));
+        big = text ? strlen(text) : 0;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  assert(methods.size() == 2 && methods[0] == "a" && methods[1] == "b");
+  assert(big == 3145728);
+  for (int i = 0; i < 500 && !rpc.HasExited(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  assert(rpc.HasExited());
+}
+REGISTER_TEST(test_json_rpc_caps_content_length);
+#endif
