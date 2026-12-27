@@ -9,6 +9,8 @@ The plan this belongs to is `docs/internal/cloud-ide-plan.md`. This directory
 covers its second phase: a server that can be deployed. TLS, serving the page
 and the socket from one origin, and several users come later.
 
+For a trusted team on one server, without containers, see `team/README.md`.
+
 ## Build
 
 From the repository root, with the submodules checked out (the image builds

@@ -1,0 +1,52 @@
+# Installed as /etc/caddy/redactor-ide.caddy by cloud/team/team-ide.
+# Each person's site is a file in redactor-ide/ that imports this snippet with
+# their name, their server's port and the hash of their password.
+(redactor_ide) {
+	log {
+		output file /var/log/caddy/redactor-ide.log
+		# The client sends its token in the address (/?token=...).
+		format filter {
+			request>uri query {
+				replace token REDACTED
+			}
+		}
+	}
+
+	# Before the login, so a bare address leads to the page.
+	@bare {
+		path /
+		not header Upgrade websocket
+	}
+	redir @bare /redactor.html
+
+	basic_auth {
+		{args[0]} {args[2]}
+	}
+
+	# The threaded web build only runs on a cross-origin isolated page.
+	header {
+		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Embedder-Policy require-corp
+		Strict-Transport-Security "max-age=31536000"
+		Cache-Control no-cache
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	@ws {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @ws {
+		reverse_proxy 127.0.0.1:{args[1]} {
+			# The server runs as the person; it has no use for the password.
+			header_up -Authorization
+		}
+	}
+	handle {
+		root * /srv/redactor-web
+		encode zstd gzip
+		file_server
+	}
+}
+
+import redactor-ide/*.caddy

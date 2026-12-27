@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Redactor for a team on one server**: `cloud/team/team-ide` gives each person a Linux account, a `redactor --serve` with memory and CPU limits, and a password-protected HTTPS address through Caddy. See `cloud/team/README.md`.
+
 ### Security
 - **Language servers and debuggers can't make the editor allocate what they name**: a message's `Content-Length` is held to 256 MiB, its header to 64 KiB, and memory grows only as bytes arrive. Before, a server that sent `Content-Length: 99999999999` made the editor try to allocate it at once and crash. A server that breaks the framing (too long, negative or not a number) is stopped and shown as exited. Newline-framed agents get the same 256 MiB limit per line.
 - **`redactor --serve` checks the Origin of browser connections**: a web page from another site can no longer open the server's socket through the visitor's browser, even before the token is checked. By default only pages served from this machine (`http(s)://127.0.0.1`, `localhost` or `[::1]`, any port) may connect; `--allow-origin=<origin>` (repeatable, or comma-separated in `REDACTOR_SERVER_ALLOWED_ORIGINS`) lists the origins instead, for a page served from its own domain. Others are closed with 4003. Native clients such as `--connect` are unaffected. A malformed origin stops the start. (#649)
