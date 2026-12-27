@@ -142,7 +142,9 @@ cmd_add() {
   PORT=$(free_port)
   password=$(random 10)
   write_token "$name"
-  echo "PORT=$PORT" > "$USERS/$name.env"
+  # The page is served from their own address; the server refuses browser
+  # connections from any other origin (only this machine's by default).
+  printf 'PORT=%s\nREDACTOR_SERVER_ALLOWED_ORIGINS=https://%s.%s\n' "$PORT" "$name" "$DOMAIN" > "$USERS/$name.env"
   if ! (write_site "$name" "$password"); then
     rm -f "$USERS/$name.env" "$USERS/$name.token"
     die "$name wasn't added (the account and its home are there)"
