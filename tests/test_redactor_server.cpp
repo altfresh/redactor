@@ -20,6 +20,12 @@
 #include <filesystem>
 #include <thread>
 #include <chrono>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 static std::string JsonRpcRequest(int id, const std::string &method, const std::string &params_json = "")
 {
@@ -1090,6 +1096,110 @@ void test_redactor_server_origin_socket()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_redactor_server_origin_socket);
+
+#ifndef _WIN32
+// A client frame for the raw socket below: FIN, the opcode, masked as RFC
+// 6455 requires of a client.
+static std::string ClientFrame(U8 opcode, const std::string &payload)
+{
+  std::string f;
+  f += (char)(0x80 | opcode);
+  if (payload.size() < 126) {
+    f += (char)(0x80 | payload.size());
+  } else {
+    f += (char)(0x80 | 126);
+    f += (char)((payload.size() >> 8) & 0xff);
+    f += (char)(payload.size() & 0xff);
+  }
+  const U8 mask[4] = {0x12, 0x34, 0x56, 0x78};
+  for (U8 m : mask) f += (char)m;
+  for (UZ i = 0; i < payload.size(); i++) f += (char)(payload[i] ^ mask[i % 4]);
+  return f;
+}
+
+// The handshake and frames in one write, as an attacker would pipeline them:
+// the server answers the upgrade, then reads the frames before its close of
+// a rejected connection takes effect. Returns what the server sent back.
+static std::string SendPipelined(int port, const std::string &path, const std::string &origin,
+                                 const std::string &frames)
+{
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  assert(fd >= 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons((uint16_t)port);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  assert(connect(fd, (sockaddr *)&addr, sizeof(addr)) == 0);
+  std::string req = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
+                    "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+  if (!origin.empty()) req += "Origin: " + origin + "\r\n";
+  req += "\r\n" + frames;
+  assert(send(fd, req.data(), req.size(), 0) == (ssize_t)req.size());
+  timeval tv{0, 200 * 1000};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  std::string got;
+  char buf[4096];
+  for (int i = 0; i < 10; i++) {
+    ssize_t n = recv(fd, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    got.append(buf, (UZ)n);
+  }
+  close(fd);
+  return got;
+}
+
+// Frames that arrive with a rejected handshake (wrong token, or a page from
+// another site) must never reach a handler: no file is written, by JSON-RPC
+// or by the binary write frame, and no answer is sent.
+void test_redactor_server_preauth_frames_ignored()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test preauth";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  assert(srv.Start(root.string()));
+
+  auto frames = [](const std::string &name) {
+    std::string rpc = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"fs.writeFile\",\"params\":{\"path\":\"" +
+                      name + "-rpc.txt\",\"content\":\"aGk=\"}}";
+    std::string bin_name = name + "-bin.txt";
+    std::string bin;
+    bin += (char)0x02;
+    bin += (char)0; bin += (char)0; bin += (char)0; bin += (char)bin_name.size();
+    bin += bin_name + "hi";
+    return ClientFrame(0x1, rpc) + ClientFrame(0x2, bin);
+  };
+
+  std::string wrong = SendPipelined(srv.port, "/?token=" + srv.token + "x", "", frames("wrong"));
+  std::string none = SendPipelined(srv.port, "/", "", frames("none"));
+  std::string evil = SendPipelined(srv.port, "/?token=" + srv.token, "https://evil.example", frames("evil"));
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+  for (const char *name : {"wrong", "none", "evil"}) {
+    assert(!fs::exists(root / (std::string(name) + "-rpc.txt")));
+    assert(!fs::exists(root / (std::string(name) + "-bin.txt")));
+  }
+  for (const std::string *got : {&wrong, &none, &evil}) {
+    assert(got->find("\"id\":7") == std::string::npos);
+  }
+
+  // The same frames with the right token do run: the test can see a write.
+  SendPipelined(srv.port, "/?token=" + srv.token, "", frames("ok"));
+  bool written = false;
+  for (int i = 0; i < 50 && !written; i++) {
+    written = fs::exists(root / "ok-rpc.txt") && fs::exists(root / "ok-bin.txt");
+    if (!written) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(written);
+
+  srv.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_preauth_frames_ignored);
+#endif
 
 void test_redactor_server_health()
 {
