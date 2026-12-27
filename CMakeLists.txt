@@ -653,6 +653,7 @@ add_executable(unit_tests
   tests/test_script_parsers.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
+  tests/test_workspace_fs.cpp
   tests/test_sessions.cpp
   tests/test_claude_bridge.cpp
   tests/test_redactor_server.cpp
