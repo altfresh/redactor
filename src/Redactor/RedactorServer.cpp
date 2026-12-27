@@ -485,6 +485,16 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
           this->connections[connection_id] = weak_ws;
         }
       } else if (msg->type == ix::WebSocketMessageType::Message) {
+        // close() on a rejected handshake is asynchronous: frames a client
+        // sent along with the upgrade still arrive here. Only a connection
+        // that passed the checks above is in `connections`; any other
+        // frame is dropped unread.
+        bool accepted;
+        {
+          std::lock_guard<std::mutex> connections_lock(this->mtx);
+          accepted = this->connections.count(connection_id) != 0;
+        }
+        if (!accepted) return;
         if (msg->binary) {
           std::string resp = this->HandleBinary(msg->str);
           if (!resp.empty()) {
