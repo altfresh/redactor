@@ -1,9 +1,11 @@
 #include "ClaudeBridge.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/SameToken.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
+#include <cctype>
 #include <filesystem>
 #include <random>
 #include <sstream>
@@ -71,10 +73,9 @@ void ClaudeBridge::WriteLockFile() {
 #endif
 
   if (!home_dir.empty()) {
+    // The lockfile holds the auth token: only this user may read it.
     std::string dir = home_dir + "/.claude/ide";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    if (!ec) {
+    if (FS::Local::CreatePrivateDir(dir)) {
       lockfile_path = dir + "/" + std::to_string(port) + ".lock";
 
       JsonDocument root(cJSON_CreateObject());
@@ -101,7 +102,7 @@ void ClaudeBridge::WriteLockFile() {
       cJSON_AddStringToObject(root.root, "authToken", this->token.c_str());
 
       if (auto s = JsonPrint(root.root)) {
-        FS::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
+        FS::Local::WritePrivateFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
     }
   }
@@ -161,13 +162,18 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
         Doctor::LogInfo("ClaudeBridge: incoming connection, uri=%s headers=%d",
                          msg->openInfo.uri.c_str(), (int)msg->openInfo.headers.size());
         for (auto &kv : msg->openInfo.headers) {
-          Doctor::LogInfo("ClaudeBridge:   header %s = %s", kv.first.c_str(), kv.second.c_str());
+          // The auth header carries the token: name it, never print it.
+          // Header names are case-insensitive; the map keeps the client's case.
+          std::string name = kv.first;
+          for (char &c : name) c = (char)std::tolower((unsigned char)c);
+          bool secret = name == "x-claude-code-ide-authorization";
+          Doctor::LogInfo("ClaudeBridge:   header %s = %s", kv.first.c_str(),
+                          secret ? "<redacted>" : kv.second.c_str());
         }
         auto it = msg->openInfo.headers.find("x-claude-code-ide-authorization");
         if (it != msg->openInfo.headers.end()) {
-          if (it->second != this->token) {
-            Doctor::LogError("ClaudeBridge: rejecting connection, token mismatch (got=%s want=%s)",
-                              it->second.c_str(), this->token.c_str());
+          if (!SameToken(it->second, this->token)) {
+            Doctor::LogError("ClaudeBridge: rejecting connection, token mismatch");
             ws_conn->close(4001, "Unauthorized token");
             return;
           }
