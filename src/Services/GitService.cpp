@@ -32,8 +32,19 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   (void)repo_root; (void)args; (void)out; (void)capture_stderr;
   return false;
 #else
-  std::vector<std::string> full = {"git", "-C", std::string(repo_root)};
+  // A repository's own config must not make the editor's git run programs.
+  // The editor runs status and diff on every refresh, with no action of the
+  // user's, and a .git/config that came with the folder (an uploaded or
+  // shared workspace, not a clone) can name one: core.fsmonitor runs on
+  // every status; an external diff driver or a textconv filter on every
+  // diff, show, log -p or blame. fsmonitor only makes status faster.
+  std::vector<std::string> full = {"git", "-C", std::string(repo_root), "-c", "core.fsmonitor=false"};
   full.insert(full.end(), args.begin(), args.end());
+  if (!args.empty() && (args[0] == "diff" || args[0] == "show" || args[0] == "log")) {
+    full.insert(full.begin() + 6, {"--no-ext-diff", "--no-textconv"});
+  } else if (!args.empty() && args[0] == "blame") {
+    full.insert(full.begin() + 6, "--no-textconv");
+  }
 
   std::vector<char *> argv;
   for (std::string &arg : full) argv.push_back(arg.data());
