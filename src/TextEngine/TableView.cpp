@@ -531,6 +531,12 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     case SDLK_A:
       if (ctrl) { this->SelectAll(); return true; }
       return false;
+    case SDLK_L:
+      // Ctrl+Shift+L: into the active column's filter (the row shows if it was hidden).
+      if (!ctrl || !shift) return false;
+      this->BeginFilterEdit(this->active_col);
+      this->EnsureVisible(this->active_row, this->active_col);
+      return true;
     case SDLK_C:
       if (ctrl) { SDL_SetClipboardText(this->CopyText(editor).c_str()); return true; }
       return false;
