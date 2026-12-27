@@ -290,6 +290,40 @@ void test_claude_bridge_stop_with_client_connected()
   client.stop();
 }
 REGISTER_TEST(test_claude_bridge_stop_with_client_connected);
+
+// Only a client with the lockfile's token gets in: no auth header (what a
+// browser page would send) and a wrong token are both closed with 4001.
+void test_claude_bridge_rejects_missing_or_wrong_token()
+{
+  MainInbox inbox;
+  ClaudeBridge bridge(&inbox);
+  assert(bridge.Start(std::filesystem::temp_directory_path().string(), 0));
+
+  auto try_connect = [&](const ix::WebSocketHttpHeaders &headers) -> int {
+    ix::WebSocket client;
+    std::atomic<int> close_code{-1};
+    client.setUrl("ws://127.0.0.1:" + std::to_string(bridge.port));
+    client.setExtraHeaders(headers);
+    client.disableAutomaticReconnection();
+    client.setOnMessageCallback([&](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Close) close_code.store(msg->closeInfo.code);
+    });
+    client.start();
+    for (int i = 0; i < 250 && close_code.load() == -1; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    client.stop();
+    return close_code.load();
+  };
+
+  assert(try_connect({}) == 4001);
+  assert(!bridge.HasClient());
+  assert(try_connect({{"x-claude-code-ide-authorization", bridge.token + "x"}}) == 4001);
+  assert(!bridge.HasClient());
+
+  bridge.Stop();
+}
+REGISTER_TEST(test_claude_bridge_rejects_missing_or_wrong_token);
 #endif
 
 #if !defined(REDACTOR_WEB)
