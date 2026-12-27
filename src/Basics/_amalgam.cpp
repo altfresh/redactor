@@ -2,6 +2,7 @@
 #include "ScratchArena.cpp"
 #include "MsgQue.cpp"
 #include "FS.cpp"
+#include "WorkspaceFs.cpp"
 #include "Paths.cpp"
 #include "Base64.cpp"
 #include "CmdBuf.cpp"

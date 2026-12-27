@@ -253,10 +253,11 @@ struct RedactorServer
 
   // Resolves a client-supplied path against workspace_dir and confirms the
   // result doesn't escape it (.. traversal, symlink escape, or an absolute
-  // path outside the root). Returns nullopt to reject. v1 has one trusted
-  // local user, so this isn't a security boundary yet — it's the seam the
-  // later per-user sandbox (doc §6) enforces against, kept in place from
-  // the start so the API/path shape doesn't change when that lands.
+  // path outside the root). Returns nullopt to reject. For paths handed on
+  // to other processes by name (language servers, debuggers, a terminal's
+  // folder), which open them later themselves. What the server reads and
+  // writes itself goes through WorkspaceFs instead, where a symlink swapped
+  // after the check can't lead out.
   auto ResolveWorkspacePath(const std::string &requested_path) const -> std::optional<std::string>;
 
 private:

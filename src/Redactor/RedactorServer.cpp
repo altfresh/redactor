@@ -1,6 +1,7 @@
 #include "RedactorServer.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/WorkspaceFs.hpp"
 #include "Basics/QueryParam.hpp"
 #include "Basics/SameToken.hpp"
 #include "Basics/Base64.hpp"
@@ -57,20 +58,6 @@ static cJSON *MakeError(int code, const std::string &message)
   cJSON_AddNumberToObject(err, "code", code);
   cJSON_AddStringToObject(err, "message", message.c_str());
   return err;
-}
-
-static I64 FileTimeToEpochMillis(fs::file_time_type ft)
-{
-#if (defined(__ANDROID__) && __ANDROID_API__ < 34) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
-  // NDK 26's, Apple's and Emscripten's libc++ have no std::chrono::clock_cast. Estimate the offset
-  // between the file clock and the system clock, and apply it.
-  auto offset = fs::file_time_type::clock::now().time_since_epoch() - std::chrono::system_clock::now().time_since_epoch();
-  auto since_epoch = ft.time_since_epoch() - offset;
-  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(since_epoch).count();
-#else
-  auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
-  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
-#endif
 }
 
 static const char *DapSessionStateToString(DapSessionState s)
@@ -616,18 +603,15 @@ auto RedactorServer::ResolveGitPath(const std::string &requested_path) const -> 
 cJSON *RedactorServer::FsListDir(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path", ".");
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  if (!FS::Local::IsDir(*resolved)) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
-
-  fs::path canon_root = fs::weakly_canonical(fs::path(workspace_dir));
+  if (!WorkspaceFs::Relative(workspace_dir, req_path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  auto listing = WorkspaceFs::ListDir(workspace_dir, req_path);
+  if (!listing) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
   cJSON *entries = cJSON_CreateArray();
-  for (const FS::Entry &e : FS::Local::ListDir(*resolved)) {
+  for (const FS::Entry &e : *listing) {
     cJSON *entry = cJSON_CreateObject();
-    std::string rel = fs::path(e.path).lexically_relative(canon_root).generic_string();
-    cJSON_AddStringToObject(entry, "path", rel.c_str());
+    cJSON_AddStringToObject(entry, "path", e.path.c_str());
     cJSON_AddBoolToObject(entry, "isDir", e.is_dir);
     cJSON_AddBoolToObject(entry, "isSymlink", e.is_symlink);
     cJSON_AddItemToArray(entries, entry);
@@ -640,16 +624,15 @@ cJSON *RedactorServer::FsReadFile(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path");
   if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  if (!WorkspaceFs::Relative(workspace_dir, req_path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   // With "offset" or "length": that piece only, and the file's "size".
   cJSON *offset = cJSON_GetObjectItem(params, "offset");
   cJSON *length = cJSON_GetObjectItem(params, "length");
   bool ranged = (offset && cJSON_IsNumber(offset)) || (length && cJSON_IsNumber(length));
-  std::optional<U64> size = ranged ? FS::Local::GetFileSize(*resolved) : std::nullopt;
-  auto data = !ranged ? FS::Local::ReadRawFile(*resolved)
-            : size ? FS::Local::ReadFileRange(*resolved,
+  std::optional<U64> size = ranged ? WorkspaceFs::FileSize(workspace_dir, req_path) : std::nullopt;
+  auto data = !ranged ? WorkspaceFs::ReadFile(workspace_dir, req_path)
+            : size ? WorkspaceFs::ReadRange(workspace_dir, req_path,
                                               offset && cJSON_IsNumber(offset) ? (U64)offset->valuedouble : 0,
                                               length && cJSON_IsNumber(length) ? (U64)length->valuedouble : *size)
             : std::nullopt;
@@ -668,13 +651,12 @@ cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
   if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
   std::string content_b64 = GetStringParam(params, "content");
 
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  if (!WorkspaceFs::Relative(workspace_dir, req_path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   auto data = Base64::Decode(content_b64);
   if (!data) { error_out = MakeError(-32602, "'content' is not valid base64"); return nullptr; }
 
-  if (!FS::Local::WriteRawFile(*resolved, std::span<const U8>(*data))) {
+  if (!WorkspaceFs::WriteFile(workspace_dir, req_path, std::span<const U8>(*data))) {
     error_out = MakeError(-32603, "Write failed");
     return nullptr;
   }
@@ -688,18 +670,16 @@ cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
 cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path", ".");
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  auto st = WorkspaceFs::StatPath(workspace_dir, req_path);
+  if (!st) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
-  std::error_code ec;
-  bool exists = fs::exists(*resolved, ec) && !ec;
-  cJSON_AddBoolToObject(result, "exists", exists);
-  if (exists) {
-    cJSON_AddBoolToObject(result, "isDir", FS::Local::IsDir(*resolved));
-    cJSON_AddBoolToObject(result, "isSymlink", fs::is_symlink(fs::symlink_status(*resolved, ec)));
-    if (auto mtime = FS::Local::GetFileModTime(*resolved)) {
-      cJSON_AddNumberToObject(result, "mtimeMs", (double)FileTimeToEpochMillis(*mtime));
+  cJSON_AddBoolToObject(result, "exists", st->exists);
+  if (st->exists) {
+    cJSON_AddBoolToObject(result, "isDir", st->is_dir);
+    cJSON_AddBoolToObject(result, "isSymlink", st->is_symlink);
+    if (st->mtime_ms) {
+      cJSON_AddNumberToObject(result, "mtimeMs", (double)*st->mtime_ms);
     } else {
       cJSON_AddNullToObject(result, "mtimeMs");
     }
@@ -1902,8 +1882,7 @@ std::string RedactorServer::HandleBinary(const std::string &raw_binary)
     if (raw_binary.size() >= 5 + path_len) {
       std::string rel_path = raw_binary.substr(5, path_len);
       std::string payload = raw_binary.substr(5 + path_len);
-      auto resolved = ResolveWorkspacePath(rel_path);
-      if (resolved && FS::Local::WriteRawFile(*resolved, std::span<const U8>((const U8*)payload.data(), payload.size()))) {
+      if (WorkspaceFs::WriteFile(workspace_dir, rel_path, std::span<const U8>((const U8*)payload.data(), payload.size()))) {
         return std::string({(char)0x02, (char)0x01});
       }
     }
