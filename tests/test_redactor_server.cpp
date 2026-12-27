@@ -7,6 +7,9 @@
 #include "Basics/FS.hpp"
 #include "cJSON.h"
 #include <ixwebsocket/IXHttpClient.h>
+#include <ixwebsocket/IXWebSocket.h>
+#include "Basics/QueryParam.hpp"
+#include <atomic>
 #include <cassert>
 #include <cstdlib>
 #include <string>
@@ -928,6 +931,73 @@ void test_redactor_server_preset_token()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_redactor_server_preset_token);
+
+void test_query_param()
+{
+  assert(QueryParam("/?token=abc", "token") == "abc");
+  assert(QueryParam("/?a=1&token=abc&b=2", "token") == "abc");
+  assert(QueryParam("host:1/?token=abc#frag", "token") == "abc");
+  assert(QueryParam("/?token=", "token") == "");
+  assert(QueryParam("/?token", "token") == "");
+  // A whole parameter name only, and only in the query.
+  assert(!QueryParam("/?notatoken=abc", "token"));
+  assert(!QueryParam("/?token_x=abc", "token"));
+  assert(!QueryParam("/token=abc", "token"));
+  assert(!QueryParam("/?a=token=abc", "token"));
+  assert(!QueryParam("/?a=1#token=abc", "token"));
+  assert(!QueryParam("/", "token"));
+  // Twice is ambiguous, even with the same value.
+  assert(!QueryParam("/?token=abc&token=def", "token"));
+  assert(!QueryParam("/?token=abc&token=abc", "token"));
+}
+REGISTER_TEST(test_query_param);
+
+// The socket takes the token only from a query parameter named exactly
+// "token", once; anything else is closed with 4001.
+void test_redactor_server_token_query()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test token query";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  assert(srv.Start(root.string()));
+
+  // 0 once the connection opens and stays open, else the close code.
+  auto try_path = [&](const std::string &path) -> int {
+    ix::WebSocket client;
+    std::atomic<int> result{-1};
+    client.setUrl("ws://127.0.0.1:" + std::to_string(srv.port) + path);
+    client.disableAutomaticReconnection();
+    client.setOnMessageCallback([&](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Close) result.store(msg->closeInfo.code);
+    });
+    client.start();
+    // An accepted connection gets no close; give a rejection time to arrive.
+    for (int i = 0; i < 50 && result.load() == -1; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // Read before stop(): stopping closes the client too (code 1000).
+    bool open = client.getReadyState() == ix::ReadyState::Open;
+    int code = result.load();
+    client.stop();
+    return code == -1 && open ? 0 : code;
+  };
+
+  const std::string &t = srv.token;
+  assert(try_path("/?token=" + t) == 0);
+  assert(try_path("/?a=1&token=" + t) == 0);
+  assert(try_path("/?notatoken=" + t) == 4001);
+  assert(try_path("/token=" + t) == 4001);
+  assert(try_path("/?token=" + t + "&token=" + t) == 4001);
+  assert(try_path("/?token=" + t + "x") == 4001);
+  assert(try_path("/") == 4001);
+
+  srv.Stop();
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_token_query);
 
 void test_redactor_server_health()
 {

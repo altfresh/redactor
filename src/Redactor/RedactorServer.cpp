@@ -1,6 +1,7 @@
 #include "RedactorServer.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/QueryParam.hpp"
 #include "Basics/Base64.hpp"
 #include "Services/GitService.hpp"
 #include "LSP/LspClient.hpp"
@@ -403,15 +404,9 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
         // A browser WebSocket can't set arbitrary request headers, so the
         // token rides in the URL instead (sourced from the lockfile by the
         // client, e.g. ws://127.0.0.1:<port>/?token=...).
-        std::string uri = msg->openInfo.uri;
-        std::string supplied_token;
-        UZ q = uri.find("token=");
-        if (q != std::string::npos) {
-          UZ start = q + 6;
-          UZ end = uri.find('&', start);
-          supplied_token = uri.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        }
-        if (!SameToken(supplied_token, this->token)) {
+        // The parameter must be named exactly "token" and appear once.
+        auto supplied = QueryParam(msg->openInfo.uri, "token");
+        if (!supplied || !SameToken(std::string(*supplied), this->token)) {
           Doctor::LogError("RedactorServer: rejecting connection, token mismatch");
           ws_conn->close(4001, "Unauthorized token");
           return;
