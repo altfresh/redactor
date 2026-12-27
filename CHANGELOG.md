@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **`redactor --serve` checks the Origin of browser connections**: a web page from another site can no longer open the server's socket through the visitor's browser, even before the token is checked. By default only pages served from this machine (`http(s)://127.0.0.1`, `localhost` or `[::1]`, any port) may connect; `--allow-origin=<origin>` (repeatable, or comma-separated in `REDACTOR_SERVER_ALLOWED_ORIGINS`) lists the origins instead, for a page served from its own domain. Others are closed with 4003. Native clients such as `--connect` are unaffected. A malformed origin stops the start.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

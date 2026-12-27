@@ -11,6 +11,7 @@
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <random>
@@ -240,6 +241,73 @@ bool RedactorServer::IsUsableToken(std::string_view token)
   return true;
 }
 
+// Lowercase, without a trailing "/": origins compare case-insensitively.
+static auto NormalizeOrigin(std::string_view origin) -> std::string
+{
+  std::string out(origin);
+  for (char &c : out) c = (char)std::tolower((unsigned char)c);
+  if (!out.empty() && out.back() == '/') out.pop_back();
+  return out;
+}
+
+// Splits a normalized "scheme://host[:port]" into scheme and host; false if
+// it isn't that shape. An IPv6 host keeps its brackets ("[::1]").
+static bool SplitOrigin(const std::string &origin, std::string &scheme, std::string &host)
+{
+  UZ sep = origin.find("://");
+  if (sep == std::string::npos || sep == 0) return false;
+  scheme = origin.substr(0, sep);
+  std::string rest = origin.substr(sep + 3);
+  UZ host_end;
+  if (!rest.empty() && rest[0] == '[') {
+    UZ close = rest.find(']');
+    if (close == std::string::npos) return false;
+    host_end = close + 1;
+  } else {
+    host_end = rest.find(':');
+    if (host_end == std::string::npos) host_end = rest.size();
+  }
+  host = rest.substr(0, host_end);
+  if (host.empty() || host == "[]") return false;
+  std::string port = rest.substr(host_end);
+  if (port.empty()) return true;
+  if (port[0] != ':' || port.size() == 1 || port.size() > 6) return false;
+  for (UZ i = 1; i < port.size(); i++) {
+    if (port[i] < '0' || port[i] > '9') return false;
+  }
+  return true;
+}
+
+bool RedactorServer::IsUsableOrigin(std::string_view origin)
+{
+  std::string scheme, host;
+  if (!SplitOrigin(NormalizeOrigin(origin), scheme, host)) return false;
+  if (scheme != "http" && scheme != "https") return false;
+  for (char c : host) {
+    bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'
+           || c == '[' || c == ']' || c == ':';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+bool RedactorServer::OriginAllowed(std::optional<std::string_view> origin) const
+{
+  if (!origin) return true;
+  std::string norm = NormalizeOrigin(*origin);
+  if (norm.rfind("ws://", 0) == 0 || norm.rfind("wss://", 0) == 0) return true;
+  if (!allowed_origins.empty()) {
+    for (const std::string &allowed : allowed_origins) {
+      if (NormalizeOrigin(allowed) == norm) return true;
+    }
+    return false;
+  }
+  std::string scheme, origin_host;
+  if (!SplitOrigin(norm, scheme, origin_host)) return false;
+  if (scheme != "http" && scheme != "https") return false;
+  return origin_host == "127.0.0.1" || origin_host == "localhost" || origin_host == "[::1]";
+}
+
 auto RedactorServer::PresetToken(const std::string &token_file, std::string &error) -> std::optional<std::string>
 {
   std::string given;
@@ -393,6 +461,17 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
         // A browser WebSocket can't set arbitrary request headers, so the
         // token rides in the URL instead (sourced from the lockfile by the
         // client, e.g. ws://127.0.0.1:<port>/?token=...).
+        // Browser pages from other sites are turned away first (see
+        // OriginAllowed); the origin isn't a secret, so it is logged.
+        std::optional<std::string_view> origin;
+        auto origin_it = msg->openInfo.headers.find("Origin");
+        if (origin_it != msg->openInfo.headers.end()) origin = origin_it->second;
+        if (!this->OriginAllowed(origin)) {
+          Doctor::LogError("RedactorServer: rejecting connection, origin not allowed: %s",
+                           std::string(*origin).c_str());
+          ws_conn->close(4003, "Origin not allowed");
+          return;
+        }
         // The parameter must be named exactly "token" and appear once.
         auto supplied = QueryParam(msg->openInfo.uri, "token");
         if (!supplied || !SameToken(*supplied, this->token)) {

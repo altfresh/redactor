@@ -999,6 +999,98 @@ void test_redactor_server_token_query()
 }
 REGISTER_TEST(test_redactor_server_token_query);
 
+void test_redactor_server_origin_rules()
+{
+  assert(RedactorServer::IsUsableOrigin("https://ide.example.com"));
+  assert(RedactorServer::IsUsableOrigin("http://127.0.0.1:8000"));
+  assert(RedactorServer::IsUsableOrigin("https://IDE.Example.com/"));
+  assert(RedactorServer::IsUsableOrigin("http://[::1]:8000"));
+  assert(!RedactorServer::IsUsableOrigin("ide.example.com"));
+  assert(!RedactorServer::IsUsableOrigin("https://ide.example.com/app"));
+  assert(!RedactorServer::IsUsableOrigin("ws://ide.example.com"));
+  assert(!RedactorServer::IsUsableOrigin("https://ide.example.com:port"));
+  assert(!RedactorServer::IsUsableOrigin("https://"));
+  assert(!RedactorServer::IsUsableOrigin("null"));
+
+  RedactorServer srv;
+  // Not a browser: no header, or ixwebsocket's own ws:// origin.
+  assert(srv.OriginAllowed(std::nullopt));
+  assert(srv.OriginAllowed("ws://203.0.113.5:9000"));
+  assert(srv.OriginAllowed("wss://ide.example.com"));
+  // Default: pages served from this machine only.
+  assert(srv.OriginAllowed("http://127.0.0.1:8000"));
+  assert(srv.OriginAllowed("http://localhost:8000"));
+  assert(srv.OriginAllowed("https://LOCALHOST"));
+  assert(srv.OriginAllowed("http://[::1]:8000"));
+  assert(!srv.OriginAllowed("https://evil.example"));
+  assert(!srv.OriginAllowed("http://127.0.0.1.evil.example"));
+  assert(!srv.OriginAllowed("http://localhost.evil.example:8000"));
+  assert(!srv.OriginAllowed("null"));
+  assert(!srv.OriginAllowed("file://"));
+  assert(!srv.OriginAllowed("chrome-extension://abcdef"));
+  assert(!srv.OriginAllowed(""));
+  // A list replaces the default.
+  srv.allowed_origins = {"https://ide.example.com"};
+  assert(srv.OriginAllowed("https://ide.example.com"));
+  assert(srv.OriginAllowed("https://IDE.example.com/"));
+  assert(!srv.OriginAllowed("https://ide.example.com:8443"));
+  assert(!srv.OriginAllowed("http://ide.example.com"));
+  assert(!srv.OriginAllowed("http://127.0.0.1:8000"));
+  assert(srv.OriginAllowed("ws://127.0.0.1:9000"));
+}
+REGISTER_TEST(test_redactor_server_origin_rules);
+
+// Over a real socket: a page from another site is closed with 4003 before
+// the token is looked at; a page from this machine and a native client get in.
+void test_redactor_server_origin_socket()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test origin";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  // 0 once the connection opens and stays open, else the close code.
+  auto try_origin = [](RedactorServer &srv, const char *origin) -> int {
+    ix::WebSocket client;
+    std::atomic<int> result{-1};
+    client.setUrl("ws://127.0.0.1:" + std::to_string(srv.port) + "/?token=" + srv.token);
+    if (origin) client.setExtraHeaders({{"Origin", origin}});
+    client.disableAutomaticReconnection();
+    client.setOnMessageCallback([&](const ix::WebSocketMessagePtr &msg) {
+      if (msg->type == ix::WebSocketMessageType::Close) result.store(msg->closeInfo.code);
+    });
+    client.start();
+    for (int i = 0; i < 50 && result.load() == -1; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // Read before stop(): stopping closes the client too (code 1000).
+    bool open = client.getReadyState() == ix::ReadyState::Open;
+    int code = result.load();
+    client.stop();
+    return code == -1 && open ? 0 : code;
+  };
+
+  {
+    RedactorServer srv;
+    assert(srv.Start(root.string()));
+    assert(try_origin(srv, nullptr) == 0);  // ixwebsocket's ws:// origin
+    assert(try_origin(srv, "http://127.0.0.1:8000") == 0);
+    assert(try_origin(srv, "https://evil.example") == 4003);
+    assert(try_origin(srv, "null") == 4003);
+    srv.Stop();
+  }
+  {
+    RedactorServer srv;
+    srv.allowed_origins = {"https://ide.example.com"};
+    assert(srv.Start(root.string()));
+    assert(try_origin(srv, "https://ide.example.com") == 0);
+    assert(try_origin(srv, "http://127.0.0.1:8000") == 4003);
+    srv.Stop();
+  }
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_redactor_server_origin_socket);
+
 void test_redactor_server_health()
 {
   namespace fs = std::filesystem;
