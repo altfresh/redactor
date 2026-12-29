@@ -34,6 +34,13 @@ jobs:
 
       - name: Resolve the range to review
         id: range
+        # git commit-tree needs an author and a committer, and the runner has
+        # neither set up. The commit exists only in this job's checkout.
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE='${{ github.event.pull_request.base.sha }}'
