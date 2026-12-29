@@ -683,6 +683,32 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
 // Tab and dock operations (implemented in RedactorWindow_Tabs.cpp)
 void EnsureEditorInTabs(RedactorWindow &window, int editor_index);
 void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos);
+
+// Moving a tab between windows: the Move Tab to New/Next Window commands and
+// dragging a tab out of its window. The tab is the one at `position` in leaf
+// `leaf_id` of `from`; a split pane it leaves empty closes. MoveTabToWindow
+// closes `from` too when that was its last tab and no terminal in it has
+// been typed into; MoveTabToNewWindow leaves it open and empty.
+bool MoveTabToWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, RedactorWindow &to);
+// The new window is `from`'s size, its top-left at (x, y) in screen coordinates.
+RedactorWindow *MoveTabToNewWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, int x, int y);
+
+// Where a tab dragged out of `source` lands when let go at (global_x,
+// global_y), in screen coordinates (SDL_GetGlobalMouseState's).
+struct TabDropOutside {
+  enum class Kind { CANCEL, OTHER_WINDOW, NEW_WINDOW } kind = Kind::CANCEL;
+  RedactorWindow *window = nullptr;  // OTHER_WINDOW: the window under the point
+};
+// CANCEL when the point is over `source` itself (its frame included) or the
+// tab is `source`'s only one and would just move to a window of its own.
+TabDropOutside ResolveTabDropOutside(RedactorWindow &source, uint64_t leaf_id, size_t position,
+                                     float global_x, float global_y);
+// Resolves and carries out the drop; false when it was a cancel.
+bool DropTabOutsideWindow(RedactorWindow &source, uint64_t leaf_id, size_t position,
+                          float global_x, float global_y);
+// Whether this video driver gives desktop-wide mouse coordinates that match
+// window positions (not on Wayland, where windows don't know where they are).
+bool GlobalMouseIsReliable();
 std::string GetProjectRoot(RedactorWindow &window);
 void OpenFile(RedactorWindow &window, std::string_view file);
 void OpenFileCallback(void *userdata, const char *const *filelist, int filter);

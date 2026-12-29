@@ -204,6 +204,38 @@ void test_events_drag_tab_to_other_pane()
 }
 REGISTER_TEST(test_events_drag_tab_to_other_pane);
 
+// Without desktop-wide mouse coordinates (the dummy driver here, like
+// Wayland), a tab let go outside the window stays where it was.
+void test_events_drag_tab_out_of_window_without_global_mouse()
+{
+  TestApp t({{"a.txt", "a\n"}, {"b.txt", "b\n"}}, "a.txt");
+  _Open(t);
+  RedactorWindow &w = t.Window();
+  OpenFile(w, (t.workspace / "b.txt").string());
+  t.Frames(3);
+  assert(!GlobalMouseIsReliable());
+  DockNode *leaf = w.dock.GetActiveLeaf();
+  std::vector<int> tabs = leaf->tabs;
+  assert(tabs.size() == 2);
+
+  float tab_x = leaf->computed_rect.x + 30, tab_y = leaf->computed_rect.y + 10;
+  _Move(t, tab_x, tab_y, false);
+  t.Frames(1);
+  _Button(t, tab_x, tab_y, true);
+  t.Frames(1);
+  for (int i = 1; i <= 6; i++) {
+    _Move(t, tab_x - 60 * i, tab_y - 20 * i, true);
+    t.Frames(1);
+  }
+  assert(w.tab_drag.dragging);
+  _Button(t, tab_x - 360, tab_y - 120, false);
+  t.Frames(2);
+  assert(!w.tab_drag.dragging);
+  assert(t.app->windows.size() == 1);
+  assert(w.dock.GetActiveLeaf()->tabs == tabs);
+}
+REGISTER_TEST(test_events_drag_tab_out_of_window_without_global_mouse);
+
 // A click on the minimap scrolls the text there; a drag keeps scrolling.
 void test_events_minimap_click_and_drag()
 {
