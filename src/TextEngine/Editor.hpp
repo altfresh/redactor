@@ -134,6 +134,7 @@ struct Editor
   Buffer buffer;
   BufferCurs cursor_a;
   BufferCurs cursor_b;
+  std::string ime_preedit; // IME composition text shown at the caret, pre-commit
   F32 target_scroll;
   F32 target_scroll_x;
   TextView view;
