@@ -657,6 +657,17 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   LayoutResult &layout_result = window.layout_result;
   Layout(&ui_result, &window.focus, window.scale, &layout_result);
 
+  // Build this frame's accessibility tree from the layout and sync it to any
+  // screen reader. Cheap and safe when no assistive tech is listening.
+  if (window.a11y.Running()) {
+    Editor *a11y_ed = window.GetEditor();
+    std::string a11y_title =
+        (a11y_ed && a11y_ed->file_target.is_file && !a11y_ed->file_target.filename.empty())
+            ? a11y_ed->file_target.filename + " — Redactor"
+            : std::string("Redactor");
+    window.a11y.Update(layout_result, window.focus, a11y_ed, a11y_title.c_str());
+  }
+
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
   // Set again below only if the active editor actually has a minimap this frame.
@@ -1015,6 +1026,8 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   SDL_SetRenderDrawBlendMode(this->sdl_renderer, SDL_BLENDMODE_BLEND);
   SDL_StartTextInput(this->sdl_window);
   SDL_SetWindowMinimumSize(this->sdl_window, 400, 200);
+  // Bring up the screen-reader bridge. Inert if no assistive tech is present.
+  this->a11y.Init("Redactor");
 
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
@@ -1516,6 +1529,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   this->focus.clicked_element_hash = 0;
   RenderFrame(*this, ui);
+
+  // Service pending screen-reader queries for this frame.
+  this->a11y.Pump();
 
   if (this->app->quit) {
     this->app->quit = false;
