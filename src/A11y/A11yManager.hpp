@@ -49,6 +49,11 @@ struct A11yManager
   // 1 assertive.
   void Announce(const std::string &msg, int politeness = 0);
 
+  // IME composition: announce the composing (preedit) text as it changes, so a
+  // screen reader follows what is being typed before it commits. Empty clears.
+  std::string last_preedit;
+  void Composition(const std::string &preedit);
+
 private:
   void EnsureTextFor(Editor *ed);
 };

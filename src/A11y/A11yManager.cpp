@@ -225,6 +225,14 @@ void A11yManager::Announce(const std::string &msg, int politeness)
   bridge->Update(ev);
 }
 
+void A11yManager::Composition(const std::string &preedit)
+{
+  if (!Running()) return;
+  if (preedit == last_preedit) return;
+  last_preedit = preedit;
+  if (!preedit.empty()) Announce("composing: " + preedit, 1);
+}
+
 // --- platform selection ------------------------------------------------------
 Box<A11yBridge> A11yCreateForPlatform(std::string app_name)
 {

@@ -74,6 +74,11 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
   ScaleMouseEventToPixels(event, this->pixel_ratio);
 
+  // IME composition: let a screen reader follow the preedit text as it is typed.
+  if (event.type == SDL_EVENT_TEXT_EDITING) {
+    this->a11y.Composition(event.edit.text ? event.edit.text : "");
+  }
+
   // With two fingers down, the first finger's emulated mouse drag must not
   // select while the text scrolls.
   if (event.type == SDL_EVENT_MOUSE_MOTION && this->touch_fingers.size() >= 2) {
