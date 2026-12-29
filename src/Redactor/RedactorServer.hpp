@@ -255,14 +255,11 @@ struct RedactorServer
   // result doesn't escape it (.. traversal, symlink escape, or an absolute
   // path outside the root). Returns nullopt to reject. For paths handed on
   // to other processes by name (language servers, debuggers, a terminal's
-  // folder), which open them later themselves. What the server reads and
-  // writes itself goes through WorkspaceFs instead, where a symlink swapped
-  // after the check can't lead out.
+  // folder), which open them later themselves. What the server reads,
+  // writes, creates, renames, copies or removes itself goes through
+  // WorkspaceFs instead, where a symlink swapped after the check can't lead
+  // out.
   auto ResolveWorkspacePath(const std::string &requested_path) const -> std::optional<std::string>;
-  // The same for an entry to create, rename or remove: only its folder's
-  // symlinks are resolved, so a symlink means itself and not its target.
-  // nullopt for the workspace root too, which stays where it is.
-  auto ResolveWorkspaceEntry(const std::string &requested_path) const -> std::optional<std::string>;
 
 private:
   struct Route;
