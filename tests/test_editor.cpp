@@ -860,6 +860,122 @@ void test_editor_revert_git_hunk_gutter_click()
 }
 REGISTER_TEST(test_editor_revert_git_hunk_gutter_click);
 
+// Go to Next/Previous Problem: the cursor steps through this file's diagnostics
+// in order, wraps at the ends, and can be filtered to errors only.
+void test_editor_jump_to_diagnostic()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.SetRect({0, 0, 800, 600});
+  ed.buffer.Insert({0, 0}, "l0\nl1\nl2\nl3\nl4\nl5\n");
+
+  // Empty: nothing to jump to.
+  assert(!ed.HasDiagnostics());
+  assert(!ed.JumpToDiagnostic(true));
+
+  auto diag = [](UZ line, UZ col, int sev) {
+    LspDiagnostic d; d.line_start = line; d.col_start = col; d.severity = sev; return d;
+  };
+  // Out of document order on purpose; severities: 2=warning, 1=error.
+  ed.SetPluginDiagnostics({
+    diag(5, 0, 2),  // warning
+    diag(1, 2, 1),  // error
+    diag(3, 0, 2),  // warning
+  });
+
+  assert(ed.HasDiagnostics());
+  assert(ed.HasDiagnostics(1));  // there is an error
+
+  // Forward from the top walks 1 -> 3 -> 5 -> wrap to 1.
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 1 && ed.cursor_a.column == 2);
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 3);
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 5);
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 1);  // wrapped
+
+  // Backward from line 1 wraps to the last one (line 5).
+  assert(ed.JumpToDiagnostic(false) && ed.cursor_a.line == 5);
+  assert(ed.JumpToDiagnostic(false) && ed.cursor_a.line == 3);
+
+  // Errors only (min_severity 1): just line 1, both directions wrap to it.
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  assert(ed.JumpToDiagnostic(true, 1) && ed.cursor_a.line == 1);
+  assert(ed.JumpToDiagnostic(true, 1) && ed.cursor_a.line == 1);   // only one, wraps to itself
+  assert(ed.JumpToDiagnostic(false, 1) && ed.cursor_a.line == 1);
+
+  // A stale diagnostic past EOF is clamped into the buffer, not a crash.
+  ed.SetPluginDiagnostics({ diag(999, 999, 1) });
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  assert(ed.JumpToDiagnostic(true));
+  assert(ed.cursor_a.line == (I32)ed.buffer.lines.size() - 1);
+  assert(ed.cursor_a.column <= (I32)ed.buffer.lines[ed.cursor_a.line].data.size());
+}
+REGISTER_TEST(test_editor_jump_to_diagnostic);
+
+// The quick-fix lightbulb: it shows only when a non-empty preview was fetched
+// for the current line, a click in its gutter column opens the menu, and a
+// click elsewhere does not.
+void test_editor_code_action_lightbulb()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // no font: 8 px/byte, 16 px font
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.is_hovered = true;
+  ed.SetRect({0, 0, 800, 600});
+  ed.buffer.Insert({0, 0}, "l0\nl1\nl2\nl3\n");
+
+  LspCodeAction fix; fix.title = "Fix it";
+
+  // No preview -> no bulb.
+  assert(!ed.HasCodeActionLightbulb());
+
+  // A preview fetched for the cursor's line -> bulb; a different line -> none.
+  ed.cursor_a = ed.cursor_b = {2, 0};
+  ed.lsp_code_action_preview = std::vector<LspCodeAction>{fix};
+  ed.code_action_preview_line = 2;
+  assert(ed.HasCodeActionLightbulb());
+  ed.code_action_preview_line = 1;                 // preview was for another line
+  assert(!ed.HasCodeActionLightbulb());
+  ed.code_action_preview_line = 2;
+  ed.lsp_code_action_preview = std::vector<LspCodeAction>{};  // empty preview
+  assert(!ed.HasCodeActionLightbulb());
+  ed.lsp_code_action_preview = std::vector<LspCodeAction>{fix};
+  assert(ed.HasCodeActionLightbulb());
+
+  // The bulb is in the breakpoint column (x [0,14)) of the cursor line (2).
+  const F32 line_h = 16.0f * 1.5f;
+  const F32 top = ed.TextRect().y;
+  F32 bulb_y = top + 2 * line_h + line_h / 2;
+  assert(ed.HitTestLightbulb(res, 6.0f, bulb_y));          // on the bulb
+  assert(!ed.HitTestLightbulb(res, 40.0f, bulb_y));        // right of the column
+  assert(!ed.HitTestLightbulb(res, 6.0f, top + line_h / 2)); // a different line
+
+  // Clicking the bulb hands the preview to the code-action menu channel.
+  assert(!ed.lsp_code_actions.has_value());
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.clicks = 1;
+  ev.button.x = 6.0f;
+  ev.button.y = bulb_y;
+  ed.Event(ev, res);
+  assert(ed.lsp_code_actions.has_value() && ed.lsp_code_actions->size() == 1);
+  assert(ed.breakpoints.empty());  // not a breakpoint toggle
+
+  // OpenCodeActionsFromPreview is a no-op without a live bulb.
+  ed.lsp_code_actions = std::nullopt;
+  ed.ClearCodeActionPreview();
+  assert(!ed.OpenCodeActionsFromPreview());
+  assert(!ed.lsp_code_actions.has_value());
+}
+REGISTER_TEST(test_editor_code_action_lightbulb);
+
 void test_image_view_lifecycle_and_events()
 {
   LspService lsp({});

@@ -20,6 +20,7 @@ enum class SidebarViewKind
   DEBUGGER,
   AGENT,
   OUTLINE,
+  REFERENCES, // results of Find All References; shown on demand, not in the toolbar
   PULLS,
   ROADMAP,
   SETTINGS,

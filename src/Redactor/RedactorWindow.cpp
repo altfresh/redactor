@@ -1362,6 +1362,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->file_tree_generation = this->app->files_generation;
   this->UpdateSymbolPicker();
   this->UpdateOutline();
+  this->UpdateReferencesView();
+  this->UpdateCodeActionLightbulb();
 
   Editor *cur_ed = this->GetEditor();
   std::string cur_active_path = (cur_ed && cur_ed->file_target.is_file) ? cur_ed->file_target.filename : "";
@@ -1377,11 +1379,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       auto refs = std::move(*ed->lsp_references);
       ed->lsp_references = std::nullopt;
       if (!refs.empty()) {
-        this->search_view.Supersede();
-        this->search_view.truncated = false;
-        this->search_view.results.clear();
-        this->search_view.query_input.buf = "References";
-        this->search_view.query_input.cursor = this->search_view.query_input.buf.size();
+        std::string symbol = ed->GetWordAtCursor();
+        std::vector<ReferenceHit> hits;
+        hits.reserve(refs.size());
         for (const auto &ref : refs) {
           std::string line_snippet;
           if (ed->IsFile(ref.path)) {
@@ -1398,17 +1398,15 @@ auto RedactorWindow::Frame() -> SDL_AppResult
               }
             }
           }
-          SearchResult search_result;
-          search_result.file = ref.path;
-          search_result.line = (int)ref.line + 1;
-          search_result.column = (int)ref.column;
-          search_result.text = line_snippet;
-          this->search_view.results.push_back(search_result);
+          ReferenceHit hit;
+          hit.path = ref.path;
+          hit.line = (int)ref.line + 1;
+          hit.column = (int)ref.column;
+          hit.length = (int)symbol.size();
+          hit.text = std::move(line_snippet);
+          hits.push_back(std::move(hit));
         }
-        this->search_view.selected_result = 0;
-        this->sidebar_view = SidebarViewKind::SEARCH;
-        this->layout.show_sidebar = true;
-        this->layout.show_sidebar_panel = true;
+        this->ShowReferences(symbol, std::move(hits));
       }
     }
 

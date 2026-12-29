@@ -25,6 +25,7 @@ const char *SidebarKindToString(SidebarViewKind kind) {
     case SidebarViewKind::DEBUGGER: return "debugger";
     case SidebarViewKind::AGENT: return "agent";
     case SidebarViewKind::OUTLINE: return "outline";
+    case SidebarViewKind::REFERENCES: return "file_tree"; // transient results, not restored
     case SidebarViewKind::PULLS: return "pulls";
     case SidebarViewKind::ROADMAP: return "roadmap";
     case SidebarViewKind::SETTINGS: return "settings";

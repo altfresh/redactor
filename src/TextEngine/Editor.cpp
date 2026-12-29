@@ -346,6 +346,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .hover_pos = editor.is_hovered ? editor.hover_pos : Vector2f{-1.0f, -1.0f},
+    .code_action_line = editor.HasCodeActionLightbulb() ? editor.cursor_a.line : -1,
     .breakpoints = &editor.breakpoints,
     .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
@@ -1921,6 +1922,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
                 return true;
               }
             }
+          }
+
+          // A click on the quick-fix bulb (breakpoint column of the current
+          // line) opens the code-action menu instead of toggling a breakpoint.
+          if (!fold_handled && HitTestLightbulb(resources, event.button.x, event.button.y)) {
+            OpenCodeActionsFromPreview();
+            return true;
           }
 
           // A click on the change strip (just left of the text, on a changed
@@ -3572,6 +3580,63 @@ void Editor::RequestCodeActions()
   }
 }
 
+void Editor::RequestCodeActionPreview()
+{
+  LspClient *lsp_client = GetLSP();
+  if (!lsp_client) return;
+  I32 line = cursor_a.line;
+  if (line < 0 || line >= (I32)buffer.lines.size()) return;
+  this->code_action_preview_line = line;
+  I32 line_len = (I32)buffer.lines[line].data.size();
+  lsp_client->SendReqCodeAction({
+    .text_document_uri = file_target.filename,
+    .start_line = line,
+    .start_column = 0,
+    .end_line = line,
+    .end_column = line_len
+  }, this, [this, line](std::vector<LspCodeAction> actions) {
+    this->lsp_code_action_preview = std::move(actions);
+    this->code_action_preview_line = line;
+  });
+}
+
+void Editor::ClearCodeActionPreview()
+{
+  this->lsp_code_action_preview = std::nullopt;
+  this->code_action_preview_line = -1;
+}
+
+bool Editor::HasCodeActionLightbulb() const
+{
+  return lsp_code_action_preview && !lsp_code_action_preview->empty()
+      && code_action_preview_line == cursor_a.line;
+}
+
+bool Editor::OpenCodeActionsFromPreview()
+{
+  if (!HasCodeActionLightbulb()) return false;
+  // Hand the fetched actions to the menu the same way RequestCodeActions would,
+  // without a second round trip; the window opens the menu next frame.
+  this->lsp_code_actions = this->lsp_code_action_preview;
+  return true;
+}
+
+bool Editor::HitTestLightbulb(ResourcePack &resources, F32 x, F32 y) const
+{
+  if (!HasCodeActionLightbulb() || buffer.lines.empty()) return false;
+  // The bulb sits in the breakpoint column (leftmost) of the current line.
+  F32 band_left = rect.x;
+  F32 band_right = rect.x + BREAKPOINT_COLUMN_W;
+  if (x < band_left || x >= band_right) return false;
+
+  TTF_Font *font = resources.GetFont("font.code");
+  F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
+  return line == cursor_a.line;
+}
+
 void Editor::RequestRename(const std::string &new_name)
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
@@ -3962,6 +4027,68 @@ const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
   if (lsp_diags) return lsp_diags;
   if (plug_diags) return plug_diags;
   return nullptr;
+}
+
+bool Editor::HasDiagnostics(int min_severity) const
+{
+  const std::vector<LspDiagnostic> *diags = GetDiagnostics();
+  if (!diags) return false;
+  for (const LspDiagnostic &d : *diags)
+    if (d.severity <= min_severity) return true;
+  return false;
+}
+
+bool Editor::JumpToDiagnostic(bool forward, int min_severity)
+{
+  const std::vector<LspDiagnostic> *diags = GetDiagnostics();
+  if (!diags || diags->empty() || buffer.lines.empty()) return false;
+
+  // Compare diagnostics by their start position, (line, col) lexicographically.
+  auto before = [](UZ la, UZ ca, UZ lb, UZ cb) {
+    return la < lb || (la == lb && ca < cb);
+  };
+
+  UZ cur_line = (UZ)std::max(0, cursor_a.line);
+  UZ cur_col = (UZ)std::max(0, cursor_a.column);
+
+  bool have_target = false, have_extreme = false;
+  UZ tgt_l = 0, tgt_c = 0;     // nearest in the search direction
+  UZ ext_l = 0, ext_c = 0;     // wrap target (first/last overall)
+
+  for (const LspDiagnostic &d : *diags) {
+    if (d.severity > min_severity) continue;
+    UZ dl = d.line_start, dc = d.col_start;
+
+    // Track the wrap target: the smallest (forward) or largest (backward).
+    if (!have_extreme
+        || (forward ? before(dl, dc, ext_l, ext_c) : before(ext_l, ext_c, dl, dc))) {
+      ext_l = dl; ext_c = dc; have_extreme = true;
+    }
+
+    // Track the nearest one strictly past the cursor in the search direction.
+    bool past = forward ? before(cur_line, cur_col, dl, dc)
+                        : before(dl, dc, cur_line, cur_col);
+    if (!past) continue;
+    if (!have_target
+        || (forward ? before(dl, dc, tgt_l, tgt_c) : before(tgt_l, tgt_c, dl, dc))) {
+      tgt_l = dl; tgt_c = dc; have_target = true;
+    }
+  }
+
+  if (!have_extreme) return false;  // nothing matched the severity filter
+  UZ go_l = have_target ? tgt_l : ext_l;  // wrap when there is none past the cursor
+  UZ go_c = have_target ? tgt_c : ext_c;
+
+  // Clamp to the live buffer: a diagnostic can lag an edit and point past EOF.
+  I32 line = std::min((I32)go_l, (I32)buffer.lines.size() - 1);
+  if (line < 0) line = 0;
+  I32 col = std::min((I32)go_c, (I32)buffer.lines[line].data.size());
+  if (col < 0) col = 0;
+
+  this->cursor_a = this->cursor_b = {line, col};
+  this->extra_cursors.clear();
+  _EdFocusCursor(*this);
+  return true;
 }
 
 void Editor::SetPluginDecorations(std::vector<Decoration> decs)
