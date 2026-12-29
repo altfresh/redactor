@@ -142,6 +142,9 @@ struct Editor
   DocInfo doc_info;
   bool is_dirty;
   bool is_hovered;
+  // Last window-space mouse position while hovered ({-1,-1} when not), used to
+  // light up the git change strip as a revert target under the cursor.
+  Vector2f hover_pos = {-1.0f, -1.0f};
   bool is_focused;
   EditorFileTarget file_target;
   // Shown in place of the text while set: a table, an image or a hexdump
@@ -490,6 +493,10 @@ struct Editor
   // true and out_line is non-null, *out_line is the (0-based) line the point
   // hit, whether or not that line actually starts a fold.
   bool HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
+  // True when (x, y) is on the git change strip (the thin bar just left of the
+  // text) of a line that differs from the baseline — the click target for
+  // reverting that hunk. out_line gets the buffer line under the cursor.
+  bool HitTestGitStrip(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
   auto GetCompletions() -> std::vector<std::string>;
   std::string GetWordAtCursor() const;
 

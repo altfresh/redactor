@@ -1026,13 +1026,20 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       } else if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
         GutterDiffKind kind = (*this->gutter_diffs)[l];
         F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
-        F32 strip_w = 3.0f;
+        F32 gutter_right = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*3;
+        // Under the cursor the strip widens into a revert target (the click
+        // reverts this hunk); a deletion's small tick grows to a full bar so
+        // there is something to aim at.
+        bool hovered = kind != GutterDiffKind::NONE
+          && this->hover_pos.x >= strip_x - 4 && this->hover_pos.x < gutter_right
+          && this->hover_pos.y >= y && this->hover_pos.y < y + h;
+        F32 strip_w = hovered ? 6.0f : 3.0f;
         if (kind == GutterDiffKind::ADDED) {
           gfx.AddRect(0x28A745FF, {strip_x, y, strip_w, h});
         } else if (kind == GutterDiffKind::MODIFIED) {
           gfx.AddRect(0x007ACCFF, {strip_x, y, strip_w, h});
         } else if (kind == GutterDiffKind::DELETED) {
-          gfx.AddRect(0xE5534BFF, {strip_x - 1, y, strip_w + 2, 3});
+          gfx.AddRect(0xE5534BFF, {strip_x - 1, y, strip_w + 2, hovered ? h : 3.0f});
         }
       }
 

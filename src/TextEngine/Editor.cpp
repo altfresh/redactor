@@ -345,6 +345,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .spell_marks = &editor.SpellMarks(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
+    .hover_pos = editor.is_hovered ? editor.hover_pos : Vector2f{-1.0f, -1.0f},
     .breakpoints = &editor.breakpoints,
     .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
@@ -1786,6 +1787,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
+    this->hover_pos = {event.motion.x, event.motion.y};
     if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->IsTableShown()) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(resources, {event.motion.x, event.motion.y});
@@ -1919,6 +1921,15 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
                 return true;
               }
             }
+          }
+
+          // A click on the change strip (just left of the text, on a changed
+          // line) reverts that hunk instead of toggling a breakpoint.
+          I32 strip_line = 0;
+          if (!fold_handled && HitTestGitStrip(resources, event.button.x, event.button.y, &strip_line)) {
+            cursor_a = cursor_b = {strip_line, 0};
+            RevertGitHunkAtCursor();
+            return true;  // the strip is the revert zone; don't also toggle a breakpoint
           }
 
           if (!fold_handled) {
@@ -2263,6 +2274,33 @@ void Editor::SetRect(Rect new_rect)
     this->center_on_layout = false;
     this->CenterScrollToCursor();
   }
+}
+
+bool Editor::HitTestGitStrip(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
+{
+  if (!this->has_git_baseline || this->gutter_diffs.empty() || buffer.lines.empty()) return false;
+
+  // The strip sits in the padding gap between the line number and the text; use
+  // the same metrics as the gutter draw (with the no-font 8px/byte fallback, so
+  // this works headless too).
+  char last_number[32] = {0};
+  snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
+  F32 number_w = GetTextSize(resources, "font.code", last_number).x;
+  F32 base = rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + number_w;
+  F32 band_left = base + LINE_NUMBER_PADDING * 2 - 4;   // a hair left of the 3px bar
+  F32 band_right = base + LINE_NUMBER_PADDING * 3;       // the gutter's right edge
+  if (x < band_left || x >= band_right) return false;
+
+  TTF_Font *font = resources.GetFont("font.code");
+  F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
+  if (line < 0 || line >= (I32)buffer.lines.size() || line >= (I32)gutter_diffs.size()) return false;
+  if (gutter_diffs[line] == GutterDiffKind::NONE) return false;
+
+  if (out_line) *out_line = line;
+  return true;
 }
 
 bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const

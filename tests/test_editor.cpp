@@ -818,6 +818,48 @@ void test_editor_revert_git_hunk()
 }
 REGISTER_TEST(test_editor_revert_git_hunk);
 
+// Clicking the change strip (just left of the text) on a changed line reverts
+// that hunk; clicking the gutter on an unchanged line does not.
+void test_editor_revert_git_hunk_gutter_click()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // no font: 8 px/byte, 16 px font
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.is_hovered = true;
+  ed.SetRect({0, 0, 800, 600});
+
+  const std::string base = "line1\nline2\nline3\n";
+  _SetupGitRevert(ed, base, "line1\nCHANGED\nline3\n");
+  ed.UpdateGutterDiff();
+  assert(ed.gutter_diffs.size() >= 2 && ed.gutter_diffs[1] == GutterDiffKind::MODIFIED);
+
+  // The 92 px gutter puts the change strip at roughly x 78..92; click it on line 1.
+  const F32 line_h = 16.0f * 1.5f;  // LINE_HEIGHT_SCALE, no-font path
+  const F32 top = ed.TextRect().y;
+  const F32 click_x = 85.0f;
+  const F32 click_y = top + 1 * line_h + line_h / 2;
+
+  I32 hit_line = -1;
+  assert(ed.HitTestGitStrip(res, click_x, click_y, &hit_line) && hit_line == 1);
+  // A click on an unchanged line's gutter is not a strip hit (stays a breakpoint).
+  assert(!ed.HitTestGitStrip(res, click_x, top + 0 * line_h + line_h / 2, nullptr));
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.clicks = 1;
+  ev.button.x = click_x;
+  ev.button.y = click_y;
+  ed.Event(ev, res);
+
+  assert(_BufText(ed) == _Canon(base));           // the hunk was reverted
+  assert(ed.breakpoints.empty());                  // and no breakpoint was toggled
+}
+REGISTER_TEST(test_editor_revert_git_hunk_gutter_click);
+
 void test_image_view_lifecycle_and_events()
 {
   LspService lsp({});
