@@ -335,6 +335,39 @@ void RedactorWindow::UpdateOutline()
   }
 }
 
+void RedactorWindow::UpdateCodeActionLightbulb()
+{
+  Editor *ed = this->GetEditor();
+  auto reset = [&] {
+    if (this->code_action_bulb.line != -1) this->code_action_bulb = {};
+    if (ed && ed->lsp_code_action_preview) ed->ClearCodeActionPreview();
+  };
+  if (!ed || !ed->file_target.is_file) { reset(); return; }
+
+  // Only probe a line that carries a diagnostic — that keeps requests rare and
+  // targets the common quick-fix case.
+  I32 line = ed->cursor_a.line;
+  bool on_diag = false;
+  if (const std::vector<LspDiagnostic> *diags = ed->GetDiagnostics()) {
+    for (const LspDiagnostic &d : *diags) {
+      if (line >= (I32)d.line_start && line <= (I32)d.line_end) { on_diag = true; break; }
+    }
+  }
+  LspClient *lsp = this->app->lsp_service ? this->app->lsp_service->GetClient(ed->file_target.filename) : nullptr;
+  if (!lsp || !on_diag) { reset(); return; }
+
+  Uint64 now = SDL_GetTicks();
+  if (line != this->code_action_bulb.line) {
+    this->code_action_bulb.line = line;
+    this->code_action_bulb.settle_ticks = now;
+    this->code_action_bulb.requested = false;
+    ed->ClearCodeActionPreview();
+  } else if (!this->code_action_bulb.requested && now - this->code_action_bulb.settle_ticks >= 250) {
+    this->code_action_bulb.requested = true;
+    ed->RequestCodeActionPreview();
+  }
+}
+
 void RedactorWindow::GoToSymbol(const LspSymbol &symbol)
 {
   if (symbol.path.empty()) return;

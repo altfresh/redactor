@@ -1362,6 +1362,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->file_tree_generation = this->app->files_generation;
   this->UpdateSymbolPicker();
   this->UpdateOutline();
+  this->UpdateCodeActionLightbulb();
 
   Editor *cur_ed = this->GetEditor();
   std::string cur_active_path = (cur_ed && cur_ed->file_target.is_file) ? cur_ed->file_target.filename : "";

@@ -371,3 +371,34 @@ void test_app_lsp_outline_filter()
   assert(shown() == "ParseHeader renderFrame parse_body Alpha");
 }
 REGISTER_TEST(test_app_lsp_outline_filter);
+
+// The quick-fix lightbulb end to end against the fake server: it appears after
+// the cursor settles on a diagnostic line and the server returns code actions,
+// clicking it (via the preview) opens the menu, and leaving the line clears it.
+void test_app_lsp_code_action_lightbulb()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);  // diagnostic on line 3 is in
+
+  // Off the diagnostic line: no bulb, and nothing is requested.
+  _At(editor, 0, 0);
+  t.Frames(5);
+  assert(!editor->HasCodeActionLightbulb());
+
+  // On the diagnostic line: after the debounce + server reply, the bulb lights.
+  _At(editor, 3, 0);
+  assert(t.FramesUntil([&] { return editor->HasCodeActionLightbulb(); }, 3000));
+
+  // Acting on the bulb hands the fetched actions to the code-action menu.
+  RedactorWindow &w = t.Window();
+  assert(editor->OpenCodeActionsFromPreview());
+  t.Frames(2);
+  assert(w.lsp_code_actions.open && !w.lsp_code_actions.actions.empty());
+  w.lsp_code_actions.open = false;
+
+  // Leaving the diagnostic line clears the bulb again.
+  _At(editor, 0, 0);
+  assert(t.FramesUntil([&] { return !editor->HasCodeActionLightbulb(); }, 1000));
+}
+REGISTER_TEST(test_app_lsp_code_action_lightbulb);

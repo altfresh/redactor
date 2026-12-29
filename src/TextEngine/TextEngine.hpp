@@ -164,6 +164,8 @@ struct TextViewInfo
   // Window-space mouse position (−1 when the view isn't hovered), so the change
   // strip can light up as a revert target under the cursor.
   Vector2f hover_pos = {-1.0f, -1.0f};
+  // Line (0-based) that should show a quick-fix lightbulb in its gutter, or −1.
+  I32 code_action_line = -1;
 
   // DAP Breakpoints & Execution Pointer
   const std::vector<int> *breakpoints = nullptr;

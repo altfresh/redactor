@@ -247,6 +247,15 @@ struct RedactorWindow
     std::unordered_set<std::string> collapsed;
   } outline;
 
+  // Debounce for the quick-fix lightbulb: when the cursor settles on a line that
+  // carries a diagnostic, code actions for it are fetched once, and the bulb
+  // shows if any come back. `line` is the line being probed (-1 none).
+  struct CodeActionBulbState {
+    I32 line = -1;
+    Uint64 settle_ticks = 0;
+    bool requested = false;
+  } code_action_bulb;
+
   // Insert Color: grids of hues and shades to pick from, and the picked
   // color's hex, which can be typed too. Enter or Insert puts it in the
   // editor at the cursor.
@@ -592,6 +601,7 @@ struct RedactorWindow
   void OpenColorPicker();
   void UpdateSymbolPicker();
   void UpdateOutline();
+  void UpdateCodeActionLightbulb();
   void RefreshOutline();
   void GoToSymbol(const LspSymbol &symbol);
 

@@ -514,6 +514,11 @@ struct Editor
   std::optional<LspDefinitionResult> lsp_goto;
   std::optional<std::vector<LspLocation>> lsp_references;
   std::optional<std::vector<LspCodeAction>> lsp_code_actions;
+  // Code actions fetched proactively for the current line to decide whether to
+  // show the quick-fix lightbulb. Unlike lsp_code_actions, setting this never
+  // opens a menu. code_action_preview_line is the line it was fetched for.
+  std::optional<std::vector<LspCodeAction>> lsp_code_action_preview;
+  I32 code_action_preview_line = -1;
   std::optional<LspWorkspaceEdit> lsp_rename;
   // The pending go-to: definition, declaration, implementation and type
   // definition are separate methods but one destination, so each cancels
@@ -527,6 +532,19 @@ struct Editor
   void RequestHover();
   void RequestReferences();
   void RequestCodeActions();
+  // Fetch code actions for the current line into lsp_code_action_preview, with
+  // no menu — the frame loop uses it to light (or clear) the quick-fix bulb.
+  void RequestCodeActionPreview();
+  void ClearCodeActionPreview();
+  // True when a quick-fix lightbulb should show on the current cursor line
+  // (a non-empty preview was fetched for exactly that line).
+  bool HasCodeActionLightbulb() const;
+  // Hand the already-fetched preview actions to the code-action menu, as if the
+  // user ran Quick Fix. Returns false when there is nothing to offer.
+  bool OpenCodeActionsFromPreview();
+  // True when (x, y) is on the quick-fix bulb (breakpoint column of the current
+  // line) and a bulb is showing there.
+  bool HitTestLightbulb(ResourcePack &resources, F32 x, F32 y) const;
   void RequestRename(const std::string &new_name);
   void RequestFormatting();
   // Formats with the language server now, waiting up to `timeout_ms` for

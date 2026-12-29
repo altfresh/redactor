@@ -346,6 +346,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .hover_pos = editor.is_hovered ? editor.hover_pos : Vector2f{-1.0f, -1.0f},
+    .code_action_line = editor.HasCodeActionLightbulb() ? editor.cursor_a.line : -1,
     .breakpoints = &editor.breakpoints,
     .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
@@ -1921,6 +1922,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
                 return true;
               }
             }
+          }
+
+          // A click on the quick-fix bulb (breakpoint column of the current
+          // line) opens the code-action menu instead of toggling a breakpoint.
+          if (!fold_handled && HitTestLightbulb(resources, event.button.x, event.button.y)) {
+            OpenCodeActionsFromPreview();
+            return true;
           }
 
           // A click on the change strip (just left of the text, on a changed
@@ -3570,6 +3578,63 @@ void Editor::RequestCodeActions()
       this->lsp_code_actions = std::move(actions);
     });
   }
+}
+
+void Editor::RequestCodeActionPreview()
+{
+  LspClient *lsp_client = GetLSP();
+  if (!lsp_client) return;
+  I32 line = cursor_a.line;
+  if (line < 0 || line >= (I32)buffer.lines.size()) return;
+  this->code_action_preview_line = line;
+  I32 line_len = (I32)buffer.lines[line].data.size();
+  lsp_client->SendReqCodeAction({
+    .text_document_uri = file_target.filename,
+    .start_line = line,
+    .start_column = 0,
+    .end_line = line,
+    .end_column = line_len
+  }, this, [this, line](std::vector<LspCodeAction> actions) {
+    this->lsp_code_action_preview = std::move(actions);
+    this->code_action_preview_line = line;
+  });
+}
+
+void Editor::ClearCodeActionPreview()
+{
+  this->lsp_code_action_preview = std::nullopt;
+  this->code_action_preview_line = -1;
+}
+
+bool Editor::HasCodeActionLightbulb() const
+{
+  return lsp_code_action_preview && !lsp_code_action_preview->empty()
+      && code_action_preview_line == cursor_a.line;
+}
+
+bool Editor::OpenCodeActionsFromPreview()
+{
+  if (!HasCodeActionLightbulb()) return false;
+  // Hand the fetched actions to the menu the same way RequestCodeActions would,
+  // without a second round trip; the window opens the menu next frame.
+  this->lsp_code_actions = this->lsp_code_action_preview;
+  return true;
+}
+
+bool Editor::HitTestLightbulb(ResourcePack &resources, F32 x, F32 y) const
+{
+  if (!HasCodeActionLightbulb() || buffer.lines.empty()) return false;
+  // The bulb sits in the breakpoint column (leftmost) of the current line.
+  F32 band_left = rect.x;
+  F32 band_right = rect.x + BREAKPOINT_COLUMN_W;
+  if (x < band_left || x >= band_right) return false;
+
+  TTF_Font *font = resources.GetFont("font.code");
+  F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
+  return line == cursor_a.line;
 }
 
 void Editor::RequestRename(const std::string &new_name)

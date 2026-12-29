@@ -982,6 +982,16 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", Th(0xE0AF68FF), {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
       }
 
+      // Draw the quick-fix lightbulb in the breakpoint column, when a code
+      // action is available on this line and nothing else claims that column.
+      if (this->code_action_line == l && this->execution_line != l + 1 &&
+          !(this->breakpoints &&
+            std::find(this->breakpoints->begin(), this->breakpoints->end(), l + 1) != this->breakpoints->end())) {
+        // U+1F4A1 LIGHT BULB
+        DrawTextAligned(gfx, res, this->font_id, "\xf0\x9f\x92\xa1", Th(0xE0AF68FF),
+                        {this->view_box.x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+      }
+
       // Draw extension gutter icon decoration
       if (this->decorations) {
         for (const auto &dec : *this->decorations) {
