@@ -50,8 +50,6 @@ struct Reporter
       if (ms > 0) cJSON_AddNumberToObject(line, "ms", ms);
       if (result) {
         cJSON_AddNumberToObject(line, "functions", result->functions);
-        cJSON_AddBoolToObject(line, "whole", result->whole);
-        if (!result->whole_because.empty()) cJSON_AddStringToObject(line, "wholeBecause", result->whole_because.c_str());
         if (!result->notes.empty()) {
           cJSON *notes = cJSON_AddArrayToObject(line, "notes");
           for (const std::string &note : result->notes) cJSON_AddItemToArray(notes, cJSON_CreateString(note.c_str()));
@@ -63,24 +61,6 @@ struct Reporter
         cJSON_AddNumberToObject(line, "backMs", result->back_ms);
         cJSON_AddNumberToObject(line, "linkMs", result->link_ms);
         cJSON_AddNumberToObject(line, "applyMs", result->apply_ms);
-        cJSON *units = result->units.empty() ? nullptr : cJSON_AddArrayToObject(line, "units");
-        for (const UnitTimes &unit : result->units) {
-          cJSON *one = cJSON_CreateObject();
-          cJSON_AddStringToObject(one, "file", unit.file.c_str());
-          cJSON_AddItemToArray(units, one);
-          if (unit.skipped) { cJSON_AddBoolToObject(one, "skipped", true); continue; }
-          cJSON_AddNumberToObject(one, "ms", unit.total_ms);
-          cJSON_AddBoolToObject(one, "fromStart", unit.from_start);
-          cJSON_AddNumberToObject(one, "compareMs", unit.compare_ms);
-          for (auto [name, times] : {std::pair("old", &unit.old_text), std::pair("new", &unit.new_text)}) {
-            cJSON *text = cJSON_AddObjectToObject(one, name);
-            cJSON_AddNumberToObject(text, "commonMs", times->common_ms);
-            cJSON_AddNumberToObject(text, "frontMs", times->front_ms);
-            cJSON_AddNumberToObject(text, "codeMs", times->code_ms);
-            cJSON_AddNumberToObject(text, "summaryMs", times->summary_ms);
-            cJSON_AddNumberToObject(text, "backMs", times->back_ms);
-          }
-        }
       }
       char *text = cJSON_PrintUnformatted(line);
       printf("%s\n", text);
@@ -127,7 +107,6 @@ int main(int argc, char **argv)
     else if (arg == "--warm") warm.push_back(value());
     else if (arg == "--debug-info") options.debug_info = true;
     else if (arg == "--wait") wait_for_program = true;
-    else if (arg == "--check-skips") options.check_skips = true; // for tests, so not in the usage
     else if (arg == "--json") report.json = true;
     else { fputs(USAGE, stderr); return arg == "--help" || arg == "-h" ? 0 : 2; }
   }
@@ -180,7 +159,7 @@ int main(int argc, char **argv)
   report.Say("running", options.program, nullptr, "pid " + std::to_string(engine.Pid()), 0);
   for (const std::string &file : warm) engine.Warm(file);
 
-  int quiet = 0; // how many times nothing was saved
+  std::string recent = warm.empty() ? "" : warm.back(); // the source file last worked on: likely the next one too
   while (!quit_requested) {
     if (int status = engine.Poll(); status >= 0) {
       report.Say("exited", "", nullptr, "status " + std::to_string(status), 0);
@@ -204,13 +183,12 @@ int main(int argc, char **argv)
       }
       return saved.size() > before;
     };
-    if (!read_saves(100)) {
-      if (++quiet > 10) engine.Idle(); // a second after the last save, so as not to be in the way of the next
-      continue;
-    }
-    quiet = 0;
+    if (!read_saves(100)) continue;
     // Files written together (a checkout, a rename across files) are one change.
     while (read_saves(2)) {}
+    for (const std::string &file : saved) {
+      if (engine.Knows(file) && fs::path(file).extension().string().starts_with(".c")) recent = file;
+    }
     LiveResult result = engine.Save(std::vector<std::string>(saved.begin(), saved.end()));
     // One that doesn't work as it is may be half of something that is still being written.
     while ((result.outcome == LiveOutcome::NEEDS_BUILD || result.outcome == LiveOutcome::BAD_CODE) && read_saves(60)) {
@@ -228,7 +206,7 @@ int main(int argc, char **argv)
     double ms = 0;
     if (engine.Rebuild(error, ms)) {
       report.Say("restarted", options.program, nullptr, "pid " + std::to_string(engine.Pid()), ms);
-      if (!saved.empty()) engine.Warm(*saved.begin());
+      engine.Warm(recent);
     } else {
       report.Say("build-failed", "", nullptr, error, ms);
       if (engine.Pid() < 0) return 1;

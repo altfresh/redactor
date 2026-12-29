@@ -41,7 +41,7 @@ target_include_directories(redactor_live_agent PRIVATE ${LIVE_ROOT}/src)
 target_compile_options(redactor_live_agent PRIVATE ${LIVE_WARNINGS} -fno-exceptions -fno-rtti)
 
 add_library(redactor_live_core STATIC
-  LiveCompare.cpp LiveCompiler.cpp LiveEngine.cpp LiveIR.cpp LiveLinker.cpp LiveSource.cpp ${LIVE_ROOT}/src/Basics/FS.cpp)
+  LiveCompare.cpp LiveCompiler.cpp LiveEngine.cpp LiveLinker.cpp LiveSource.cpp ${LIVE_ROOT}/src/Basics/FS.cpp)
 target_include_directories(redactor_live_core PUBLIC ${LIVE_ROOT}/src)
 target_include_directories(redactor_live_core SYSTEM PUBLIC ${LIVE_ROOT}/vendored/cJSON ${LIVE_LLVM_INCLUDE})
 target_compile_options(redactor_live_core PRIVATE ${LIVE_WARNINGS})

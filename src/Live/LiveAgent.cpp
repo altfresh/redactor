@@ -176,66 +176,8 @@ const char *Redirect(const LiveRedirect &redirect)
   return nullptr;
 }
 
-// Whether it's mapped, and whether that is writable already.
-bool Writable(U64 address, U64 size, bool &was)
-{
-  int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  char line[512];
-  UZ have = 0;
-  bool found = false;
-  char c;
-  char buffer[4096];
-  ssize_t got;
-  while (!found && (got = read(fd, buffer, sizeof buffer)) > 0) {
-    for (ssize_t i = 0; i < got && !found; i++) {
-      c = buffer[i];
-      if (c != '\n') {
-        if (have < sizeof line - 1) line[have++] = c;
-        continue;
-      }
-      line[have] = 0;
-      have = 0;
-      char *at = line;
-      U64 from = strtoull(at, &at, 16);
-      U64 to = *at == '-' ? strtoull(at + 1, &at, 16) : 0;
-      if (address < from || address + size > to) continue;
-      found = true;
-      was = at[2] == 'w'; // " rw-p"
-    }
-  }
-  close(fd);
-  return found;
-}
-
-const char *CheckWrite(const LiveWrite &write)
-{
-  bool writable = false;
-  if (!Writable(write.to, write.size, writable)) return "a variable to change isn't in memory";
-  if (writable) return nullptr;
-  U64 page = write.to & ~4095ull;
-  UZ span = ((write.to + write.size + 4095) & ~4095ull) - page;
-  if (mprotect((void *)page, span, PROT_READ | PROT_WRITE) != 0) return "can't make a constant writable";
-  mprotect((void *)page, span, PROT_READ);
-  return nullptr;
-}
-
-const char *Write(const LiveWrite &write)
-{
-  bool writable = false;
-  if (!Writable(write.to, write.size, writable)) return "a variable to change isn't in memory";
-  U64 page = write.to & ~4095ull;
-  UZ span = ((write.to + write.size + 4095) & ~4095ull) - page;
-  if (!writable && mprotect((void *)page, span, PROT_READ | PROT_WRITE) != 0) return "can't make a constant writable";
-  if (write.size == 8 && !(write.to & 7)) __atomic_store_n((U64 *)write.to, *(U64 *)write.from, __ATOMIC_SEQ_CST);
-  else if (write.size == 4 && !(write.to & 3)) __atomic_store_n((U32 *)write.to, *(U32 *)write.from, __ATOMIC_SEQ_CST);
-  else memcpy((void *)write.to, (const void *)write.from, write.size);
-  if (!writable) mprotect((void *)page, span, PROT_READ);
-  return nullptr;
-}
-
 // Reads the message's parts in order. Everything is looked at before anything of the
-// program's is touched: a patch is applied as a whole or not at all.
+// program's is touched: all of a patch is applied or nothing.
 struct Reader
 {
   const U8 *at;
@@ -291,16 +233,6 @@ const char *Apply(const U8 *body, UZ size)
     int prot = seg.prot == LIVE_PROT_EXEC ? PROT_READ | PROT_EXEC : seg.prot == LIVE_PROT_WRITE ? PROT_READ | PROT_WRITE : PROT_READ;
     if (mprotect((void *)seg.address, mapped, prot) != 0) return "can't protect the new code";
   }
-  Reader writes = read;
-  for (U32 i = 0; i < apply.write_count && read.ok; i++) {
-    LiveWrite write = read.Get<LiveWrite>();
-    const U8 *expected = read.Take(write.expected);
-    if (!expected) break;
-    if (const char *error = CheckWrite(write)) return error;
-    if (write.expected && memcmp((const void *)write.to, expected, write.expected) != 0) {
-      return "\x01"; // the engine knows its name
-    }
-  }
   Reader frames = read;
   read.Take((UZ)apply.frame_count * 8);
   Reader constructors = read;
@@ -326,11 +258,6 @@ const char *Apply(const U8 *body, UZ size)
   }
   // New variables are ready before anything can use them.
   for (U32 i = 0; i < apply.constructor_count; i++) ((void (*)())constructors.Get<U64>())();
-  for (U32 i = 0; i < apply.write_count; i++) {
-    LiveWrite write = writes.Get<LiveWrite>();
-    writes.Take(write.expected);
-    if (const char *error = Write(write)) return error;
-  }
   for (U32 i = 0; i < apply.redirect_count; i++) {
     if (const char *error = Redirect(redirects.Get<LiveRedirect>())) return error;
   }

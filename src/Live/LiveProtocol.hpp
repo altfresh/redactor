@@ -36,7 +36,6 @@ struct LiveHello
 struct LiveApply
 {
   U32 segment_count;     // LiveSegment + its bytes, each
-  U32 write_count;       // LiveWrite + the bytes it expects, each
   U32 frame_count;       // U64 addresses of zero-terminated .eh_frame to register
   U32 constructor_count; // U64 addresses of functions to run, in order
   U32 redirect_count;    // LiveRedirect
@@ -51,15 +50,6 @@ struct LiveSegment
   U64 size;
   U32 prot;
   U32 pad;
-};
-
-// Gives a variable of the program the value one in the patch has.
-struct LiveWrite
-{
-  U64 to;
-  U64 from; // in a segment of this patch
-  U64 size;
-  U64 expected; // how many bytes follow: what `to` must have now for any of this to happen; 0: anything
 };
 
 // Makes calls that reach `from` run `to`.

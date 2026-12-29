@@ -23,23 +23,24 @@ cmake --build build-live
 redactor-live -p build-live -s . build-live/program
 ```
 
-Redactor itself also needs `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF`, and
-`-DSDL_OPENGLES=OFF` where there are no GLES headers.
+Redactor itself has a script: `scripts/live-redactor.sh [arguments...]`. Edit its source in
+another editor, since a restart loses what isn't saved.
 
 ## How it works
 
 | File | What it does |
 |---|---|
 | `LiveSource` | Cuts a file into declarations and says which edits are only of function bodies |
-| `LiveIR`, `LiveCompare` | Compare a whole file's old and new code and decide what to patch or refuse |
+| `LiveCompare` | Says whether new code can go on with the static variables, types and lambdas of the old |
 | `LiveCompiler` | Clang, kept in memory. The only file that includes clang |
 | `LiveLinker` | Links the new function against the symbols of the running program |
 | `LiveAgent` | A library preloaded into the program; puts patches in place |
 | `LiveEngine` | Ties them together, and builds and restarts when it has to |
 
-**Two ways to compile.** An edit of function bodies alone compiles just those functions.
-Anything wider (headers, types, new declarations, lambdas) compiles the old and the new
-text of the whole file, compares them, and patches what differs. The second way is much slower.
+**What is swapped in.** The bodies of functions in `.cpp` files, and new functions there. Everything
+else is built and restarted: headers (unless only comments changed), types, global variables,
+`#include`s, inline functions and templates. An earlier version compared whole files to swap some of
+those in too (up to b7795ff). It took thousands of lines, and minutes for some headers.
 
 **Compiling.** For each translation unit in use, a process parses it and forks at every
 source file it goes into. The copy it leaves there is a checkpoint. A save forks the
@@ -54,8 +55,10 @@ address it has always had, so pointers to it and vtables stay valid. A call that
 running goes on in the old code until it returns.
 
 **State.** The new code refers to the program's own globals and static variables, which
-keep their values. A changed initial value is written only if the running variable still
-has the old one; otherwise the edit is refused.
+keep their values. If a static variable or type inside a function changed, the edit is refused.
+
+**Errors.** Code that doesn't compile changes nothing, and the program goes on. Before saying so
+the engine compiles the file's text exactly as it is, in case it was taken apart wrongly.
 
 **Debugging.** Patches are announced through the interface gdb and lldb share for
 generated code, so breakpoints work in them. Start the program from the debugger with
@@ -64,10 +67,10 @@ generated code, so breakpoints work in them. Start the program from the debugger
 
 ## Known limits
 
-- **Refused, so built and restarted:** changed class layouts, virtual functions or bases;
-  `main`; changed `thread_local` variables; renumbered enum values; constructors that would
-  have to run or be undone; C files; anything built with `-O1` or higher.
-- **Slow:** edits wider than a function take seconds, and some header saves minutes.
+- **Also built and restarted:** `main`, C files, anything built with `-O1` or higher, functions that use
+  `__COUNTER__`, and files with `always_inline` or `flatten` calls in them.
+- **A first save in a file waits** until its unit has been parsed: seconds for Redactor's big ones.
+  Two units are kept ready (each takes a few hundred MB).
 - **Debugging:** patches have line tables only, unless `--debug-info` is given.
 - Not in Redactor's own interface yet, and no macOS or Windows.
 

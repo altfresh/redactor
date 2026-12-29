@@ -11,7 +11,7 @@
 // Cuts a C++ file into the declarations at its namespace scope, without parsing
 // it, and says what differs between two versions of it. It only has to be right
 // about what it calls a plain function whose body changed: anything it isn't sure
-// of is OTHER, and a change there goes the slow way.
+// of is OTHER, and a change there takes a build.
 
 enum class ChunkKind : U8
 {
@@ -76,29 +76,4 @@ bool HasLocalThings(std::string_view text);
 
 UZ LineOf(std::string_view text, UZ offset); // from 1
 
-// ---- What a changed header can matter to
-
-// A macro and one of the things it's defined as, by name.
-using MacroTexts = std::unordered_multimap<std::string, std::string>;
-void CollectMacros(std::string_view text, MacroTexts &macros, bool &pastes); // pastes: one of them makes names with ##
-
-// What differs between two versions of a header, down to the members of its classes, as far as it matters to a file
-// that includes it. A function that nobody calls compiles to nothing, so a change to one matters only to files with its name in them.
-struct HeaderChange
-{
-  std::string unclear;            // not empty: it may matter to any file, because of this
-  std::vector<std::string> names; // of the functions and macros that are new, gone or different
-  std::string rest;               // the text of the others, where a mention counts like one in another file
-  std::string moved;              // of those, what's on other lines than before
-  std::string changed;            // the text of those that differ
-};
-HeaderChange CompareHeaders(std::string_view before, std::string_view after, const MacroTexts &macros);
-
 bool MentionsWord(std::string_view text, std::string_view word);
-// Whether it may be used without being named: `begin` by a loop, `await_ready` by co_await.
-bool UsedUnnamed(std::string_view name);
-// Whether ## can make the name of pieces that are words in one of the texts.
-bool CanPaste(std::string_view name, const std::unordered_set<std::string> &words);
-void CollectWords(std::string_view text, std::unordered_set<std::string> &words);
-// Adds the words of the texts that can get to a ##: what macros that lead to one are given, or have in them.
-void CollectPasted(const std::vector<std::string_view> &texts, const MacroTexts &own, const MacroTexts &system, std::unordered_set<std::string> &words);

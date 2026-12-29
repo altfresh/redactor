@@ -1,16 +1,7 @@
 #include "LiveCompare.hpp"
 
 #include <algorithm>
-
-std::string GuardedVariable(std::string_view guard)
-{
-  std::string_view name = guard.substr(4);
-  // One in no namespace isn't mangled, and is told by nothing coming after it.
-  UZ digits = 0, length = 0;
-  while (digits < name.size() && name[digits] >= '0' && name[digits] <= '9') length = length * 10 + (UZ)(name[digits++] - '0');
-  if (digits && digits + length == name.size()) return std::string(name.substr(digits));
-  return "_Z" + std::string(name);
-}
+#include <unordered_map>
 
 static std::string Shown(const std::string &name) { return name.substr(0, name.find('\x1f')); }
 
@@ -84,52 +75,6 @@ std::string CompareRecords(const std::vector<RecordInfo> &before, const std::vec
   return {};
 }
 
-// `COUNT` at the end of an enum moves whenever a value is added before it.
-static bool CountsValues(std::string_view name)
-{
-  std::string lower;
-  for (char c : name) lower += c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
-  for (const char *word : {"count", "max", "last", "num", "size", "end", "total", "sentinel"}) {
-    if (lower.find(word) != std::string::npos) return true;
-  }
-  return false;
-}
-
-std::string CompareEnums(const std::vector<EnumInfo> &before, const std::vector<EnumInfo> &after)
-{
-  // By enumerator, not by enum: an unnamed one can have been split, or got another first value.
-  struct Value { I64 value; bool is_last; };
-  auto values_of = [](const std::vector<const EnumInfo *> &enums) {
-    std::unordered_map<std::string_view, std::vector<Value>> values;
-    for (const EnumInfo *e : enums) {
-      for (UZ i = 0; i < e->values.size(); i++) values[e->values[i].first].push_back({e->values[i].second, i + 1 == e->values.size()});
-    }
-    return values;
-  };
-  auto old_enums = ByName(before), new_enums = ByName(after);
-  for (const EnumInfo &e : after) {
-    auto group = new_enums.find(e.name);
-    auto found = old_enums.find(e.name);
-    if (group->second[0] != &e || found == old_enums.end()) continue;
-    auto old_values = values_of(found->second), new_values = values_of(group->second);
-    for (const EnumInfo *one : group->second) {
-      for (const auto &[name, ignored] : one->values) {
-        auto old = old_values.find(name);
-        if (old == old_values.end()) continue;
-        const std::vector<Value> &was = old->second, &now = new_values[name];
-        for (UZ i = 0; i < now.size(); i++) {
-          auto same = [&](const Value &v) { return v.value == now[i].value || (v.is_last && now[i].is_last && CountsValues(name)); };
-          // Two in blocks of one function: in order, or if one came or went, any.
-          if (was.size() == now.size() ? same(was[i]) : std::any_of(was.begin(), was.end(), same)) continue;
-          return "`" + name + "` in `" + Shown(e.name) + "` was " + std::to_string(was[std::min(i, was.size() - 1)].value) + " and is now " + std::to_string(now[i].value) +
-                 ", and what the program has in memory may have the old value";
-        }
-      }
-    }
-  }
-  return {};
-}
-
 std::string CompareStatics(const std::vector<VariableInfo> &before, const std::vector<VariableInfo> &after)
 {
   std::unordered_map<std::string_view, std::vector<const VariableInfo *>> old_statics, new_statics;
@@ -148,133 +93,6 @@ std::string CompareStatics(const std::vector<VariableInfo> &before, const std::v
     }
   }
   return {};
-}
-
-UnitPlan CompareUnits(const UnitSummary &before, const UnitSummary &after, const CompareContext &context)
-{
-  UnitPlan plan;
-  auto refuse = [&](std::string why) {
-    plan.refusal = std::move(why);
-    plan.symbols.clear();
-    return plan;
-  };
-
-  std::string types = CompareRecords(before.records, after.records);
-  if (types.empty()) types = CompareEnums(before.enums, after.enums);
-  if (!types.empty()) {
-    // A type inside a function goes by the function's mangled name.
-    if (UZ from = types.find("`_Z"); from != std::string::npos) {
-      UZ end = types.find("::", from);
-      if (end != std::string::npos) types.replace(from + 1, end - from - 1, context.demangle(types.substr(from + 1, end - from - 1)));
-    }
-    return refuse(types);
-  }
-  if (std::string why = CompareStatics(before.statics, after.statics); !why.empty()) return refuse(why);
-  for (const FunctionInfo &now : after.functions) {
-    if (!now.name.starts_with("_ZTW")) continue; // gets at a thread_local variable with an initializer
-    if (std::any_of(before.functions.begin(), before.functions.end(), [&](const FunctionInfo &was) { return was.name == now.name; })) continue;
-    return refuse("code uses the " + context.demangle(now.name).replace(0, std::string_view("thread-local wrapper routine for ").size(), "thread_local variable `") + "` for the first time, and threads that run already wouldn't initialize it");
-  }
-  if (before.startup != after.startup) return refuse("code that only runs when the program starts was added or changed");
-
-  // ---- Variables
-  std::unordered_map<std::string_view, const VariableInfo *> old_variables;
-  for (const VariableInfo &variable : before.variables) old_variables.emplace(variable.name, &variable);
-  std::unordered_set<std::string_view> new_variables;
-  for (const VariableInfo &now : after.variables) {
-    new_variables.insert(now.name);
-    bool local = now.linkage == LiveLinkage::LOCAL;
-    std::string shown = now.spelled.empty() ? context.demangle(now.name) : now.spelled;
-    auto found = old_variables.find(now.name);
-    if (found == old_variables.end()) {
-      if (now.is_thread_local) return refuse("the thread_local variable `" + shown + "` was added");
-      if (!local && context.done_already(now.name)) continue;
-      if (!local && context.live_elsewhere(now.name)) {
-        if (now.linkage == LiveLinkage::STRONG) return refuse("`" + shown + "` is already defined in another file");
-        continue;
-      }
-      plan.symbols[now.name] = SymbolAction::FRESH;
-      if (!now.init_function.empty()) plan.constructors.push_back(now.init_function);
-      else if (now.dynamic_init && !now.in_function) return refuse("can't tell what initializes `" + shown + "`");
-      continue;
-    }
-    const VariableInfo &was = *found->second;
-    if (was.linkage != now.linkage) return refuse("`" + shown + "` changed between static and shared");
-    if (was.is_thread_local || now.is_thread_local) {
-      if (was.is_thread_local != now.is_thread_local || was.type != now.type || was.size != now.size || was.init != now.init || was.dynamic_init != now.dynamic_init) {
-        return refuse("the thread_local variable `" + shown + "` changed");
-      }
-      continue;
-    }
-    if (was.dynamic_init != now.dynamic_init) {
-      return refuse("`" + shown + "` is initialized another way, and the running one has its value already");
-    }
-    bool same_type = was.type == now.type && was.size == now.size && was.constant == now.constant;
-    if (same_type && was.init == now.init) continue;
-    if (!same_type && !(was.constant && now.constant)) return refuse("the type of `" + shown + "` changed");
-    if (now.name.starts_with("_ZTV") || now.name.starts_with("_ZTT") || now.name.starts_with("_ZTC")) {
-      return refuse("the virtual functions changed (" + shown + "), and objects made before have the old ones");
-    }
-    if (!local && context.done_already(now.name)) continue;
-    if (!local && context.earlier_elsewhere(now.name)) continue;
-    if (now.constant && !same_type) {
-      // Every function that uses it is recompiled with it (its size is part of their hash) if they are
-      // all in units that saw the change; what other units declare without its size isn't.
-      if (now.linkage == LiveLinkage::STRONG) return refuse("the size of `" + shown + "`, which other files use, changed");
-      plan.symbols[now.name] = SymbolAction::FRESH;
-      continue;
-    }
-    plan.symbols[now.name] = now.constant ? SymbolAction::WRITE : SymbolAction::WRITE_IF_UNTOUCHED;
-    if (!now.constant) plan.notes.push_back("`" + shown + "` still had its first value and got the new one");
-  }
-  for (const VariableInfo &was : before.variables) {
-    if (new_variables.contains(was.name)) continue;
-    std::string shown = was.spelled.empty() ? context.demangle(was.name) : was.spelled;
-    if (was.never_used && !was.init_function.empty()) return refuse("`" + shown + "` was removed, and what its constructor did when the program started can't be undone");
-    if (was.linkage == LiveLinkage::STRONG) plan.gone.push_back(was.name);
-  }
-
-  // ---- Functions
-  std::unordered_map<std::string_view, const FunctionInfo *> old_functions;
-  for (const FunctionInfo &function : before.functions) old_functions.emplace(function.name, &function);
-  std::unordered_set<std::string_view> new_functions;
-  auto take = [&](const FunctionInfo &function, SymbolAction action) {
-    plan.symbols[function.name] = action;
-    if (!function.alias_of.empty()) plan.symbols.emplace(function.alias_of, action);
-    else plan.changed.push_back(function.name);
-  };
-  for (const FunctionInfo &now : after.functions) {
-    new_functions.insert(now.name);
-    bool local = now.linkage == LiveLinkage::LOCAL;
-    auto found = old_functions.find(now.name);
-    if (found != old_functions.end() && found->second->hash == now.hash && found->second->type == now.type && found->second->alias_of == now.alias_of) continue;
-    if (now.name == "main") {
-      if (found != old_functions.end() && found->second->loose == now.loose) {
-        plan.notes.push_back("main keeps its old line numbers");
-        continue;
-      }
-      return refuse("main changed, and it has been running since the program started");
-    }
-    if (!local && context.done_already(now.name)) continue;
-    if (found == old_functions.end()) {
-      if (!local && context.live_elsewhere(now.name)) {
-        if (now.linkage == LiveLinkage::STRONG) return refuse("`" + context.demangle(now.name) + "` is already defined in another file");
-        continue;
-      }
-      // If the program has one it's from another file it moved out of, or from before it was removed:
-      // code that calls it by that address should get this one. (Without one, it's just added.)
-      take(now, local ? SymbolAction::FRESH : SymbolAction::REPLACE);
-      continue;
-    }
-    if (!local && context.earlier_elsewhere(now.name)) continue; // a build would take that one too
-    // With other parameters under the same name, old code still running needs the old one.
-    take(now, found->second->type == now.type ? SymbolAction::REPLACE : SymbolAction::FRESH);
-  }
-  for (const FunctionInfo &was : before.functions) {
-    if (new_functions.contains(was.name)) continue;
-    if (was.linkage == LiveLinkage::STRONG) plan.gone.push_back(was.name);
-  }
-  return plan;
 }
 
 LambdaMatch MatchLambdas(const std::vector<LambdaInfo> &before, const std::vector<LambdaInfo> &after, U64 &next_id)
@@ -312,12 +130,10 @@ LambdaMatch MatchLambdas(const std::vector<LambdaInfo> &before, const std::vecto
       if (i < was.size()) successor[i++] = j++;
     }
     std::vector<bool> taken(now.size(), false);
-    match.changed |= was.size() != now.size();
     for (UZ k = 0; k < was.size(); k++) {
-      if (successor[k] == now.size()) { match.left_behind++; match.changed = true; continue; }
+      if (successor[k] == now.size()) { match.left_behind++; continue; }
       match.ids[now[successor[k]]] = before[was[k]].id;
       taken[successor[k]] = true;
-      match.changed |= successor[k] != k;
     }
     for (UZ k = 0; k < now.size(); k++) {
       if (!taken[k]) match.ids[now[k]] = "U" + std::to_string(next_id++);

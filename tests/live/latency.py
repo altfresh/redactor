@@ -52,7 +52,7 @@ try:
             os.utime(f, ns=(times.st_atime_ns, times.st_mtime_ns)) # or the build takes it for changed
         rows.append({'name': name, 'file': os.path.basename(f), 'ms': (t - start) * 1000, **{k: v for k, v in e.items() if k not in ('ms', 'file')}})
         r = rows[-1]
-        print(f"{r['event']:12}{r['ms']:8.0f} ms  wait {r.get('waitMs',0):5.0f} compile {r.get('compileMs',0):4.0f} = fork {r.get('forkMs',0):3.0f} front {r.get('frontMs',0):5.0f} back {r.get('backMs',0):4.0f} + ?, link {r.get('linkMs',0):3.0f} apply {r.get('applyMs',0):3.0f}  {r['file']}: {name}" + (f"  WHOLE: {r.get('wholeBecause')}" if r.get('whole') else '') + ('' if r['event'] == 'swapped' else '  ' + r.get('detail', '')[:300].replace('\n', ' | ')), flush=True)
+        print(f"{r['event']:12}{r['ms']:8.0f} ms  wait {r.get('waitMs',0):5.0f} compile {r.get('compileMs',0):4.0f} = fork {r.get('forkMs',0):3.0f} front {r.get('frontMs',0):5.0f} back {r.get('backMs',0):4.0f} + ?, link {r.get('linkMs',0):3.0f} apply {r.get('applyMs',0):3.0f}  {r['file']}: {name}" + ('' if r['event'] == 'swapped' else '  ' + r.get('detail', '')[:300].replace('\n', ' | ')), flush=True)
         if e['event'] in ('timeout', 'ended', 'exited'): break
         wait(n2, a.timeout) # the restore
 finally:

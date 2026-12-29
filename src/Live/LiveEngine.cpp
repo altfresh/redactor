@@ -130,13 +130,8 @@ static std::string OptimizationFlag(const std::vector<std::string> &args)
 bool LiveEngine::ReadBuild(std::string &error)
 {
   units.clear();
-  others.clear();
-  edits++;
-  ahead = {};
-  last_saved = {~(UZ)0, 0};
   where.clear();
   running.clear();
-  system_files.clear();
   stamps.clear();
   image = {};
   if (!image.Load(options.program, error)) return false;
@@ -287,12 +282,7 @@ void LiveEngine::ReadIncludes()
   std::unordered_map<std::string, std::string> real_paths; // the same headers come up in every unit
   auto include = [&](Unit &unit, const std::string &path) {
     std::string full = (fs::path(unit.command.directory) / path).lexically_normal().string();
-    if (full.starts_with("/usr/")) {
-      system_files.insert(full);
-      // Some builds only note the project's own. Every header of the library reads one of these.
-      unit.system_known |= full.find("/c++/") != std::string::npos || full.ends_with("/features.h");
-      return;
-    }
+    if (full.starts_with("/usr/")) return;
     auto [entry, fresh] = real_paths.try_emplace(full);
     if (fresh) entry->second = RealPath(full);
     Track(entry->second);
@@ -410,7 +400,6 @@ bool LiveEngine::Launch(std::string &error)
   arena_end = hello.arena + hello.arena_size;
   patched = {};
   patch_names.clear();
-  outdated.clear();
   resolved.clear();
   return true;
 }
@@ -506,7 +495,6 @@ UnitRequest LiveEngine::RequestFor(const Unit &unit)
   for (const SourceFile &file : unit.files) request.files.push_back({file.path, running[file.key], file.map.preamble_end});
   int image_unit = unit.image_unit;
   request.has_symbol = [this, image_unit](std::string_view name, bool shared) {
-    if (Outdated(name, image_unit)) return false;
     return image.Find(name, image_unit, shared) || patched.globals.contains(std::string(name)) ||
            patched.locals.contains(std::to_string(image_unit) + ":" + std::string(name));
   };
@@ -542,21 +530,6 @@ void LiveEngine::Warm(const std::string &path)
   auto found = where.find(RealPath(path));
   std::string ignored;
   if (found != where.end() && units[found->second[0].first].cant.empty()) Compiler(units[found->second[0].first], ignored);
-}
-
-// What the objects of the build define and want: read once, when something is asked about them.
-void LiveEngine::IndexUnits()
-{
-  for (Unit &unit : units) {
-    if (unit.indexed) continue;
-    if (auto object = FS::Local::ReadRawFileString(unit.command.output)) ReadObjectSymbols(*object, unit.symbols);
-    unit.indexed = true;
-  }
-}
-
-bool LiveEngine::Outdated(std::string_view name, int image_unit) const
-{
-  return !outdated.empty() && (outdated.contains(std::string(name)) || outdated.contains(std::to_string(image_unit) + ":" + std::string(name)));
 }
 
 // Files that aren't what the program is made of. All of them are part of any change, whichever
@@ -620,8 +593,6 @@ bool LiveEngine::OnlyLinesMoved(const std::string &key, const std::string &text)
 
 void LiveEngine::Commit(const FileTexts &changed)
 {
-  edits++;
-  ahead = {}; // of what no longer runs; that ends its process
   for (const auto &[key, text] : changed) {
     auto found = where.find(key);
     if (found != where.end()) {
@@ -669,40 +640,79 @@ LiveResult LiveEngine::Save(const std::vector<std::string> &paths)
     if (changed.empty()) return done(LiveOutcome::UNCHANGED, "");
   }
 
-  bool handled = false;
-  std::string because = "more than one file changed"; // why it has to be compared whole
-  if (changed.size() == 1) {
-    const auto &[key, text] = *changed.begin();
-    auto found = where.find(key);
+  // Only function bodies can be swapped in. Every file is looked at before any is touched.
+  struct Edit
+  {
+    UZ unit, file;
+    std::string key;
+    SourceMap map;
+    SourceChange change;
+  };
+  std::vector<Edit> edits;
+  for (const auto &[key, text] : changed) {
+    if (!IsPart(key)) continue;
     std::string base = fs::path(key).filename().string();
-    because = found == where.end() ? base + " isn't a source file of its own, nor one that such a file includes at its start" : base + " is compiled in more than one place";
-    if (found != where.end() && found->second.size() == 1) {
-      auto [unit, file] = found->second[0];
-      last_saved = found->second[0];
-      // Another unit may have it too, by way of a header.
-      std::string quoted = base + "\"";
-      bool only_here = true;
-      for (UZ i = 0; i < units.size(); i++) {
-        if (i == unit) continue;
-        if (units[i].includes_known) only_here &= !units[i].includes.contains(key);
-        else only_here &= std::none_of(running.begin(), running.end(), [&](const auto &other) { return other.first != units[unit].files[0].key && other.second.find(quoted) != std::string::npos; });
-      }
-      if (only_here) {
-        handled = SaveBodies(unit, file, text, result);
-        because = std::move(result.whole_because);
-      }
+    auto found = where.find(key);
+    if (found == where.end()) return done(LiveOutcome::NEEDS_BUILD, base + " is included by other files, and only function bodies in a source file can be swapped in");
+    if (found->second.size() > 1 || IsElsewhere(key, found->second[0].first)) return done(LiveOutcome::NEEDS_BUILD, base + " is compiled in more than one place");
+    auto [unit, file] = found->second[0];
+    Edit edit = {unit, file, key, MapSource(text), {}};
+    edit.change = CompareSources(units[unit].files[file].map, running[key], edit.map, text);
+    if (!edit.change.other.empty()) return done(LiveOutcome::NEEDS_BUILD, base + ": " + edit.change.other);
+    if (!edit.change.Nothing() && !units[unit].cant.empty()) return done(LiveOutcome::NEEDS_BUILD, units[unit].cant);
+    edits.push_back(std::move(edit));
+  }
+  // In the order the compiler comes to them: a unit's own file goes on after those it includes.
+  std::sort(edits.begin(), edits.end(), [](const Edit &a, const Edit &b) { return std::pair(a.unit, a.file - 1) < std::pair(b.unit, b.file - 1); });
+
+  std::string swapped;
+  for (Edit &edit : edits) {
+    LiveOutcome outcome = edit.change.Nothing() ? LiveOutcome::UNCHANGED : SaveBodies(edit.unit, edit.file, changed[edit.key], edit.map, edit.change, result);
+    if (outcome == LiveOutcome::BAD_CODE || outcome == LiveOutcome::NEEDS_BUILD) {
+      if (!swapped.empty()) result.notes.push_back("already swapped in: " + swapped);
+      result.outcome = outcome;
+      result.total_ms = NowMs() - start;
+      return result;
     }
+    if (outcome == LiveOutcome::SWAPPED) swapped += (swapped.empty() ? "" : ", ") + result.detail;
+    Commit({{edit.key, changed[edit.key]}});
+    changed.erase(edit.key);
   }
-  if (!handled) {
-    result = {};
-    SaveWhole(changed, result);
-    result.whole_because = std::move(because);
-  }
-  if (result.outcome == LiveOutcome::UNCHANGED || result.outcome == LiveOutcome::SWAPPED) Commit(changed);
+  Commit(changed); // what isn't part of the program
   if (std::string ignored; warm_next >= 0) Compiler(units[(UZ)warm_next], ignored); // from the new text
   warm_next = -1;
-  result.total_ms = NowMs() - start;
-  return result;
+  return done(swapped.empty() ? LiveOutcome::UNCHANGED : LiveOutcome::SWAPPED, swapped);
+}
+
+// Whether a file that isn't what it was may be in the program. If the build doesn't say what a unit
+// includes, it's anything that some file names.
+bool LiveEngine::IsPart(const std::string &key) const
+{
+  if (where.contains(key)) return true;
+  bool all_known = true;
+  for (const Unit &unit : units) {
+    if (unit.includes.contains(key)) return true;
+    all_known &= unit.includes_known;
+  }
+  return !all_known && IsNamed(key, "");
+}
+
+// Whether another unit than this one has it too, by way of a header.
+bool LiveEngine::IsElsewhere(const std::string &key, UZ unit) const
+{
+  for (UZ i = 0; i < units.size(); i++) {
+    if (i != unit && (units[i].includes_known ? units[i].includes.contains(key) : IsNamed(key, units[unit].files[0].key))) return true;
+  }
+  return false;
+}
+
+// Whether a file of the project, but for one, has its name before a quote or a `>`, as an #include does.
+bool LiveEngine::IsNamed(const std::string &key, const std::string &but) const
+{
+  std::string base = fs::path(key).filename().string();
+  return std::any_of(running.begin(), running.end(), [&](const auto &other) {
+    return other.first != but && (other.second.find(base + "\"") != std::string::npos || other.second.find(base + ">") != std::string::npos);
+  });
 }
 
 void LiveEngine::AddNews(const Unit &unit, SessionRequest &request)
@@ -710,20 +720,15 @@ void LiveEngine::AddNews(const Unit &unit, SessionRequest &request)
   for (UZ i = unit.compiler_patches; i < patch_names.size(); i++) {
     if (patch_names[i].first < 0 || patch_names[i].first == unit.image_unit) request.added_symbols.push_back(patch_names[i].second);
   }
-  std::string own = std::to_string(unit.image_unit) + ":";
-  for (const std::string &name : outdated) {
-    UZ colon = name.find(':');
-    if (colon == std::string::npos) request.outdated_symbols.push_back(name);
-    else if (name.starts_with(own)) request.outdated_symbols.push_back(name.substr(colon + 1));
-  }
 }
 
-// The file up to the end of the last function wanted, with what is open there closed.
-static SessionRequest RequestBodies(const std::string &path, const SourceMap &map, const std::string &text, const std::vector<UZ> &functions, bool to_the_end = false)
+// The file up to the end of the last function wanted, with what is open there closed. `exact`: as it is
+// in the file, so that an error in it is one a build would find too.
+static SessionRequest RequestBodies(const std::string &path, const SourceMap &map, const std::string &text, const std::vector<UZ> &functions, bool to_the_end, bool exact)
 {
   SessionRequest request;
   request.path = path;
-  if (to_the_end || map.may_open_scopes) { // then what is open there can't be told
+  if (to_the_end || exact || map.may_open_scopes) { // then what is open there can't be told
     request.rest = text.substr(map.preamble_end);
   } else {
     const SourceChunk &last = map.chunks[*std::max_element(functions.begin(), functions.end())];
@@ -737,8 +742,10 @@ static SessionRequest RequestBodies(const std::string &path, const SourceMap &ma
     request.functions.push_back({chunk.begin - map.preamble_end, chunk.end - map.preamble_end, false, {}});
   }
 
+  if (exact) return request;
+
   // Clang skips the bodies that aren't wanted, but for those that say what a function returns. If one of these is used
-  // after all, clang says there's no telling its type, and the unit is compared whole.
+  // after all, clang says there's no telling its type, and it's compiled again as it is.
   std::vector<const SourceChunk *> unsure;
   std::vector<std::string_view> read;
   auto text_of = [&](const SourceChunk &chunk) { return std::string_view(text).substr(chunk.begin, chunk.end - chunk.begin); };
@@ -759,19 +766,13 @@ static SessionRequest RequestBodies(const std::string &path, const SourceMap &ma
   return request;
 }
 
-// One file as the program runs it and all that comes after it in the unit, to summarize.
-SessionRequest LiveEngine::RequestRunning(const Unit &unit, UZ from)
+// A type or a variable in a function goes by the function's mangled name.
+static std::string ShowNames(std::string why)
 {
-  const SourceFile &file = unit.files[from];
-  const std::string &text = running[file.key];
-  SessionRequest request;
-  request.whole = true;
-  request.path = file.path;
-  request.rest = text.substr(file.map.preamble_end);
-  request.rest_line = "#line " + std::to_string(LineOf(text, file.map.preamble_end)) + " \"" + file.path + "\"\n";
-  for (UZ i = from + 1; i < unit.files.size(); i++) request.texts[unit.files[i].key] = running[unit.files[i].key];
-  if (from > 0) request.texts[unit.files[0].key] = running[unit.files[0].key]; // which goes on after all the others
-  return request;
+  UZ from = why.find("`_Z");
+  UZ end = from == std::string::npos ? from : why.find("::", from);
+  if (end != std::string::npos) why.replace(from + 1, end - from - 1, Demangle(why.substr(from + 1, end - from - 1)));
+  return why;
 }
 
 static std::string LambdaNote(int left)
@@ -780,34 +781,25 @@ static std::string LambdaNote(int left)
                    : std::to_string(left) + " lambdas are gone or capture other things: what was made with them keeps the old code";
 }
 
-bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &text, LiveResult &result)
+LiveOutcome LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &text, const SourceMap &map, SourceChange &change, LiveResult &result)
 {
   Unit &unit = units[unit_index];
   SourceFile &file = unit.files[file_index];
   const std::string &old_text = running[file.key];
-  SourceMap map = MapSource(text);
-  SourceChange change = CompareSources(file.map, old_text, map, text);
-  if (change.Nothing()) return true;
-  auto leave = [&](std::string why) { // it has to be compared whole
-    if (why.find("error:") != std::string::npos) why = "a changed function doesn't compile on its own";
-    if (why.empty()) why = "the changed functions can't be compiled on their own";
-    result.whole_because = std::move(why);
-    return false;
+  auto leave = [&](std::string why) {
+    result.detail = why.empty() ? "the live compiler can't compile the changed functions" : std::move(why);
+    return LiveOutcome::NEEDS_BUILD;
   };
-  if (!unit.cant.empty()) return leave(unit.cant);
-  if (!change.other.empty()) return leave(change.other);
   if (HasAttribute(text, "flatten")) return leave("a function may have copies of others in it (`flatten`)");
 
   double at = NowMs();
   std::string error;
   CompilerUnit *compiler = Compiler(unit, error);
   const CompilerUnit::Checkpoint *checkpoint = compiler ? compiler->WaitFor(file.path, error) : nullptr;
-  result.wait_ms = NowMs() - at;
+  result.wait_ms += NowMs() - at;
   if (!checkpoint) {
     unit.compiler = {};
-    result.outcome = LiveOutcome::NEEDS_BUILD;
-    result.detail = "the live compiler can't parse its file: " + error;
-    return true;
+    return leave("the live compiler can't parse its file: " + error);
   }
 
   // The file's own macros come after what the checkpoint has seen.
@@ -852,7 +844,7 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
     change.functions.push_back(now);
     pairs.push_back({was, now});
   }
-  if (change.functions.empty() && places_from == ~(UZ)0) return true;
+  if (change.functions.empty() && places_from == ~(UZ)0) return LiveOutcome::UNCHANGED;
   for (auto [was, now] : pairs) { // `TEST(A, b)` may have registered itself with its line when the program started
     if (!map.chunks[now].is_macro || map.chunks[now].line == file.map.chunks[was].line || !MentionsAny(map.chunks[now].name, line_words)) continue;
     result.notes.push_back("what " + map.chunks[now].name + " did when the program started keeps its old line numbers");
@@ -869,65 +861,84 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   }
 
   at = NowMs();
-  SessionRequest request = RequestBodies(file.path, map, text, change.functions, places_from != ~(UZ)0);
-  request.places_from = places_from;
-  for (UZ i = 0; i < change.functions.size(); i++) {
-    request.functions[i].only_if_placed = only_if_placed.contains(change.functions[i]);
-    if (std::find(change.added.begin(), change.added.end(), change.functions[i]) == change.added.end()) continue;
-    const std::string &name = map.chunks[change.functions[i]].name;
-    request.functions[i].is_added = true;
-    request.functions[i].is_macro = map.chunks[change.functions[i]].is_macro;
-    if (request.functions[i].is_macro) request.old_text = old_text;
-    else if (name.find("::") == std::string::npos) request.functions[i].called = name; // a member has been declared
-  }
-  AddNews(unit, request);
-  SessionRequest old_request;
-  if (!pairs.empty()) {
-    std::vector<UZ> old_functions;
-    for (auto [was, now] : pairs) old_functions.push_back(was);
-    old_request = RequestBodies(file.path, file.map, old_text, old_functions);
-    old_request.names_only = true;
-    for (UZ i = 0; i < pairs.size(); i++) old_request.functions[i].only_if_placed = only_if_placed.contains(pairs[i].second);
-    old_request.added_symbols = request.added_symbols;
-    old_request.outdated_symbols = request.outdated_symbols;
-  }
-  CompileSession after = compiler->Compile(request), before;
-  if (compare && !pairs.empty()) before = compiler->Compile(old_request);
   UnitSummary now, was;
   PatchResult patch;
-  // An error here may be ours, from taking the text apart: clang has the say on it whole.
-  if (!after.ReadNames(now, patch)) return patch.unaffected || leave(patch.errors); // nothing that moved says where it is
   std::vector<std::string> ids;
   int left_behind = 0;
-  // Macros can hide lambdas and static variables from HasLocalThings.
-  if (!pairs.empty() && (compare || !now.lambdas.empty() || !now.statics.empty() || !now.records.empty())) {
-    if (!before.Open()) before = compiler->Compile(old_request);
-    bool had = before.ReadNames(was, patch);
-    if (!had && !patch.unaffected) return leave(patch.errors);
-    if (!CompareStatics(was.statics, now.statics).empty() || !CompareRecords(was.records, now.records).empty()) return leave("a static variable or type in a function changed");
-    if (!was.lambdas.empty() || !now.lambdas.empty()) {
-      std::unordered_map<std::string_view, UZ> seen;
-      for (const LambdaInfo &lambda : was.lambdas) {
-        auto known = unit.lambda_ids.find(lambda.context);
-        UZ index = seen[lambda.context]++;
-        ids.push_back(known != unit.lambda_ids.end() && index < known->second.size() ? known->second[index] : "");
-      }
-      if (had) before.SendIds(ids);
-      if (had && !before.ReadSummary(was, patch)) return leave(patch.errors);
-      LambdaMatch match = MatchLambdas(was.lambdas, now.lambdas, next_lambda);
-      ids = match.ids;
-      left_behind = match.left_behind;
+  // An error may be ours, from taking the text apart: then it's compiled again as it is in the file.
+  for (bool exact : {false, true}) {
+    SessionRequest request = RequestBodies(file.path, map, text, change.functions, places_from != ~(UZ)0, exact);
+    request.places_from = places_from;
+    for (UZ i = 0; i < change.functions.size(); i++) {
+      request.functions[i].only_if_placed = only_if_placed.contains(change.functions[i]);
+      if (std::find(change.added.begin(), change.added.end(), change.functions[i]) == change.added.end()) continue;
+      const std::string &name = map.chunks[change.functions[i]].name;
+      request.functions[i].is_added = true;
+      request.functions[i].is_macro = map.chunks[change.functions[i]].is_macro;
+      if (request.functions[i].is_macro) request.old_text = old_text;
+      else if (name.find("::") == std::string::npos) request.functions[i].called = name; // a member has been declared
     }
-  } else if (!now.lambdas.empty()) {
-    ids = MatchLambdas({}, now.lambdas, next_lambda).ids;
+    AddNews(unit, request);
+    SessionRequest old_request;
+    if (!pairs.empty()) {
+      std::vector<UZ> old_functions;
+      for (auto [before, after] : pairs) old_functions.push_back(before);
+      old_request = RequestBodies(file.path, file.map, old_text, old_functions, false, exact);
+      old_request.names_only = true;
+      for (UZ i = 0; i < pairs.size(); i++) old_request.functions[i].only_if_placed = only_if_placed.contains(pairs[i].second);
+      old_request.added_symbols = request.added_symbols;
+    }
+    now = {};
+    was = {};
+    ids.clear();
+    left_behind = 0;
+    CompileSession after = compiler->Compile(request), before;
+    if (compare && !pairs.empty()) before = compiler->Compile(old_request);
+    if (!after.ReadNames(now, patch)) {
+      if (patch.unaffected) return LiveOutcome::UNCHANGED; // nothing that moved says where it is
+      if (patch.unsupported) return leave(patch.errors);
+      continue;
+    }
+    // Macros can hide lambdas and static variables from HasLocalThings.
+    if (!pairs.empty() && (compare || !now.lambdas.empty() || !now.statics.empty() || !now.records.empty())) {
+      if (!before.Open()) before = compiler->Compile(old_request);
+      bool had = before.ReadNames(was, patch);
+      if (!had && !patch.unaffected) {
+        if (!patch.unsupported && !exact) continue;
+        return leave("the live compiler can't compile what the program was built from: " + patch.errors);
+      }
+      std::string differs = CompareStatics(was.statics, now.statics);
+      if (differs.empty()) differs = CompareRecords(was.records, now.records);
+      if (!differs.empty()) return leave(ShowNames(differs));
+      if (!was.lambdas.empty() || !now.lambdas.empty()) {
+        std::unordered_map<std::string_view, UZ> seen;
+        for (const LambdaInfo &lambda : was.lambdas) {
+          auto known = unit.lambda_ids.find(lambda.context);
+          UZ index = seen[lambda.context]++;
+          ids.push_back(known != unit.lambda_ids.end() && index < known->second.size() ? known->second[index] : "");
+        }
+        if (had) before.SendIds(ids);
+        if (had && !before.ReadIds(was, patch)) return leave(patch.errors);
+        LambdaMatch match = MatchLambdas(was.lambdas, now.lambdas, next_lambda);
+        ids = match.ids;
+        left_behind = match.left_behind;
+      }
+    } else if (!now.lambdas.empty()) {
+      ids = MatchLambdas({}, now.lambdas, next_lambda).ids;
+    }
+    after.SendIds(ids);
+    patch = after.ReadObject();
+    if (patch.ok || patch.unsupported) break;
   }
-  after.SendIds(ids);
-  patch = after.ReadObject();
-  result.compile_ms = NowMs() - at;
-  result.fork_ms = patch.times.fork_ms;
-  result.front_ms = patch.times.front_ms;
-  result.back_ms = patch.times.back_ms;
-  if (!patch.ok) return leave(patch.errors);
+  result.compile_ms += NowMs() - at;
+  result.fork_ms += patch.times.fork_ms;
+  result.front_ms += patch.times.front_ms;
+  result.back_ms += patch.times.back_ms;
+  if (!patch.ok) {
+    if (patch.unsupported) return leave(patch.errors);
+    result.detail = patch.errors;
+    return LiveOutcome::BAD_CODE;
+  }
 
   LinkObject object;
   object.object = &patch.object;
@@ -935,9 +946,9 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   object.constructors = &patch.constructors;
   object.unit = unit.image_unit;
   LinkOutput linked;
-  if (!Apply({object}, result, linked)) return linked.ok || leave(linked.error); // what can't be linked may work as a whole; what the program refused won't
+  if (!Apply(object, result, linked)) return LiveOutcome::NEEDS_BUILD;
 
-  result.outcome = LiveOutcome::SWAPPED;
+  result.detail.clear();
   for (UZ i = 0; i < change.functions.size(); i++) {
     if (std::find(patch.skipped.begin(), patch.skipped.end(), std::to_string(i)) != patch.skipped.end()) continue;
     result.functions++;
@@ -948,37 +959,27 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   for (UZ i = 0; i < now.lambdas.size(); i++) lists[now.lambdas[i].context].push_back(ids[i]);
   for (const LambdaInfo &lambda : was.lambdas) unit.lambda_ids.erase(lambda.context);
   for (auto &[context, list] : lists) unit.lambda_ids[context] = std::move(list);
-  for (const std::string &name : patch.functions) {
-    outdated.erase(name);
-    outdated.erase(std::to_string(unit.image_unit) + ":" + name);
-  }
-  ReadObjectSymbols(patch.object, unit.symbols);
-  unit.base_known = false;
-  unit.patched_in_part = true;
-  unit.original.try_emplace(file.key, old_text);
   NoteRunning(linked, result);
   // The files after this one in the unit don't know its new functions.
   if (!change.added.empty() && file_index + 1 < unit.files.size()) {
     unit.compiler = {};
     warm_next = (IZ)unit_index;
   }
-  return true;
+  return LiveOutcome::SWAPPED;
 }
 
-bool LiveEngine::Apply(std::vector<LinkObject> objects, LiveResult &result, LinkOutput &linked)
+bool LiveEngine::Apply(const LinkObject &object, LiveResult &result, LinkOutput &linked)
 {
   double at = NowMs();
   LinkInput link;
-  link.objects = std::move(objects);
+  link.object = object;
   link.image = &image;
   link.patched = &patched;
-  link.outdated = [this](std::string_view name, int unit) { return Outdated(name, unit); };
   link.arena = arena;
   link.arena_end = arena_end;
   link.resolve = [this](const std::vector<std::string> &names) { return Resolve(names); };
   linked = LinkPatch(link);
-  result.link_ms = NowMs() - at;
-  result.outcome = LiveOutcome::NEEDS_BUILD;
+  result.link_ms += NowMs() - at;
   if (!linked.ok) {
     result.detail = linked.error;
     return false;
@@ -989,14 +990,9 @@ bool LiveEngine::Apply(std::vector<LinkObject> objects, LiveResult &result, Link
   LiveApplied applied = {};
   bool answered = Request(LIVE_MSG_APPLY, linked.message, LIVE_MSG_APPLIED, reply) && reply.size() == sizeof applied;
   if (answered) memcpy(&applied, reply.data(), sizeof applied);
-  result.apply_ms = NowMs() - at;
+  result.apply_ms += NowMs() - at;
   if (!answered || !applied.ok) {
     result.detail = !answered ? "the program has ended, or doesn't answer" : applied.error;
-    if (answered && applied.error[0] == '\x01') {
-      std::string names;
-      for (const std::string &name : linked.untouched) names += (names.empty() ? "`" : ", `") + Demangle(name) + "`";
-      result.detail = "the initial value of " + names + " changed, and the program has given it another value since";
-    }
     return false;
   }
   arena = linked.arena;
@@ -1059,658 +1055,12 @@ void LiveEngine::NoteRunning(const LinkOutput &linked, LiveResult &result)
   if (!names.empty()) result.notes.push_back(names + " seems to be running: the new code starts the next time it's called");
 }
 
-// How much of the start two versions of a file have in common, up to a line outside of any declaration.
-static UZ CommonStart(const SourceMap &map, const std::string &before, const std::string &after)
-{
-  if (!map.balanced) return 0;
-  UZ same = (UZ)(std::mismatch(before.begin(), before.end(), after.begin(), after.end()).first - before.begin());
-  UZ start = 0;
-  int conditionals = 0;
-  for (UZ i = 0; i < map.chunks.size() && map.chunks[i].end < same; i++) {
-    const SourceChunk &chunk = map.chunks[i];
-    if (chunk.kind == ChunkKind::DIRECTIVE) {
-      std::string_view line = std::string_view(before).substr(chunk.begin + 1, chunk.end - chunk.begin - 1);
-      line.remove_prefix(std::min(line.find_first_not_of(" \t"), line.size()));
-      if (line.starts_with("if")) conditionals++;
-      if (line.starts_with("endif")) conditionals--;
-    }
-    UZ line_end = before.find('\n', chunk.end);
-    if (conditionals != 0 || line_end == std::string::npos || line_end >= same) continue;
-    if (before.find("/*", chunk.end) < line_end) continue;
-    if (i + 1 < map.chunks.size() && map.chunks[i + 1].begin < line_end) continue;
-    start = line_end + 1;
-  }
-  return start;
-}
-
-// Finds out what the lambdas outside functions are called in the program, from the text it was built from.
-bool LiveEngine::NumberLambdas(Unit &unit, std::string &error)
-{
-  FileTexts now;
-  for (const auto &[key, text] : unit.original) now[key] = running[key];
-  UnitComparison comparison;
-  if (!comparison.Start(RequestFor(unit), unit.original, now, 0, true, error)) return false;
-  PatchResult why;
-  UnitSummary built;
-  bool ok = comparison.before.ReadNames(built, why);
-  if (ok) {
-    comparison.before.SendIds(std::vector<std::string>(built.lambdas.size()));
-    ok = comparison.before.ReadSummary(built, why);
-  }
-  if (!ok) {
-    error = "the live compiler can't compile what the program was built from: " + why.errors;
-    return false;
-  }
-  std::unordered_map<std::string, std::vector<std::string>> ids;
-  for (const LambdaInfo &lambda : built.lambdas) {
-    if (lambda.at_namespace_scope) ids[lambda.context].push_back(lambda.id);
-  }
-  for (auto &[context, list] : ids) unit.lambda_ids.try_emplace(context, std::move(list));
-  unit.original.clear();
-  return true;
-}
-
-// What the program calls the lambdas of what it runs, for giving them the same names again; empty for as
-// clang does. `numbered_here`: there are some with a number that counts everything in the unit.
-std::vector<std::string> LiveEngine::RunningIds(const Unit &unit, const UnitSummary &was, bool &numbered_here)
-{
-  std::vector<std::string> ids;
-  std::unordered_map<std::string_view, UZ> seen;
-  numbered_here = false;
-  for (const LambdaInfo &lambda : was.lambdas) {
-    auto known = unit.lambda_ids.find(lambda.context);
-    UZ index = seen[lambda.context]++;
-    ids.push_back(known != unit.lambda_ids.end() && index < known->second.size() ? known->second[index] : "");
-    numbered_here |= lambda.at_namespace_scope && lambda.id.empty() && ids.back().empty();
-  }
-  return ids;
-}
-
-// In MB. Compiling ahead of time isn't worth making the machine swap.
-static U64 MemoryAvailable()
-{
-  auto text = ReadProc("/proc/meminfo");
-  UZ at = text.find("MemAvailable:");
-  return at == std::string::npos ? 0 : strtoull(text.c_str() + at + strlen("MemAvailable:"), nullptr, 10) / 1024;
-}
-
-void LiveEngine::Idle()
-{
-  if (!ahead.session.Open()) {
-    if (ahead_tried == edits || last_saved.first >= units.size() || MemoryAvailable() < 1500) return;
-    ahead_tried = edits;
-    auto [index, from] = last_saved;
-    Unit &unit = units[index];
-    std::string ignored;
-    // Only for one whose compiler is there already, and has got that far.
-    if (!unit.compiler || !unit.cant.empty() || (unit.base_known && unit.base_from == from)) return;
-    SessionRequest request = RequestRunning(unit, from);
-    request.in_background = true;
-    ahead.session = unit.compiler->Compile(request);
-    ahead.unit = index;
-    ahead.from = from;
-    ahead.edits = edits;
-    ahead.has_ids = false;
-    return;
-  }
-  if (!ahead.session.Ready()) return;
-  Unit &unit = units[ahead.unit];
-  UnitSummary was;
-  PatchResult why;
-  if (!ahead.has_ids) {
-    bool numbered_here = false;
-    if (!ahead.session.ReadNames(was, why)) { ahead = {}; return; }
-    std::vector<std::string> ids = RunningIds(unit, was, numbered_here);
-    // Then it takes more than this to find out what they are called.
-    if (numbered_here && (ahead.from > 0 || unit.patched_in_part)) { ahead = {}; return; }
-    ahead.session.SendIds(ids);
-    ahead.has_ids = true;
-    return;
-  }
-  if (ahead.session.ReadSummary(was, why)) {
-    unit.base = std::move(was);
-    unit.base_known = true;
-    unit.base_from = ahead.from;
-  }
-  ahead = {};
-}
-
-// Which of the unit's files has the checkpoint to compare from, if all that changed comes after one; past the last if none.
-UZ LiveEngine::CheckpointFor(const Unit &unit, const FileTexts &changed, const FileTexts &running)
-{
-  UZ from = unit.files.size();
-  int changed_files = 0;
-  for (const auto &[key, text] : changed) {
-    if (unit.includes_known && !unit.includes.contains(key)) continue;
-    changed_files++;
-    for (UZ i = 0; i < unit.files.size(); i++) {
-      if (unit.files[i].key != key) continue;
-      const std::string &was = running.at(key);
-      SourceMap map = MapSource(text);
-      UZ preamble = unit.files[i].map.preamble_end;
-      if (map.preamble_end == preamble && text.compare(0, preamble, was, 0, preamble) == 0) from = i;
-    }
-  }
-  return changed_files == 1 ? from : unit.files.size();
-}
-
-Box<UnitComparison> LiveEngine::StartComparison(const Unit &unit, const FileTexts &changed, bool want_before, std::string &error)
-{
-  auto main = changed.find(unit.files[0].key);
-  UZ split = main == changed.end() ? 0 : CommonStart(unit.files[0].map, running[main->first], main->second);
-  FileTexts old_texts;
-  for (const auto &[key, text] : changed) {
-    if (auto was = running.find(key); was != running.end()) old_texts[key] = was->second;
-  }
-  auto comparison = Box<UnitComparison>::Make();
-  if (!comparison->Start(RequestFor(unit), old_texts, changed, split, want_before, error)) return {};
-  return comparison;
-}
-
-bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &affected, const std::vector<UnitChange> &before, UnitChange &change, LiveResult &result, Box<UnitComparison> started)
-{
-  Unit &unit = units[change.unit];
-  auto refuse = [&](LiveOutcome outcome, std::string why) {
-    result.outcome = outcome;
-    result.detail = std::move(why);
-    return false;
-  };
-
-  UZ from = CheckpointFor(unit, changed, running);
-  bool use_checkpoint = from < unit.files.size();
-  double at = NowMs();
-  UnitTimes times;
-  times.file = unit.files[0].path;
-  struct Saying // however it goes
-  {
-    LiveResult &result; UnitTimes &times; double at;
-    ~Saying() { times.total_ms = NowMs() - at; result.units.push_back(times); }
-  } saying{result, times, at};
-  Box<UnitComparison> comparison;
-  CompileSession before_session, after_session;
-  bool compared = false;
-  bool started_ahead = false; // `before_session` was, while nothing was being saved
-  for (int attempt = 0; attempt < 4; attempt++) {
-    change.from = use_checkpoint ? from : 0;
-    change.from_start = !use_checkpoint;
-    bool want_before = !unit.base_known || unit.base_from != change.from;
-    std::string error;
-    if (use_checkpoint) {
-      double wait_from = NowMs();
-      CompilerUnit *compiler = Compiler(unit, error);
-      const CompilerUnit::Checkpoint *checkpoint = compiler ? compiler->WaitFor(unit.files[from].path, error) : nullptr;
-      result.wait_ms += NowMs() - wait_from;
-      if (!checkpoint) {
-        unit.compiler = {};
-        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't parse its file: " + error);
-      }
-      const SourceFile &file = unit.files[from];
-      SessionRequest request = RequestRunning(unit, from);
-      started_ahead = want_before && ahead.session.Open() && ahead.edits == edits && ahead.unit == change.unit && ahead.from == from;
-      if (started_ahead) before_session = std::move(ahead.session);
-      else if (want_before) before_session = compiler->Compile(request);
-      request.rest = changed.at(file.key).substr(file.map.preamble_end);
-      after_session = compiler->Compile(request);
-    } else {
-      started_ahead = false;
-      if (started && started->before.Open() == want_before) comparison = std::move(started);
-      else comparison = StartComparison(unit, changed, want_before, error);
-      if (!comparison) return refuse(LiveOutcome::NEEDS_BUILD, error);
-      before_session = std::move(comparison->before);
-      after_session = std::move(comparison->after);
-    }
-
-    PatchResult why, old_why;
-    UnitSummary now, was;
-    times.from_start = change.from_start;
-    if (!after_session.ReadNames(now, why)) {
-      if (why.unaffected) return true;
-      return refuse(why.unsupported ? LiveOutcome::NEEDS_BUILD : LiveOutcome::BAD_CODE, why.errors);
-    }
-    // One started ahead of time ends with the compiler it came from. Then it's done again.
-    auto again = [&] {
-      if (!started_ahead) return false;
-      before_session = {};
-      after_session = {};
-      return true;
-    };
-    if (want_before && started_ahead && ahead.has_ids) {
-      if (!before_session.ReadSummary(was, old_why)) { again(); continue; }
-      unit.base = std::move(was);
-      unit.base_known = true;
-      unit.base_from = change.from;
-    } else if (want_before) {
-      if (!before_session.ReadNames(was, old_why)) {
-        if (again()) continue;
-        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + old_why.errors);
-      }
-      bool numbered_here = false;
-      std::vector<std::string> ids = RunningIds(unit, was, numbered_here);
-      // Clang gives the numbers it gave in the build only to the whole of what the build compiled.
-      if (numbered_here && use_checkpoint && from > 0) {
-        use_checkpoint = false;
-        continue;
-      }
-      if (numbered_here && unit.patched_in_part) {
-        if (unit.original.empty()) return refuse(LiveOutcome::NEEDS_BUILD, "the file has lambdas outside functions, which can't be told apart after the edits made before this one");
-        // The numbers count the lambdas in functions too, and those have changed since.
-        before_session = {};
-        after_session = {};
-        comparison = {};
-        if (!NumberLambdas(unit, error)) return refuse(LiveOutcome::NEEDS_BUILD, error);
-        continue;
-      }
-      before_session.SendIds(ids);
-      if (!before_session.ReadSummary(was, old_why)) {
-        if (again()) continue;
-        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + old_why.errors);
-      }
-      unit.base = std::move(was);
-      unit.base_known = true;
-      unit.base_from = change.from;
-    }
-    LambdaMatch match = MatchLambdas(unit.base.lambdas, now.lambdas, next_lambda);
-    change.lambdas_left = match.left_behind;
-    after_session.SendIds(match.ids);
-    if (!after_session.ReadSummary(change.after, why)) return refuse(why.unsupported ? LiveOutcome::NEEDS_BUILD : LiveOutcome::BAD_CODE, why.errors);
-    times.old_text = old_why.times;
-    times.new_text = why.times;
-    compared = true;
-    break;
-  }
-  if (!compared) return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler couldn't compare the two versions of the file");
-
-  // Which other units' code is current: those that aren't part of this, and those done.
-  std::vector<const UnitChange *> done(units.size(), nullptr);
-  std::vector<bool> to_come(units.size(), false);
-  for (UZ index : affected) to_come[index] = true;
-  for (const UnitChange &other : before) { done[other.unit] = &other; to_come[other.unit] = false; }
-  std::unordered_set<std::string_view> done_names;
-  for (const UnitChange &other : before) {
-    for (const FunctionInfo &function : other.after.functions) done_names.insert(function.name);
-    for (const VariableInfo &variable : other.after.variables) done_names.insert(variable.name);
-  }
-  auto has = [&](const Unit &other, std::string_view name) { std::string key(name); return other.symbols.shared.contains(key) || other.symbols.strong.contains(key); };
-  CompareContext context;
-  context.live_elsewhere = [&](std::string_view name) {
-    if (done_names.contains(name)) return true;
-    if (outdated.contains(std::string(name))) return false;
-    IndexUnits();
-    for (UZ i = 0; i < units.size(); i++) {
-      if (i != change.unit && !done[i] && !to_come[i] && has(units[i], name)) return true;
-    }
-    return false;
-  };
-  context.earlier_elsewhere = [&](std::string_view name) {
-    IndexUnits();
-    for (UZ i = 0; i < units.size(); i++) {
-      if (i != change.unit && !done[i] && !to_come[i] && units[i].image_unit < unit.image_unit && has(units[i], name)) return true;
-    }
-    return false;
-  };
-  context.done_already = [&](std::string_view name) {
-    return std::any_of(before.begin(), before.end(), [&](const UnitChange &other) { return other.plan.symbols.contains(std::string(name)); });
-  };
-  context.demangle = Demangle;
-  double compare_from = NowMs();
-  change.plan = CompareUnits(unit.base, change.after, context);
-  times.compare_ms = NowMs() - compare_from;
-  if (!change.plan.refusal.empty()) return refuse(LiveOutcome::NEEDS_BUILD, change.plan.refusal);
-  if (!change.plan.Nothing()) {
-    ModuleCut cut;
-    for (const auto &[name, action] : change.plan.symbols) cut.keep.insert(name);
-    cut.constructors = change.plan.constructors;
-    after_session.SendCut(cut);
-    change.object = after_session.ReadObject();
-    if (!change.object.ok) return refuse(LiveOutcome::NEEDS_BUILD, change.object.errors);
-    times.new_text.back_ms = change.object.times.back_ms;
-    result.fork_ms += change.object.times.fork_ms;
-    result.front_ms += change.object.times.front_ms;
-    result.back_ms += change.object.times.back_ms;
-  }
-  result.compile_ms += NowMs() - at;
-  return true;
-}
-
-// Which of the units a change can't matter to, by the names in them (see CompareHeaders). Compiling each to find
-// that out is what makes saving a header slow.
-std::vector<bool> LiveEngine::CanSkip(const FileTexts &changed, const std::vector<UZ> &affected)
-{
-  std::vector<bool> skip(affected.size(), false);
-  bool any_header = false;
-  for (const auto &[key, text] : changed) any_header |= !where.contains(key);
-  if (!any_header || (affected.size() < 2 && !options.check_skips)) return skip;
-
-  for (const std::string &path : system_files) {
-    if (system_texts.contains(path)) continue;
-    std::string &text = system_texts[path];
-    if (auto read = FS::Local::ReadRawFileString(path)) text = std::move(*read);
-    bool ignored = false;
-    CollectMacros(text, system_macros, ignored);
-    system_line_words.clear();
-  }
-  MacroTexts macros = system_macros, own_macros;
-  bool pastes = false;
-  for (const FileTexts *texts : {(const FileTexts *)&running, &changed}) {
-    for (const auto &[key, text] : *texts) CollectMacros(text, own_macros, pastes);
-  }
-  macros.insert(own_macros.begin(), own_macros.end());
-
-  // The words and the macros that have one of them in them, one way or another.
-  auto with = [](std::vector<std::string> words, const MacroTexts &from) {
-    for (bool again = true; again;) {
-      again = false;
-      for (const auto &[name, text] : from) {
-        if (std::find(words.begin(), words.end(), name) != words.end()) continue;
-        if (std::none_of(words.begin(), words.end(), [&, &in = text](const std::string &word) { return MentionsWord(in, word); })) continue;
-        words.push_back(name);
-        again = true;
-      }
-    }
-    return words;
-  };
-  const std::vector<std::string> places = {"source_location", "__builtin_source_location", "__builtin_LINE", "__builtin_COLUMN"};
-  std::vector<std::string> line_words = places;
-  line_words.push_back("__LINE__");
-  if (system_line_words.empty()) { // there are many macros, always the same
-    system_line_words = with(std::move(line_words), system_macros);
-    system_counter_words = with({"__COUNTER__"}, system_macros);
-  }
-  line_words = with(system_line_words, own_macros);
-  std::vector<std::string> counter_words = with(system_counter_words, own_macros), place_words = with(places, own_macros);
-
-  std::unordered_map<std::string, HeaderChange> headers;
-  bool moves = false;
-  for (const auto &[key, text] : changed) {
-    if (where.contains(key)) continue;
-    auto was = running.find(key);
-    HeaderChange change;
-    if (was == running.end()) change.unclear = "it's new";
-    else change = CompareHeaders(was->second, text, macros);
-    if (change.unclear.empty() && (MentionsAny(change.moved, line_words) || MentionsAny(change.changed, counter_words))) change.unclear = "something in it says its line";
-    for (const std::string &name : change.names) {
-      if (change.unclear.empty() && UsedUnnamed(name)) change.unclear = "`" + name + "` can be used without being named";
-    }
-    moves |= !change.moved.empty();
-    headers[key] = std::move(change);
-  }
-  std::unordered_map<std::string, bool> in_system;
-  auto system_has = [&](const std::string &name) {
-    auto [entry, fresh] = in_system.try_emplace(name, false);
-    if (fresh) entry->second = std::any_of(system_texts.begin(), system_texts.end(), [&](const auto &file) { return MentionsWord(file.second, name); });
-    return entry->second;
-  };
-
-  for (UZ i = 0; i < affected.size(); i++) {
-    const Unit &unit = units[affected[i]];
-    bool ordinary = unit.includes_known && unit.system_known;
-    for (const std::string &arg : unit.command.args) { // these compile what nobody calls too, or read a file nobody said
-      ordinary &= !arg.starts_with("-femit-all-decls") && !arg.starts_with("-fkeep-") && !arg.starts_with("-fcoverage") && !arg.starts_with("-fprofile") && !arg.starts_with("--coverage") &&
-                  !arg.starts_with("-include") && !arg.starts_with("-imacros") && !arg.starts_with("-finstrument") && !arg.starts_with("-fmodules");
-    }
-    std::vector<const HeaderChange *> changes;
-    std::vector<std::string> names;
-    for (const auto &[key, text] : changed) {
-      if (!unit.includes.contains(key)) continue;
-      auto header = headers.find(key);
-      ordinary &= header != headers.end() && header->second.unclear.empty();
-      if (!ordinary) break;
-      changes.push_back(&header->second);
-      names.insert(names.end(), header->second.names.begin(), header->second.names.end());
-    }
-    if (!ordinary) continue;
-    // Everything else it's made of.
-    std::vector<std::string_view> texts;
-    for (const HeaderChange *change : changes) texts.push_back(change->rest);
-    for (const std::string &key : unit.includes) {
-      if (!changed.contains(key)) texts.push_back(running[key]);
-    }
-    bool mentions = false;
-    for (std::string_view text : texts) {
-      for (const std::string &name : names) mentions |= MentionsWord(text, name);
-      // A function that's told where it's called from may be called by one that moved.
-      if (!mentions && moves) mentions = MentionsAny(text, place_words);
-      if (mentions) break;
-    }
-    for (UZ n = 0; n < names.size() && !mentions; n++) {
-      mentions = system_has(names[n]) || std::any_of(unit.command.args.begin(), unit.command.args.end(), [&](const std::string &arg) { return MentionsWord(arg, names[n]); }); // -DX=name
-    }
-    if (!mentions && pastes) {
-      std::unordered_set<std::string> words;
-      CollectPasted(texts, own_macros, system_macros, words);
-      mentions = std::any_of(names.begin(), names.end(), [&](const std::string &name) { return CanPaste(name, words); });
-    }
-    skip[i] = !mentions;
-  }
-  // Someone has to say whether it compiles.
-  if (std::find(skip.begin(), skip.end(), false) == skip.end()) {
-    UZ least = 0;
-    for (UZ i = 1; i < affected.size(); i++) {
-      if (units[affected[i]].includes.size() < units[affected[least]].includes.size()) least = i;
-    }
-    skip[least] = false;
-  }
-  return skip;
-}
-
-void LiveEngine::SaveWhole(const FileTexts &changed, LiveResult &result)
-{
-  result.whole = true;
-  std::vector<UZ> affected;
-  for (UZ i = 0; i < units.size(); i++) {
-    bool includes = !units[i].includes_known;
-    for (const auto &[key, text] : changed) includes |= units[i].includes.contains(key);
-    if (!includes) continue;
-    if (!units[i].cant.empty()) {
-      result.outcome = LiveOutcome::NEEDS_BUILD;
-      result.detail = units[i].cant;
-      return;
-    }
-    affected.push_back(i);
-  }
-  // As they are linked: of the copies of an inline function, the first is the program's.
-  std::sort(affected.begin(), affected.end(), [&](UZ a, UZ b) { return units[a].image_unit < units[b].image_unit; });
-
-  std::vector<bool> skip = CanSkip(changed, affected);
-  std::vector<UZ> skipped;
-  std::string doesnt_compile;
-  for (UZ i = affected.size(); i-- > 0;) {
-    if (!skip[i]) continue;
-    UZ index = affected[i];
-    if (options.check_skips) {
-      UnitChange change;
-      change.unit = index;
-      LiveResult alone;
-      bool compared = CompareUnit(changed, affected, {}, change, alone);
-      if (!compared && alone.outcome == LiveOutcome::BAD_CODE) { // then the others have to say so too
-        doesnt_compile = units[index].files[0].path + ": " + alone.detail;
-      } else if (!compared || !change.plan.Nothing()) {
-        result.outcome = LiveOutcome::NEEDS_BUILD;
-        result.detail = "SKIPPED BY MISTAKE: " + units[index].files[0].path + ": " + alone.detail;
-        for (const auto &[name, action] : change.plan.symbols) result.detail += " " + Demangle(name);
-        return;
-      }
-    }
-    affected.erase(affected.begin() + (IZ)i);
-    skipped.push_back(index);
-    UnitTimes times;
-    times.file = units[index].files[0].path;
-    times.skipped = true;
-    result.units.push_back(std::move(times));
-  }
-
-  struct Dropping // what was started for nothing ends
-  {
-    Box<UnitComparison> &next;
-    ~Dropping() { next = {}; }
-  } dropping{next_comparison};
-  std::vector<UnitChange> changes;
-  for (UZ at = 0; at < affected.size(); at++) {
-    UnitChange change;
-    change.unit = affected[at];
-    // Two units at a time, if there's memory for it: nearly all of the time goes into parsing.
-    std::string ignored;
-    auto start = [&](UZ index) {
-      const Unit &unit = units[index];
-      if (next_comparison || CheckpointFor(unit, changed, running) < unit.files.size() || MemoryAvailable() < 1500) return;
-      next_comparison = StartComparison(unit, changed, !unit.base_known || unit.base_from != 0, ignored);
-      next_unit = index;
-    };
-    Box<UnitComparison> own = next_unit == change.unit ? std::move(next_comparison) : Box<UnitComparison>();
-    next_comparison = {};
-    if (!own && at + 1 < affected.size()) {
-      start(change.unit);
-      own = std::move(next_comparison);
-    }
-    if (own && at + 1 < affected.size()) start(affected[at + 1]);
-    if (!CompareUnit(changed, affected, changes, change, result, std::move(own))) return;
-    changes.push_back(std::move(change));
-  }
-  if (!doesnt_compile.empty()) {
-    result.outcome = LiveOutcome::NEEDS_BUILD;
-    result.detail = "SKIPPED BY MISTAKE: " + doesnt_compile;
-    return;
-  }
-
-  // Something removed may be used by a file that didn't change, which a build would complain about.
-  for (const UnitChange &change : changes) {
-    for (const std::string &name : change.plan.gone) {
-      bool defined = false, wanted = false;
-      IndexUnits();
-      for (UZ i = 0; i < units.size(); i++) {
-        auto other = std::find_if(changes.begin(), changes.end(), [&](const UnitChange &c) { return c.unit == i; });
-        if (other == changes.end() || other->after.functions.empty()) {
-          defined |= units[i].symbols.shared.contains(name) || units[i].symbols.strong.contains(name);
-          wanted |= units[i].symbols.wanted.contains(name);
-        } else {
-          auto named = [&](const auto &info) { return info.name == name; };
-          defined |= std::any_of(other->after.functions.begin(), other->after.functions.end(), named) || std::any_of(other->after.variables.begin(), other->after.variables.end(), named);
-          wanted |= std::find(other->after.referenced.begin(), other->after.referenced.end(), name) != other->after.referenced.end();
-        }
-      }
-      if (defined || !wanted) continue;
-      result.outcome = LiveOutcome::NEEDS_BUILD;
-      result.detail = "`" + Demangle(name) + "` was removed, but another file uses it";
-      return;
-    }
-  }
-
-  std::vector<LinkObject> objects;
-  for (UnitChange &change : changes) {
-    if (change.plan.Nothing()) continue;
-    LinkObject object;
-    object.object = &change.object.object;
-    object.unit = units[change.unit].image_unit;
-    object.symbols = &change.plan.symbols;
-    object.locals = &change.object.locals;
-    object.constructors = &change.plan.constructors;
-    objects.push_back(object);
-  }
-  LinkOutput linked;
-  if (!objects.empty() && !Apply(std::move(objects), result, linked)) return;
-  result.outcome = linked.ok ? LiveOutcome::SWAPPED : LiveOutcome::UNCHANGED;
-  result.detail.clear();
-
-  int left = 0;
-  std::vector<std::string> names;
-  for (UnitChange &change : changes) {
-    Unit &unit = units[change.unit];
-    left += change.lambdas_left;
-    for (const std::string &note : change.plan.notes) {
-      if (std::find(result.notes.begin(), result.notes.end(), note) == result.notes.end()) result.notes.push_back(note);
-    }
-    for (const std::string &name : change.plan.changed) {
-      std::string shown = Demangle(name);
-      if (std::find(names.begin(), names.end(), shown) == names.end()) names.push_back(shown);
-    }
-    if (change.after.files.empty()) continue; // nothing that changed is in it
-
-    // What the program has of this unit that the unit hasn't any more, or not as it was: later code mustn't take it for current.
-    std::unordered_set<std::string> current;
-    for (const FunctionInfo &function : change.after.functions) current.insert(function.name);
-    for (const VariableInfo &variable : change.after.variables) current.insert(variable.name);
-    IndexUnits();
-    std::vector<std::string> lost;
-    for (const auto *list : {&unit.symbols.shared, &unit.symbols.strong}) {
-      for (const std::string &name : *list) {
-        if (!current.contains(name)) lost.push_back(name);
-      }
-    }
-    if (change.from == 0) {
-      unit.symbols = {};
-      for (const FunctionInfo &function : change.after.functions) {
-        if (function.linkage != LiveLinkage::LOCAL) (function.linkage == LiveLinkage::SHARED ? unit.symbols.shared : unit.symbols.strong).insert(function.name);
-      }
-      for (const VariableInfo &variable : change.after.variables) {
-        if (variable.linkage != LiveLinkage::LOCAL) (variable.linkage == LiveLinkage::SHARED ? unit.symbols.shared : unit.symbols.strong).insert(variable.name);
-      }
-      unit.symbols.wanted.insert(change.after.referenced.begin(), change.after.referenced.end());
-    }
-    for (std::string &name : lost) {
-      // Guards, type information and the like aren't in summaries, and change with what is.
-      if (name.starts_with("_ZGV") || name.starts_with("_ZT") || name.starts_with("DW.ref.")) continue;
-      bool elsewhere = false;
-      for (const Unit &other : units) elsewhere |= &other != &unit && (other.symbols.shared.contains(name) || other.symbols.strong.contains(name));
-      if (!elsewhere) outdated.insert(std::move(name));
-    }
-    std::string own = std::to_string(unit.image_unit) + ":";
-    for (const FunctionInfo &function : unit.base.functions) {
-      if (function.linkage == LiveLinkage::LOCAL && !current.contains(function.name)) outdated.insert(own + function.name);
-    }
-    for (const VariableInfo &variable : unit.base.variables) {
-      if (variable.linkage == LiveLinkage::LOCAL && !current.contains(variable.name)) outdated.insert(own + variable.name);
-    }
-    for (const std::string &name : current) {
-      outdated.erase(name);
-      outdated.erase(own + name);
-    }
-
-    unit.original.clear();
-    if (change.from == 0) unit.includes_known = true;
-    unit.lambda_ids.clear();
-    for (const LambdaInfo &lambda : change.after.lambdas) unit.lambda_ids[lambda.context].push_back(lambda.id);
-    unit.base = std::move(change.after);
-    unit.base_known = true;
-    unit.base_from = change.from;
-    for (const std::string &path : unit.base.files) {
-      std::string key = RealPath((fs::path(unit.command.directory) / path).string());
-      if (key.starts_with("/usr/")) system_files.insert(key);
-      Track(key);
-      if (running.contains(key)) unit.includes.insert(key);
-    }
-    // Checkpoints that have parsed the old text of something. The last unit used is likely to be edited again.
-    bool stale = change.from_start || change.from + 1 < unit.files.size();
-    if (stale) {
-      if (unit.compiler || warm_next < 0) warm_next = (IZ)change.unit;
-      unit.compiler = {};
-    }
-  }
-  for (UZ index : skipped) { // their checkpoints have parsed the old text too
-    if (!units[index].compiler) continue;
-    units[index].compiler = {};
-    if (warm_next < 0 || index == last_saved.first) warm_next = (IZ)index;
-  }
-  result.functions = (int)names.size();
-  for (const UnitChange &change : changes) { // only variables: say which
-    if (result.functions) break;
-    for (const auto &[name, action] : change.plan.symbols) {
-      std::string shown = Demangle(name);
-      if (std::find(names.begin(), names.end(), shown) == names.end()) names.push_back(shown);
-    }
-  }
-  std::sort(names.begin(), names.end());
-  for (UZ i = 0; i < names.size() && i < 8; i++) result.detail += (i ? ", " : "") + names[i];
-  if (names.size() > 8) result.detail += " and " + std::to_string(names.size() - 8) + " more";
-  if (left) result.notes.push_back(LambdaNote(left));
-  if (linked.ok) NoteRunning(linked, result);
-}
-
 bool LiveEngine::Rebuild(std::string &error, double &ms)
 {
   double start = NowMs();
   std::string command = options.build_command.empty() ? "cmake --build '" + options.build_dir + "'" : options.build_command;
   std::string output;
-  FILE *pipe = popen((command + " 2>&1").c_str(), "r");
+  FILE *pipe = popen(("{ " + command + "\n} 2>&1").c_str(), "r");
   if (!pipe) { error = "can't run " + command; return false; }
   char buffer[4096];
   while (UZ got = fread(buffer, 1, sizeof buffer, pipe)) output.append(buffer, got);

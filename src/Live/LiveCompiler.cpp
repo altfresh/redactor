@@ -47,13 +47,11 @@
 #include <csignal>
 #include <cstring>
 #include <filesystem>
-#include <thread>
 #include <map>
 #include <unordered_set>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <poll.h>
-#include <sys/resource.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -178,12 +176,6 @@ struct Unpack
   }
 };
 
-void PackTexts(Pack &pack, const FileTexts &texts)
-{
-  pack.Number(texts.size());
-  for (const auto &[path, text] : texts) { pack.Text(path); pack.Text(text); }
-}
-
 void PackList(Pack &pack, const std::vector<std::string> &list)
 {
   pack.Number(list.size());
@@ -198,42 +190,6 @@ std::vector<std::string> UnpackList(Unpack &pack)
   return list;
 }
 
-void PackVariables(Pack &pack, const std::vector<VariableInfo> &variables)
-{
-  pack.Number(variables.size());
-  for (const VariableInfo &v : variables) {
-    pack.Text(v.name);
-    pack.Text(v.spelled);
-    pack.Text(v.init_function);
-    for (U64 number : {(U64)v.linkage, v.type, v.size, v.init, v.dynamic_init,
-                       (U64)v.constant | (U64)v.is_thread_local << 1 | (U64)v.in_function << 2 | (U64)v.never_used << 3}) pack.Number(number);
-  }
-}
-
-std::vector<VariableInfo> UnpackVariables(Unpack &pack)
-{
-  std::vector<VariableInfo> variables;
-  U64 count = pack.Number();
-  for (U64 i = 0; i < count && pack.at < pack.bytes.size(); i++) {
-    VariableInfo v;
-    v.name = pack.Text();
-    v.spelled = pack.Text();
-    v.init_function = pack.Text();
-    v.linkage = (LiveLinkage)pack.Number();
-    v.type = pack.Number();
-    v.size = pack.Number();
-    v.init = pack.Number();
-    v.dynamic_init = pack.Number();
-    U64 flags = pack.Number();
-    v.constant = flags & 1;
-    v.is_thread_local = flags & 2;
-    v.in_function = flags & 4;
-    v.never_used = flags & 8;
-    variables.push_back(std::move(v));
-  }
-  return variables;
-}
-
 void PackNames(Pack &pack, const UnitSummary &names)
 {
   pack.Number(names.lambdas.size());
@@ -242,9 +198,14 @@ void PackNames(Pack &pack, const UnitSummary &names)
     pack.Number(lambda.shape);
     pack.Number(lambda.body);
     pack.Text(lambda.id);
-    pack.Number(lambda.at_namespace_scope);
   }
-  PackVariables(pack, names.statics);
+  pack.Number(names.statics.size());
+  for (const VariableInfo &variable : names.statics) {
+    pack.Text(variable.name);
+    pack.Text(variable.spelled);
+    pack.Number(variable.type);
+    pack.Number(variable.dynamic_init);
+  }
   pack.Number(names.records.size());
   for (const RecordInfo &record : names.records) {
     pack.Text(record.name);
@@ -253,13 +214,6 @@ void PackNames(Pack &pack, const UnitSummary &names)
     pack.Number(record.fields.size());
     for (const FieldInfo &field : record.fields) { pack.Text(field.name); pack.Text(field.type); pack.Number(field.offset); }
   }
-  pack.Number(names.enums.size());
-  for (const EnumInfo &e : names.enums) {
-    pack.Text(e.name);
-    pack.Number(e.values.size());
-    for (const auto &[name, value] : e.values) { pack.Text(name); pack.Number((U64)value); }
-  }
-  PackList(pack, names.files);
 }
 
 void UnpackNames(Unpack &pack, UnitSummary &names)
@@ -272,10 +226,17 @@ void UnpackNames(Unpack &pack, UnitSummary &names)
     lambda.shape = pack.Number();
     lambda.body = pack.Number();
     lambda.id = pack.Text();
-    lambda.at_namespace_scope = pack.Number();
     names.lambdas.push_back(std::move(lambda));
   }
-  names.statics = UnpackVariables(pack);
+  count = pack.Number();
+  for (U64 i = 0; i < count && more(); i++) {
+    VariableInfo variable;
+    variable.name = pack.Text();
+    variable.spelled = pack.Text();
+    variable.type = pack.Number();
+    variable.dynamic_init = pack.Number();
+    names.statics.push_back(std::move(variable));
+  }
   count = pack.Number();
   for (U64 i = 0; i < count && more(); i++) {
     RecordInfo record;
@@ -292,55 +253,12 @@ void UnpackNames(Unpack &pack, UnitSummary &names)
     }
     names.records.push_back(std::move(record));
   }
-  count = pack.Number();
-  for (U64 i = 0; i < count && more(); i++) {
-    EnumInfo e;
-    e.name = pack.Text();
-    U64 values = pack.Number();
-    for (U64 j = 0; j < values && more(); j++) {
-      std::string name = pack.Text();
-      e.values.push_back({std::move(name), (I64)pack.Number()});
-    }
-    names.enums.push_back(std::move(e));
-  }
-  names.files = UnpackList(pack);
-}
-
-void PackCode(Pack &pack, const UnitSummary &summary)
-{
-  pack.Number(summary.functions.size());
-  for (const FunctionInfo &f : summary.functions) {
-    pack.Text(f.name);
-    pack.Text(f.alias_of);
-    for (U64 number : {(U64)f.linkage, f.type, f.hash, f.loose}) pack.Number(number);
-  }
-  PackVariables(pack, summary.variables);
-  PackList(pack, summary.referenced);
-  pack.Number(summary.startup);
-}
-
-void UnpackCode(Unpack &pack, UnitSummary &summary)
-{
-  U64 count = pack.Number();
-  for (U64 i = 0; i < count && pack.at < pack.bytes.size(); i++) {
-    FunctionInfo f;
-    f.name = pack.Text();
-    f.alias_of = pack.Text();
-    f.linkage = (LiveLinkage)pack.Number();
-    f.type = pack.Number();
-    f.hash = pack.Number();
-    f.loose = pack.Number();
-    summary.functions.push_back(std::move(f));
-  }
-  summary.variables = UnpackVariables(pack);
-  summary.referenced = UnpackList(pack);
-  summary.startup = pack.Number();
 }
 
 // ---- What a compiler process is doing ----------------------------------------
 
 const char *REST_SUFFIX = ".live-rest";
-const char *NOT_EMITTED = "\x01the live compiler didn't find every edited function"; // \x01: not the code's fault
+const char *NOT_EMITTED = "\001the live compiler didn't find every edited function"; // \001: not the code's fault
 
 struct ProgramSymbols;
 
@@ -357,7 +275,7 @@ struct UnitState
   bool patching = false;
   int reply = -1;
   SessionRequest request;
-  std::unordered_set<std::string> added_symbols, outdated_symbols;
+  std::unordered_set<std::string> added_symbols;
   clang::FileID rest_id;
   bool rest_read = false; // to its end
   std::vector<std::pair<UZ, const clang::FunctionDecl *>> found; // the wanted functions, as parsed
@@ -368,20 +286,9 @@ struct UnitState
   PatchTimes times;
   std::string errors;
 
-  // In one that compiles the unit from the start, for both versions, until it splits:
-  bool comparing = false;
-  bool split = false;
-  int after_socket = -1;
-  const FileTexts *old_texts = nullptr, *new_texts = nullptr;
-
   bool HasSymbol(std::string_view name, bool shared) const
   {
-    if (patching && !(added_symbols.empty() && outdated_symbols.empty())) {
-      std::string key(name);
-      if (outdated_symbols.contains(key)) return false;
-      if (added_symbols.contains(key)) return true;
-    }
-    return (*has_symbol)(name, shared);
+    return added_symbols.contains(std::string(name)) || (*has_symbol)(name, shared);
   }
 };
 
@@ -471,7 +378,7 @@ struct ProgramSymbols : clang::ExternalASTSource
   ExtKind hasExternalDefinitions(const clang::Decl *decl) override
   {
     const auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
-    return state.patching && !state.request.whole && function && Has(function) ? EK_Always : EK_ReplyHazy;
+    return state.patching && function && Has(function) ? EK_Always : EK_ReplyHazy;
   }
 };
 
@@ -610,7 +517,6 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
   std::vector<clang::CXXRecordDecl *> lambdas; // as in out.lambdas
   llvm::DenseMap<const clang::CXXRecordDecl *, std::string> lambda_keys;
   std::unordered_map<std::string, int> lambda_counts; // per context
-  std::vector<clang::VarDecl *> globals;
   std::vector<const clang::RecordDecl *> local_records;
   llvm::DenseSet<const clang::Decl *> seen;
 
@@ -776,7 +682,6 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
     if (around) {
       info.context = KeyOf(around);
     } else {
-      info.at_namespace_scope = true;
       const auto *named = llvm::dyn_cast_or_null<clang::NamedDecl>(record->getLambdaContextDecl());
       info.context = !named ? "at namespace scope" : "at " + (llvm::isa<clang::ParmVarDecl>(named) ? named->getQualifiedNameAsString() : Scope(named) + named->getNameAsString());
       if (const auto *made = llvm::dyn_cast_or_null<clang::VarTemplateSpecializationDecl>(named)) {
@@ -807,18 +712,13 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
   {
     if (!variable->hasGlobalStorage() || variable->isInvalidDecl() || variable->getDeclContext()->isDependentContext() || variable->getType()->isDependentType()) return true;
     if (variable->isTemplated() || !seen.insert(variable).second) return true;
-    if (!variable->isStaticLocal()) {
-      if (variable->isThisDeclarationADefinition()) globals.push_back(variable);
-      return true;
-    }
+    if (!variable->isStaticLocal()) return true;
     const clang::FunctionDecl *around = FunctionAround(variable);
     VariableInfo info;
     info.spelled = variable->getNameAsString();
     info.name = (around ? KeyOf(around) : "") + "::" + info.spelled;
-    info.in_function = true;
     info.type = Mix(HashText(TypeText(variable->getType()), false), (U64)context.getTypeSizeInChars(variable->getType()).getQuantity() * 2 + (variable->getTLSKind() != clang::VarDecl::TLS_None));
-    // When only the wanted functions are compiled there's no code to compare for the rest.
-    if (variable->hasInit() && (!state.request.whole || !variable->hasConstantInitialization())) {
+    if (variable->hasInit()) {
       clang::ODRHash hash;
       hash.AddStmt(variable->getInit());
       info.dynamic_init = Mix(hash.CalculateHash(), HashText(SourceOf(variable->getInit()->getSourceRange()), true)) | 1;
@@ -829,7 +729,7 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
 
   bool VisitRecordDecl(clang::RecordDecl *record)
   {
-    if (!state.request.whole && record->isThisDeclarationADefinition() && FunctionAround(record)) local_records.push_back(record);
+    if (record->isThisDeclarationADefinition() && FunctionAround(record)) local_records.push_back(record);
     return true;
   }
 
@@ -875,30 +775,9 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
     out.records.push_back(std::move(info));
   }
 
-  void AddEnum(const clang::EnumDecl *e)
-  {
-    e = e->getDefinition();
-    if (!e || e->isDependentType() || !e->isComplete() || !seen.insert(e).second || sources.isInSystemHeader(sources.getExpansionLoc(e->getLocation()))) return;
-    EnumInfo info;
-    for (const clang::EnumConstantDecl *value : e->enumerators()) info.values.push_back({value->getNameAsString(), value->getInitVal().getExtValue()});
-    if (info.values.empty()) return;
-    const clang::TypedefNameDecl *alias = e->getTypedefNameForAnonDecl();
-    info.name = Scope(e) + (e->getIdentifier() ? e->getNameAsString() : alias ? alias->getNameAsString() : "unnamed enum");
-    out.enums.push_back(std::move(info));
-  }
-
   void AddTypes()
   {
-    if (!state.request.whole) {
-      for (const clang::RecordDecl *record : local_records) AddRecord(record);
-      return;
-    }
-    // By index: laying one out can make types.
-    for (UZ i = 0; i < context.getTypes().size(); i++) {
-      const clang::Type *type = context.getTypes()[(unsigned)i];
-      if (const auto *record = llvm::dyn_cast<clang::RecordType>(type)) AddRecord(record->getDecl());
-      else if (const auto *e = llvm::dyn_cast<clang::EnumType>(type)) AddEnum(e->getDecl());
-    }
+    for (const clang::RecordDecl *record : local_records) AddRecord(record);
   }
 };
 
@@ -912,27 +791,20 @@ struct PatchConsumer : clang::ASTConsumer
   llvm::LLVMContext &llvm_context;
   clang::CodeGenerator *gen = nullptr; // never freed: the process ends first
 
-  // What the parser said, to say it again to another generator. A `whole` compilation needs
-  // one that hasn't seen anything: what it numbers first gets the first number, as in the program.
-  enum class Said : U8 { TOP_LEVEL, INLINE, TAG, TAG_REQUIRED, STATIC_MEMBER, VTABLE, TENTATIVE };
-  std::vector<std::pair<Said, void *>> said;
+  enum class Said : U8 { TOP_LEVEL, INLINE, TAG, TAG_REQUIRED, STATIC_MEMBER, VTABLE };
   std::vector<std::pair<Said, void *>> late; // what the generator has yet to be told
+  std::vector<clang::Decl *> top_level;
   std::vector<clang::Decl *> held; // wanted functions, until it's known how their lambdas are numbered
 
-  PatchConsumer(UnitState &unit, clang::CompilerInstance &ci, llvm::LLVMContext &llvm) : state(unit), compiler(ci), llvm_context(llvm) { NewGenerator(); }
-
-  void NewGenerator()
-  {
-    gen = clang::CreateLLVMCodeGen(compiler.getDiagnostics(), "live", &compiler.getVirtualFileSystem(), compiler.getHeaderSearchOpts(),
+  PatchConsumer(UnitState &unit, clang::CompilerInstance &ci, llvm::LLVMContext &llvm) : state(unit), compiler(ci), llvm_context(llvm)
+  {    gen = clang::CreateLLVMCodeGen(compiler.getDiagnostics(), "live", &compiler.getVirtualFileSystem(), compiler.getHeaderSearchOpts(),
                                    compiler.getPreprocessorOpts(), compiler.getCodeGenOpts(), llvm_context);
   }
-
-  bool Whole() const { return state.comparing || (state.patching && state.request.whole); }
 
   // Which of the wanted functions this is; -1 for none.
   int IsWantedIndex(const clang::Decl *decl) const
   {
-    if (!state.patching || state.request.whole) return -1;
+    if (!state.patching) return -1;
     const clang::SourceManager &sources = compiler.getSourceManager();
     auto [file, offset] = sources.getDecomposedExpansionLoc(decl->getLocation());
     if (file != state.rest_id) return -1;
@@ -955,7 +827,6 @@ struct PatchConsumer : clang::ASTConsumer
   // their bodies. So are all those in headers, to have all of the unit but its source files' functions.
   bool shouldSkipFunctionBody(clang::Decl *decl) override
   {
-    if (Whole()) return false;
     const clang::FunctionDecl *function = decl->getAsFunction();
     if (!function || function->isInlined() || function->isTemplated() || function->isConstexpr()) return false;
     if (state.patching) return !IsWanted(decl);
@@ -969,8 +840,8 @@ struct PatchConsumer : clang::ASTConsumer
   bool HandleTopLevelDecl(clang::DeclGroupRef group) override
   {
     for (clang::Decl *decl : group) {
-      said.push_back({Said::TOP_LEVEL, decl});
-      if (!Whole()) Give(decl);
+      top_level.push_back(decl);
+      Give(decl);
     }
     return true;
   }
@@ -1010,41 +881,34 @@ struct PatchConsumer : clang::ASTConsumer
 
   void HandleInlineFunctionDefinition(clang::FunctionDecl *decl) override
   {
-    said.push_back({Said::INLINE, decl});
-    if (!Whole()) Tell(Said::INLINE, decl);
+    Tell(Said::INLINE, decl);
   }
   void HandleTagDeclDefinition(clang::TagDecl *decl) override
   {
-    said.push_back({Said::TAG, decl});
-    if (!Whole()) Tell(Said::TAG, decl);
+    Tell(Said::TAG, decl);
   }
   void HandleTagDeclRequiredDefinition(const clang::TagDecl *decl) override
   {
-    said.push_back({Said::TAG_REQUIRED, const_cast<clang::TagDecl *>(decl)});
-    if (!Whole()) Tell(Said::TAG_REQUIRED, const_cast<clang::TagDecl *>(decl));
+    Tell(Said::TAG_REQUIRED, const_cast<clang::TagDecl *>(decl));
   }
   void HandleCXXStaticMemberVarInstantiation(clang::VarDecl *decl) override
   {
-    said.push_back({Said::STATIC_MEMBER, decl});
     // `static inline` members come this way, used or not. Those too are in the program.
-    if (!Whole() && !compiler.getASTContext().DeclMustBeEmitted(decl)) Tell(Said::STATIC_MEMBER, decl);
+    if (!compiler.getASTContext().DeclMustBeEmitted(decl)) Tell(Said::STATIC_MEMBER, decl);
   }
   void HandleVTable(clang::CXXRecordDecl *record) override
   {
-    said.push_back({Said::VTABLE, record});
-    if (!Whole() && !state.symbols->HasVTable(record)) Tell(Said::VTABLE, record);
+    if (!state.symbols->HasVTable(record)) Tell(Said::VTABLE, record);
   }
-  void CompleteTentativeDefinition(clang::VarDecl *decl) override { said.push_back({Said::TENTATIVE, decl}); }
-
   // Tells the generator, which gives things their names when it's told of them. In a patch that has to
   // wait until lambdas have theirs: whatever is made from one is named after it.
   void Tell(Said what, void *decl)
   {
     if (state.patching) late.push_back({what, decl});
-    else SayAgain({{what, decl}});
+    else Say({{what, decl}});
   }
 
-  void SayAgain(const std::vector<std::pair<Said, void *>> &list)
+  void Say(const std::vector<std::pair<Said, void *>> &list)
   {
     for (auto [what, decl] : list) {
       switch (what) {
@@ -1054,7 +918,6 @@ struct PatchConsumer : clang::ASTConsumer
       case Said::TAG_REQUIRED: gen->HandleTagDeclRequiredDefinition((clang::TagDecl *)decl); break;
       case Said::STATIC_MEMBER: gen->HandleCXXStaticMemberVarInstantiation((clang::VarDecl *)decl); break;
       case Said::VTABLE: gen->HandleVTable((clang::CXXRecordDecl *)decl); break;
-      case Said::TENTATIVE: gen->CompleteTentativeDefinition((clang::VarDecl *)decl); break;
       }
     }
   }
@@ -1144,11 +1007,9 @@ struct PatchConsumer : clang::ASTConsumer
       if (file != state.rest_id || offset < state.request.places_from + state.request.rest_line.size() || IsWantedIndex(decl) >= 0) return;
       PlaceFinder places;
       places.TraverseDecl(decl);
-      if (places.found) FailPatch(state, "\x01lines moved, and something outside plain functions may be told which one it's on");
+      if (places.found) FailPatch(state, "\001lines moved, and something outside plain functions may be told which one it's on");
     };
-    for (auto [what, decl] : said) {
-      if (what == Said::TOP_LEVEL) check(check, (clang::Decl *)decl);
-    }
+    for (clang::Decl *decl : top_level) check(check, decl);
   }
 
   // ---- What a macro adds
@@ -1203,14 +1064,12 @@ struct PatchConsumer : clang::ASTConsumer
       }
       int wanted = IsWantedIndex(decl);
       if (wanted < 0 || !state.request.functions[(UZ)wanted].is_added || !state.request.functions[(UZ)wanted].is_macro) return;
-      if (std::string why = CheckAdded(decl, wanted); !why.empty()) FailPatch(state, "\x01" + why);
+      if (std::string why = CheckAdded(decl, wanted); !why.empty()) FailPatch(state, "\001" + why);
       // The function's lambdas get their numbers from the engine; these wouldn't.
       if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl); !function || !function->doesThisDeclarationHaveABody()) inside.TraverseDecl(decl);
     };
-    for (auto [what, decl] : said) {
-      if (what == Said::TOP_LEVEL) check(check, (clang::Decl *)decl);
-    }
-    if (!ignored.lambdas.empty()) FailPatch(state, "\x01a macro adds a lambda outside its function");
+    for (clang::Decl *decl : top_level) check(check, decl);
+    if (!ignored.lambdas.empty()) FailPatch(state, "\001a macro adds a lambda outside its function");
   }
 
   static std::vector<const llvm::GlobalVariable *> VariablesIn(const llvm::Function &function)
@@ -1239,7 +1098,7 @@ struct PatchConsumer : clang::ASTConsumer
     for (const clang::VarDecl *variable : state.added_variables) {
       std::string name = gen->GetMangledName(clang::GlobalDecl(variable)).str();
       const llvm::GlobalVariable *global = module.getGlobalVariable(name, true);
-      if (state.HasSymbol(name, variable->isExternallyVisible())) FailPatch(state, "\x01`" + Demangle(name) + "` is already defined");
+      if (state.HasSymbol(name, variable->isExternallyVisible())) FailPatch(state, "\001`" + Demangle(name) + "` is already defined");
       if (global && !global->isDeclaration()) added.insert(name);
       else if (compiler.getASTContext().DeclMustBeEmitted(variable)) FailPatch(state, NOT_EMITTED);
     }
@@ -1256,7 +1115,7 @@ struct PatchConsumer : clang::ASTConsumer
         function.setComdat(nullptr);
         constructors.push_back(function.getName().str());
       } else if (!unknown.empty()) {
-        FailPatch(state, "\x01`" + Demangle(unknown) + "` was added, and may need its constructor run");
+        FailPatch(state, "\001`" + Demangle(unknown) + "` was added, and may need its constructor run");
       }
     }
     if (llvm::GlobalVariable *list = module.getGlobalVariable("llvm.global_ctors")) list->eraseFromParent();
@@ -1282,46 +1141,20 @@ struct PatchConsumer : clang::ASTConsumer
   void HandleTranslationUnit(clang::ASTContext &context) override
   {
     if (!state.patching) {
-      if (!Whole()) gen->HandleTranslationUnit(context);
+      gen->HandleTranslationUnit(context);
       return;
     }
     clang::DiagnosticsEngine &diags = compiler.getDiagnostics();
     if (diags.hasErrorOccurred()) FailPatch(state, state.errors.empty() ? "it doesn't compile" : state.errors);
-    if (state.comparing && !state.split) { // none of the changed files is in it
-      Pack reply;
-      reply.Number(0);
-      reply.Text("\x02");
-      reply.Send(state.after_socket);
-      if (state.reply >= 0) reply.Send(state.reply);
-      _exit(0);
-    }
-
     UnitSummary summary;
     NameCollector names(state, context, summary);
-    if (state.request.whole) {
-      const clang::SourceManager &sources = compiler.getSourceManager();
-      for (auto [what, decl] : said) {
-        if (what != Said::TOP_LEVEL) continue;
-        auto *top = (clang::Decl *)decl;
-        if (!sources.isInSystemHeader(sources.getExpansionLoc(top->getLocation()))) names.TraverseDecl(top);
-      }
-      for (auto it = sources.fileinfo_begin(); it != sources.fileinfo_end(); ++it) {
-        std::string path = it->first.getFileEntry().tryGetRealPathName().str();
-        if (path.empty()) path = it->first.getName().str();
-        if (path.ends_with(REST_SUFFIX)) path.resize(path.size() - strlen(REST_SUFFIX));
-        summary.files.push_back(std::move(path));
-      }
-    } else {
-      CheckMacros();
-      CheckPlaces();
-      CallInliner inliner{compiler.getSourceManager()}; // what's read after the checkpoint
-      for (auto [what, decl] : said) {
-        if (what == Said::TOP_LEVEL) inliner.TraverseDecl((clang::Decl *)decl);
-      }
-      if (inliner.found) FailPatch(state, "\x01a function may have copies of others in it");
-      if (held.empty() && state.skipped.size() == state.request.functions.size()) FailPatch(state, "\x02"); // nothing to change
-      for (clang::Decl *decl : held) names.TraverseDecl(decl);
-    }
+    CheckMacros();
+    CheckPlaces();
+    CallInliner inliner{compiler.getSourceManager()}; // what's read after the checkpoint
+    for (clang::Decl *decl : top_level) inliner.TraverseDecl(decl);
+    if (inliner.found) FailPatch(state, "\001a function may have copies of others in it");
+    if (held.empty() && state.skipped.size() == state.request.functions.size()) FailPatch(state, "\002"); // nothing to change
+    for (clang::Decl *decl : held) names.TraverseDecl(decl);
     names.AddTypes();
     for (UZ i = 0; i < names.lambdas.size(); i++) {
       if (unsigned number = names.lambdas[i]->getLambdaManglingNumber()) summary.lambdas[i].id = "U" + std::to_string(number);
@@ -1331,38 +1164,28 @@ struct PatchConsumer : clang::ASTConsumer
     said_names.Number(1);
     PackNames(said_names, summary);
     said_names.Real(state.times.front_ms);
-    said_names.Real(state.times.common_ms);
     Unpack answer;
     if (!said_names.Send(state.reply) || !answer.Receive(state.reply)) _exit(0);
     std::vector<std::string> ids = UnpackList(answer);
 
-    double code_start = NowMs();
-    if (state.request.whole) {
-      NewGenerator();
-      gen->Initialize(context);
-    }
-    if (!ForceIds(names.lambdas, ids)) FailPatch(state, "\x01the live compiler can't name a lambda as the program does");
-    SayAgain(state.request.whole ? said : late);
+    if (!ForceIds(names.lambdas, ids)) FailPatch(state, "\001the live compiler can't name a lambda as the program does");
+    Say(late);
     for (clang::Decl *decl : held) gen->HandleTopLevelDecl(clang::DeclGroupRef(decl));
     gen->HandleTranslationUnit(context);
     if (diags.hasErrorOccurred() || !gen->GetModule()) FailPatch(state, state.errors.empty() ? "it doesn't compile" : state.errors);
     llvm::Module &module = *gen->GetModule();
     for (UZ i = 0; i < names.lambdas.size(); i++) {
       summary.lambdas[i].id = IdOf(names.lambdas[i]);
-      if (i < ids.size() && !ids[i].empty() && ids[i] != summary.lambdas[i].id) FailPatch(state, "\x01the live compiler can't name a lambda as the program does");
+      if (i < ids.size() && !ids[i].empty() && ids[i] != summary.lambdas[i].id) FailPatch(state, "\001the live compiler can't name a lambda as the program does");
     }
 
-    state.times.code_ms = NowMs() - code_start;
     if (state.request.names_only) {
       Pack reply;
       reply.Number(1);
       PackNames(reply, summary);
-      reply.Real(state.times.code_ms);
-      reply.Real(0);
       reply.Send(state.reply);
       _exit(0);
     }
-    if (state.request.whole) FinishWhole(module, names, summary);
     FinishPart(module);
   }
 
@@ -1382,11 +1205,11 @@ struct PatchConsumer : clang::ASTConsumer
         const llvm::Function *code = module.getFunction(name);
         if (!code || code->isDeclaration()) continue;
         // One the program has is another file's, or a macro made a name that was taken.
-        if (state.request.functions[i].is_added && state.HasSymbol(name, !code->hasLocalLinkage())) FailPatch(state, "\x01`" + Demangle(name) + "` is already defined");
+        if (state.request.functions[i].is_added && state.HasSymbol(name, !code->hasLocalLinkage())) FailPatch(state, "\001`" + Demangle(name) + "` is already defined");
         // A name made of its line, for one: the program would go on calling what it has under the old one.
-        if (!state.request.functions[i].is_added && !state.HasSymbol(name, !code->hasLocalLinkage())) FailPatch(state, "\x01the program has no `" + Demangle(name) + "`");
+        if (!state.request.functions[i].is_added && !state.HasSymbol(name, !code->hasLocalLinkage())) FailPatch(state, "\001the program has no `" + Demangle(name) + "`");
         // Its callers have copies of it.
-        if (!state.request.functions[i].is_added && code->hasFnAttribute(llvm::Attribute::AlwaysInline)) FailPatch(state, "\x01`" + Demangle(name) + "` is always inlined");
+        if (!state.request.functions[i].is_added && code->hasFnAttribute(llvm::Attribute::AlwaysInline)) FailPatch(state, "\001`" + Demangle(name) + "` is always inlined");
         emitted |= HasTheBody(function, state.request.functions[i]);
         wanted.push_back(name);
       }
@@ -1398,87 +1221,17 @@ struct PatchConsumer : clang::ASTConsumer
     // What gets at a thread_local variable for the first time also has to initialize it, which isn't in here.
     for (const llvm::Function &function : module) {
       llvm::StringRef name = function.getName();
-      if (name.starts_with("_ZTW") && !state.HasSymbol({name.data(), name.size()}, !function.hasLocalLinkage())) FailPatch(state, "\x01a thread_local variable is used for the first time");
+      if (name.starts_with("_ZTW") && !state.HasSymbol({name.data(), name.size()}, !function.hasLocalLinkage())) FailPatch(state, "\001a thread_local variable is used for the first time");
     }
     // A static function keeps its local linkage, so it's told by where it comes from:
     // anything local and mangled that isn't inside another function (a lambda) is a wanted one.
     for (llvm::Function &function : module) {
       if (!function.isDeclaration() && function.hasLocalLinkage()) emitted.push_back(function.getName().str());
     }
-    Emit(module, emitted, {}, constructors);
+    Emit(module, emitted, constructors);
   }
 
-  void FinishWhole(llvm::Module &module, const NameCollector &names, UnitSummary &summary)
-  {
-    double summary_start = NowMs();
-    std::vector<InitFunction> init_functions;
-    SummarizeModule(module, summary, init_functions);
-
-    // What the source adds about variables.
-    const clang::SourceManager &sources = compiler.getSourceManager();
-    std::unordered_map<std::string_view, UZ> index;
-    for (UZ i = 0; i < summary.variables.size(); i++) index.emplace(summary.variables[i].name, i);
-    struct Declared { std::string file; U64 from, to; UZ variable; };
-    std::vector<Declared> declared; // in order
-    NameCollector &collector = const_cast<NameCollector &>(names);
-    for (clang::VarDecl *variable : names.globals) {
-      auto found = index.find({gen->GetMangledName(clang::GlobalDecl(variable)).data(), gen->GetMangledName(clang::GlobalDecl(variable)).size()});
-      if (found == index.end()) continue;
-      VariableInfo &info = summary.variables[found->second];
-      info.spelled = variable->getQualifiedNameAsString();
-      info.type = Mix(info.type, HashText(collector.TypeText(variable->getType()), false));
-      clang::PresumedLoc at = sources.getPresumedLoc(variable->getLocation());
-      clang::PresumedLoc from = sources.getPresumedLoc(variable->getBeginLoc()), to = sources.getPresumedLoc(variable->getEndLoc());
-      if (at.isValid() && from.isValid() && to.isValid()) {
-        declared.push_back({std::filesystem::path(at.getFilename()).filename().string(), std::min(from.getLine(), at.getLine()), std::max(to.getLine(), at.getLine()), found->second});
-      }
-    }
-    // Which variable each init function is for: one it refers to, declared where it says.
-    std::unordered_set<UZ> taken;
-    for (const InitFunction &init : init_functions) {
-      std::vector<std::string> refers;
-      for (const llvm::GlobalVariable *variable : VariablesIn(*module.getFunction(init.name))) refers.push_back(variable->getName().str());
-      auto refers_to = [&](UZ i) { return std::find(refers.begin(), refers.end(), summary.variables[i].name) != refers.end(); };
-      std::string file = std::filesystem::path(init.file).filename().string();
-      UZ target = summary.variables.size();
-      for (const Declared &at : declared) {
-        if (init.line >= at.from && init.line <= at.to && at.file == file && !taken.contains(at.variable) && refers_to(at.variable)) { target = at.variable; break; }
-      }
-      if (target == summary.variables.size()) { // a library's: those weren't looked at
-        std::unordered_set<UZ> candidates;
-        for (UZ i = 0; i < summary.variables.size(); i++) {
-          if (summary.variables[i].spelled.empty() && !taken.contains(i) && refers_to(i)) candidates.insert(i);
-        }
-        if (candidates.size() == 1) target = *candidates.begin();
-      }
-      if (target == summary.variables.size()) {
-        summary.startup = Mix(summary.startup, init.hash);
-        continue;
-      }
-      taken.insert(target);
-      summary.variables[target].init_function = init.name;
-      summary.variables[target].dynamic_init = init.hash;
-    }
-    Pack reply;
-    reply.Number(1);
-    PackNames(reply, summary);
-    reply.Real(state.times.code_ms);
-    reply.Real(NowMs() - summary_start);
-    PackCode(reply, summary);
-    Unpack decision;
-    if (!reply.Send(state.reply) || !decision.Receive(state.reply)) _exit(0);
-
-    ModuleCut cut;
-    for (std::string &name : UnpackList(decision)) cut.keep.insert(std::move(name));
-    cut.constructors = UnpackList(decision);
-    std::vector<std::string> locals;
-    std::string missing;
-    if (!CutModule(module, cut, locals, missing)) FailPatch(state, "\x01the live compiler lost `" + missing + "`");
-    Emit(module, {}, locals);
-  }
-
-  [[noreturn]] void Emit(llvm::Module &module, const std::vector<std::string> &functions, const std::vector<std::string> &locals,
-                         const std::vector<std::string> &constructors = {})
+  [[noreturn]] void Emit(llvm::Module &module, const std::vector<std::string> &functions, const std::vector<std::string> &constructors)
   {
     double back_start = NowMs();
     clang::DiagnosticsEngine &diags = compiler.getDiagnostics();
@@ -1492,7 +1245,6 @@ struct PatchConsumer : clang::ASTConsumer
     reply.Number(1);
     reply.Text({object.data(), object.size()});
     PackList(reply, functions);
-    PackList(reply, locals);
     PackList(reply, constructors);
     PackList(reply, state.skipped);
     reply.Real(state.times.fork_ms);
@@ -1569,28 +1321,13 @@ struct CheckpointHook : clang::PPCallbacks
                           clang::SrcMgr::CharacteristicKind) override
   {
     if (!file) return;
-    if (state.patching && state.rest_read && !state.request.whole) {
+    if (state.patching && state.rest_read) {
       Replace(file, ""); // nothing after the edited file matters to it
       return;
     }
     if (!name.ends_with(REST_SUFFIX)) { GiveText(file); return; }
-    if (state.comparing) { GiveText(file); return; } // the changed part of the main file
     std::string path = file->getName().drop_back(strlen(REST_SUFFIX)).str();
-    if (state.patching) {
-      // A file after the one edited: as it is now, not as it was when this process started.
-      std::string real = RealPath(path);
-      if (auto text = state.request.texts.find(real); text != state.request.texts.end()) {
-        for (const LiveFile &source : state.files) {
-          if (!SamePath(source.path, path)) continue;
-          // What's before the cut has been read, unless it's another now; then its #includes had better be guarded.
-          UZ from = text->second.compare(0, source.preamble_end, source.text, 0, source.preamble_end) == 0 ? source.preamble_end : 0;
-          UZ line = 1 + (UZ)std::count(text->second.begin(), text->second.begin() + (IZ)from, '\n');
-          Replace(file, "#line " + std::to_string(line) + " \"" + path + "\"\n" + text->second.substr(from));
-          break;
-        }
-      }
-      return;
-    }
+    if (state.patching) return;
     if (compiler.getDiagnostics().hasErrorOccurred()) return;
 
     // The templates used so far would be instantiated at the end of the unit, so
@@ -1653,7 +1390,7 @@ struct CheckpointHook : clang::PPCallbacks
       if (patcher < 0) {
         Pack reply;
         reply.Number(0);
-        reply.Text("\x01the compiler can't fork");
+        reply.Text("\001the compiler can't fork");
         reply.Send(session);
       }
       close(session);
@@ -1689,17 +1426,7 @@ struct CheckpointHook : clang::PPCallbacks
     if (!message.Receive(session)) _exit(0);
     SessionRequest &request = state.request;
     request.path = path;
-    request.whole = message.Number();
     request.names_only = message.Number();
-    if (message.Number()) { // in_background
-      setpriority(PRIO_PROCESS, 0, 10);
-      // When it isn't wanted any more it ends at once, not when it next has something to say.
-      std::thread([session] {
-        pollfd wait = {session, POLLRDHUP, 0};
-        while (poll(&wait, 1, -1) <= 0) {}
-        _exit(0);
-      }).detach();
-    }
     request.rest_line = message.Text();
     request.rest = message.Text();
     U64 count = message.Number();
@@ -1713,7 +1440,7 @@ struct CheckpointHook : clang::PPCallbacks
       wanted.only_if_placed = message.Number();
       // Something before may call it instead of what it calls now, without the file saying its name.
       if (!wanted.called.empty() && compiler.getPreprocessor().getIdentifierTable().find(wanted.called) != compiler.getPreprocessor().getIdentifierTable().end()) {
-        FailPatch(state, "\x01`" + wanted.called + "` is a name headers use too");
+        FailPatch(state, "\001`" + wanted.called + "` is a name headers use too");
       }
       request.functions.push_back(std::move(wanted));
     }
@@ -1732,13 +1459,7 @@ struct CheckpointHook : clang::PPCallbacks
     if (!request.old_text.empty()) {
       for (const auto &entry : names) state.names_before.insert(entry.getKey().str());
     }
-    count = message.Number();
-    for (U64 i = 0; i < count; i++) {
-      std::string name = message.Text();
-      request.texts.emplace(std::move(name), message.Text());
-    }
     for (std::string &name : UnpackList(message)) state.added_symbols.insert(std::move(name));
-    for (std::string &name : UnpackList(message)) state.outdated_symbols.insert(std::move(name));
     Replace(file, request.rest_line + request.rest);
   }
 
@@ -1746,49 +1467,18 @@ struct CheckpointHook : clang::PPCallbacks
   {
     std::string path = PathOf(*file);
     if (path.ends_with(REST_SUFFIX)) path.resize(path.size() - strlen(REST_SUFFIX));
-    if (state.comparing) {
-      auto changed = state.new_texts->find(path);
-      if (changed != state.new_texts->end()) {
-        if (!state.split) Split();
-        // Once per file: what it was replaced with stays.
-        if (!replaced.insert(path).second) return;
-        const FileTexts &texts = state.reply == state.after_socket ? *state.new_texts : *state.old_texts;
-        if (auto text = texts.find(path); text != texts.end()) Replace(file, text->second);
-        return;
-      }
-    }
     if (!replaced.insert(path).second) return;
-    if (state.patching) {
-      if (auto text = state.request.texts.find(path); text != state.request.texts.end()) { Replace(file, text->second); return; }
-    }
     if (!state.texts) return;
     // The unit's own are in memory already, cut in two.
-    if (!state.comparing && std::any_of(state.files.begin(), state.files.end(), [&](const LiveFile &own) { return RealPath(own.path) == path; })) return;
+    if (std::any_of(state.files.begin(), state.files.end(), [&](const LiveFile &own) { return RealPath(own.path) == path; })) return;
     if (auto text = state.texts->find(path); text != state.texts->end()) {
       compiler.getSourceManager().overrideFileContents(*file, llvm::MemoryBuffer::getMemBuffer(text->second, file->getName()));
     }
   }
 
-  // The first changed file: from here on there are two.
-  void Split()
-  {
-    state.split = true;
-    state.times.common_ms = NowMs() - state.started;
-    if (state.reply < 0) { state.reply = state.after_socket; return; } // only the new one is wanted
-    pid_t child = fork();
-    if (child < 0) FailPatch(state, "\x01the compiler can't fork");
-    if (child == 0) {
-      close(state.reply);
-      state.reply = state.after_socket;
-    } else {
-      close(state.after_socket);
-      state.after_socket = -2;
-    }
-  }
-
   void FileChanged(clang::SourceLocation at, FileChangeReason reason, clang::SrcMgr::CharacteristicKind, clang::FileID left) override
   {
-    if (!state.patching || state.request.whole) return;
+    if (!state.patching) return;
     if (reason == EnterFile && state.rest_id.isInvalid()) state.rest_id = compiler.getSourceManager().getFileID(at);
     // The edited file has been read: of the templates it used, only those the program
     // doesn't have need instantiating.
@@ -1829,9 +1519,8 @@ struct PatchAction : clang::ASTFrontendAction
   }
 };
 
-// The compiler process: parses the unit, leaving checkpoints, or to compare two versions of
-// it. A patch ends in PatchConsumer::HandleTranslationUnit, unless there are errors.
-[[noreturn]] void RunUnit(const UnitRequest &unit, UnitState &state, UZ main_split)
+// The compiler process: parses the unit, leaving checkpoints. A patch ends in PatchConsumer::HandleTranslationUnit, unless there are errors.
+[[noreturn]] void RunUnit(const UnitRequest &unit, UnitState &state)
 {
   if (chdir(unit.command.directory.c_str()) != 0) _exit(1);
   state.files = unit.files;
@@ -1839,12 +1528,6 @@ struct PatchAction : clang::ASTFrontendAction
   state.has_symbol = &unit.has_symbol;
 
   auto fail = [&](std::string_view why) {
-    if (state.comparing && !state.split && state.after_socket >= 0) { // for both
-      Pack reply;
-      reply.Number(0);
-      reply.Text(why);
-      reply.Send(state.after_socket);
-    }
     if (state.reply >= 0) FailPatch(state, why);
     if (state.events >= 0) SendFd(state.events, -1, 'F', why.substr(0, 4000));
     _exit(1);
@@ -1860,17 +1543,18 @@ struct PatchAction : clang::ASTFrontendAction
   options.Diags = diags;
   std::shared_ptr<clang::CompilerInvocation> invocation = clang::createInvocation(args, options);
   if (!invocation) fail(state.errors.empty() ? "clang doesn't accept the compile command" : state.errors);
-  invocation->getFrontendOpts().SkipFunctionBodies = !state.comparing;
+  invocation->getFrontendOpts().SkipFunctionBodies = true;
   // Fixed for the whole unit: the generator reads it once, at the start.
   if (!unit.full_debug_info) invocation->getCodeGenOpts().setDebugInfo(llvm::codegenoptions::DebugLineTablesOnly);
   invocation->getDiagnosticOpts().Warnings.clear();
   invocation->getDiagnosticOpts().IgnoreWarnings = true;
 
-  // Each file, cut in two: at the end of its #includes, or, to compare, where the versions part.
+  // Each file, cut in two: at the end of its #includes.
   auto overlay = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::vfs::getRealFileSystem());
   auto memory = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
   memory->setCurrentWorkingDirectory(unit.command.directory);
-  auto cut = [&](const LiveFile &file, UZ end) {
+  for (const LiveFile &file : unit.files) {
+    UZ end = file.preamble_end;
     UZ lines = 1 + (UZ)std::count(file.text.begin(), file.text.begin() + (IZ)end, '\n');
     std::string rest_name = file.path + REST_SUFFIX;
     std::string base = std::filesystem::path(rest_name).filename().string();
@@ -1878,26 +1562,6 @@ struct PatchAction : clang::ASTFrontendAction
     // #include, and the checkpoint would come before the headers' last declaration is there.
     memory->addFile(file.path, 0, llvm::MemoryBuffer::getMemBufferCopy(file.text.substr(0, end) + (end && file.text[end - 1] != '\n' ? "\n" : "") + "extern \"C\" {}\n#include \"" + base + "\"\n"));
     memory->addFile(rest_name, 0, llvm::MemoryBuffer::getMemBufferCopy("#line " + std::to_string(lines) + " \"" + file.path + "\"\n" + file.text.substr(end)));
-  };
-  FileTexts old_main, new_main;
-  if (!state.comparing) {
-    for (const LiveFile &file : unit.files) cut(file, file.preamble_end);
-  } else if (std::string main = RealPath(unit.command.file); state.new_texts->contains(main)) {
-    // Its changed part goes by its own name, so by that of the whole.
-    old_main = *state.old_texts;
-    new_main = *state.new_texts;
-    cut(unit.files[0], main_split);
-    std::string line = "#line " + std::to_string(1 + std::count(unit.files[0].text.begin(), unit.files[0].text.begin() + (IZ)main_split, '\n')) + " \"" + unit.files[0].path + "\"\n";
-    for (FileTexts *texts : {&old_main, &new_main}) {
-      if (auto text = texts->find(main); text != texts->end()) text->second = line + text->second.substr(main_split);
-    }
-    // The in-memory file has no real path: it's looked up as it's named.
-    std::string named = (std::filesystem::path(unit.command.directory) / unit.files[0].path).lexically_normal().string();
-    if (named != main) { old_main[named] = old_main[main]; new_main[named] = new_main[main]; }
-    state.old_texts = &old_main;
-    state.new_texts = &new_main;
-  } else {
-    memory->addFile(unit.files[0].path, 0, llvm::MemoryBuffer::getMemBuffer(unit.files[0].text));
   }
   overlay->pushOverlay(memory);
 
@@ -1967,12 +1631,6 @@ CompileSession &CompileSession::operator=(CompileSession &&other) noexcept
   return *this;
 }
 
-bool CompileSession::Ready() const
-{
-  pollfd wait = {socket, POLLIN, 0};
-  return socket >= 0 && poll(&wait, 1, 0) > 0;
-}
-
 static bool NextMessage(int socket, Unpack &message, PatchResult &result)
 {
   result.ok = false;
@@ -1983,8 +1641,8 @@ static bool NextMessage(int socket, Unpack &message, PatchResult &result)
   }
   if (message.Number() != 0) return true;
   result.errors = message.Text();
-  result.unaffected = result.errors == "\x02";
-  if (result.errors.starts_with('\x01')) {
+  result.unaffected = result.errors == "\002";
+  if (result.errors.starts_with('\001')) {
     result.errors.erase(0, 1);
     result.unsupported = true;
   }
@@ -1997,7 +1655,6 @@ bool CompileSession::ReadNames(UnitSummary &out, PatchResult &result)
   if (!NextMessage(socket, message, result)) return false;
   UnpackNames(message, out);
   result.times.front_ms = message.Real();
-  result.times.common_ms = message.Real();
   return true;
 }
 
@@ -2008,24 +1665,13 @@ void CompileSession::SendIds(const std::vector<std::string> &ids)
   message.Send(socket);
 }
 
-bool CompileSession::ReadSummary(UnitSummary &out, PatchResult &result)
+bool CompileSession::ReadIds(UnitSummary &out, PatchResult &result)
 {
   Unpack message;
   if (!NextMessage(socket, message, result)) return false;
   out = {};
   UnpackNames(message, out);
-  result.times.code_ms = message.Real();
-  result.times.summary_ms = message.Real();
-  if (message.at < message.bytes.size()) UnpackCode(message, out);
   return true;
-}
-
-void CompileSession::SendCut(const ModuleCut &cut)
-{
-  Pack message;
-  PackList(message, {cut.keep.begin(), cut.keep.end()});
-  PackList(message, cut.constructors);
-  message.Send(socket);
 }
 
 PatchResult CompileSession::ReadObject()
@@ -2036,7 +1682,6 @@ PatchResult CompileSession::ReadObject()
   result.ok = true;
   result.object = message.Text();
   result.functions = UnpackList(message);
-  result.locals = UnpackList(message);
   result.constructors = UnpackList(message);
   result.skipped = UnpackList(message);
   result.times.fork_ms = message.Real();
@@ -2068,7 +1713,7 @@ bool CompilerUnit::Start(const UnitRequest &request, std::string &error)
     KeepOnly({pair[1]});
     UnitState state;
     state.events = pair[1];
-    RunUnit(request, state, 0);
+    RunUnit(request, state);
   }
   close(pair[1]);
   events = pair[0];
@@ -2174,9 +1819,7 @@ CompileSession CompilerUnit::Compile(const SessionRequest &request)
   CompileSession session(pair[0]);
   if (!sent) return {};
   Pack message;
-  message.Number(request.whole);
   message.Number(request.names_only);
-  message.Number(request.in_background);
   message.Text(request.rest_line);
   message.Text(request.rest);
   message.Number(request.functions.size());
@@ -2196,52 +1839,7 @@ CompileSession CompilerUnit::Compile(const SessionRequest &request)
   }
   message.Text(request.old_text);
   message.Number(request.places_from);
-  PackTexts(message, request.texts);
   PackList(message, request.added_symbols);
-  PackList(message, request.outdated_symbols);
   if (!message.Send(pair[0])) return {};
   return session;
-}
-
-UnitComparison::~UnitComparison()
-{
-  if (leader > 0) {
-    // Its other half ends when it finds its socket closed.
-    kill(leader, SIGKILL);
-    waitpid(leader, nullptr, 0);
-  }
-}
-
-bool UnitComparison::Start(const UnitRequest &request, const FileTexts &old_texts, const FileTexts &new_texts, UZ main_split, bool want_before, std::string &error)
-{
-  int old_pair[2] = {-1, -1}, new_pair[2];
-  if ((want_before && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, old_pair) != 0) || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, new_pair) != 0) {
-    error = "can't make a socket";
-    return false;
-  }
-  pid_t child = fork();
-  if (child == 0) {
-    prctl(PR_SET_PDEATHSIG, SIGKILL);
-    KeepOnly({want_before ? old_pair[1] : new_pair[1], new_pair[1]});
-    signal(SIGCHLD, SIG_IGN);
-    UnitState state;
-    state.comparing = true;
-    state.patching = true;
-    state.started = NowMs();
-    state.request.whole = true;
-    state.reply = want_before ? old_pair[1] : -1;
-    state.after_socket = new_pair[1];
-    state.old_texts = &old_texts;
-    state.new_texts = &new_texts;
-    RunUnit(request, state, main_split);
-  }
-  if (want_before) {
-    close(old_pair[1]);
-    before = CompileSession(old_pair[0]);
-  }
-  close(new_pair[1]);
-  after = CompileSession(new_pair[0]);
-  leader = child;
-  if (child < 0) error = "can't start a compiler process";
-  return child > 0;
 }
