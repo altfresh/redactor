@@ -165,6 +165,10 @@ struct RedactorApp
   // work is pending; when nothing is happening it sleeps and presents nothing,
   // so an e-ink panel holds its last image at zero refresh. See RequestFrame().
   bool render_on_demand = false;
+  // --eink: a display profile for electronic paper. Implies render_on_demand and,
+  // at startup, forces the light (paper) theme, reduce-motion (snap scrolling)
+  // and no blinking terminal cursor. See ApplyEinkProfile in the constructor.
+  bool eink = false;
   // Keep drawing for this long after the last wake, so interaction-driven async
   // (completions, hover, diagnostics for the edit just made) and layout settle.
   Uint64 render_settle_ms = 750;

@@ -1,4 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
+#include "UI/Theme.hpp"
 #include "Basics/EditorConfig.hpp"
 #include "Services/GitService.hpp"
 #include "Ext/Notify.hpp"
@@ -47,10 +48,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
   if (const char *e = SDL_getenv("REDACTOR_RENDER_ON_DEMAND")) {
     render_on_demand = (e[0] != '\0' && e[0] != '0');
   }
+  if (const char *e = SDL_getenv("REDACTOR_EINK")) {
+    if (e[0] != '\0' && e[0] != '0') { eink = true; render_on_demand = true; }
+  }
   for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
     if (a == "--embed") {
       embed = true;
+    } else if (a == "--eink") {
+      eink = true;
+      render_on_demand = true;
     } else if (a == "--render-on-demand") {
       render_on_demand = true;
     } else if (a.rfind("--render-on-demand=", 0) == 0) {
@@ -120,6 +127,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
     Doctor::LogWarning("Config: %s", problem.c_str());
     this->config_warnings.push_back("redactor.toml: " + problem);
   }
+  // E-ink display profile: force the paper (light) theme, snap scrolling and no
+  // blinking cursor. Applied over the loaded config so it wins, but only for this
+  // run — nothing is written back to the user's config file.
+  if (this->eink) {
+    this->config.theme = "light";
+    this->config.terminal_cursor_blink = false;
+  }
+  // Set unconditionally so each app construction leaves the global in a known
+  // state (off unless this app asked for e-ink).
+  SetReduceMotion(this->eink);
   this->config.SetTheme(this->config.theme);
 
   Doctor::LogInfo("Resources: %s", Paths::ResourceRoot().empty() ? "(working directory)" : Paths::ResourceRoot().c_str());

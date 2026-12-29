@@ -1,6 +1,7 @@
 # Job: E-ink mode for Redactor (render-on-demand + paper display profile)
 
-**Status:** prototype landed — render-on-demand behind a flag, Linux defaults off.
+**Status:** prototype landed — `--render-on-demand` and an `--eink` display profile,
+both behind flags, Linux defaults off.
 **Owner surface:** the whole app render loop + theme + (eventually) a display-driver shim.
 
 ## The goal, at full size
@@ -72,12 +73,28 @@ Opt-in, Linux default **off** — the loop is byte-for-byte unchanged unless ena
   render-on-demand quiesces to **zero** draws when idle, wakes on a keypress, and
   quiesces again.
 
+### The e-ink display profile (this change)
+
+`--eink` (or `REDACTOR_EINK=1`) turns on render-on-demand **and** a paper display
+profile, applied over the loaded config for this run only (nothing is written back):
+
+- **Paper theme** — forces the light theme (`UiTheme::LIGHT`); the existing
+  dark→light gray ramp in `Theme.cpp` maps every color to a light-background
+  variant. Verified readable at 16-level grayscale.
+- **Reduce-motion** — a new UI global (`SetReduceMotion`/`ReduceMotion`, beside
+  `SetUiTheme`). Smooth-scroll easing in `Editor.cpp` snaps to its target instead,
+  so a scroll is one clean redraw, not an eased sequence of partial refreshes.
+- **No blinking cursor** — forces `terminal_cursor_blink` off (the code-editor
+  caret never blinked).
+
 ### Try it (Linux)
 
 ```bash
 cmake --build build --target redactor
 ./build/redactor --render-on-demand yourfile.c      # idle = no presents
 REDACTOR_RENDER_ON_DEMAND=1 ./build/redactor         # same, via env
+./build/redactor --eink yourfile.c                   # + paper theme, snap scroll
+REDACTOR_EINK=1 ./build/redactor                      # same, via env
 ```
 
 ## What's left to reach the bar (the real job)
@@ -88,11 +105,12 @@ REDACTOR_RENDER_ON_DEMAND=1 ./build/redactor         # same, via env
    paint until the next event. Fix: have each async producer call `RequestFrame()`
    (or return a "changed" signal the loop forwards). Well-scoped, one hook per
    producer.
-2. **E-ink display profile** (a second flag, `--eink`, layered on render-on-demand):
-   - Kill idle animation: solid caret (no blink), snap scrolling to whole lines
-     (no easing), no fades/hover shimmer.
-   - A high-contrast **paper theme** (light background, near-black ink, grayscale
-     syntax by weight/shape not hue), finishing the existing dark→light mapping.
+2. **E-ink display profile** — `--eink` landed: paper theme, snap scrolling,
+   no blink. Remaining within the profile:
+   - **Grayscale syntax by weight/shape, not hue** — on a 16-level panel the
+     light syntax colors collapse to similar grays; distinguish tokens by
+     bold/italic and darkness instead.
+   - Any remaining fades/hover shimmer → off under reduce-motion.
    - Coalesce updates to whole-line / whole-region rectangles.
 3. **Refresh-mode control** (device-specific, the part that needs real hardware):
    partial/A2 refresh while typing, a deliberate **full refresh** on a cadence or

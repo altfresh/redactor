@@ -3,6 +3,7 @@
 // work is pending, so an idle window refreshes zero times. Default mode draws
 // every tick as always.
 #include "test_app.hpp"
+#include "UI/Theme.hpp"
 
 namespace {
 
@@ -63,5 +64,28 @@ void test_app_render_on_demand_quiesces_and_wakes()
   assert(_DrawnOver(t, 12) == 0);
 }
 REGISTER_TEST(test_app_render_on_demand_quiesces_and_wakes);
+
+// --eink display profile: render-on-demand + paper theme + reduce-motion.
+void test_app_eink_profile()
+{
+  {
+    TestApp t({{"notes.txt", "hi\n"}}, "notes.txt", {"--eink"});
+    _Open(t);
+    assert(t.app->eink);
+    assert(t.app->render_on_demand);          // e-ink implies render-on-demand
+    assert(GetUiTheme() == UiTheme::LIGHT);    // paper theme
+    assert(ReduceMotion());                    // snap scrolling, no idle motion
+    assert(!t.app->config.terminal_cursor_blink);
+  }
+  {
+    // A plain app leaves the display globals off (per-construction reset).
+    TestApp t({{"notes.txt", "hi\n"}}, "notes.txt");
+    _Open(t);
+    assert(!t.app->eink);
+    assert(GetUiTheme() == UiTheme::DARK);
+    assert(!ReduceMotion());
+  }
+}
+REGISTER_TEST(test_app_eink_profile);
 
 } // namespace

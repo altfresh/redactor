@@ -6,6 +6,7 @@
 #include "Ext/HighlightScopes.hpp"
 
 #include "Gfx/ResourcePack.hpp"
+#include "UI/Theme.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Clipboard.hpp"
@@ -2534,8 +2535,15 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
     I32 top = std::max<I32>(0, (I32)(view.scroll / 16.0f));
     I32 bot = top + (I32)(rect.h / 16.0f) + 10;
     this->UpdateInlayHints(SDL_GetTicks(), top, bot);
-    view.scroll += (target_scroll - view.scroll) / 2.0f;
-    view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
+    if (ReduceMotion()) {
+      // E-ink / reduce-motion: snap, so scrolling is one clean redraw, not an
+      // eased sequence of partial refreshes.
+      view.scroll = target_scroll;
+      view.scroll_x = target_scroll_x;
+    } else {
+      view.scroll += (target_scroll - view.scroll) / 2.0f;
+      view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
+    }
     auto vi = _EdGetViewInfo(*this);
     this->UpdateSpellcheck(vi, resources);
     vi.Draw(gfx, resources);

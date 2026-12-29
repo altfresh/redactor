@@ -14,6 +14,10 @@ auto GetUiTheme() -> UiTheme
   return _current_theme;
 }
 
+static bool _reduce_motion = false;
+void SetReduceMotion(bool on) { _reduce_motion = on; }
+bool ReduceMotion() { return _reduce_motion; }
+
 // A gray's lightness in the dark theme -> in the light one. Backgrounds
 // (darkest) become the lightest, text (lightest) the darkest, with the
 // steps between them kept apart enough to tell a panel from its border.
