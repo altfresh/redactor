@@ -317,6 +317,16 @@ struct Editor
 
   void RefreshGitBaseline();
   void UpdateGutterDiff();
+  // Live (uncommitted) Git changes vs the baseline, as shown in the gutter.
+  // These are distinct from Hunks() (merge-conflict / Claude-review hunks).
+  // HasGitChanges is cheap (scans the gutter cache); the other two recompute
+  // the precise hunks on demand, so call them only on a user action.
+  bool HasGitChanges() const;
+  // Reverts the hunk containing the cursor back to the baseline (undoable),
+  // leaving the rest of the file untouched. False if the cursor isn't on one.
+  bool RevertGitHunkAtCursor();
+  // Moves the cursor to the next/previous uncommitted change (wraps around).
+  bool JumpToGitHunk(bool forward);
   // Takes the file's text from disk as one undoable edit of only the lines
   // that differ, keeping the cursor and scroll; then the buffer is saved.
   bool ReloadFromFile();

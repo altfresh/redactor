@@ -3170,6 +3170,99 @@ bool Editor::ResolveAllHunks(HunkChoice choice)
   return true;
 }
 
+// One uncommitted change against the git baseline, in buffer-line terms.
+struct _GitHunk
+{
+  I32 b_start;      // first buffer line the change occupies (0-based)
+  I32 b_count;      // how many buffer lines it occupies (0 for a pure deletion)
+  std::string baseline;  // the baseline text for this span (empty for a pure addition)
+};
+
+// The uncommitted hunks vs the baseline, newline-exact, computed on demand.
+// ctxlen 0 keeps each hunk a tight change block. Converts unified-diff's 1-based,
+// count==0-quirked ranges into plain 0-based buffer spans.
+static auto _EdGitHunks(const Editor &editor) -> std::vector<_GitHunk>
+{
+  std::vector<_GitHunk> out;
+  if (!editor.has_git_baseline || !editor.git_baseline_text || !editor.IsEditable()) return out;
+
+  std::string current = editor.buffer.GetRange(editor.buffer.GetWholeRange());
+  std::string_view baseline = *editor.git_baseline_text;
+  if (baseline == current) return out;
+
+  DiffParsed diff = DiffCompute(baseline, current, "a", "b", 0);
+  for (const DiffHunk &h : diff.diff) {
+    IZ count_a = h.line_to_a - h.line_from_a;  // removed/baseline lines
+    IZ count_b = h.line_to_b - h.line_from_b;  // added/current lines
+
+    // Unified diff puts `from` one short when its count is 0 (the change sits
+    // after that line); otherwise `from` is 1-based at the first line.
+    I32 b_start = (I32)(count_b == 0 ? h.line_from_b : h.line_from_b - 1);
+    if (b_start < 0) b_start = 0;
+
+    // Rebuild the baseline span from the hunk's own removed lines (DiffParse
+    // stripped each line's newline), so we don't re-slice the baseline text.
+    std::string baseline_block;
+    for (const DiffLine &dl : h.lines) {
+      if (dl.kind == DiffLine::Kind::REMOVE) { baseline_block += dl.value; baseline_block += '\n'; }
+    }
+
+    out.push_back({ b_start, (I32)count_b, std::move(baseline_block) });
+  }
+  return out;
+}
+
+bool Editor::HasGitChanges() const
+{
+  for (GutterDiffKind k : this->gutter_diffs) {
+    if (k != GutterDiffKind::NONE) return true;
+  }
+  return false;
+}
+
+bool Editor::RevertGitHunkAtCursor()
+{
+  if (!IsEditable()) return false;
+  std::vector<_GitHunk> hunks = _EdGitHunks(*this);
+  I32 line = cursor_a.line;
+  for (const _GitHunk &h : hunks) {
+    // An add/modify hunk occupies [b_start, b_start+b_count); a pure deletion
+    // has no buffer lines, so match the line on either side of the gap.
+    bool hit = h.b_count > 0
+      ? (line >= h.b_start && line < h.b_start + h.b_count)
+      : (line == h.b_start || line == h.b_start - 1);
+    if (!hit) continue;
+    // Replacing [b_start, b_start+b_count) with the baseline span restores the
+    // modify/add cases; for a pure deletion b_count is 0, so it inserts.
+    ReplaceLines(h.b_start, h.b_start + h.b_count, h.baseline);
+    return true;
+  }
+  return false;
+}
+
+bool Editor::JumpToGitHunk(bool forward)
+{
+  std::vector<_GitHunk> hunks = _EdGitHunks(*this);
+  if (hunks.empty()) return false;
+  I32 cur = cursor_a.line;
+  const _GitHunk *target = nullptr;
+  if (forward) {
+    for (const _GitHunk &h : hunks) { if (h.b_start > cur) { target = &h; break; } }
+    if (!target) target = &hunks.front();  // wrap
+  } else {
+    for (auto it = hunks.rbegin(); it != hunks.rend(); ++it) {
+      if (it->b_start < cur) { target = &(*it); break; }
+    }
+    if (!target) target = &hunks.back();  // wrap
+  }
+  I32 dest = target->b_start;
+  if (dest > (I32)buffer.lines.size() - 1) dest = (I32)buffer.lines.size() - 1;
+  if (dest < 0) dest = 0;
+  cursor_a = cursor_b = {dest, 0};
+  _EdFocusCursor(*this);
+  return true;
+}
+
 void Editor::ReplaceLines(I32 from, I32 to, std::string_view text)
 {
   if (!IsEditable()) return;
