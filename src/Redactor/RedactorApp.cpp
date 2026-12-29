@@ -1,4 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
+#include "UI/Theme.hpp"
 #include "Basics/EditorConfig.hpp"
 #include "Basics/QueryParam.hpp"
 #include "Services/GitService.hpp"
@@ -44,10 +45,27 @@ RedactorApp::RedactorApp(std::span<char*> args)
   std::string screenshot_path;
   std::string target_path;
   std::string connect_url;
+  // Env opt-in too, so it can be set without touching the launch command.
+  if (const char *e = SDL_getenv("REDACTOR_RENDER_ON_DEMAND")) {
+    render_on_demand = (e[0] != '\0' && e[0] != '0');
+  }
+  if (const char *e = SDL_getenv("REDACTOR_EINK")) {
+    if (e[0] != '\0' && e[0] != '0') { eink = true; render_on_demand = true; }
+  }
   for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
     if (a == "--embed") {
       embed = true;
+    } else if (a == "--eink") {
+      eink = true;
+      render_on_demand = true;
+    } else if (a == "--render-on-demand") {
+      render_on_demand = true;
+    } else if (a.rfind("--render-on-demand=", 0) == 0) {
+      // Optional settle window in ms, e.g. --render-on-demand=400
+      render_on_demand = true;
+      int ms = SDL_atoi(std::string(a.substr(sizeof("--render-on-demand=") - 1)).c_str());
+      if (ms > 0) render_settle_ms = (Uint64)ms;
     } else if (a == "--terminal") {
       terminal_only = true;
     } else if (a == "--agent") {
@@ -110,6 +128,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
     Doctor::LogWarning("Config: %s", problem.c_str());
     this->config_warnings.push_back("redactor.toml: " + problem);
   }
+  // E-ink display profile: force the paper (light) theme, snap scrolling and no
+  // blinking cursor. Applied over the loaded config so it wins, but only for this
+  // run — nothing is written back to the user's config file.
+  if (this->eink) {
+    this->config.theme = "light";
+    this->config.terminal_cursor_blink = false;
+  }
+  // Set unconditionally so each app construction leaves the global in a known
+  // state (off unless this app asked for e-ink).
+  SetReduceMotion(this->eink);
   this->config.SetTheme(this->config.theme);
 
   Doctor::LogInfo("Resources: %s", Paths::ResourceRoot().empty() ? "(working directory)" : Paths::ResourceRoot().c_str());
@@ -119,8 +147,61 @@ RedactorApp::RedactorApp(std::span<char*> args)
     Doctor::EnableContext(context);
   }
 
+  // E-ink: remap syntax to grayscale by darkness, not hue. On a 16-level panel
+  // the light theme's syntax colors collapse to similar grays; this spaces the
+  // token classes across the ink range — comments lightest (recede), code
+  // identifiers and keywords darkest (prominent), strings/numbers/punctuation as
+  // distinct mids — so tokens stay distinguishable without color.
+  if (this->eink) {
+    static const std::pair<const char *, Rgba> kEinkSyntax[] = {
+      {"editor.text", 0x242424FF},
+      {"editor.scope.keyword", 0x161616FF},
+      {"editor.scope.operator", 0x161616FF},
+      {"editor.scope.tag", 0x161616FF},
+      {"editor.scope.type", 0x2A2A2AFF},
+      {"editor.scope.namespace", 0x2A2A2AFF},
+      {"editor.scope.enum", 0x2A2A2AFF},
+      {"editor.scope.function", 0x333333FF},
+      {"editor.scope.macro", 0x333333FF},
+      {"editor.scope.variable", 0x242424FF},
+      {"editor.scope.parameter", 0x242424FF},
+      {"editor.scope.property", 0x242424FF},
+      {"editor.scope.attribute", 0x404040FF},
+      {"editor.scope.constant", 0x404040FF},
+      {"editor.scope.number", 0x404040FF},
+      {"editor.scope.string", 0x565656FF},
+      {"editor.scope.string.escape", 0x3A3A3AFF},
+      {"editor.scope.text.literal", 0x565656FF},
+      {"editor.scope.punctuation.delimiter", 0x6E6E6EFF},
+      {"editor.scope.punctuation.bracket", 0x6E6E6EFF},
+      {"editor.scope.punctuation.special", 0x565656FF},
+      {"editor.scope.comment", 0x8C8C8CFF},
+      {"editor.scope.text.title", 0x101010FF},
+      {"editor.scope.text.strong", 0x1A1A1AFF},
+      {"editor.scope.text.emphasis", 0x2A2A2AFF},
+      {"editor.scope.text.uri", 0x565656FF},
+      {"editor.scope.text.reference", 0x565656FF},
+      {"editor.scope.tag.error", 0x555555FF},
+    };
+    for (const auto &[scope, gray] : kEinkSyntax) this->config.colorscheme[scope] = gray;
+  }
+
   // Initialize highlight scopes
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
+
+  // E-ink: a second axis beyond darkness so token classes separate even where
+  // their grays are close. Structure in bold (keywords, operators, types, tags),
+  // prose set apart in italic (comments, doc emphasis, strings). The renderer
+  // picks the matching code face; see TxtDrawSeg / the font.code.* variants.
+  if (this->eink) {
+    for (const char *s : {"editor.scope.keyword", "editor.scope.operator", "editor.scope.tag",
+                          "editor.scope.type", "editor.scope.namespace", "editor.scope.enum",
+                          "editor.scope.text.title", "editor.scope.text.strong"})
+      this->hl.SetStyle(s, /*bold*/ true, /*italic*/ false);
+    for (const char *s : {"editor.scope.comment", "editor.scope.string", "editor.scope.text.literal",
+                          "editor.scope.text.emphasis"})
+      this->hl.SetStyle(s, /*bold*/ false, /*italic*/ true);
+  }
 
   // Initialize LSP service
   this->lsp_service = Box<LspService>::Make(LspLaunches(this->config.lsp));
@@ -706,6 +787,8 @@ RedactorWindow* RedactorApp::CreateWindow(const char* title, int w, int h)
   auto window = Box<RedactorWindow>::Make(this, title, w, h);
   RedactorWindow *ptr = window.get();
   this->windows.push_back(std::move(window));
+  // A new window must paint its first frames (render-on-demand); no-op otherwise.
+  this->RequestFrame();
   return ptr;
 }
 

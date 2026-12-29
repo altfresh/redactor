@@ -748,6 +748,7 @@ add_executable(unit_tests
   tests/test_app_agent.cpp
   tests/test_app_editing.cpp
   tests/test_app_ime.cpp
+  tests/test_app_render_on_demand.cpp
   tests/test_app_terminal.cpp
   tests/test_app_ui.cpp
   tests/test_app_lifecycle.cpp

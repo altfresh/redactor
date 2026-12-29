@@ -463,6 +463,11 @@ struct RedactorWindow
   bool HandleToastClick(F32 x, F32 y);
   void ShowToast(std::string text, Toast::Level level = Toast::Level::INFO, std::function<void()> on_click = {});
 
+  // Render-on-demand: true while this window has something that must keep
+  // animating frame to frame — a smooth scroll still easing, or a visible toast
+  // that has to expire on its own. Drives RedactorApp::WantsFrameNow.
+  bool WantsContinuousFrame();
+
   struct TooltipState {
     U64 hover_hash = 0;
     Uint64 hover_start_ticks = 0;

@@ -503,13 +503,17 @@ void DapService::SendRemoteControl(const char *method)
   SendRemote(DapRemoteOp::Action, method, nullptr);
 }
 
-void DapService::DrainRemoteReplies()
+bool DapService::DrainRemoteReplies()
 {
   std::vector<DapRemoteReply> replies;
   {
     std::lock_guard<std::mutex> lock(remote_mailbox->mtx);
     replies.swap(remote_mailbox->replies);
   }
+  // Whether anything the debugger UI shows actually changed. The routine State
+  // poll fires every tick, so we only count it when the stopped state moves —
+  // otherwise render-on-demand could never idle during a remote session.
+  bool did_work = false;
   for (auto &reply : replies) {
     // Read each time: a callback below may end the session.
     bool current = reply.generation == remote_generation;
@@ -519,7 +523,16 @@ void DapService::DrainRemoteReplies()
       if (reply.generation == remote_poll_generation) remote_poll_in_flight = false;
       // Not from an older session, nor sent before a step or continue (it
       // shows the state from before that).
-      if (current && reply.actions == remote_actions && result) ApplyRemoteState(result);
+      if (current && reply.actions == remote_actions && result) {
+        DapSessionState prev_state = state;
+        std::string prev_file = stopped_file;
+        int prev_line = stopped_line, prev_frame = active_frame_id;
+        ApplyRemoteState(result);
+        if (state != prev_state || stopped_file != prev_file ||
+            stopped_line != prev_line || active_frame_id != prev_frame) {
+          did_work = true;
+        }
+      }
       break;
     case DapRemoteOp::Continue:
       if (!result) LogRemoteFailure(reply);
@@ -527,6 +540,7 @@ void DapService::DrainRemoteReplies()
         state = DapSessionState::RUNNING;
         stopped_file.clear();
         stopped_line = 0;
+        did_work = true;
       }
       break;
     case DapRemoteOp::Evaluate: {
@@ -536,7 +550,7 @@ void DapService::DrainRemoteReplies()
       auto on_result = std::move(it->second);
       remote_evaluations.erase(it);
       cJSON *value = result ? cJSON_GetObjectItem(result, "result") : nullptr;
-      if (current && on_result && cJSON_IsString(value)) on_result(value->valuestring);
+      if (current && on_result && cJSON_IsString(value)) { on_result(value->valuestring); did_work = true; }
       break;
     }
     case DapRemoteOp::Action:
@@ -544,6 +558,7 @@ void DapService::DrainRemoteReplies()
       break;
     }
   }
+  return did_work;
 }
 
 void DapService::ApplyRemoteState(cJSON *res)
@@ -643,9 +658,9 @@ void DapService::ApplyRemoteState(cJSON *res)
   }
 }
 
-void DapService::Update()
+bool DapService::Update()
 {
-  DrainRemoteReplies();
+  bool did_work = DrainRemoteReplies();
   if (remote_client && !remote_session_id.empty()) {
     // Polled without waiting, one at a time: the answer shows up in a later
     // Update. Not while disconnected, where each try would only log a failure.
@@ -655,9 +670,10 @@ void DapService::Update()
       remote_poll_generation = remote_generation;
       SendRemote(DapRemoteOp::State, "dap.state", nullptr);
     }
-    return;
+    return did_work;
   }
   if (client) {
-    client->Update();
+    if (client->Update()) did_work = true;
   }
+  return did_work;
 }

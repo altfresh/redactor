@@ -34,6 +34,9 @@ struct TextSeg
 {
   BufferRange range;
   Rgba color;
+  // Weight/shape of the run: bit 0 bold, bit 1 italic (see SegStyleBits). 0 is
+  // the regular face, which is almost every run, so it is kept out of the way.
+  U8 style = 0;
 };
 
 struct TextLine

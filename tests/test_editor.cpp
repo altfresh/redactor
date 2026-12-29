@@ -677,6 +677,49 @@ void test_editor_semantic_tokens_and_inlay_hints_integration()
 }
 REGISTER_TEST(test_editor_semantic_tokens_and_inlay_hints_integration);
 
+// A scope's weight/shape (bold/italic) flows through to the painted segment's
+// style byte — the second axis the renderer turns into a bold/italic face. Checks
+// the semantic-token path end to end, and that base runs stay the regular style.
+void test_editor_segment_weight_and_shape()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  hl.Register("editor.text", {{0xEEEEEEFF}});
+  hl.Register("editor.scope.keyword", {{0xFF0000FF}});
+  hl.Register("editor.scope.comment", {{0x888888FF}});
+  hl.SetStyle("editor.scope.keyword", /*bold*/ true, /*italic*/ false);
+  hl.SetStyle("editor.scope.comment", /*bold*/ false, /*italic*/ true);
+
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "int x; // note");  // "int"=[0,3), "// note"=[7,14)
+
+  ed.lsp_semantic_tokens = {
+    { .line = 0, .start_col = 0,  .end_col = 3,  .token_type = "keyword", .token_modifiers = {} },
+    { .line = 0, .start_col = 7,  .end_col = 14, .token_type = "comment", .token_modifiers = {} },
+  };
+  ed.lsp_semantic_tokens_revision = ed.buffer.revision;
+  ed.semantic_highlight_valid = false;
+
+  const auto &lines = ed.GetHighlights();
+  assert(lines.size() == 1);
+  bool saw_bold = false, saw_italic = false;
+  for (const TextSeg &s : lines[0].segments) {
+    if (s.range.from.column == 0 && s.range.to.column == 3) {
+      assert(s.style == kSegStyleBold);  // keyword -> bold, not italic
+      saw_bold = true;
+    } else if (s.range.from.column == 7) {
+      assert(s.style == kSegStyleItalic);  // comment -> italic, not bold
+      saw_italic = true;
+    } else {
+      assert(s.style == 0);  // base text stays the regular face
+    }
+  }
+  assert(saw_bold && saw_italic);
+}
+REGISTER_TEST(test_editor_segment_weight_and_shape);
+
 void test_image_view_lifecycle_and_events()
 {
   LspService lsp({});

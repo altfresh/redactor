@@ -62,6 +62,7 @@ struct A11yManager
   // so an AT "activate" runs the same path a mouse click would.
   std::vector<U64> pending_activations;
   bool TakeActivation(U64 *out);
+  bool HasPendingActivation() const { return !pending_activations.empty(); }
 
 private:
   void EnsureTextFor(Editor *ed);

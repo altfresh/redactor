@@ -218,19 +218,24 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
   struct CapturePaint
   {
     U32 start, end;
-    Rgba color;
+    U64 paint;  // packed color + style, as the segmenter run id (see capture_colors)
     U32 pattern;
   };
   std::vector<CapturePaint> paints;
 
-  // The color of each capture name, looked up once per name rather than once per
+  // The paint of each capture name, looked up once per name rather than once per
   // capture, which built and hashed a scope string for every token in the document.
-  std::vector<std::optional<Rgba>> capture_colors(ts_query_capture_count(query));
+  // Packed: low 32 bits color, high bits the weight/shape (see SegStyleBits), so
+  // the segmenter's U64 run id carries both and bold/italic survives RLE merging.
+  std::vector<std::optional<U64>> capture_colors(ts_query_capture_count(query));
   for (U32 i = 0; i < capture_colors.size(); i++) {
     U32 length;
     auto name = ts_query_capture_name_for_id(query, i, &length);
     auto map_id = hl.Map("editor.scope." + std::string(name, length));
-    if (map_id != 0) capture_colors[i] = hl.GetOr(map_id, { default_color }).color;
+    if (map_id != 0) {
+      HighlightStyle st = hl.GetOr(map_id, { default_color });
+      capture_colors[i] = (U64)st.color | ((U64)SegStyleBits(st) << 32);
+    }
   }
 
   TsQueryCursor query_cursor;
@@ -249,7 +254,7 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
     std::string_view unused_language;
     if (!_TS_EvalPredicates(query, match, data, &unused_language)) continue;
     for (uint32_t i=0; i<match.capture_count; i++) {
-      const std::optional<Rgba> &color = capture_colors[match.captures[i].index];
+      const std::optional<U64> &color = capture_colors[match.captures[i].index];
       if (!color) continue;
 
       uint32_t start = offset + ts_node_start_byte(match.captures[i].node);
@@ -274,7 +279,7 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
     int64_t s = std::max((int64_t)p.start, (int64_t)range_start) - (int64_t)range_start;
     int64_t e = std::min((int64_t)p.end, (int64_t)range_end) - (int64_t)range_start;
     if (e > s) {
-      seg.Paint(s, e, p.color);
+      seg.Paint(s, e, p.paint);
     }
   }
 }
@@ -613,7 +618,8 @@ static bool _TS_TokenizeRange(const TreeSitter &ts, const HighlightScopes &hl, c
         if (r.from.line != r.to.line || r.from.column != r.to.column) {
           out_lines.back().segments.push_back(TextSeg{
             .range = r,
-            .color = Rgba(segment.id),
+            .color = Rgba((U32)(segment.id & 0xFFFFFFFFu)),
+            .style = (U8)(segment.id >> 32),
           });
         }
       }

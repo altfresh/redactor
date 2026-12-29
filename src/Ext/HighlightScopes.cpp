@@ -6,6 +6,14 @@ void HighlightScopes::Register(std::string_view scope, HighlightStyle style)
   this->id_map[std::string(scope)] = this->styles.size();
 }
 
+void HighlightScopes::SetStyle(std::string_view scope, bool bold, bool italic)
+{
+  Id id = this->Map(scope);
+  if (id == 0 || id > (Id)this->styles.size()) return;
+  this->styles.at(id - 1).bold = bold;
+  this->styles.at(id - 1).italic = italic;
+}
+
 auto HighlightScopes::Map(std::string_view scope) const -> Id
 {
   auto it = this->id_map.find(scope);
