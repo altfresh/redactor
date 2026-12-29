@@ -102,6 +102,7 @@ bool LiveEngine::ReadBuild(std::string &error)
   last_saved = {~(UZ)0, 0};
   where.clear();
   running.clear();
+  system_files.clear();
   stamps.clear();
   image = {};
   if (!image.Load(options.program, error)) return false;
@@ -195,7 +196,12 @@ void LiveEngine::ReadIncludes()
   std::unordered_map<std::string, std::string> real_paths; // the same headers come up in every unit
   auto include = [&](Unit &unit, const std::string &path) {
     std::string full = (fs::path(unit.command.directory) / path).lexically_normal().string();
-    if (full.starts_with("/usr/")) return;
+    if (full.starts_with("/usr/")) {
+      system_files.insert(full);
+      // Some builds only note the project's own. Every header of the library reads one of these.
+      unit.system_known |= full.find("/c++/") != std::string::npos || full.ends_with("/features.h");
+      return;
+    }
     auto [entry, fresh] = real_paths.try_emplace(full);
     if (fresh) entry->second = RealPath(full);
     Track(entry->second);
@@ -1050,7 +1056,39 @@ void LiveEngine::Idle()
   ahead = {};
 }
 
-bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &affected, const std::vector<UnitChange> &before, UnitChange &change, LiveResult &result)
+// Which of the unit's files has the checkpoint to compare from, if all that changed comes after one; past the last if none.
+UZ LiveEngine::CheckpointFor(const Unit &unit, const FileTexts &changed, const FileTexts &running)
+{
+  UZ from = unit.files.size();
+  int changed_files = 0;
+  for (const auto &[key, text] : changed) {
+    if (unit.includes_known && !unit.includes.contains(key)) continue;
+    changed_files++;
+    for (UZ i = 0; i < unit.files.size(); i++) {
+      if (unit.files[i].key != key) continue;
+      const std::string &was = running.at(key);
+      SourceMap map = MapSource(text);
+      UZ preamble = unit.files[i].map.preamble_end;
+      if (map.preamble_end == preamble && text.compare(0, preamble, was, 0, preamble) == 0) from = i;
+    }
+  }
+  return changed_files == 1 ? from : unit.files.size();
+}
+
+Box<UnitComparison> LiveEngine::StartComparison(const Unit &unit, const FileTexts &changed, bool want_before, std::string &error)
+{
+  auto main = changed.find(unit.files[0].key);
+  UZ split = main == changed.end() ? 0 : CommonStart(unit.files[0].map, running[main->first], main->second);
+  FileTexts old_texts;
+  for (const auto &[key, text] : changed) {
+    if (auto was = running.find(key); was != running.end()) old_texts[key] = was->second;
+  }
+  auto comparison = Box<UnitComparison>::Make();
+  if (!comparison->Start(RequestFor(unit), old_texts, changed, split, want_before, error)) return {};
+  return comparison;
+}
+
+bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &affected, const std::vector<UnitChange> &before, UnitChange &change, LiveResult &result, Box<UnitComparison> started)
 {
   Unit &unit = units[change.unit];
   auto refuse = [&](LiveOutcome outcome, std::string why) {
@@ -1059,23 +1097,17 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
     return false;
   };
 
-  // From a checkpoint, if all that changed comes after it.
-  UZ from = unit.files.size();
-  int changed_files = 0;
-  for (const auto &[key, text] : changed) {
-    if (unit.includes_known && !unit.includes.contains(key)) continue;
-    changed_files++;
-    for (UZ i = 0; i < unit.files.size(); i++) {
-      if (unit.files[i].key != key) continue;
-      const std::string &was = running[key];
-      SourceMap map = MapSource(text);
-      UZ preamble = unit.files[i].map.preamble_end;
-      if (map.preamble_end == preamble && text.compare(0, preamble, was, 0, preamble) == 0) from = i;
-    }
-  }
-  bool use_checkpoint = changed_files == 1 && from < unit.files.size();
+  UZ from = CheckpointFor(unit, changed, running);
+  bool use_checkpoint = from < unit.files.size();
   double at = NowMs();
-  std::optional<UnitComparison> comparison;
+  UnitTimes times;
+  times.file = unit.files[0].path;
+  struct Saying // however it goes
+  {
+    LiveResult &result; UnitTimes &times; double at;
+    ~Saying() { times.total_ms = NowMs() - at; result.units.push_back(times); }
+  } saying{result, times, at};
+  Box<UnitComparison> comparison;
   CompileSession before_session, after_session;
   bool compared = false;
   bool started_ahead = false; // `before_session` was, while nothing was being saved
@@ -1102,20 +1134,16 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
       after_session = compiler->Compile(request);
     } else {
       started_ahead = false;
-      auto main = changed.find(unit.files[0].key);
-      UZ split = main == changed.end() ? 0 : CommonStart(unit.files[0].map, running[main->first], main->second);
-      FileTexts old_texts;
-      for (const auto &[key, text] : changed) {
-        if (auto was = running.find(key); was != running.end()) old_texts[key] = was->second;
-      }
-      comparison.emplace();
-      if (!comparison->Start(RequestFor(unit), old_texts, changed, split, want_before, error)) return refuse(LiveOutcome::NEEDS_BUILD, error);
+      if (started && started->before.Open() == want_before) comparison = std::move(started);
+      else comparison = StartComparison(unit, changed, want_before, error);
+      if (!comparison) return refuse(LiveOutcome::NEEDS_BUILD, error);
       before_session = std::move(comparison->before);
       after_session = std::move(comparison->after);
     }
 
-    PatchResult why;
+    PatchResult why, old_why;
     UnitSummary now, was;
+    times.from_start = change.from_start;
     if (!after_session.ReadNames(now, why)) {
       if (why.unaffected) return true;
       return refuse(why.unsupported ? LiveOutcome::NEEDS_BUILD : LiveOutcome::BAD_CODE, why.errors);
@@ -1128,14 +1156,14 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
       return true;
     };
     if (want_before && started_ahead && ahead.has_ids) {
-      if (!before_session.ReadSummary(was, why)) { again(); continue; }
+      if (!before_session.ReadSummary(was, old_why)) { again(); continue; }
       unit.base = std::move(was);
       unit.base_known = true;
       unit.base_from = change.from;
     } else if (want_before) {
-      if (!before_session.ReadNames(was, why)) {
+      if (!before_session.ReadNames(was, old_why)) {
         if (again()) continue;
-        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + why.errors);
+        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + old_why.errors);
       }
       bool numbered_here = false;
       std::vector<std::string> ids = RunningIds(unit, was, numbered_here);
@@ -1149,14 +1177,14 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
         // The numbers count the lambdas in functions too, and those have changed since.
         before_session = {};
         after_session = {};
-        comparison.reset();
+        comparison = {};
         if (!NumberLambdas(unit, error)) return refuse(LiveOutcome::NEEDS_BUILD, error);
         continue;
       }
       before_session.SendIds(ids);
-      if (!before_session.ReadSummary(was, why)) {
+      if (!before_session.ReadSummary(was, old_why)) {
         if (again()) continue;
-        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + why.errors);
+        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + old_why.errors);
       }
       unit.base = std::move(was);
       unit.base_known = true;
@@ -1166,6 +1194,8 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
     change.lambdas_left = match.left_behind;
     after_session.SendIds(match.ids);
     if (!after_session.ReadSummary(change.after, why)) return refuse(why.unsupported ? LiveOutcome::NEEDS_BUILD : LiveOutcome::BAD_CODE, why.errors);
+    times.old_text = old_why.times;
+    times.new_text = why.times;
     compared = true;
     break;
   }
@@ -1203,7 +1233,9 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
     return std::any_of(before.begin(), before.end(), [&](const UnitChange &other) { return other.plan.symbols.contains(std::string(name)); });
   };
   context.demangle = Demangle;
+  double compare_from = NowMs();
   change.plan = CompareUnits(unit.base, change.after, context);
+  times.compare_ms = NowMs() - compare_from;
   if (!change.plan.refusal.empty()) return refuse(LiveOutcome::NEEDS_BUILD, change.plan.refusal);
   if (!change.plan.Nothing()) {
     ModuleCut cut;
@@ -1212,12 +1244,134 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
     after_session.SendCut(cut);
     change.object = after_session.ReadObject();
     if (!change.object.ok) return refuse(LiveOutcome::NEEDS_BUILD, change.object.errors);
+    times.new_text.back_ms = change.object.times.back_ms;
     result.fork_ms += change.object.times.fork_ms;
     result.front_ms += change.object.times.front_ms;
     result.back_ms += change.object.times.back_ms;
   }
   result.compile_ms += NowMs() - at;
   return true;
+}
+
+// Which of the units a change can't matter to, by the names in them (see CompareHeaders). Compiling each to find
+// that out is what makes saving a header slow.
+std::vector<bool> LiveEngine::CanSkip(const FileTexts &changed, const std::vector<UZ> &affected)
+{
+  std::vector<bool> skip(affected.size(), false);
+  bool any_header = false;
+  for (const auto &[key, text] : changed) any_header |= !where.contains(key);
+  if (!any_header || (affected.size() < 2 && !options.check_skips)) return skip;
+
+  for (const std::string &path : system_files) {
+    if (system_texts.contains(path)) continue;
+    std::string &text = system_texts[path];
+    if (auto read = FS::Local::ReadRawFileString(path)) text = std::move(*read);
+    bool ignored = false;
+    CollectMacros(text, system_macros, ignored);
+    system_line_words.clear();
+  }
+  MacroTexts macros = system_macros, own_macros;
+  bool pastes = false;
+  for (const FileTexts *texts : {(const FileTexts *)&running, &changed}) {
+    for (const auto &[key, text] : *texts) CollectMacros(text, own_macros, pastes);
+  }
+  macros.insert(own_macros.begin(), own_macros.end());
+
+  // The words and the macros that have one of them in them, one way or another.
+  auto with = [](std::vector<std::string> words, const MacroTexts &from) {
+    for (bool again = true; again;) {
+      again = false;
+      for (const auto &[name, text] : from) {
+        if (std::find(words.begin(), words.end(), name) != words.end()) continue;
+        if (std::none_of(words.begin(), words.end(), [&, &in = text](const std::string &word) { return MentionsWord(in, word); })) continue;
+        words.push_back(name);
+        again = true;
+      }
+    }
+    return words;
+  };
+  const std::vector<std::string> places = {"source_location", "__builtin_source_location", "__builtin_LINE", "__builtin_COLUMN"};
+  std::vector<std::string> line_words = places;
+  line_words.push_back("__LINE__");
+  if (system_line_words.empty()) { // there are many macros, always the same
+    system_line_words = with(std::move(line_words), system_macros);
+    system_counter_words = with({"__COUNTER__"}, system_macros);
+  }
+  line_words = with(system_line_words, own_macros);
+  std::vector<std::string> counter_words = with(system_counter_words, own_macros), place_words = with(places, own_macros);
+
+  std::unordered_map<std::string, HeaderChange> headers;
+  bool moves = false;
+  for (const auto &[key, text] : changed) {
+    if (where.contains(key)) continue;
+    auto was = running.find(key);
+    HeaderChange change;
+    if (was == running.end()) change.unclear = "it's new";
+    else change = CompareHeaders(was->second, text, macros);
+    if (change.unclear.empty() && (MentionsAny(change.moved, line_words) || MentionsAny(change.changed, counter_words))) change.unclear = "something in it says its line";
+    for (const std::string &name : change.names) {
+      if (change.unclear.empty() && UsedUnnamed(name)) change.unclear = "`" + name + "` can be used without being named";
+    }
+    moves |= !change.moved.empty();
+    headers[key] = std::move(change);
+  }
+  std::unordered_map<std::string, bool> in_system;
+  auto system_has = [&](const std::string &name) {
+    auto [entry, fresh] = in_system.try_emplace(name, false);
+    if (fresh) entry->second = std::any_of(system_texts.begin(), system_texts.end(), [&](const auto &file) { return MentionsWord(file.second, name); });
+    return entry->second;
+  };
+
+  for (UZ i = 0; i < affected.size(); i++) {
+    const Unit &unit = units[affected[i]];
+    bool ordinary = unit.includes_known && unit.system_known;
+    for (const std::string &arg : unit.command.args) { // these compile what nobody calls too, or read a file nobody said
+      ordinary &= !arg.starts_with("-femit-all-decls") && !arg.starts_with("-fkeep-") && !arg.starts_with("-fcoverage") && !arg.starts_with("-fprofile") && !arg.starts_with("--coverage") &&
+                  !arg.starts_with("-include") && !arg.starts_with("-imacros") && !arg.starts_with("-finstrument") && !arg.starts_with("-fmodules");
+    }
+    std::vector<const HeaderChange *> changes;
+    std::vector<std::string> names;
+    for (const auto &[key, text] : changed) {
+      if (!unit.includes.contains(key)) continue;
+      auto header = headers.find(key);
+      ordinary &= header != headers.end() && header->second.unclear.empty();
+      if (!ordinary) break;
+      changes.push_back(&header->second);
+      names.insert(names.end(), header->second.names.begin(), header->second.names.end());
+    }
+    if (!ordinary) continue;
+    // Everything else it's made of.
+    std::vector<std::string_view> texts;
+    for (const HeaderChange *change : changes) texts.push_back(change->rest);
+    for (const std::string &key : unit.includes) {
+      if (!changed.contains(key)) texts.push_back(running[key]);
+    }
+    bool mentions = false;
+    for (std::string_view text : texts) {
+      for (const std::string &name : names) mentions |= MentionsWord(text, name);
+      // A function that's told where it's called from may be called by one that moved.
+      if (!mentions && moves) mentions = MentionsAny(text, place_words);
+      if (mentions) break;
+    }
+    for (UZ n = 0; n < names.size() && !mentions; n++) {
+      mentions = system_has(names[n]) || std::any_of(unit.command.args.begin(), unit.command.args.end(), [&](const std::string &arg) { return MentionsWord(arg, names[n]); }); // -DX=name
+    }
+    if (!mentions && pastes) {
+      std::unordered_set<std::string> words;
+      CollectPasted(texts, own_macros, system_macros, words);
+      mentions = std::any_of(names.begin(), names.end(), [&](const std::string &name) { return CanPaste(name, words); });
+    }
+    skip[i] = !mentions;
+  }
+  // Someone has to say whether it compiles.
+  if (std::find(skip.begin(), skip.end(), false) == skip.end()) {
+    UZ least = 0;
+    for (UZ i = 1; i < affected.size(); i++) {
+      if (units[affected[i]].includes.size() < units[affected[least]].includes.size()) least = i;
+    }
+    skip[least] = false;
+  }
+  return skip;
 }
 
 void LiveEngine::SaveWhole(const FileTexts &changed, LiveResult &result)
@@ -1238,12 +1392,65 @@ void LiveEngine::SaveWhole(const FileTexts &changed, LiveResult &result)
   // As they are linked: of the copies of an inline function, the first is the program's.
   std::sort(affected.begin(), affected.end(), [&](UZ a, UZ b) { return units[a].image_unit < units[b].image_unit; });
 
+  std::vector<bool> skip = CanSkip(changed, affected);
+  std::vector<UZ> skipped;
+  std::string doesnt_compile;
+  for (UZ i = affected.size(); i-- > 0;) {
+    if (!skip[i]) continue;
+    UZ index = affected[i];
+    if (options.check_skips) {
+      UnitChange change;
+      change.unit = index;
+      LiveResult alone;
+      bool compared = CompareUnit(changed, affected, {}, change, alone);
+      if (!compared && alone.outcome == LiveOutcome::BAD_CODE) { // then the others have to say so too
+        doesnt_compile = units[index].files[0].path + ": " + alone.detail;
+      } else if (!compared || !change.plan.Nothing()) {
+        result.outcome = LiveOutcome::NEEDS_BUILD;
+        result.detail = "SKIPPED BY MISTAKE: " + units[index].files[0].path + ": " + alone.detail;
+        for (const auto &[name, action] : change.plan.symbols) result.detail += " " + Demangle(name);
+        return;
+      }
+    }
+    affected.erase(affected.begin() + (IZ)i);
+    skipped.push_back(index);
+    UnitTimes times;
+    times.file = units[index].files[0].path;
+    times.skipped = true;
+    result.units.push_back(std::move(times));
+  }
+
+  struct Dropping // what was started for nothing ends
+  {
+    Box<UnitComparison> &next;
+    ~Dropping() { next = {}; }
+  } dropping{next_comparison};
   std::vector<UnitChange> changes;
-  for (UZ index : affected) {
+  for (UZ at = 0; at < affected.size(); at++) {
     UnitChange change;
-    change.unit = index;
-    if (!CompareUnit(changed, affected, changes, change, result)) return;
+    change.unit = affected[at];
+    // Two units at a time, if there's memory for it: nearly all of the time goes into parsing.
+    std::string ignored;
+    auto start = [&](UZ index) {
+      const Unit &unit = units[index];
+      if (next_comparison || CheckpointFor(unit, changed, running) < unit.files.size() || MemoryAvailable() < 1500) return;
+      next_comparison = StartComparison(unit, changed, !unit.base_known || unit.base_from != 0, ignored);
+      next_unit = index;
+    };
+    Box<UnitComparison> own = next_unit == change.unit ? std::move(next_comparison) : Box<UnitComparison>();
+    next_comparison = {};
+    if (!own && at + 1 < affected.size()) {
+      start(change.unit);
+      own = std::move(next_comparison);
+    }
+    if (own && at + 1 < affected.size()) start(affected[at + 1]);
+    if (!CompareUnit(changed, affected, changes, change, result, std::move(own))) return;
     changes.push_back(std::move(change));
+  }
+  if (!doesnt_compile.empty()) {
+    result.outcome = LiveOutcome::NEEDS_BUILD;
+    result.detail = "SKIPPED BY MISTAKE: " + doesnt_compile;
+    return;
   }
 
   // Something removed may be used by a file that didn't change, which a build would complain about.
@@ -1348,6 +1555,7 @@ void LiveEngine::SaveWhole(const FileTexts &changed, LiveResult &result)
     unit.base_from = change.from;
     for (const std::string &path : unit.base.files) {
       std::string key = RealPath((fs::path(unit.command.directory) / path).string());
+      if (key.starts_with("/usr/")) system_files.insert(key);
       Track(key);
       if (running.contains(key)) unit.includes.insert(key);
     }
@@ -1357,6 +1565,11 @@ void LiveEngine::SaveWhole(const FileTexts &changed, LiveResult &result)
       if (unit.compiler || warm_next < 0) warm_next = (IZ)change.unit;
       unit.compiler = {};
     }
+  }
+  for (UZ index : skipped) { // their checkpoints have parsed the old text too
+    if (!units[index].compiler) continue;
+    units[index].compiler = {};
+    if (warm_next < 0 || index == last_saved.first) warm_next = (IZ)index;
   }
   result.functions = (int)names.size();
   for (const UnitChange &change : changes) { // only variables: say which

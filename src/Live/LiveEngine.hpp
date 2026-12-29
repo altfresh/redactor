@@ -27,6 +27,7 @@ struct LiveOptions
   // variables it needs ("NAME=value"), and the engine waits for it.
   std::function<void(const std::vector<std::string> &environment)> started_elsewhere;
   std::function<bool()> give_up; // asked while waiting for it
+  bool check_skips = false; // for tests: compares the units that could be skipped all the same, and refuses if one did change
   UZ max_units = 2;        // parsed units kept in memory (each takes a few hundred MB)
 };
 
@@ -36,6 +37,18 @@ enum class LiveOutcome : U8
   SWAPPED,     // the running program has it
   BAD_CODE,    // it doesn't compile; the program goes on with what it has
   NEEDS_BUILD, // can't be swapped in: only a build and a restart will do
+};
+
+// Of comparing one unit. The old and the new text are compiled at the same time.
+struct UnitTimes
+{
+  std::string file;
+  double total_ms = 0;
+  bool from_start = false; // not from a checkpoint
+  bool skipped = false;    // it wasn't: nothing in it can have to do with what changed
+  PatchTimes old_text; // nothing if it was known already
+  PatchTimes new_text;
+  double compare_ms = 0;
 };
 
 struct LiveResult
@@ -54,6 +67,7 @@ struct LiveResult
   double link_ms = 0;
   double apply_ms = 0;   // there and back to the program
   double total_ms = 0;
+  std::vector<UnitTimes> units; // of those compared
 };
 
 // Keeps a running program in step with its source.
@@ -99,6 +113,7 @@ private:
     std::vector<SourceFile> files; // the first is the main one
     std::unordered_set<std::string> includes; // real paths of the project's files that make it up
     bool includes_known = false;
+    bool system_known = false; // whether `system_files` has the system's headers it reads
     std::string cant;              // why nothing in it can be patched; empty if it can
     int image_unit = -1;
     ObjectSymbols symbols;         // what it defines and wants, once `indexed`
@@ -154,15 +169,25 @@ private:
   // False if it isn't only function bodies: it has to be compared whole.
   bool SaveBodies(UZ unit_index, UZ file_index, const std::string &text, LiveResult &result);
   void SaveWhole(const FileTexts &changed, LiveResult &result);
-  bool CompareUnit(const FileTexts &changed, const std::vector<UZ> &affected, const std::vector<UnitChange> &before, UnitChange &change, LiveResult &result);
+  bool CompareUnit(const FileTexts &changed, const std::vector<UZ> &affected, const std::vector<UnitChange> &before, UnitChange &change, LiveResult &result, Box<UnitComparison> started = {});
   bool Apply(std::vector<LinkObject> objects, LiveResult &result, LinkOutput &linked);
   void Commit(const FileTexts &changed);
+  static UZ CheckpointFor(const Unit &unit, const FileTexts &changed, const FileTexts &running);
+  Box<UnitComparison> StartComparison(const Unit &unit, const FileTexts &changed, bool want_before, std::string &error);
+  std::vector<bool> CanSkip(const FileTexts &changed, const std::vector<UZ> &affected);
   void NoteRunning(const LinkOutput &linked, LiveResult &result);
 
   std::vector<Unit> units;
   std::vector<std::pair<std::string, std::unordered_set<std::string>>> others; // C files in the program, and what they include
   std::unordered_map<std::string, std::vector<std::pair<UZ, UZ>>> where; // source file -> (unit, file in it)
   FileTexts running;      // the text the program is made of, by real path
+  std::unordered_set<std::string> system_files; // that units read
+  std::unordered_map<std::string, std::string> system_texts; // of those, once they were needed
+  MacroTexts system_macros;
+  std::vector<std::string> system_line_words, system_counter_words;
+  // A unit's comparison, on its way while the one before it is looked at.
+  Box<UnitComparison> next_comparison;
+  UZ next_unit = ~(UZ)0;
   std::unordered_map<std::string, Stamp> stamps; // of the disk's version last looked at
   std::unordered_map<std::string, U64> resolved;
   ProgramImage image;

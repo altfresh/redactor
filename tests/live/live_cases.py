@@ -35,13 +35,15 @@ void Show()
 
 CASES = []
 
-def case(name, before, after, want='swapped', whole=None, note=None, std='c++20', flags=(), steps=None, deps=True, units=None):
+def case(name, before, after, want='swapped', whole=None, note=None, std='c++20', flags=(), steps=None, deps=True, units=None, skips=None):
   """before, after: {file: text}; a file not in `after` stays. `want`: 'swapped', 'unchanged', 'bad-code'
   or 'needs-build: PART OF THE REASON'. `steps`: more (after, want, whole, note) to do after it.
   A step's files may have `None: seconds` in them: how long to wait before the save.
-  `deps`: whether the build notes which headers each file includes. `units`: the files compiled, if not all .cpp."""
+  `skips`: the files that must be known not to matter to a changed header, without compiling them; for a step
+  it can be a fifth thing.
+  `deps`: whether the build notes which headers each file includes ('own': only the project's). `units`: the files compiled, if not all .cpp."""
   files = {'main.cpp': MAIN, 'show.cpp': SHOW, 'a.hpp': '#pragma once\nvoid Print();\n', **before}
-  CASES.append((name, files, [(after, want, whole, note)] + list(steps or []), std, list(flags), deps, units))
+  CASES.append((name, files, [(after, want, whole, note, skips)] + list(steps or []), std, list(flags), deps, units))
 
 def a(text): return {'a.cpp': '#include <cstdio>\n#include "a.hpp"\n' + text}
 
@@ -315,6 +317,28 @@ case('header-comment-assert', {'a.hpp': NOTED % ('', 'static int one = 1; assert
 AHEAD = '#define K %d\nstatic auto twice = [](int x) { return x * 2; };\nint F() { static int calls = 10; return ++calls; }\nvoid Print() { auto add = [](int x) { return x + %d; }; printf("#%%d\\n", F()); printf("%%d %%d\\n", twice(K), add(1)); }'
 case('prepared-while-idle', a(AHEAD % (1, 1)), a(AHEAD % (1, 2)), whole=False,
      steps=[({None: 3, **a(AHEAD % (2, 2))}, 'swapped', True, None), ({None: 3, **a(AHEAD % (2, 3))}, 'swapped', False, None), ({None: 1.2, **a(AHEAD % (3, 4))}, 'swapped', True, None)])
+# ---- Files a changed header can't matter to aren't compiled.
+SKIP = '#pragma once\n#include <vector>\nvoid Print();\nint B();\n#define JOIN(a, b) a##b\nstruct Base { virtual int Kind() { return 1; } };\nstruct S : Base {\n  int Old(long x) const { return (int)x; }\n%s};\n%s'
+def skip(name, b, before, after, want, skips, b_top='', **more):
+  case('skip-' + name, {'a.hpp': SKIP % before, **a('void Print() { S s; printf("%d %d %d\\n", s.Old(1), s.Kind(), B()); }'), 'b.cpp': '#include <stack>\n#include <vector>\n#include "a.hpp"\n' + b_top + 'int B() { S s; ' + b + ' }\n'},
+       {'a.hpp': SKIP % after}, want, skips=skips, **more)
+NEW = '  int Fresh() const { return %d; }\n'
+skip('nobody-uses', 'return s.Old(2);', ('', ''), (NEW % 5, ''), 'unchanged', ['b.cpp', 'show.cpp'])
+skip('one-uses', 'return s.Fresh();', (NEW % 5, ''), (NEW % 6, ''), 'swapped', ['a.cpp', 'show.cpp'], whole=True,
+     steps=[(a('void Print() { S s; printf("%d %d %d\\n", s.Fresh(), s.Kind(), B()); }'), 'swapped', None, None), ({'a.hpp': SKIP % (NEW % 7, '')}, 'swapped', True, None, ['show.cpp'])])
+# The skipped file's compiler has read the header as it was.
+skip('then-used', 'return s.Old(2);', ('', ''), (NEW % 5, ''), 'unchanged', None,
+     steps=[({'b.cpp': '#include <stack>\n#include <vector>\n#include "a.hpp"\nint B() { S s; return s.Fresh(); }\n'}, 'swapped', None, None), (a('void Print() { S s; printf("%d %d %d\\n", s.Fresh() + 1, s.Kind(), B()); }'), 'swapped', None, None)])
+skip('comment-between', 'return s.Fresh();', (NEW % 5, 'inline int G() { return 1; }\n'), (NEW % 6, '// more\ninline int G() { return 1; }\n'), 'swapped', ['a.cpp', 'show.cpp'])
+skip('macro', 'return LIMIT;', ('', '#define LIMIT 4\n'), ('', '#define LIMIT 5\n'), 'swapped', ['a.cpp', 'show.cpp'])
+skip('does-not-compile', 'return s.Old(2);', ('', ''), ('  int Fresh() const { return nothing; }\n', ''), 'bad-code', None)
+skip('better-overload', 'return s.Old(2);', ('', ''), ('  int Old(int x) const { return x * 100; }\n', ''), 'swapped', ['show.cpp'])
+skip('overrides', 'return s.Old(2);', ('', ''), ('  int Kind() { return 2; }\n', ''), None, [])
+skip('pasted-name', 'return s.JOIN(Fre, sh)();', (NEW % 5, ''), (NEW % 6, ''), 'swapped', ['a.cpp', 'show.cpp'])
+skip('through-library', 'std::stack<int, Items> all; all.push(1); return total;', ('', 'inline int total;\nstruct Items : std::vector<int> { void push_back(int x) { total = x; } };\n'), ('', 'inline int total;\nstruct Items : std::vector<int> { void push_back(int x) { total = x * 2; } };\n'), None, [])
+skip('loop', 'int sum = 0; for (int x : Loop()) sum += x; return sum;', ('', 'inline int items[2] = {1, 2};\nstruct Loop { int *begin() { return items; } int *end() { return items + 2; } };\n'), ('', 'inline int items[2] = {1, 2};\nstruct Loop { int *begin() { return items + 1; } int *end() { return items + 2; } };\n'), 'swapped', [])
+skip('says-line', 'return Where();', ('', 'inline int Where() { return __LINE__; }\n'), (NEW % 5, 'inline int Where() { return __LINE__; }\n'), 'swapped', [])
+skip('own-deps', 'return s.Fresh();', (NEW % 5, ''), (NEW % 6, ''), 'swapped', [], deps='own')
 # A function that never returns goes on with its old code, and the user is told.
 LOOPS = '#include <thread>\n#include <unistd.h>\nstatic void Loop() { for (;;) usleep(%d); }\nvoid Print() { static bool once = [] { std::thread(Loop).detach(); return true; }(); usleep(20000); printf("%%d\\n", once); }'
 case('running-function', a(LOOPS % 1000), a(LOOPS % 2000), note='seems to be running')
@@ -392,7 +416,7 @@ def compile_all(dir, files, std, flags, objects, deps=True, units=None):
   os.makedirs(objects, exist_ok=True)
   for unit in units:
     obj = os.path.join(objects, unit + '.o')
-    command = [CXX, '-std=' + std, '-g', '-fpatchable-function-entry=5', *flags, '-I', src, *(['-MMD', '-MF', obj + '.d'] if deps else []), '-o', obj, '-c', os.path.join(src, unit)]
+    command = [CXX, '-std=' + std, '-g', '-fpatchable-function-entry=5', *flags, '-I', src, *(['-MMD' if deps == 'own' else '-MD', '-MF', obj + '.d'] if deps else []), '-o', obj, '-c', os.path.join(src, unit)]
     commands.append({'directory': objects, 'file': os.path.join(src, unit), 'output': obj, 'arguments': command})
     running.append(subprocess.Popen(command, stderr=subprocess.PIPE, text=True))
   for process in running:
@@ -417,7 +441,7 @@ class Live:
     os.mkfifo(fifo)
     self.fifo = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     self.stderr = open(os.path.join(dir, 'stderr'), 'w')
-    self.process = subprocess.Popen([options.live, '-p', os.path.dirname(exe), '-s', os.path.join(dir, 'src'), '--no-build', '--json',
+    self.process = subprocess.Popen([options.live, '-p', os.path.dirname(exe), '-s', os.path.join(dir, 'src'), '--no-build', '--json', *(['--check-skips'] if options.check_skips else []),
                                      '--warm', os.path.join(dir, 'src', warm), exe, fifo], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr)
     if self.event(20)['event'] != 'running': raise Failed('the engine did not start: ' + str(self.events))
 
@@ -476,7 +500,7 @@ def play(options, name, files, steps, std, flags, deps, units):
     calls = 1
     shown = live.show()
     if state(shown)[:1] != ['#1']: raise Failed('the first answer is odd: ' + shown)
-    for number, (after, want, whole, note) in enumerate(steps):
+    for number, (after, want, whole, note, *more) in enumerate(steps):
       time.sleep(after.get(None, 0))
       after = {f: t for f, t in after.items() if f is not None}
       files = {**files, **after}
@@ -496,6 +520,10 @@ def play(options, name, files, steps, std, flags, deps, units):
         kind, _, reason = want.partition(': ')
         if event['event'] != kind or reason not in said: raise Failed(f'expected {want}')
       if whole is not None and event['event'] == 'swapped' and bool(event.get('whole')) != whole: raise Failed('it took the ' + ('fast' if whole else 'slow') + ' way')
+      skipped = sorted(os.path.basename(u['file']) for u in event.get('units', []) if u.get('skipped'))
+      if skipped: seen[-1] += ' skipped: ' + ' '.join(skipped)
+      if 'BY MISTAKE' in said: raise Failed('a file was skipped that changed')
+      if more and more[0] is not None and skipped != sorted(more[0]): raise Failed(f'it skipped {skipped} instead of {sorted(more[0])}')
       if note and not any(note in n for n in event.get('notes', [])): raise Failed('no note about: ' + note)
 
       calls += 1
@@ -521,6 +549,7 @@ def main():
   p.add_argument('--live', default=os.path.join(ROOT, 'build-live/live/redactor-live'))
   p.add_argument('--work', default=os.path.join(ROOT, 'build-live-work/engine/cases'))
   p.add_argument('--only', default='')
+  p.add_argument('--check-skips', action='store_true', help='have the engine compare what it could skip as well, and fail if that changed')
   p.add_argument('--keep', action='store_true')
   p.add_argument('-v', action='store_true')
   options = p.parse_args()

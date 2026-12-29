@@ -94,6 +94,9 @@ struct PatchTimes
 {
   double fork_ms = 0;
   double front_ms = 0;
+  double common_ms = 0;  // the part of front_ms before the old text and the new one part ways: for both
+  double code_ms = 0;    // from the parsed text to LLVM's
+  double summary_ms = 0; // of that
   double back_ms = 0;
 };
 

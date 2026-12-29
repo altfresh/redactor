@@ -63,6 +63,24 @@ struct Reporter
         cJSON_AddNumberToObject(line, "backMs", result->back_ms);
         cJSON_AddNumberToObject(line, "linkMs", result->link_ms);
         cJSON_AddNumberToObject(line, "applyMs", result->apply_ms);
+        cJSON *units = result->units.empty() ? nullptr : cJSON_AddArrayToObject(line, "units");
+        for (const UnitTimes &unit : result->units) {
+          cJSON *one = cJSON_CreateObject();
+          cJSON_AddStringToObject(one, "file", unit.file.c_str());
+          cJSON_AddItemToArray(units, one);
+          if (unit.skipped) { cJSON_AddBoolToObject(one, "skipped", true); continue; }
+          cJSON_AddNumberToObject(one, "ms", unit.total_ms);
+          cJSON_AddBoolToObject(one, "fromStart", unit.from_start);
+          cJSON_AddNumberToObject(one, "compareMs", unit.compare_ms);
+          for (auto [name, times] : {std::pair("old", &unit.old_text), std::pair("new", &unit.new_text)}) {
+            cJSON *text = cJSON_AddObjectToObject(one, name);
+            cJSON_AddNumberToObject(text, "commonMs", times->common_ms);
+            cJSON_AddNumberToObject(text, "frontMs", times->front_ms);
+            cJSON_AddNumberToObject(text, "codeMs", times->code_ms);
+            cJSON_AddNumberToObject(text, "summaryMs", times->summary_ms);
+            cJSON_AddNumberToObject(text, "backMs", times->back_ms);
+          }
+        }
       }
       char *text = cJSON_PrintUnformatted(line);
       printf("%s\n", text);
@@ -109,6 +127,7 @@ int main(int argc, char **argv)
     else if (arg == "--warm") warm.push_back(value());
     else if (arg == "--debug-info") options.debug_info = true;
     else if (arg == "--wait") wait_for_program = true;
+    else if (arg == "--check-skips") options.check_skips = true; // for tests, so not in the usage
     else if (arg == "--json") report.json = true;
     else { fputs(USAGE, stderr); return arg == "--help" || arg == "-h" ? 0 : 2; }
   }

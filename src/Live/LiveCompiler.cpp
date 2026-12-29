@@ -1330,10 +1330,13 @@ struct PatchConsumer : clang::ASTConsumer
     Pack said_names;
     said_names.Number(1);
     PackNames(said_names, summary);
+    said_names.Real(state.times.front_ms);
+    said_names.Real(state.times.common_ms);
     Unpack answer;
     if (!said_names.Send(state.reply) || !answer.Receive(state.reply)) _exit(0);
     std::vector<std::string> ids = UnpackList(answer);
 
+    double code_start = NowMs();
     if (state.request.whole) {
       NewGenerator();
       gen->Initialize(context);
@@ -1349,10 +1352,13 @@ struct PatchConsumer : clang::ASTConsumer
       if (i < ids.size() && !ids[i].empty() && ids[i] != summary.lambdas[i].id) FailPatch(state, "\x01the live compiler can't name a lambda as the program does");
     }
 
+    state.times.code_ms = NowMs() - code_start;
     if (state.request.names_only) {
       Pack reply;
       reply.Number(1);
       PackNames(reply, summary);
+      reply.Real(state.times.code_ms);
+      reply.Real(0);
       reply.Send(state.reply);
       _exit(0);
     }
@@ -1404,6 +1410,7 @@ struct PatchConsumer : clang::ASTConsumer
 
   void FinishWhole(llvm::Module &module, const NameCollector &names, UnitSummary &summary)
   {
+    double summary_start = NowMs();
     std::vector<InitFunction> init_functions;
     SummarizeModule(module, summary, init_functions);
 
@@ -1455,6 +1462,8 @@ struct PatchConsumer : clang::ASTConsumer
     Pack reply;
     reply.Number(1);
     PackNames(reply, summary);
+    reply.Real(state.times.code_ms);
+    reply.Real(NowMs() - summary_start);
     PackCode(reply, summary);
     Unpack decision;
     if (!reply.Send(state.reply) || !decision.Receive(state.reply)) _exit(0);
@@ -1744,6 +1753,7 @@ struct CheckpointHook : clang::PPCallbacks
   void Split()
   {
     state.split = true;
+    state.times.common_ms = NowMs() - state.started;
     if (state.reply < 0) { state.reply = state.after_socket; return; } // only the new one is wanted
     pid_t child = fork();
     if (child < 0) FailPatch(state, "\x01the compiler can't fork");
@@ -1966,6 +1976,8 @@ bool CompileSession::ReadNames(UnitSummary &out, PatchResult &result)
   Unpack message;
   if (!NextMessage(socket, message, result)) return false;
   UnpackNames(message, out);
+  result.times.front_ms = message.Real();
+  result.times.common_ms = message.Real();
   return true;
 }
 
@@ -1982,6 +1994,8 @@ bool CompileSession::ReadSummary(UnitSummary &out, PatchResult &result)
   if (!NextMessage(socket, message, result)) return false;
   out = {};
   UnpackNames(message, out);
+  result.times.code_ms = message.Real();
+  result.times.summary_ms = message.Real();
   if (message.at < message.bytes.size()) UnpackCode(message, out);
   return true;
 }
