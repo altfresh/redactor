@@ -454,6 +454,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->search.replace_buf.focused = false;
     this->keybindings_view.filter_input.focused = false;
     this->outline.filter.focused = false;
+    this->references_view.focused = false;  // a click hands keyboard focus back to what was clicked
     this->roadmap_view.UnfocusAllInputs();
   }
 
@@ -1001,6 +1002,38 @@ bool RedactorWindow::HandleOutlineFilterEvent(SDL_Event &event)
   return false;
 }
 
+bool RedactorWindow::HandleReferencesPanelEvent(SDL_Event &event)
+{
+  auto &rv = this->references_view;
+  if (!rv.focused || this->sidebar_view != SidebarViewKind::REFERENCES ||
+      !this->layout.show_sidebar_panel || rv.hits.empty())
+    return false;
+  if (event.type != SDL_EVENT_KEY_DOWN) return false;
+
+  int n = (int)rv.hits.size();
+  switch (event.key.key) {
+  case SDLK_DOWN:
+    rv.selected = (rv.selected < 0) ? 0 : (rv.selected + 1) % n;
+    rv.collapsed.erase(rv.hits[rv.selected].path);  // reveal the group it lands in
+    return true;
+  case SDLK_UP:
+    rv.selected = (rv.selected <= 0) ? n - 1 : rv.selected - 1;
+    rv.collapsed.erase(rv.hits[rv.selected].path);
+    return true;
+  case SDLK_RETURN:
+  case SDLK_KP_ENTER:
+    // Jump but keep focus, so Up/Down/Enter walks through the references.
+    if (rv.selected >= 0 && rv.selected < n) rv.pending_jump = rv.hits[rv.selected];
+    return true;
+  case SDLK_ESCAPE:
+    rv.focused = false;
+    if (Editor *ed = this->GetEditor()) ed->Focus();
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool RedactorWindow::HandleSearchQueryEvent(SDL_Event &event)
 {
   if (this->search_view.query_input.focused) {
@@ -1192,6 +1225,7 @@ std::span<const RedactorWindow::InputLayer> RedactorWindow::InputLayers()
     {"lsp-rename", [](RedactorWindow &w, SDL_Event &e) { return w.HandleLspRenameEvent(e); }},
     {"web-tab", [](RedactorWindow &w, SDL_Event &e) { return WebTabHandleEvent(w, e); }},
     {"lsp-code-actions", [](RedactorWindow &w, SDL_Event &e) { return w.HandleLspCodeActionsEvent(e); }},
+    {"references-panel", [](RedactorWindow &w, SDL_Event &e) { return w.HandleReferencesPanelEvent(e); }},
     {"agent-picker", [](RedactorWindow &w, SDL_Event &e) { return AgentHandlePickerKey(w, e); }},
     {"shortcuts", [](RedactorWindow &w, SDL_Event &e) { return w.HandleShortcutEvent(e); }},
     {"dap-repl", [](RedactorWindow &w, SDL_Event &e) { return w.HandleDapReplEvent(e); }},

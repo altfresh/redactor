@@ -437,3 +437,40 @@ void test_app_lsp_references_panel()
   assert(t.ActiveEditor()->cursor_a.line == 2);  // 0-based line of file line 3
 }
 REGISTER_TEST(test_app_lsp_references_panel);
+
+// The References panel takes keyboard focus on open: Up/Down move the selection
+// (wrapping), Enter jumps while keeping focus, and Escape releases it.
+void test_app_lsp_references_panel_keyboard()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  _At(editor, 1, 4);  // on "total" -> two references
+  assert(t.Command("editor.action.findReferences"));
+  assert(t.FramesUntil([&] { return w.references_view.hits.size() == 2; }, 3000));
+  assert(w.references_view.focused && w.references_view.selected == 0);
+
+  t.Key(SDLK_DOWN);
+  assert(w.references_view.selected == 1);
+  t.Key(SDLK_DOWN);
+  assert(w.references_view.selected == 0);   // wrapped past the end
+  t.Key(SDLK_UP);
+  assert(w.references_view.selected == 1);   // wrapped back
+
+  // Enter jumps to the selected reference (file line 3 -> 0-based line 2) and
+  // keeps focus so the next Up/Down keeps walking.
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(t.ActiveEditor()->cursor_a.line == 2);
+  assert(w.references_view.focused);
+
+  // Escape releases focus; the panel no longer eats arrow keys.
+  t.Key(SDLK_ESCAPE);
+  assert(!w.references_view.focused);
+  int before = w.references_view.selected;
+  t.Key(SDLK_DOWN);
+  assert(w.references_view.selected == before);
+}
+REGISTER_TEST(test_app_lsp_references_panel_keyboard);

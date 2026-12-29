@@ -262,6 +262,7 @@ struct RedactorWindow
     std::string symbol;                  // the symbol searched, for the header
     std::vector<ReferenceHit> hits;      // sorted by path, then line, then column
     int selected = -1;                   // index into hits
+    bool focused = false;                // the panel has keyboard focus (Up/Down/Enter)
     std::set<std::string> collapsed;     // file paths whose group is collapsed
     std::optional<ReferenceHit> pending_jump;  // applied at a safe point, not mid-draw
   } references_view;
@@ -674,6 +675,7 @@ struct RedactorWindow
   bool HandleSettingsFieldEvent(SDL_Event &event);
   bool HandleKeybindingsFilterEvent(SDL_Event &event);
   bool HandleOutlineFilterEvent(SDL_Event &event);
+  bool HandleReferencesPanelEvent(SDL_Event &event);
   bool HandleSearchQueryEvent(SDL_Event &event);
   bool HandleSearchPathEvent(SDL_Event &event);
   bool HandleSearchReplaceEvent(SDL_Event &event);

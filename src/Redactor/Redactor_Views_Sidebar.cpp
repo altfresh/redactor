@@ -1354,6 +1354,8 @@ void PutReferencesView(RedactorWindow &window, UiBuilder &ui)
     ui.MediaText(sfont_small, summary, 0x9CDCFEFF);
     ui.InsertGap(0, 6.0f * zoom);
 
+    const F32 approx_row_h = 24.0f * zoom;  // for keyboard scroll-to-selected
+    int visual_row = 0;
     for (size_t i = 0; i < rv.hits.size();) {
       const std::string &path = rv.hits[i].path;
       // Count the run of hits in this file.
@@ -1383,18 +1385,31 @@ void PutReferencesView(RedactorWindow &window, UiBuilder &ui)
           else rv.collapsed.insert(path);
         }
       ui.End();
+      visual_row++;
 
       if (!collapsed) {
         for (size_t k = i; k < j; k++) {
           const auto &hit = rv.hits[k];
           bool is_sel = ((int)k == rv.selected);
 
+          // Keep a keyboard-selected row in view.
+          if (is_sel) {
+            if (auto *elem = window.focus.Get(ui.current->hash)) {
+              F32 target_y = visual_row * approx_row_h;
+              F32 viewport = elem->rect.h > 0 ? elem->rect.h : 600.0f;
+              if (-elem->scroll.y > target_y) elem->scroll.y = -target_y;
+              else if (-elem->scroll.y + viewport < target_y + approx_row_h)
+                elem->scroll.y = -(target_y + approx_row_h - viewport);
+            }
+          }
+
           ui.BeginRow();
             ui.SetID(TempStringBuf::Fmt("ref_hit_%zu", k).data);
             ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
             ui.SetPadding(4.0f * zoom, 2.0f * zoom);
             ui.SetPointerCursor();
-            if (is_sel || ui.IsHovered()) ui.SetColor(is_sel ? 0x335577FF : 0x3A3A3AFF);
+            if (is_sel || ui.IsHovered())
+              ui.SetColor(is_sel ? (rv.focused ? 0x3A6EA5FF : 0x3A4A5AFF) : 0x3A3A3AFF);
             ui.InsertGap(18.0f * zoom, 0);
             ui.MediaText(sfont_small, std::to_string(hit.line), 0x707070FF);
             ui.InsertGap(8.0f * zoom, 0);
@@ -1421,6 +1436,7 @@ void PutReferencesView(RedactorWindow &window, UiBuilder &ui)
               rv.pending_jump = hit;
             }
           ui.End();
+          visual_row++;
         }
       }
 

@@ -345,6 +345,7 @@ void RedactorWindow::ShowReferences(const std::string &symbol, std::vector<Redac
   this->references_view.symbol = symbol;
   this->references_view.hits = std::move(hits);
   this->references_view.selected = this->references_view.hits.empty() ? -1 : 0;
+  this->references_view.focused = !this->references_view.hits.empty();
   this->references_view.collapsed.clear();
   this->references_view.pending_jump.reset();
   this->sidebar_view = SidebarViewKind::REFERENCES;
