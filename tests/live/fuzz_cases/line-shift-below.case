@@ -1,0 +1,29 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "__LINE__ in a function below the one edited"}
+//// file a.cpp
+#include "rt.hpp"
+unsigned g()
+{
+  return 1;
+}
+
+unsigned f()
+{
+  return __LINE__;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f() * 10 + g())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+unsigned g()
+{
+  unsigned x = 1;
+  return x + 1;
+}
+
+unsigned f()
+{
+  return __LINE__;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f() * 10 + g())); });

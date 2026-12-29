@@ -1,0 +1,31 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "old frames go on in new code"}
+//// file a.cpp
+#include "rt.hpp"
+struct Gen { struct promise_type { unsigned value; Gen get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; } std::suspend_always initial_suspend() { return {}; } std::suspend_always final_suspend() noexcept { return {}; } std::suspend_always yield_value(unsigned v) { value = v; return {}; } void return_void() {} void unhandled_exception() {} }; std::coroutine_handle<promise_type> h; };
+
+Gen g()
+{
+  std::string text = "a long string that is on the heap for sure";
+  unsigned pad[6] = {1, 2, 3, 4, 5, 6};
+  for (;;) { co_yield text.size() + pad[5]; pad[0]++; }
+}
+static std::vector<Gen> old;
+static unsigned Use() { old.push_back(g()); unsigned r = 0; for (Gen &x : old) { x.h.resume(); r += x.h.promise().value != 48 && x.h.promise().value != 49; } return r; }
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(Use())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+struct Gen { struct promise_type { unsigned value; Gen get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; } std::suspend_always initial_suspend() { return {}; } std::suspend_always final_suspend() noexcept { return {}; } std::suspend_always yield_value(unsigned v) { value = v; return {}; } void return_void() {} void unhandled_exception() {} }; std::coroutine_handle<promise_type> h; };
+
+Gen g()
+{
+  unsigned long long big[40] = {48};
+  std::string text = "a long string that is on the heap for sure";
+  unsigned pad[6] = {1, 2, 3, 4, 5, 7};
+  for (;;) { co_yield text.size() + pad[5]; pad[0]++; big[1]++; co_yield (unsigned)big[0]; }
+}
+static std::vector<Gen> old;
+static unsigned Use() { old.push_back(g()); unsigned r = 0; for (Gen &x : old) { x.h.resume(); r += x.h.promise().value != 48 && x.h.promise().value != 49; } return r; }
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(Use())); });

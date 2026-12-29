@@ -1,0 +1,36 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "two functions of the same signature in different namespaces"}
+//// file a.cpp
+#include "rt.hpp"
+namespace A {
+unsigned g()
+{
+  return 1;
+}
+}
+
+namespace B {
+unsigned g()
+{
+  return 2;
+}
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(A::g() * 10 + B::g())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+namespace A {
+unsigned g()
+{
+  return 2;
+}
+}
+
+namespace B {
+unsigned g()
+{
+  return 1;
+}
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(A::g() * 10 + B::g())); });

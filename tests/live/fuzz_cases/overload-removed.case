@@ -1,0 +1,24 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "callers of a removed overload now mean another function"}
+//// file a.cpp
+#include "rt.hpp"
+static unsigned pick(long x) { return 1 + (unsigned)x; }
+
+static unsigned pick(int x) { return 2 + (unsigned)x; }
+
+unsigned f()
+{
+  return pick(1);
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned pick(long x) { return 1 + (unsigned)x; }
+
+unsigned f()
+{
+  return pick(1);
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

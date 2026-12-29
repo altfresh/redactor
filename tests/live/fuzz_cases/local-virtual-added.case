@@ -1,0 +1,22 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "the vtable of a class inside a function stays the old one"}
+//// file a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  struct B { virtual unsigned g() { return 1; } };
+  B b; B *p = &b;
+  return p->g();
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  struct B { virtual unsigned h() { return 5; } virtual unsigned g() { return 1; } virtual unsigned i() { return 7; } };
+  B b; B *p = &b;
+  return p->g() * 100 + p->h() * 10 + p->i();
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

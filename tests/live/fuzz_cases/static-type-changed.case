@@ -1,0 +1,26 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "a static variable of another size keeps the old storage"}
+//// file a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  static unsigned n[4];
+  n[0] = 1;
+  return n[0];
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+unsigned big[2000];
+static Reg reg_y("y", [] { out(" %u", (unsigned)([]{ unsigned r = 0; for (unsigned x : big) r += x; return r; }())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  static unsigned n[1000];
+  for (unsigned &x : n) x = 1;
+  return n[999];
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+unsigned big[2000];
+static Reg reg_y("y", [] { out(" %u", (unsigned)([]{ unsigned r = 0; for (unsigned x : big) r += x; return r; }())); });

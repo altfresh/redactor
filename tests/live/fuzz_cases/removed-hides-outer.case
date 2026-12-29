@@ -1,0 +1,36 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": ""}
+//// file a.cpp
+#include "rt.hpp"
+static unsigned g()
+{
+  return 1;
+}
+
+namespace N {
+static unsigned g(int = 0)
+{
+  return 2;
+}
+unsigned f()
+{
+  return g();
+}
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(N::f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned g()
+{
+  return 1;
+}
+
+namespace N {
+unsigned f()
+{
+  return g();
+}
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(N::f())); });

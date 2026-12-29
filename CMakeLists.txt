@@ -793,3 +793,9 @@ add_custom_target(run_tests
   COMMENT "Running unit tests"
 )
 
+
+# redactor-live: runs a C++ program and swaps saved functions into it. A program of
+# its own, since it links clang, and only built where clang's development files are.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND NOT ANDROID)
+  add_subdirectory(src/Live)
+endif()

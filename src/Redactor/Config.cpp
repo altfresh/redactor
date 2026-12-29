@@ -489,7 +489,7 @@ struct Key
 };
 
 // A struct member reached from its Root: `FIELD(c.editor.tab_size)`.
-#define FIELD(path) [](auto &c) -> auto & { return path; }
+#define FIELD(path) [](auto &c) -> decltype(auto) { return (path); } // `auto &` is right too, but clang 18 can't convert that to a function pointer
 
 static constexpr const char *COPY_ON_SELECT[] = {"off", "clipboard", "primary"};
 static constexpr const char *CURSOR_STYLES[] = {"block", "bar", "underline"};

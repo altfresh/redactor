@@ -1,0 +1,92 @@
+# Live C++: `redactor-live`
+
+`redactor-live` runs a C++ program and keeps it in step with its source. Saving a
+function gets it into the running program, state and all. What it can't swap in it
+builds, restarts the program, and says why.
+
+It is a program of its own, since it links clang. Linux on x86-64 only so far, and
+experimental: see [Known limits](#known-limits).
+
+## Trying it
+
+```bash
+sudo apt install clang-18 libclang-18-dev ninja-build
+scripts/live-demo.sh          # a small program to edit while it runs
+```
+
+For another CMake project, configure a build directory for it:
+
+```bash
+cmake -B build-live -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-18 \
+  -DCMAKE_CXX_FLAGS=-fpatchable-function-entry=5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build-live
+redactor-live -p build-live -s . build-live/program
+```
+
+Redactor itself also needs `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF`, and
+`-DSDL_OPENGLES=OFF` where there are no GLES headers.
+
+## How it works
+
+| File | What it does |
+|---|---|
+| `LiveSource` | Cuts a file into declarations and says which edits are only of function bodies |
+| `LiveIR`, `LiveCompare` | Compare a whole file's old and new code and decide what to patch or refuse |
+| `LiveCompiler` | Clang, kept in memory. The only file that includes clang |
+| `LiveLinker` | Links the new function against the symbols of the running program |
+| `LiveAgent` | A library preloaded into the program; puts patches in place |
+| `LiveEngine` | Ties them together, and builds and restarts when it has to |
+
+**Two ways to compile.** An edit of function bodies alone compiles just those functions.
+Anything wider (headers, types, new declarations, lambdas) compiles the old and the new
+text of the whole file, compares them, and patches what differs. The second way is much slower.
+
+**Compiling.** For each translation unit in use, a process parses it and forks at every
+source file it goes into. The copy it leaves there is a checkpoint. A save forks the
+file's checkpoint, which reads the new text, skips every other function's body and
+emits the edited one. Nothing is read or parsed twice, and functions, templates and
+vtables the program already has aren't compiled again. (A precompiled header was tried
+first: loading types back out of it took about 2 s for Redactor's agent module.)
+
+**Swapping.** Live builds start each function with a 5-byte no-op. The agent replaces
+it with a jump in one aligned write, so no thread needs to stop. A function keeps the
+address it has always had, so pointers to it and vtables stay valid. A call that is
+running goes on in the old code until it returns.
+
+**State.** The new code refers to the program's own globals and static variables, which
+keep their values. A changed initial value is written only if the running variable still
+has the old one; otherwise the edit is refused.
+
+**Debugging.** Patches are announced through the interface gdb and lldb share for
+generated code, so breakpoints work in them. Start the program from the debugger with
+`--wait`, which prints the environment it needs. lldb also needs
+`settings set plugin.jit-loader.gdb.enable on`.
+
+## Known limits
+
+- **Refused, so built and restarted:** changed class layouts, virtual functions or bases;
+  `main`; changed `thread_local` variables; renumbered enum values; constructors that would
+  have to run or be undone; C files; anything built with `-O1` or higher.
+- **Slow:** edits wider than a function take seconds, and some header saves minutes.
+- **Debugging:** patches have line tables only, unless `--debug-info` is given.
+- Not in Redactor's own interface yet, and no macOS or Windows.
+
+## Rules for changing it
+
+- Refusing an edit costs a restart; a swap that isn't true costs the user's trust. When
+  in doubt, refuse, with a reason.
+- A patch must contain every function it claims (`LiveCompiler` checks).
+- Checking that something was "swapped" isn't a test. Check what the program then does,
+  against a clean build of the same source.
+
+## Tests
+
+They aren't in CTest yet. In `tests/live/`:
+
+| File | What it does |
+|---|---|
+| `live_source_test.cpp` | Unit tests of `LiveSource`; built as `live_source_test` |
+| `live_cases.py` | Small programs edited while they run, each checked by what it then does |
+| `fuzz.py`, `fuzz_cases/` | Random programs and edits against clean clang and gcc builds, and the mistakes found that way |
+| `replay.py` | Real projects' commits as live edits, then the project's own tests, against a clean build |
+| `latency.py` | How long saves take on a real project |

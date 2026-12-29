@@ -1,0 +1,20 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "a const table in a function keeps its old contents"}
+//// file a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  static const unsigned t[3] = {1, 2, 3};
+  return t[0] + t[2];
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  static const unsigned t[3] = {1, 2, 30};
+  return t[0] + t[2];
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

@@ -1,0 +1,23 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "__cxx_global_array_dtor is a name the unit already has for another array"}
+//// file a.cpp
+#include "rt.hpp"
+static std::string all[3] = {"one is a long string on the heap", "two is a long string on the heap", "three is a long string on the heap"};
+
+unsigned f()
+{
+  return all[2].size();
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static std::string all[3] = {"one is a long string on the heap", "two is a long string on the heap", "three is a long string on the heap"};
+
+unsigned f()
+{
+  static std::string more[2] = {"four is a long string on the heap", "five is a long string on the heap"};
+  return all[2].size() + more[1].size();
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
