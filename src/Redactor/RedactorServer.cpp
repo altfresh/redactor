@@ -1,6 +1,9 @@
 #include "RedactorServer.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/WorkspaceFs.hpp"
+#include "Basics/QueryParam.hpp"
+#include "Basics/SameToken.hpp"
 #include "Basics/Base64.hpp"
 #include "Services/GitService.hpp"
 #include "LSP/LspClient.hpp"
@@ -9,6 +12,7 @@
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <random>
@@ -54,20 +58,6 @@ static cJSON *MakeError(int code, const std::string &message)
   cJSON_AddNumberToObject(err, "code", code);
   cJSON_AddStringToObject(err, "message", message.c_str());
   return err;
-}
-
-static I64 FileTimeToEpochMillis(fs::file_time_type ft)
-{
-#if (defined(__ANDROID__) && __ANDROID_API__ < 34) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
-  // NDK 26's, Apple's and Emscripten's libc++ have no std::chrono::clock_cast. Estimate the offset
-  // between the file clock and the system clock, and apply it.
-  auto offset = fs::file_time_type::clock::now().time_since_epoch() - std::chrono::system_clock::now().time_since_epoch();
-  auto since_epoch = ft.time_since_epoch() - offset;
-  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(since_epoch).count();
-#else
-  auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
-  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
-#endif
 }
 
 static const char *DapSessionStateToString(DapSessionState s)
@@ -238,6 +228,73 @@ bool RedactorServer::IsUsableToken(std::string_view token)
   return true;
 }
 
+// Lowercase, without a trailing "/": origins compare case-insensitively.
+static auto NormalizeOrigin(std::string_view origin) -> std::string
+{
+  std::string out(origin);
+  for (char &c : out) c = (char)std::tolower((unsigned char)c);
+  if (!out.empty() && out.back() == '/') out.pop_back();
+  return out;
+}
+
+// Splits a normalized "scheme://host[:port]" into scheme and host; false if
+// it isn't that shape. An IPv6 host keeps its brackets ("[::1]").
+static bool SplitOrigin(const std::string &origin, std::string &scheme, std::string &host)
+{
+  UZ sep = origin.find("://");
+  if (sep == std::string::npos || sep == 0) return false;
+  scheme = origin.substr(0, sep);
+  std::string rest = origin.substr(sep + 3);
+  UZ host_end;
+  if (!rest.empty() && rest[0] == '[') {
+    UZ close = rest.find(']');
+    if (close == std::string::npos) return false;
+    host_end = close + 1;
+  } else {
+    host_end = rest.find(':');
+    if (host_end == std::string::npos) host_end = rest.size();
+  }
+  host = rest.substr(0, host_end);
+  if (host.empty() || host == "[]") return false;
+  std::string port = rest.substr(host_end);
+  if (port.empty()) return true;
+  if (port[0] != ':' || port.size() == 1 || port.size() > 6) return false;
+  for (UZ i = 1; i < port.size(); i++) {
+    if (port[i] < '0' || port[i] > '9') return false;
+  }
+  return true;
+}
+
+bool RedactorServer::IsUsableOrigin(std::string_view origin)
+{
+  std::string scheme, host;
+  if (!SplitOrigin(NormalizeOrigin(origin), scheme, host)) return false;
+  if (scheme != "http" && scheme != "https") return false;
+  for (char c : host) {
+    bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'
+           || c == '[' || c == ']' || c == ':';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+bool RedactorServer::OriginAllowed(std::optional<std::string_view> origin) const
+{
+  if (!origin) return true;
+  std::string norm = NormalizeOrigin(*origin);
+  if (norm.rfind("ws://", 0) == 0 || norm.rfind("wss://", 0) == 0) return true;
+  if (!allowed_origins.empty()) {
+    for (const std::string &allowed : allowed_origins) {
+      if (NormalizeOrigin(allowed) == norm) return true;
+    }
+    return false;
+  }
+  std::string scheme, origin_host;
+  if (!SplitOrigin(norm, scheme, origin_host)) return false;
+  if (scheme != "http" && scheme != "https") return false;
+  return origin_host == "127.0.0.1" || origin_host == "localhost" || origin_host == "[::1]";
+}
+
 auto RedactorServer::PresetToken(const std::string &token_file, std::string &error) -> std::optional<std::string>
 {
   std::string given;
@@ -275,17 +332,6 @@ int RedactorServer::HttpStatusFor(const std::string &method, const std::string &
   }
   body_out = "not found\n";
   return 404;
-}
-
-// Not ==: how long that takes says how many leading characters matched,
-// which matters once the port is reachable from other machines.
-static bool SameToken(const std::string &supplied, const std::string &expected)
-{
-  unsigned char diff = supplied.size() == expected.size() ? 0 : 1;
-  for (UZ i = 0; i < expected.size(); i++) {
-    diff |= (unsigned char)(expected[i] ^ (i < supplied.size() ? supplied[i] : 0));
-  }
-  return diff == 0;
 }
 
 bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
@@ -343,10 +389,9 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
 #endif
 
   if (!home_dir.empty()) {
+    // The lockfile holds the auth token: only this user may read it.
     std::string dir = home_dir + "/.redactor/server";
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (!ec) {
+    if (FS::Local::CreatePrivateDir(dir)) {
       lockfile_path = dir + "/" + std::to_string(port) + ".lock";
 
       JsonDocument root_doc(cJSON_CreateObject());
@@ -364,7 +409,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
       cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
       if (auto s = JsonPrint(root)) {
-        FS::Local::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
+        FS::Local::WritePrivateFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
     }
   }
@@ -403,15 +448,20 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
         // A browser WebSocket can't set arbitrary request headers, so the
         // token rides in the URL instead (sourced from the lockfile by the
         // client, e.g. ws://127.0.0.1:<port>/?token=...).
-        std::string uri = msg->openInfo.uri;
-        std::string supplied_token;
-        UZ q = uri.find("token=");
-        if (q != std::string::npos) {
-          UZ start = q + 6;
-          UZ end = uri.find('&', start);
-          supplied_token = uri.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        // Browser pages from other sites are turned away first (see
+        // OriginAllowed); the origin isn't a secret, so it is logged.
+        std::optional<std::string_view> origin;
+        auto origin_it = msg->openInfo.headers.find("Origin");
+        if (origin_it != msg->openInfo.headers.end()) origin = origin_it->second;
+        if (!this->OriginAllowed(origin)) {
+          Doctor::LogError("RedactorServer: rejecting connection, origin not allowed: %s",
+                           std::string(*origin).c_str());
+          ws_conn->close(4003, "Origin not allowed");
+          return;
         }
-        if (!SameToken(supplied_token, this->token)) {
+        // The parameter must be named exactly "token" and appear once.
+        auto supplied = QueryParam(msg->openInfo.uri, "token");
+        if (!supplied || !SameToken(*supplied, this->token)) {
           Doctor::LogError("RedactorServer: rejecting connection, token mismatch");
           ws_conn->close(4001, "Unauthorized token");
           return;
@@ -422,6 +472,16 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
           this->connections[connection_id] = weak_ws;
         }
       } else if (msg->type == ix::WebSocketMessageType::Message) {
+        // close() on a rejected handshake is asynchronous: frames a client
+        // sent along with the upgrade still arrive here. Only a connection
+        // that passed the checks above is in `connections`; any other
+        // frame is dropped unread.
+        bool accepted;
+        {
+          std::lock_guard<std::mutex> connections_lock(this->mtx);
+          accepted = this->connections.count(connection_id) != 0;
+        }
+        if (!accepted) return;
         if (msg->binary) {
           std::string resp = this->HandleBinary(msg->str);
           if (!resp.empty()) {
@@ -543,18 +603,15 @@ auto RedactorServer::ResolveGitPath(const std::string &requested_path) const -> 
 cJSON *RedactorServer::FsListDir(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path", ".");
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
-  if (!FS::Local::IsDir(*resolved)) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
-
-  fs::path canon_root = fs::weakly_canonical(fs::path(workspace_dir));
+  if (!WorkspaceFs::Relative(workspace_dir, req_path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  auto listing = WorkspaceFs::ListDir(workspace_dir, req_path);
+  if (!listing) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
   cJSON *entries = cJSON_CreateArray();
-  for (const FS::Entry &e : FS::Local::ListDir(*resolved)) {
+  for (const FS::Entry &e : *listing) {
     cJSON *entry = cJSON_CreateObject();
-    std::string rel = fs::path(e.path).lexically_relative(canon_root).generic_string();
-    cJSON_AddStringToObject(entry, "path", rel.c_str());
+    cJSON_AddStringToObject(entry, "path", e.path.c_str());
     cJSON_AddBoolToObject(entry, "isDir", e.is_dir);
     cJSON_AddBoolToObject(entry, "isSymlink", e.is_symlink);
     cJSON_AddItemToArray(entries, entry);
@@ -567,16 +624,15 @@ cJSON *RedactorServer::FsReadFile(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path");
   if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  if (!WorkspaceFs::Relative(workspace_dir, req_path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   // With "offset" or "length": that piece only, and the file's "size".
   cJSON *offset = cJSON_GetObjectItem(params, "offset");
   cJSON *length = cJSON_GetObjectItem(params, "length");
   bool ranged = (offset && cJSON_IsNumber(offset)) || (length && cJSON_IsNumber(length));
-  std::optional<U64> size = ranged ? FS::Local::GetFileSize(*resolved) : std::nullopt;
-  auto data = !ranged ? FS::Local::ReadRawFile(*resolved)
-            : size ? FS::Local::ReadFileRange(*resolved,
+  std::optional<U64> size = ranged ? WorkspaceFs::FileSize(workspace_dir, req_path) : std::nullopt;
+  auto data = !ranged ? WorkspaceFs::ReadFile(workspace_dir, req_path)
+            : size ? WorkspaceFs::ReadRange(workspace_dir, req_path,
                                               offset && cJSON_IsNumber(offset) ? (U64)offset->valuedouble : 0,
                                               length && cJSON_IsNumber(length) ? (U64)length->valuedouble : *size)
             : std::nullopt;
@@ -595,13 +651,12 @@ cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
   if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
   std::string content_b64 = GetStringParam(params, "content");
 
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  if (!WorkspaceFs::Relative(workspace_dir, req_path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   auto data = Base64::Decode(content_b64);
   if (!data) { error_out = MakeError(-32602, "'content' is not valid base64"); return nullptr; }
 
-  if (!FS::Local::WriteRawFile(*resolved, std::span<const U8>(*data))) {
+  if (!WorkspaceFs::WriteFile(workspace_dir, req_path, std::span<const U8>(*data))) {
     error_out = MakeError(-32603, "Write failed");
     return nullptr;
   }
@@ -615,23 +670,81 @@ cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
 cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
 {
   std::string req_path = GetStringParam(params, "path", ".");
-  auto resolved = ResolveWorkspacePath(req_path);
-  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  // "noFollow": only whether there is an entry, be it a symlink that leads
+  // nowhere or out of the workspace.
+  if (GetBoolParam(params, "noFollow", false)) {
+    auto exists = WorkspaceFs::EntryExists(workspace_dir, req_path);
+    if (!exists) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "exists", *exists);
+    return result;
+  }
+  auto st = WorkspaceFs::StatPath(workspace_dir, req_path);
+  if (!st) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   cJSON *result = cJSON_CreateObject();
-  std::error_code ec;
-  bool exists = fs::exists(*resolved, ec) && !ec;
-  cJSON_AddBoolToObject(result, "exists", exists);
-  if (exists) {
-    cJSON_AddBoolToObject(result, "isDir", FS::Local::IsDir(*resolved));
-    cJSON_AddBoolToObject(result, "isSymlink", fs::is_symlink(fs::symlink_status(*resolved, ec)));
-    if (auto mtime = FS::Local::GetFileModTime(*resolved)) {
-      cJSON_AddNumberToObject(result, "mtimeMs", (double)FileTimeToEpochMillis(*mtime));
+  cJSON_AddBoolToObject(result, "exists", st->exists);
+  if (st->exists) {
+    cJSON_AddBoolToObject(result, "isDir", st->is_dir);
+    cJSON_AddBoolToObject(result, "isSymlink", st->is_symlink);
+    if (st->mtime_ms) {
+      cJSON_AddNumberToObject(result, "mtimeMs", (double)*st->mtime_ms);
     } else {
       cJSON_AddNullToObject(result, "mtimeMs");
     }
   }
   return result;
+}
+
+static cJSON *FsOutcome(const std::string &error, cJSON *&error_out)
+{
+  if (!error.empty()) { error_out = MakeError(-32603, error); return nullptr; }
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+// Whether `path` names an entry inside the workspace, and not the workspace
+// folder itself (which none of these act on).
+static bool IsWorkspaceEntry(const std::string &root, const std::string &path)
+{
+  auto rel = WorkspaceFs::Relative(root, path);
+  return rel && *rel != ".";
+}
+
+cJSON *RedactorServer::FsCreateDir(cJSON *params, cJSON *&error_out)
+{
+  std::string path = GetStringParam(params, "path");
+  if (!IsWorkspaceEntry(workspace_dir, path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(WorkspaceFs::CreateDir(workspace_dir, path), error_out);
+}
+
+cJSON *RedactorServer::FsRename(cJSON *params, cJSON *&error_out)
+{
+  std::string from = GetStringParam(params, "from"), to = GetStringParam(params, "to");
+  if (!IsWorkspaceEntry(workspace_dir, from) || !IsWorkspaceEntry(workspace_dir, to)) {
+    error_out = MakeError(-32001, "Path escapes workspace root");
+    return nullptr;
+  }
+  return FsOutcome(WorkspaceFs::Rename(workspace_dir, from, to), error_out);
+}
+
+cJSON *RedactorServer::FsCopy(cJSON *params, cJSON *&error_out)
+{
+  std::string from = GetStringParam(params, "from"), to = GetStringParam(params, "to");
+  if (!IsWorkspaceEntry(workspace_dir, from) || !IsWorkspaceEntry(workspace_dir, to)) {
+    error_out = MakeError(-32001, "Path escapes workspace root");
+    return nullptr;
+  }
+  // Links are copied as links: following one could bring in files from outside.
+  return FsOutcome(WorkspaceFs::CopyKeepingLinks(workspace_dir, from, to), error_out);
+}
+
+cJSON *RedactorServer::FsRemove(cJSON *params, cJSON *&error_out)
+{
+  std::string path = GetStringParam(params, "path");
+  if (!IsWorkspaceEntry(workspace_dir, path)) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  return FsOutcome(WorkspaceFs::Remove(workspace_dir, path), error_out);
 }
 
 // ---- git.* ----
@@ -1722,6 +1835,10 @@ auto RedactorServer::Routes() -> const std::vector<Route> &
     {"fs.readFile", Plain<&RedactorServer::FsReadFile>},
     {"fs.writeFile", Plain<&RedactorServer::FsWriteFile>},
     {"fs.stat", Plain<&RedactorServer::FsStat>},
+    {"fs.createDir", Plain<&RedactorServer::FsCreateDir>},
+    {"fs.rename", Plain<&RedactorServer::FsRename>},
+    {"fs.copy", Plain<&RedactorServer::FsCopy>},
+    {"fs.remove", Plain<&RedactorServer::FsRemove>},
     {"git.status", Plain<&RedactorServer::GitStatus>},
     {"git.diff", Plain<&RedactorServer::GitDiff>},
     {"git.commits", Plain<&RedactorServer::GitCommits>},
@@ -1829,8 +1946,7 @@ std::string RedactorServer::HandleBinary(const std::string &raw_binary)
     if (raw_binary.size() >= 5 + path_len) {
       std::string rel_path = raw_binary.substr(5, path_len);
       std::string payload = raw_binary.substr(5 + path_len);
-      auto resolved = ResolveWorkspacePath(rel_path);
-      if (resolved && FS::Local::WriteRawFile(*resolved, std::span<const U8>((const U8*)payload.data(), payload.size()))) {
+      if (WorkspaceFs::WriteFile(workspace_dir, rel_path, std::span<const U8>((const U8*)payload.data(), payload.size()))) {
         return std::string({(char)0x02, (char)0x01});
       }
     }

@@ -407,9 +407,8 @@ for them: opened as `redactor.html#connect=<server url>`, it shows the
 server's folder. Checked in headless Chromium against a local server: the file
 tree, opening and saving a file, git status, a terminal, and completions (from
 typescript-language-server). Not checked: debugging, reconnecting after the
-connection drops, other browsers. In that mode creating, renaming and deleting
-files from the file tree don't reach the server (they use `std::filesystem`,
-not `FS`), and saves go as base64 in JSON, not as binary frames. See
+connection drops, other browsers. In that mode saves go as base64 in JSON, not as
+binary frames. See
 `docs/user/installation.md` and `src/Services/WebSocketThread.hpp`.
 
 The server can listen beyond loopback (`--host=`), take its token from

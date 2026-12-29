@@ -1,0 +1,215 @@
+#!/bin/bash
+# Runs a Redactor IDE per person on one server. See README.md next to this.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+CONF=/etc/redactor-ide
+USERS=$CONF/users
+SITES=/etc/caddy/redactor-ide
+GROUP=redactor-ide      # marks the accounts this script made
+FIRST_PORT=9100
+
+usage() {
+  cat <<'USAGE'
+Usage (as root):
+  team-ide setup <domain> <redactor-linux tarball> <web build folder>
+                          install or update Redactor; people get <name>.<domain>
+  team-ide add <name>     create a person's account and IDE, print their login
+  team-ide password <name>  give them a new password
+  team-ide token <name>   give them a new token (and so a new link)
+  team-ide remove <name>  close their IDE; their files stay
+  team-ide list           who there is, and whether their IDE runs
+USAGE
+}
+
+die() { echo "team-ide: $*" >&2; exit 1; }
+random() { openssl rand -hex "$1"; }
+
+check_name() {
+  [[ "${1:-}" =~ ^[a-z][a-z0-9-]{0,30}$ && "$1" != *- ]] ||
+    die "a name is lower-case letters, digits and -, starting with a letter: '${1:-}'"
+}
+
+known() { [ -f "$USERS/$1.env" ] || die "no IDE for '$1' (see: team-ide list)"; }
+
+# As caddy, not root: validating opens the log file, and one made by root
+# would stop Caddy from writing to it.
+caddy_valid() {
+  runuser -u caddy -- caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+}
+
+caddy_reload() {
+  local out
+  out=$(caddy_valid 2>&1) || { echo "$out" >&2; return 1; }
+  systemctl reload caddy
+}
+
+# write_site <name> <password>: the site is put back as it was if Caddy
+# doesn't take it, so one bad site can't stop everybody's.
+write_site() {
+  local name=$1 site=$SITES/$1.caddy hash old=""
+  hash=$(printf '%s\n' "$2" | caddy hash-password)
+  if [ -f "$site" ]; then old=$(cat "$site"); fi
+  install -m 640 -g caddy /dev/null "$site"
+  printf '%s.%s {\n\timport redactor_ide %s %s "%s"\n}\n' \
+    "$name" "$DOMAIN" "$name" "$PORT" "$hash" > "$site"
+  if ! caddy_reload; then
+    if [ -n "$old" ]; then printf '%s\n' "$old" > "$site"; else rm -f "$site"; fi
+    die "Caddy refused the site for $name; nothing about it was changed"
+  fi
+}
+
+write_token() {
+  install -m 600 /dev/null "$USERS/$1.token"
+  random 24 > "$USERS/$1.token"
+}
+
+show_link() {
+  echo "  Link:     https://$1.$DOMAIN/redactor.html#connect=wss://$1.$DOMAIN/?token=$(cat "$USERS/$1.token")"
+}
+
+free_port() {
+  local port=$FIRST_PORT
+  while grep -qsx "PORT=$port" "$USERS"/*.env || [ -n "$(ss -Hltn "sport = :$port")" ]; do
+    port=$((port + 1))
+  done
+  echo "$port"
+}
+
+cmd_setup() {
+  [ $# -eq 3 ] || { usage; exit 2; }
+  local domain=$1 tarball=$2 web=$3 f
+  [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]+$ ]] || die "not a domain: $domain"
+  [ -f "$tarball" ] || die "no such file: $tarball"
+  for f in html js wasm data; do
+    [ -f "$web/redactor.$f" ] || die "$web has no redactor.$f"
+  done
+  for f in caddy openssl git ss; do
+    command -v "$f" > /dev/null || die "$f isn't installed (see README.md)"
+  done
+  getent group caddy > /dev/null || die "Caddy has no 'caddy' group: install its package, not only the binary"
+  if [ -f "$CONF/domain" ] && [ "$(cat "$CONF/domain")" != "$domain" ]; then
+    die "already set up for $(cat "$CONF/domain")"
+  fi
+
+  getent group "$GROUP" > /dev/null || groupadd --system "$GROUP"
+  install -d -m 700 "$CONF" "$USERS"
+  echo "$domain" > "$CONF/domain"
+
+  # Unpacked next to the old one and swapped, so running servers keep theirs.
+  rm -rf /opt/redactor.new /opt/redactor.old
+  install -d -m 755 /opt/redactor.new
+  tar -xzf "$tarball" -C /opt/redactor.new --strip-components=1 --no-same-owner
+  chmod -R a+rX,go-w /opt/redactor.new
+  [ -x /opt/redactor.new/redactor ] || die "$tarball has no redactor in it"
+  if [ -d /opt/redactor ]; then mv /opt/redactor /opt/redactor.old; fi
+  mv /opt/redactor.new /opt/redactor
+  rm -rf /opt/redactor.old
+
+  install -d -m 755 /srv/redactor-web
+  install -m 644 "$web"/redactor.{html,js,wasm,data} /srv/redactor-web/
+
+  install -m 644 "$HERE/redactor-ide@.service" /etc/systemd/system/
+  systemctl daemon-reload
+
+  install -d -m 750 -g caddy "$SITES"
+  install -m 644 "$HERE/redactor-ide.caddy" /etc/caddy/redactor-ide.caddy
+  touch /etc/caddy/Caddyfile
+  grep -qx 'import redactor-ide.caddy' /etc/caddy/Caddyfile ||
+    printf '\nimport redactor-ide.caddy\n' >> /etc/caddy/Caddyfile
+  caddy_reload || die "Caddy doesn't accept /etc/caddy/Caddyfile"
+
+  echo "Set up for *.$domain. Add people with: team-ide add <name>"
+  if compgen -G "$USERS/*.env" > /dev/null; then
+    echo "Running IDEs use the old version until: systemctl restart 'redactor-ide@*'"
+  fi
+}
+
+cmd_add() {
+  local name=${1:-} password
+  check_name "$name"
+  [ ! -f "$USERS/$name.env" ] || die "$name already has an IDE"
+  if ! id "$name" > /dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash --groups "$GROUP" "$name"
+  elif id -nG "$name" | tr ' ' '\n' | grep -qx "$GROUP"; then
+    usermod --expiredate '' "$name"   # somebody removed before
+  else
+    die "the account '$name' exists and isn't an IDE account; pick another name"
+  fi
+  chmod 700 "/home/$name"
+  runuser -u "$name" -- mkdir -p "/home/$name/work"
+
+  PORT=$(free_port)
+  password=$(random 10)
+  write_token "$name"
+  # The page is served from their own address; the server refuses browser
+  # connections from any other origin (only this machine's by default).
+  printf 'PORT=%s\nREDACTOR_SERVER_ALLOWED_ORIGINS=https://%s.%s\n' "$PORT" "$name" "$DOMAIN" > "$USERS/$name.env"
+  if ! (write_site "$name" "$password"); then
+    rm -f "$USERS/$name.env" "$USERS/$name.token"
+    die "$name wasn't added (the account and its home are there)"
+  fi
+  systemctl enable --quiet --now "redactor-ide@$name"
+
+  echo "Added $name. Send them this privately; the password isn't kept:"
+  show_link "$name"
+  echo "  User:     $name"
+  echo "  Password: $password"
+}
+
+cmd_password() {
+  local name=${1:-} password
+  check_name "$name"; known "$name"
+  PORT=$(sed -n 's/^PORT=//p' "$USERS/$name.env")
+  password=$(random 10)
+  write_site "$name" "$password"
+  echo "New password for $name: $password"
+}
+
+cmd_token() {
+  local name=${1:-}
+  check_name "$name"; known "$name"
+  write_token "$name"
+  systemctl restart "redactor-ide@$name"
+  echo "New link for $name (open terminals were closed):"
+  show_link "$name"
+}
+
+cmd_remove() {
+  local name=${1:-}
+  check_name "$name"; known "$name"
+  systemctl disable --quiet --now "redactor-ide@$name"
+  rm -f "$SITES/$name.caddy" "$USERS/$name.env" "$USERS/$name.token"
+  usermod --expiredate 1 "$name"
+  caddy_reload || die "$name's IDE is stopped, but Caddy didn't reload"
+  echo "Closed $name's IDE. Their files are still in /home/$name."
+  echo "'team-ide add $name' brings it back; 'userdel --remove $name' deletes the files for good."
+}
+
+cmd_list() {
+  local env name state
+  for env in "$USERS"/*.env; do
+    [ -f "$env" ] || continue
+    name=$(basename "$env" .env)
+    state=$(systemctl is-active "redactor-ide@$name" || true)
+    printf '%-20s %-10s https://%s.%s\n' "$name" "$state" "$name" "$DOMAIN"
+  done
+}
+
+command=${1:-}
+[ $# -gt 0 ] && shift
+case "$command" in
+  setup|add|password|token|remove|list) ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+[ "$(id -u)" -eq 0 ] || die "run it as root"
+umask 077
+if [ "$command" != setup ]; then
+  [ -f "$CONF/domain" ] || die "not set up yet (see: team-ide help)"
+  DOMAIN=$(cat "$CONF/domain")
+fi
+# One at a time: two adds at once could pick the same port.
+exec 9> /run/lock/team-ide.lock
+flock 9
+"cmd_$command" "$@"

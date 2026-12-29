@@ -102,9 +102,9 @@ static auto LineHash(std::string_view line) -> U64
 }
 
 // The line endings of a CRLF file that has lone LFs, else null.
-static auto DocLineEndsRead(std::string_view doc) -> std::shared_ptr<const DocLineEnds>
+static auto DocLineEndsRead(std::string_view doc) -> RefCnt<const DocLineEnds>
 {
-  auto ends = std::make_shared<DocLineEnds>();
+  DocLineEnds ends;
   bool any_lf = false;
   std::string line;
   DocConv conv = DocConvBegin(doc, DocConvDir::READ, DocLineEndings::CRLF);
@@ -112,18 +112,18 @@ static auto DocLineEndsRead(std::string_view doc) -> std::shared_ptr<const DocLi
     bool lone = conv.doc[conv.idx] == '\n';  // a CRLF starts at its CR
     U8 ch = DocConvNext(conv);
     if (ch == '\n') {
-      ends->hashes.push_back(LineHash(line));
-      ends->lone_lf.push_back(lone);
+      ends.hashes.push_back(LineHash(line));
+      ends.lone_lf.push_back(lone);
       any_lf |= lone;
       line.clear();
     } else {
       line += (char)ch;
     }
   }
-  ends->hashes.push_back(LineHash(line));
-  ends->lone_lf.push_back(false);
-  if (!any_lf) return nullptr;
-  return ends;
+  ends.hashes.push_back(LineHash(line));
+  ends.lone_lf.push_back(false);
+  if (!any_lf) return {};
+  return RefCnt<const DocLineEnds>::Make(std::move(ends));
 }
 
 // Writes `doc` as CRLF, except for the lines that ended in LF when read and

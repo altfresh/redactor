@@ -356,6 +356,19 @@ struct RedactorWindow
     bool is_dragging = false;  // moved past the threshold
     bool over_row = false;     // a row is under the mouse this frame
     F32 start_x = 0, start_y = 0;
+
+    // FileTree::CanMove, asked once per folder: rows ask every frame, and
+    // the answer may have to come from a server.
+    std::string checked_target = {};
+    bool checked_ok = false;
+    bool CanDropOn(const std::string &target)
+    {
+      if (target != checked_target) {
+        checked_target = target;
+        checked_ok = FileTree::CanMove(drag_path, target);
+      }
+      return checked_ok;
+    }
   } file_tree_drag;
 
   struct TabDropZone {

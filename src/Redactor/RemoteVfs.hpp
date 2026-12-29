@@ -9,7 +9,7 @@
 
 // Remote Virtual File System implementation of FS::IVFS.
 // Translates all filesystem queries and modifications into RemoteClient
-// RPC calls (fs.listDir, fs.readFile, fs.writeFile, fs.stat).
+// RPC calls (fs.*).
 struct RemoteVfs : public FS::IVFS
 {
   RemoteClient *client = nullptr;
@@ -37,11 +37,18 @@ struct RemoteVfs : public FS::IVFS
   bool WriteRawFile(std::string_view path, std::span<const U8> data) override;
   auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type> override;
   bool SamePath(std::string_view a, std::string_view b) override;
+  bool Exists(std::string_view path) override;
+  auto CreateDir(std::string_view path) -> std::string override;
+  auto Rename(std::string_view from, std::string_view to) -> std::string override;
+  auto Copy(std::string_view from, std::string_view to) -> std::string override;
+  auto Remove(std::string_view path) -> std::string override;
 
   void InvalidateCache(std::string_view path);
   void ClearCache();
 
 private:
+  // Forgets `norm` and everything under it.
+  void ForgetTree(const std::string &norm);
   bool IsLocalPath(std::string_view path) const;
   auto UnderMount(std::string_view path) const -> std::optional<std::string>;
   std::string NormalizeRemotePath(std::string_view p) const;

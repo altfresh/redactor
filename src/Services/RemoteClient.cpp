@@ -687,6 +687,60 @@ auto RemoteClient::FsStat(const std::string &path) -> std::optional<FS::Entry>
   };
 }
 
+bool RemoteClient::FsExists(const std::string &path)
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  cJSON_AddBoolToObject(params, "noFollow", true);
+  auto doc = Call("fs.stat", params);
+  if (!doc || !doc->root) return false;
+  return cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(doc->root, "result"), "exists"));
+}
+
+// A call that only succeeds or fails: "", or why it failed.
+auto RemoteClient::CallForError(const std::string &method, cJSON *params) -> std::string
+{
+  // Longer than the default: a big folder takes a while to copy or delete.
+  auto doc = Call(method, params, 30000);
+  if (!doc || !doc->root) {
+    return IsConnected() ? "The server didn't answer in time; it may still be working on it"
+                         : "Not connected to the server";
+  }
+  if (cJSON_GetObjectItem(doc->root, "result")) return "";
+  cJSON *message = cJSON_GetObjectItem(cJSON_GetObjectItem(doc->root, "error"), "message");
+  return message && message->valuestring ? message->valuestring : "The server refused";
+}
+
+auto RemoteClient::FsCreateDir(const std::string &path) -> std::string
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  return CallForError("fs.createDir", params);
+}
+
+auto RemoteClient::FsRename(const std::string &from, const std::string &to) -> std::string
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "from", from.c_str());
+  cJSON_AddStringToObject(params, "to", to.c_str());
+  return CallForError("fs.rename", params);
+}
+
+auto RemoteClient::FsCopy(const std::string &from, const std::string &to) -> std::string
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "from", from.c_str());
+  cJSON_AddStringToObject(params, "to", to.c_str());
+  return CallForError("fs.copy", params);
+}
+
+auto RemoteClient::FsRemove(const std::string &path) -> std::string
+{
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "path", path.c_str());
+  return CallForError("fs.remove", params);
+}
+
 // --- git.* helpers ---
 
 auto RemoteClient::GitStatus() -> std::optional<std::string>

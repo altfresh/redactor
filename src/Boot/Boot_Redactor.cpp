@@ -1,5 +1,6 @@
 #include <cassert>
 #include <clocale>
+#include <cstdlib>
 
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_messagebox.h>
@@ -40,6 +41,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   std::string serve_workspace;
   std::string serve_host = RedactorServer::kLoopbackHost;
   std::string serve_token_file;
+  std::vector<std::string> serve_origins; // --allow-origin, comma-separated, repeatable
+  bool serve_origins_given = false;
   for (int i = 1; i < argc; i++) {
     std::string_view a = argv[i];
     if (a == "--serve") {
@@ -53,6 +56,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
       serve_host = std::string(a.substr(7));
     } else if (a.rfind("--token-file=", 0) == 0) {
       serve_token_file = std::string(a.substr(13));
+    } else if (a.rfind("--allow-origin=", 0) == 0) {
+      serve_origins_given = true;
+      serve_origins.push_back(std::string(a.substr(15)));
     }
   }
 
@@ -77,6 +83,38 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     if (!preset_token) {
       Doctor::LogError("redactor --serve: %s", token_error.c_str());
       return SDL_APP_FAILURE;
+    }
+    // Read once, then gone from the environment: every process the server
+    // starts (terminals, git and its hooks, language servers, plugin tasks)
+    // would inherit it. SDL keeps its own copy, which processes started
+    // through SDL get, so it goes from there too. /proc/<pid>/environ still
+    // shows the value the process started with: --token-file avoids that.
+    SDL_unsetenv_unsafe(RedactorServer::kTokenEnv);  // no server threads yet
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), RedactorServer::kTokenEnv);
+    // Browser pages allowed to connect: --allow-origin, else the environment,
+    // else (none) pages served from this machine. A malformed one stops the
+    // start, like a bad token: a typo would otherwise lock the page out.
+    std::string origins_csv;
+    if (serve_origins_given) {
+      for (const std::string &o : serve_origins) origins_csv += o + ",";
+    } else if (const char *env = getenv(RedactorServer::kAllowedOriginsEnv)) {
+      origins_csv = env;
+    }
+    for (UZ start = 0; start <= origins_csv.size();) {
+      UZ comma = origins_csv.find(',', start);
+      if (comma == std::string::npos) comma = origins_csv.size();
+      std::string origin = origins_csv.substr(start, comma - start);
+      while (!origin.empty() && origin.front() == ' ') origin.erase(0, 1);
+      while (!origin.empty() && origin.back() == ' ') origin.pop_back();
+      if (!origin.empty()) {
+        if (!RedactorServer::IsUsableOrigin(origin)) {
+          Doctor::LogError("redactor --serve: \"%s\" isn't an origin like https://ide.example.com "
+                           "(http or https, a host, an optional :port, no path)", origin.c_str());
+          return SDL_APP_FAILURE;
+        }
+        state->server->allowed_origins.push_back(origin);
+      }
+      start = comma + 1;
     }
     if (!state->server->Start(serve_workspace, serve_port, serve_host, *preset_token)) {
       Doctor::LogError("redactor --serve: failed to start");

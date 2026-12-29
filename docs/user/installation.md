@@ -131,6 +131,14 @@ The server listens on this machine only (127.0.0.1) unless started with
 `--host=<address>`, and without TLS either way. To reach it from another
 machine, put a reverse proxy that adds TLS in front of it, or use a tunnel.
 
+Only pages served from this machine (`127.0.0.1`, `localhost` or `[::1]`, on
+any port) may connect, so a web page from another site can't reach the server
+through your browser. If the page is served from somewhere else, list its
+address with `--allow-origin=<origin>` (for example
+`--allow-origin=https://ide.example.com`; repeat it for several), or
+comma-separated in `REDACTOR_SERVER_ALLOWED_ORIGINS`. The native `--connect`
+client isn't affected.
+
 To choose the token instead of reading it from the lock file, set
 `REDACTOR_SERVER_TOKEN`, or name a file that holds it with
 `--token-file=<path>`. It must be at least 16 characters, from letters, digits
