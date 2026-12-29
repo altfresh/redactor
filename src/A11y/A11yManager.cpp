@@ -26,11 +26,35 @@ struct EditorCaret : AccCaretSource
 };
 } // namespace
 
+// Called by a backend (on the main thread, during Pump) when an AT asks to
+// activate a node. We queue the node's cookie (its element hash) to apply as a
+// synthetic click next frame.
+static bool A11yActionThunk(U64 node, U64 cookie, int action, void *ud)
+{
+  (void)node; (void)action;
+  A11yManager *m = static_cast<A11yManager *>(ud);
+  if (!m) return false;
+  m->pending_activations.push_back(cookie);
+  return true;
+}
+
 void A11yManager::Init(std::string app_name)
 {
   bridge = A11yCreateForPlatform(std::move(app_name));
   started = (bool)bridge;
-  if (bridge) bridge->SetTree(&cur);
+  if (bridge)
+  {
+    bridge->SetTree(&cur);
+    bridge->SetActionHandler(&A11yActionThunk, this);
+  }
+}
+
+bool A11yManager::TakeActivation(U64 *out)
+{
+  if (pending_activations.empty()) return false;
+  if (out) *out = pending_activations.front();
+  pending_activations.erase(pending_activations.begin());
+  return true;
 }
 
 void A11yManager::Shutdown()

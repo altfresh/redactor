@@ -57,6 +57,12 @@ struct A11yManager
   std::string last_preedit;
   void Composition(const std::string &preedit);
 
+  // Activations requested by an AT (Invoke / DoAction), as element hashes. The
+  // app pops them at the start of a frame and applies each as a synthetic click,
+  // so an AT "activate" runs the same path a mouse click would.
+  std::vector<U64> pending_activations;
+  bool TakeActivation(U64 *out);
+
 private:
   void EnsureTextFor(Editor *ed);
 };

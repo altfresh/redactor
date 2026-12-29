@@ -231,6 +231,16 @@ struct A11yBridge
   // Whether an assistive technology is actually listening (so the app can skip
   // building the tree when nobody is).
   virtual bool Active() const = 0;
+
+  // Install the handler a backend calls when an AT asks to perform a node's
+  // action (AT-SPI DoAction, UIA Invoke, NSAccessibility press). The handler
+  // gets the node id, its action_cookie, and the action index, plus `ud`.
+  // Default: no handler installed.
+  virtual void SetActionHandler(bool (*fn)(U64 node, U64 cookie, int action, void *ud),
+                                void *ud)
+  {
+    (void)fn; (void)ud;
+  }
 };
 
 // Create a platform accessibility backend. Each returns an empty Box if its

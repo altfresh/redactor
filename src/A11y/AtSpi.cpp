@@ -366,6 +366,12 @@ struct AtSpiBridge : A11yBridge
 
   bool Active() const override { return registered; }
 
+  void SetActionHandler(bool (*fn)(U64, U64, int, void *), void *ud) override
+  {
+    do_action = fn;
+    do_action_ud = ud;
+  }
+
   // ---- event emission ------------------------------------------------------
   // AT-SPI object events: signal org.a11y.atspi.Event.Object, member = the
   // event type, body = (siiv(so)) : detail string, detail1, detail2, any_data,
@@ -600,6 +606,10 @@ struct AtSpiBridge : A11yBridge
       if (std::strcmp(prop, "CharacterCount") == 0) { AppendVariantInt(it, (dbus_int32_t)node->text->CharacterCount()); return true; }
       if (std::strcmp(prop, "CaretOffset") == 0) { AppendVariantInt(it, (dbus_int32_t)node->text->CaretOffset()); return true; }
     }
+    else if (std::strcmp(iface, IFACE_ACTION) == 0)
+    {
+      if (std::strcmp(prop, "NActions") == 0) { AppendVariantInt(it, node ? (dbus_int32_t)node->actions.size() : 0); return true; }
+    }
     return false;
   }
 
@@ -653,6 +663,8 @@ struct AtSpiBridge : A11yBridge
       { emit("ToolkitName"); emit("Version"); emit("AtspiVersion"); emit("Id"); }
       else if (std::strcmp(iface, IFACE_TEXT) == 0 && node && node->text)
       { emit("CharacterCount"); emit("CaretOffset"); }
+      else if (std::strcmp(iface, IFACE_ACTION) == 0 && node && !node->actions.empty())
+      { emit("NActions"); }
       dbus_message_iter_close_container(&it, &arr);
       return reply;
     }

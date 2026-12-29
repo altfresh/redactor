@@ -1440,6 +1440,16 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   this->focus.Clear();
 
+  // Apply a screen-reader "activate" as a synthetic click this frame, so the AT
+  // runs the same path a mouse click would. A real click this frame wins.
+  if (this->focus.clicked_element_hash == 0) {
+    U64 a11y_activate = 0;
+    if (this->a11y.TakeActivation(&a11y_activate)) {
+      this->focus.clicked_element_hash = a11y_activate;
+      this->focus.pressed_element_hash = a11y_activate;
+    }
+  }
+
   UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale, &this->ui_arena);
     ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));

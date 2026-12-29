@@ -263,6 +263,12 @@ struct NsAccessibilityBridge : A11yBridge
 
   bool Active() const override { return started; }
 
+  void SetActionHandler(bool (*fn)(U64, U64, int, void *), void *ud) override
+  {
+    do_action = fn;
+    do_action_ud = ud;
+  }
+
   // ---- event -> NSAccessibility notification -------------------------------
   // Mirrors AtSpiBridge::EmitEvent, case for case.
   void PostForEvent(const AccEvent &e)

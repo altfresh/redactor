@@ -205,6 +205,12 @@ struct UiaBridge : A11yBridge
 
   bool Active() const override { return UiaClientsAreListening() != FALSE; }
 
+  void SetActionHandler(bool (*fn)(U64, U64, int, void *), void *ud) override
+  {
+    do_action = fn;
+    do_action_ud = ud;
+  }
+
   // ---- provider cache ------------------------------------------------------
   // Returns a borrowed pointer (the map owns one reference). Providers persist
   // for the life of the bridge so UIA client references stay valid across the
