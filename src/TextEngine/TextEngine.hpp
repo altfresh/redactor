@@ -133,6 +133,11 @@ struct TextViewInfo
   std::string_view ghost_text = "";
   BufferCurs       ghost_cursor = {0, 0};
 
+  // IME preedit (composition) text, shown at the caret while composing before it
+  // commits. Empty when not composing.
+  std::string_view preedit_text = "";
+  BufferCurs       preedit_cursor = {0, 0};
+
   // Bracket Matching Highlight
   std::optional<BufferCurs> matching_bracket_a = std::nullopt;
   std::optional<BufferCurs> matching_bracket_b = std::nullopt;

@@ -331,6 +331,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .compact_hunk_controls = (bool)editor.merge_view,
     .ghost_text = editor.ghost.text,
     .ghost_cursor = editor.ghost.cursor,
+    .preedit_text = editor.ime_preedit,
+    .preedit_cursor = editor.cursor_a,
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = editor.GetDiagnostics(),
@@ -1705,11 +1707,19 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       }
     }
     break;
+  case SDL_EVENT_TEXT_EDITING:
+    // IME composition update: show the composing text at the caret (not yet in
+    // the buffer). It commits as SDL_EVENT_TEXT_INPUT; an empty string clears it.
+    if (!is_focused)
+      return false;
+    this->ime_preedit = event.edit.text ? event.edit.text : "";
+    return true;
   case SDL_EVENT_TEXT_INPUT:
     if (!is_focused)
       return false;
     if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
       return false;
+    this->ime_preedit.clear();  // composition committed
 
     if (this->auto_close_pairs && strlen(event.text.text) == 1) {
       char ch = event.text.text[0];

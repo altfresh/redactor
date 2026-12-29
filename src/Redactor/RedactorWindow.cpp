@@ -437,6 +437,11 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
       break;
     }
   }
+  // Snapshot every tooltip (keyed by element hash) as accessible-name hints for
+  // icon-only buttons, before the per-frame registry is cleared.
+  window.a11y_tooltips.clear();
+  for (auto &reg : s_tooltip_regs)
+    if (reg.text) window.a11y_tooltips[reg.hash] = reg.text;
   s_tooltip_regs.clear();
 
   if (!tip_text) {
@@ -656,6 +661,18 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult &layout_result = window.layout_result;
   Layout(&ui_result, &window.focus, window.scale, &layout_result);
+
+  // Build this frame's accessibility tree from the layout and sync it to any
+  // screen reader. Cheap and safe when no assistive tech is listening.
+  if (window.a11y.Running()) {
+    Editor *a11y_ed = window.GetEditor();
+    std::string a11y_title =
+        (a11y_ed && a11y_ed->file_target.is_file && !a11y_ed->file_target.filename.empty())
+            ? a11y_ed->file_target.filename + " — Redactor"
+            : std::string("Redactor");
+    window.a11y.Update(layout_result, window.focus, a11y_ed, a11y_title.c_str(),
+                       &window.a11y_tooltips);
+  }
 
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
@@ -1015,6 +1032,8 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   SDL_SetRenderDrawBlendMode(this->sdl_renderer, SDL_BLENDMODE_BLEND);
   SDL_StartTextInput(this->sdl_window);
   SDL_SetWindowMinimumSize(this->sdl_window, 400, 200);
+  // Bring up the screen-reader bridge. Inert if no assistive tech is present.
+  this->a11y.Init("Redactor");
 
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
@@ -1421,6 +1440,16 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   this->focus.Clear();
 
+  // Apply a screen-reader "activate" as a synthetic click this frame, so the AT
+  // runs the same path a mouse click would. A real click this frame wins.
+  if (this->focus.clicked_element_hash == 0) {
+    U64 a11y_activate = 0;
+    if (this->a11y.TakeActivation(&a11y_activate)) {
+      this->focus.clicked_element_hash = a11y_activate;
+      this->focus.pressed_element_hash = a11y_activate;
+    }
+  }
+
   UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale, &this->ui_arena);
     ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
@@ -1516,6 +1545,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   this->focus.clicked_element_hash = 0;
   RenderFrame(*this, ui);
+
+  // Service pending screen-reader queries for this frame.
+  this->a11y.Pump();
 
   if (this->app->quit) {
     this->app->quit = false;

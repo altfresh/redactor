@@ -133,6 +133,20 @@ struct TestApp
     this->Frames(1);
   }
 
+  // An IME composition update (preedit), as one text-editing event, then a
+  // frame. An empty string ends the composition, as SDL delivers it.
+  void Compose(const std::string &text)
+  {
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_EDITING;
+    e.edit.windowID = this->WindowID();
+    e.edit.text = text.c_str();
+    e.edit.start = 0;
+    e.edit.length = (Sint32)text.size();
+    this->Send(e);
+    this->Frames(1);
+  }
+
   // A left click at window coordinates (`clicks` 2 for a double click), then
   // a frame. The pointer moves there a frame before, as a real one would: what
   // it's over is worked out while drawing.

@@ -1543,6 +1543,21 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
                     {cur_r.x + cur_r.w, cur_r.y, ghost_size.x, cur_r.h}, 0.0, 0.5);
   }
 
+  // Render IME preedit (composition) text at the caret, underlined, with a
+  // backing box so it stays legible over any following text. Not in the buffer:
+  // it commits via SDL_EVENT_TEXT_INPUT.
+  if (!this->preedit_text.empty()) {
+    Rect cur_r = CursorRect(res, this->preedit_cursor);
+    std::string comp(this->preedit_text);
+    Vector2f comp_size = GetTextSize(res, this->font_id, comp);
+    Rect box = {cur_r.x, cur_r.y, comp_size.x, cur_r.h};
+    gfx.AddRect(Th(0x2A3342FF), box);
+    DrawTextAligned(gfx, res, this->font_id, comp.c_str(), Th(0xEAEFF5FF),
+                    box, 0.0, 0.5);
+    // Underline to mark it as composing (the IME convention).
+    gfx.AddRect(Th(0x6AA6FFFF), {box.x, box.y + box.h - 2.0f, box.w, 2.0f});
+  }
+
   DrawReviewControls(*this, gfx, res, draw_info);
 
   // -- Scrollbars --

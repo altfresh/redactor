@@ -58,7 +58,8 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
     }
   } else if (event.type == SDL_EVENT_KEY_DOWN ||
              event.type == SDL_EVENT_KEY_UP ||
-             event.type == SDL_EVENT_TEXT_INPUT) {
+             event.type == SDL_EVENT_TEXT_INPUT ||
+             event.type == SDL_EVENT_TEXT_EDITING) {
     // Plugins' events.on_key listeners see each key press first; they never consume it.
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
       ScriptHost::DispatchKeyEvent(KeyChordName(event.key));
@@ -69,6 +70,8 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
       window = this->GetWindowByID(event.key.windowID);
     } else if (event.type == SDL_EVENT_TEXT_INPUT && event.text.windowID != 0) {
       window = this->GetWindowByID(event.text.windowID);
+    } else if (event.type == SDL_EVENT_TEXT_EDITING && event.edit.windowID != 0) {
+      window = this->GetWindowByID(event.edit.windowID);
     }
     if (!window) {
       SDL_Window *focused = SDL_GetKeyboardFocus();
