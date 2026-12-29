@@ -299,12 +299,14 @@ void LspService::SetRemoteClient(RemoteClient *client)
   this->remote_client = client;
 }
 
-auto LspService::Update() -> void
+auto LspService::Update() -> bool
 {
+  bool did_work = false;
   for (auto &pair : _clients) {
-    pair.second->Update();
+    if (pair.second->Update()) did_work = true;
     this->_Revive(pair.first, *pair.second, false);
   }
+  return did_work;
 }
 
 auto LspService::_Now() const -> U64

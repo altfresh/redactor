@@ -1931,14 +1931,19 @@ static void _FailRequests(LspClient &client)
   }
 }
 
-auto LspClient::Update() -> void
+auto LspClient::Update() -> bool
 {
   // Checked before reading: the I/O thread passes on all the server wrote
   // before it marks it exited, so the loop below sees its last answers.
   bool just_exited = this->state != LspState::EXITED && this->json_rpc.HasExited();
+  // Whether anything that can change the UI happened this tick (a message was
+  // processed — diagnostics, a completion/hover result, etc. — or the server
+  // exited). Lets the loop repaint under render-on-demand.
+  bool did_work = just_exited;
 
   JsonRpcMsg rpc_msg;
   while (this->json_rpc.Recv(rpc_msg)) {
+    did_work = true;
     _LSPAt().Info("LSP: Received RPC message: %s", rpc_msg.method.c_str());
 
 #if 0
@@ -1999,6 +2004,7 @@ auto LspClient::Update() -> void
   if (this->state == LspState::EXITED) {
     _FailRequests(*this);
   }
+  return did_work;
 }
 
 LspClient::~LspClient()

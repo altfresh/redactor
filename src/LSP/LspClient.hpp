@@ -430,7 +430,8 @@ struct LspClient
 
   // Handles what the server sent. Notices when it has exited: the client
   // turns EXITED and fails its pending requests, then and from then on.
-  auto Update() -> void;
+  // Returns whether anything that can change the UI happened this tick.
+  auto Update() -> bool;
 
   auto SendOpenFile(const LspClientMsgFile &msg) -> void;
   auto SendEditFile(const LspClientMsgEdit &msg) -> void;

@@ -103,12 +103,15 @@ REDACTOR_EINK=1 ./build/redactor                      # same, via env
 
 ## What's left to reach the bar (the real job)
 
-1. **Close the async-repaint gaps.** LSP diagnostics and DAP state are applied by
-   `LspService::Update()` / `DapService::Update()` directly (not via `main_inbox`),
-   so a result landing *outside* the settle window after you've gone idle may not
-   paint until the next event. Fix: have each async producer call `RequestFrame()`
-   (or return a "changed" signal the loop forwards). Well-scoped, one hook per
-   producer.
+1. **Async-repaint gaps — done.** `LspService::Update()` and `DapService::Update()`
+   now return whether they applied a UI-visible change this tick (a published
+   diagnostic / completion / hover result; a debugger stop, step or watch value),
+   threaded up from `LspClient::Update()` / `DapClient::Update()` and the remote
+   DAP reply drain. `PumpServices` calls `RequestFrame()` when either reports work,
+   so a result landing after the editor has gone idle still repaints. The DAP
+   remote State poll fires every tick, so it counts as work only when the stopped
+   state actually moves — otherwise render-on-demand could never idle during a
+   remote debug session. Covered by `test_app_lsp_update_signals_work`.
 2. **E-ink display profile** — `--eink` landed: paper theme, snap scrolling,
    no blink, and **grayscale syntax by darkness** (comments lightest/receding,
    code darkest, strings/numbers/punctuation distinct mids — see the gray palette

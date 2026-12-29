@@ -259,9 +259,13 @@ void RedactorApp::PumpServices()
     this->ext_host.PumpPanelEvents(window);
   }
   // Their answers only update state (the debugger's, an editor's lsp_*
-  // fields); each window acts on what is its own in its Frame.
-  this->dap.Update();
-  if (this->lsp_service) this->lsp_service->Update();
+  // fields); each window acts on what is its own in its Frame. When either
+  // applied a UI-visible change, wake the renderer so render-on-demand repaints
+  // even if the change lands after the input that triggered it (e.g. a slow
+  // diagnostic arriving once the editor has gone idle).
+  bool work = this->dap.Update();
+  if (this->lsp_service && this->lsp_service->Update()) work = true;
+  if (work) this->RequestFrame();
   this->editor_controller.SaveTableSettings();
 }
 

@@ -53,6 +53,43 @@ void _At(Editor *editor, int line, int column)
 
 } // namespace
 
+// Render-on-demand relies on LspService::Update() reporting when it applied an
+// async change (a published diagnostic), so the loop repaints even after the
+// editor has gone idle. This checks that signal end to end against the fake
+// server: it reports work when the diagnostic lands, and idles once drained.
+void test_app_lsp_update_signals_work()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake", {"--render-on-demand"});
+  Editor *editor = _Open(t);  // first diagnostic delivered and drained
+  assert(editor->GetDiagnostics()->size() == 1);
+
+  // Trigger a fresh diagnostic with an edit (one frame sends didChange), then
+  // drain directly — not via Iterate — so we can read the return value as the
+  // asynchronous diagnostic lands. A reply can't arrive within that single
+  // frame (it is a server round trip), so the direct loop is what catches it.
+  _At(editor, 0, 0);
+  t.Type("TODO ");
+  bool saw_work = false;
+  for (int i = 0; i < 600 && !saw_work; i++) {
+    if (t.app->lsp_service->Update()) saw_work = true;
+    else SDL_Delay(5);
+  }
+  assert(saw_work);  // Update() reported work — this is what wakes the renderer
+  assert(editor->GetDiagnostics()->size() == 2);
+
+  // Once fully drained it returns to idle — no spurious wakes while nothing
+  // changes (so an idle e-ink panel can stay quiet with a server attached).
+  bool idle = false;
+  for (int tries = 0; tries < 40 && !idle; tries++) {
+    bool any = false;
+    for (int i = 0; i < 15; i++) { if (t.app->lsp_service->Update()) any = true; SDL_Delay(2); }
+    idle = !any;
+  }
+  assert(idle);
+}
+REGISTER_TEST(test_app_lsp_update_signals_work);
+
 // A diagnostic per TODO comes in on open, and follows the text as it changes.
 void test_app_lsp_diagnostics()
 {
