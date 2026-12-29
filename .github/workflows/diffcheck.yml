@@ -5,12 +5,10 @@ name: Differential review
 # real behaviour difference with a replayable input — folding away everything it
 # can prove unchanged. It posts the folded summary as a PR comment.
 #
-# Costs runner minutes, so like the other workflows it is manual-only while the
-# repo is private. Make the repo public (free minutes) and uncomment the
-# `pull_request` trigger below to run it automatically on every PR. Until then,
-# start a run with `gh workflow run diffcheck.yml --ref <branch>`.
+# Runs automatically on every pull request (free on a public repo), and can
+# also be started by hand with `gh workflow run diffcheck.yml --ref <branch>`.
 on:
-  # pull_request:
+  pull_request:
   workflow_dispatch:
 
 permissions:
