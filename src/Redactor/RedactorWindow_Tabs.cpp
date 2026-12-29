@@ -70,12 +70,30 @@ static int DetachTab(RedactorWindow &window, uint64_t leaf_id, size_t position)
   return editor_index;
 }
 
+// Whether a window has nothing left worth keeping it open for: no tab, and
+// no terminal anyone typed into (each window starts with one of its own,
+// which is untouched until then) or that belongs to a remote session.
+static bool WindowIsEmpty(RedactorWindow &window)
+{
+  for (DockNode *leaf : window.dock.GetAllLeaves()) {
+    if (!leaf->tabs.empty()) return false;
+  }
+  for (const Box<TerminalUI> &term : window.terminals) {
+    if (term->is_process_exited) continue;
+    if (term->has_input || !term->remote_session_id.empty()) return false;
+  }
+  return true;
+}
+
 bool MoveTabToWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, RedactorWindow &to)
 {
   if (&from == &to) return false;
   int editor_index = DetachTab(from, leaf_id, position);
   if (editor_index < 0) return false;
   EnsureEditorInTabs(to, editor_index);
+  // Its last tab gone to another window, the window it left would sit there
+  // empty: it closes (it has no tab, so nothing unsaved to ask about).
+  if (WindowIsEmpty(from)) from.pending_close = true;
   return true;
 }
 

@@ -53,8 +53,11 @@ void test_app_window_commands_move_tab_to_next_window()
   assert(second.GetEditor());
   assert(!first.GetEditor());
 
-  // The first window has no tab now.
-  assert(!_RunOn(t, first, "workbench.action.moveTabToNextWindow"));
+  // That was the first window's only tab: it closes.
+  assert(first.pending_close);
+  RedactorWindow *kept = &second;
+  t.Frames(2);
+  assert(t.app->windows.size() == 1 && t.app->windows[0].get() == kept);
 }
 REGISTER_TEST(test_app_window_commands_move_tab_to_next_window);
 
@@ -143,14 +146,42 @@ void test_app_tab_drop_on_other_window_moves_tab()
   assert(second->dock.GetActiveLeaf()->tabs.size() == before + 1);
   assert(second->dock.GetActiveLeaf()->editor_index == moved);
 
-  // A window's only tab can go to another window too; the first is left empty.
+  // A window's only tab can go to another window too; the window it leaves
+  // empty closes.
   assert(DropTabOutsideWindow(first, leaf->id, 0, x, y));
+  assert(first.pending_close);
   t.Frames(2);
-  assert(t.app->windows.size() == 2);
-  assert(!first.GetEditor());
+  assert(t.app->windows.size() == 1 && t.app->windows[0].get() == second);
   assert(second->dock.GetActiveLeaf()->tabs.size() == before + 2);
 }
 REGISTER_TEST(test_app_tab_drop_on_other_window_moves_tab);
+
+// ...but not when someone typed into a terminal of that window: its shell
+// would go with it.
+void test_app_tab_drop_last_tab_keeps_window_with_used_terminal()
+{
+  TestApp t({{"a.txt", "a\n"}}, "a.txt");
+  RedactorWindow &first = t.Window();
+  assert(t.FramesUntil([&] { return first.GetEditor() != nullptr; }));
+  SDL_SetWindowPosition(first.sdl_window, 100, 100);
+  int first_w = 0, first_h = 0;
+  SDL_GetWindowSize(first.sdl_window, &first_w, &first_h);
+  RedactorWindow *second = t.app->CreateWindow("second", 400, 300);
+  SDL_SetWindowPosition(second->sdl_window, 100 + first_w + 200, 100);
+  t.Frames(2);
+  if (first.terminals.empty()) first.CreateTerminal();
+  first.terminals[0]->has_input = true;
+  DockNode *leaf = first.dock.GetActiveLeaf();
+  assert(leaf && leaf->tabs.size() == 1);
+
+  float x, y;
+  _Middle(*second, &x, &y);
+  assert(DropTabOutsideWindow(first, leaf->id, 0, x, y));
+  t.Frames(2);
+  assert(!first.pending_close && t.app->windows.size() == 2);
+  assert(!first.GetEditor());
+}
+REGISTER_TEST(test_app_tab_drop_last_tab_keeps_window_with_used_terminal);
 
 // Let go over its own window, or the window's only tab let go on the desktop:
 // nothing moves.

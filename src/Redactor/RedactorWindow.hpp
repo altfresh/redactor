@@ -686,8 +686,9 @@ void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uin
 
 // Moving a tab between windows: the Move Tab to New/Next Window commands and
 // dragging a tab out of its window. The tab is the one at `position` in leaf
-// `leaf_id` of `from`; a split pane it leaves empty closes, and the window's
-// last tab leaves it empty (the window stays open).
+// `leaf_id` of `from`; a split pane it leaves empty closes. MoveTabToWindow
+// closes `from` too when that was its last tab and no terminal in it has
+// been typed into; MoveTabToNewWindow leaves it open and empty.
 bool MoveTabToWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, RedactorWindow &to);
 // The new window is `from`'s size, its top-left at (x, y) in screen coordinates.
 RedactorWindow *MoveTabToNewWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, int x, int y);
