@@ -6,6 +6,7 @@
 #include "SDL3/SDL_timer.h"
 #include <utility>
 #include <algorithm>
+#include <cstdlib>
 
 void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 {
@@ -109,6 +110,106 @@ void RedactorWindow::OpenSymbolPicker(bool workspace)
     lsp->SendReqDocumentSymbol({.text_document_uri = picker.source_path}, &picker, SymbolPickerOnResult(*this));
   }
   picker.loading = true;
+}
+
+void RedactorWindow::OpenDiagnosticsPicker()
+{
+  // Gather every diagnostic from every open file; show errors first, then by
+  // file and position. The target (path + position) travels in the item id as
+  // an index into a vector captured by on_select.
+  struct Row { int severity; std::string path; UZ line, col; std::string msg, source, code; };
+  std::vector<Row> rows;
+  if (this->app) {
+    for (auto &ebox : this->app->editor_controller.editors) {
+      Editor *ed = ebox.get();
+      if (!ed || !ed->file_target.is_file) continue;
+      const std::vector<LspDiagnostic> *diags = ed->GetDiagnostics();
+      if (!diags) continue;
+      for (const LspDiagnostic &d : *diags)
+        rows.push_back({d.severity, ed->file_target.filename, d.line_start, d.col_start,
+                        d.msg, d.source, d.code});
+    }
+  }
+  std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+    if (a.severity != b.severity) return a.severity < b.severity;  // 1=Error first
+    if (a.path != b.path) return a.path < b.path;
+    if (a.line != b.line) return a.line < b.line;
+    return a.col < b.col;
+  });
+
+  auto sev_word = [](int s) -> const char * {
+    switch (s) { case 1: return "Error"; case 2: return "Warning"; case 3: return "Info"; default: return "Hint"; }
+  };
+  auto base_name = [](const std::string &p) -> std::string {
+    std::string::size_type pos = p.find_last_of("/\\");
+    return pos == std::string::npos ? p : p.substr(pos + 1);
+  };
+
+  struct DiagTarget { std::string path; I32 line, col; };
+  std::vector<DiagTarget> targets;
+  std::vector<RedactorWindow::PluginQuickPickItem> items;
+  targets.reserve(rows.size());
+  items.reserve(rows.size());
+  for (UZ i = 0; i < rows.size(); i++) {
+    const Row &r = rows[i];
+    std::string msg = r.msg;
+    if (std::string::size_type nl = msg.find('\n'); nl != std::string::npos) msg = msg.substr(0, nl);
+    std::string label = std::string("[") + sev_word(r.severity)[0] + "] " + msg;
+    std::string desc = base_name(r.path) + ":" + std::to_string(r.line + 1) + "  ·  " + sev_word(r.severity);
+    if (!r.source.empty()) {
+      desc += " (" + r.source;
+      if (!r.code.empty()) desc += ":" + r.code;
+      desc += ")";
+    }
+    items.push_back({std::to_string((int)i), std::move(label), std::move(desc)});
+    targets.push_back({r.path, (I32)r.line, (I32)r.col});
+  }
+
+  auto &picker = this->plugin_quick_pick;
+  // Cancel any in-flight quick pick (e.g. a plugin's) before taking it over.
+  if (picker.open && picker.on_select) {
+    auto cb = std::move(picker.on_select);
+    picker.on_select = nullptr;
+    cb(nullptr);
+  }
+  this->action_menu.open = false;
+  this->symbol_picker.open = false;
+  this->file_switcher.open = false;
+
+  picker.open = true;
+  picker.selected = 0;
+  picker.execute = false;
+  picker.hovered = false;
+  picker.search.buf.clear();
+  picker.search.cursor = 0;
+  picker.search.sel_start = (size_t)-1;
+  picker.search.focused = true;
+  picker.placeholder = rows.empty() ? "No problems in open files" : "Go to Problem...";
+  picker.items = std::move(items);
+  picker.item_count = (IZ)picker.items.size();
+  picker.on_select = [this, targets = std::move(targets)](const RedactorWindow::PluginQuickPickItem *item) {
+    if (!item) return;
+    int idx = std::atoi(item->id.c_str());
+    if (idx < 0 || idx >= (int)targets.size()) return;
+    const DiagTarget &t = targets[idx];
+    this->PushNavLocation();
+    Editor *ed = this->GetEditor();
+    if (!ed || !ed->IsFile(t.path)) {
+      TryOpenFile(*this, t.path);
+      ed = this->GetEditor();
+    }
+    if (!ed) return;
+    I32 line = t.line;
+    I32 last_line = (I32)ed->buffer.lines.size() - 1;
+    if (line > last_line) line = last_line;
+    if (line < 0) line = 0;
+    I32 col = t.col;
+    I32 line_len = (I32)ed->buffer.lines[line].data.size();
+    if (col > line_len) col = line_len;
+    if (col < 0) col = 0;
+    ed->cursor_a = ed->cursor_b = {line, col};
+    ed->CenterScrollToCursor();
+  };
 }
 
 // Called each frame after the LSP service has pumped its messages: for

@@ -586,6 +586,9 @@ struct RedactorWindow
   void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
   void ApplyCodeAction(const LspCodeAction &action);
   void OpenSymbolPicker(bool workspace);
+  // Quick-pick listing every diagnostic across open files (errors first),
+  // filterable, that jumps to the chosen one. Reuses the generic quick-pick.
+  void OpenDiagnosticsPicker();
   void OpenColorPicker();
   void UpdateSymbolPicker();
   void UpdateOutline();

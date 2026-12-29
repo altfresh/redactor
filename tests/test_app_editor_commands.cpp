@@ -688,3 +688,58 @@ void test_app_replace_all_is_one_undo_step()
   assert(TestApp::Text(*ed) == "x y x y x\n");
 }
 REGISTER_TEST(test_app_replace_all_is_one_undo_step);
+
+// The diagnostics quick-pick lists every diagnostic across open files, errors
+// first, and jumps to the chosen one (opening its file if needed).
+void test_app_diagnostics_quick_pick()
+{
+  TestApp t({{"a.txt", "a0\na1\na2\na3\na4\n"}, {"b.txt", "b0\nb1\nb2\nb3\nb4\n"}}, "a.txt");
+  _OpenText(t, "a0\na1\na2\na3\na4\n");
+  OpenFile(t.Window(), (t.workspace / "b.txt").string());
+  RedactorWindow &w = t.Window();
+  assert(t.FramesUntil([&] { Editor *e = w.GetEditor(); return e && e->IsFile((t.workspace / "b.txt").string()); }));
+
+  // Find both editors and give each a diagnostic (b warning, a error).
+  Editor *ea = nullptr, *eb = nullptr;
+  for (auto &box : t.app->editor_controller.editors) {
+    Editor *e = box.get();
+    if (!e || !e->file_target.is_file) continue;
+    if (e->file_target.filename.find("a.txt") != std::string::npos) ea = e;
+    if (e->file_target.filename.find("b.txt") != std::string::npos) eb = e;
+  }
+  assert(ea && eb);
+  LspDiagnostic err; err.line_start = 3; err.col_start = 1; err.severity = 1; err.msg = "the error";
+  LspDiagnostic warn; warn.line_start = 1; warn.col_start = 0; warn.severity = 2; warn.msg = "the warning";
+  ea->SetPluginDiagnostics({err});
+  eb->SetPluginDiagnostics({warn});
+
+  // Open the quick-pick: both diagnostics are listed, the error sorts first.
+  assert(t.Command("workbench.actions.view.problems"));
+  assert(w.plugin_quick_pick.open);
+  assert(w.plugin_quick_pick.items.size() == 2);
+  assert(w.plugin_quick_pick.items[0].label.rfind("[E]", 0) == 0);
+  assert(w.plugin_quick_pick.items[1].label.rfind("[W]", 0) == 0);
+  assert(w.plugin_quick_pick.items[0].description.find("a.txt:4") != std::string::npos);  // 1-based line
+
+  // Pick the error (row 0): it jumps to a.txt line 3, and the picker closes.
+  w.plugin_quick_pick.selected = 0;
+  w.plugin_quick_pick.execute = true;
+  t.Frames(2);
+  assert(!w.plugin_quick_pick.open);
+  Editor *active = t.ActiveEditor();
+  assert(active && active->file_target.filename.find("a.txt") != std::string::npos);
+  assert(active->cursor_a.line == 3 && active->cursor_a.column == 1);
+}
+REGISTER_TEST(test_app_diagnostics_quick_pick);
+
+// With nothing wrong, the quick-pick still opens but lists nothing.
+void test_app_diagnostics_quick_pick_empty()
+{
+  TestApp t({{"a.txt", "clean\n"}}, "a.txt");
+  _OpenText(t, "clean\n");
+  RedactorWindow &w = t.Window();
+  assert(t.Command("workbench.actions.view.problems"));
+  assert(w.plugin_quick_pick.open);
+  assert(w.plugin_quick_pick.items.empty());
+}
+REGISTER_TEST(test_app_diagnostics_quick_pick_empty);

@@ -211,6 +211,18 @@ void RegisterEditorCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "workbench.actions.view.problems",
+    .title = "Go to Problem in Open Files...",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+Shift+M",
+    .execute = [](CommandContext &ctx) {
+      if (!ctx.window) return false;
+      ctx.window->OpenDiagnosticsPicker();
+      return true;
+    },
+  });
+
+  reg.Register({
     .id = "editor.action.marker.next",
     .title = "Go to Next Problem (Error, Warning)",
     .category = "LSP",
