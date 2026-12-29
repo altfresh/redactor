@@ -336,6 +336,9 @@ auto BuildDefaultMenuBar(const CommandRegistry &commands, const Keymap &keys,
     go_sec.items.push_back(item("Go to Type Definition", "editor.action.goToTypeDefinition"));
     go_sec.items.push_back(item("Find All References", "editor.action.findReferences"));
     go_sec.items.push_back(DropdownItem::Separator());
+    go_sec.items.push_back(item("Next Problem", "editor.action.marker.next"));
+    go_sec.items.push_back(item("Previous Problem", "editor.action.marker.prev"));
+    go_sec.items.push_back(DropdownItem::Separator());
     go_sec.items.push_back(item("Next Change", "merge.nextConflict"));
     go_sec.items.push_back(item("Previous Change", "merge.previousConflict"));
     go_sec.items.push_back(DropdownItem::Separator());

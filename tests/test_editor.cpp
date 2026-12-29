@@ -860,6 +860,61 @@ void test_editor_revert_git_hunk_gutter_click()
 }
 REGISTER_TEST(test_editor_revert_git_hunk_gutter_click);
 
+// Go to Next/Previous Problem: the cursor steps through this file's diagnostics
+// in order, wraps at the ends, and can be filtered to errors only.
+void test_editor_jump_to_diagnostic()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.SetRect({0, 0, 800, 600});
+  ed.buffer.Insert({0, 0}, "l0\nl1\nl2\nl3\nl4\nl5\n");
+
+  // Empty: nothing to jump to.
+  assert(!ed.HasDiagnostics());
+  assert(!ed.JumpToDiagnostic(true));
+
+  auto diag = [](UZ line, UZ col, int sev) {
+    LspDiagnostic d; d.line_start = line; d.col_start = col; d.severity = sev; return d;
+  };
+  // Out of document order on purpose; severities: 2=warning, 1=error.
+  ed.SetPluginDiagnostics({
+    diag(5, 0, 2),  // warning
+    diag(1, 2, 1),  // error
+    diag(3, 0, 2),  // warning
+  });
+
+  assert(ed.HasDiagnostics());
+  assert(ed.HasDiagnostics(1));  // there is an error
+
+  // Forward from the top walks 1 -> 3 -> 5 -> wrap to 1.
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 1 && ed.cursor_a.column == 2);
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 3);
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 5);
+  assert(ed.JumpToDiagnostic(true) && ed.cursor_a.line == 1);  // wrapped
+
+  // Backward from line 1 wraps to the last one (line 5).
+  assert(ed.JumpToDiagnostic(false) && ed.cursor_a.line == 5);
+  assert(ed.JumpToDiagnostic(false) && ed.cursor_a.line == 3);
+
+  // Errors only (min_severity 1): just line 1, both directions wrap to it.
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  assert(ed.JumpToDiagnostic(true, 1) && ed.cursor_a.line == 1);
+  assert(ed.JumpToDiagnostic(true, 1) && ed.cursor_a.line == 1);   // only one, wraps to itself
+  assert(ed.JumpToDiagnostic(false, 1) && ed.cursor_a.line == 1);
+
+  // A stale diagnostic past EOF is clamped into the buffer, not a crash.
+  ed.SetPluginDiagnostics({ diag(999, 999, 1) });
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  assert(ed.JumpToDiagnostic(true));
+  assert(ed.cursor_a.line == (I32)ed.buffer.lines.size() - 1);
+  assert(ed.cursor_a.column <= (I32)ed.buffer.lines[ed.cursor_a.line].data.size());
+}
+REGISTER_TEST(test_editor_jump_to_diagnostic);
+
 void test_image_view_lifecycle_and_events()
 {
   LspService lsp({});

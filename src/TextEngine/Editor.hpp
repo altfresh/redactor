@@ -642,6 +642,13 @@ struct Editor
   void SetPluginDiagnostics(std::vector<LspDiagnostic> diags);
   void ClearPluginDiagnostics();
   const std::vector<LspDiagnostic>* GetDiagnostics() const;
+  // Move the cursor to the next/previous diagnostic in this file (wrapping),
+  // optionally restricting to errors. Returns false if there is nothing to go
+  // to. With min_severity set, only diagnostics at least that severe count
+  // (LSP severity: 1=Error, 2=Warning, 3=Info, 4=Hint).
+  bool JumpToDiagnostic(bool forward, int min_severity = 4);
+  // True when there is at least one diagnostic (optionally, error) to jump to.
+  bool HasDiagnostics(int min_severity = 4) const;
 
   // Decorations (plugin/ext-provided)
   std::vector<Decoration> plugin_decorations;

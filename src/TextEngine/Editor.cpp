@@ -3964,6 +3964,68 @@ const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
   return nullptr;
 }
 
+bool Editor::HasDiagnostics(int min_severity) const
+{
+  const std::vector<LspDiagnostic> *diags = GetDiagnostics();
+  if (!diags) return false;
+  for (const LspDiagnostic &d : *diags)
+    if (d.severity <= min_severity) return true;
+  return false;
+}
+
+bool Editor::JumpToDiagnostic(bool forward, int min_severity)
+{
+  const std::vector<LspDiagnostic> *diags = GetDiagnostics();
+  if (!diags || diags->empty() || buffer.lines.empty()) return false;
+
+  // Compare diagnostics by their start position, (line, col) lexicographically.
+  auto before = [](UZ la, UZ ca, UZ lb, UZ cb) {
+    return la < lb || (la == lb && ca < cb);
+  };
+
+  UZ cur_line = (UZ)std::max(0, cursor_a.line);
+  UZ cur_col = (UZ)std::max(0, cursor_a.column);
+
+  bool have_target = false, have_extreme = false;
+  UZ tgt_l = 0, tgt_c = 0;     // nearest in the search direction
+  UZ ext_l = 0, ext_c = 0;     // wrap target (first/last overall)
+
+  for (const LspDiagnostic &d : *diags) {
+    if (d.severity > min_severity) continue;
+    UZ dl = d.line_start, dc = d.col_start;
+
+    // Track the wrap target: the smallest (forward) or largest (backward).
+    if (!have_extreme
+        || (forward ? before(dl, dc, ext_l, ext_c) : before(ext_l, ext_c, dl, dc))) {
+      ext_l = dl; ext_c = dc; have_extreme = true;
+    }
+
+    // Track the nearest one strictly past the cursor in the search direction.
+    bool past = forward ? before(cur_line, cur_col, dl, dc)
+                        : before(dl, dc, cur_line, cur_col);
+    if (!past) continue;
+    if (!have_target
+        || (forward ? before(dl, dc, tgt_l, tgt_c) : before(tgt_l, tgt_c, dl, dc))) {
+      tgt_l = dl; tgt_c = dc; have_target = true;
+    }
+  }
+
+  if (!have_extreme) return false;  // nothing matched the severity filter
+  UZ go_l = have_target ? tgt_l : ext_l;  // wrap when there is none past the cursor
+  UZ go_c = have_target ? tgt_c : ext_c;
+
+  // Clamp to the live buffer: a diagnostic can lag an edit and point past EOF.
+  I32 line = std::min((I32)go_l, (I32)buffer.lines.size() - 1);
+  if (line < 0) line = 0;
+  I32 col = std::min((I32)go_c, (I32)buffer.lines[line].data.size());
+  if (col < 0) col = 0;
+
+  this->cursor_a = this->cursor_b = {line, col};
+  this->extra_cursors.clear();
+  _EdFocusCursor(*this);
+  return true;
+}
+
 void Editor::SetPluginDecorations(std::vector<Decoration> decs)
 {
   this->plugin_decorations = std::move(decs);

@@ -211,6 +211,37 @@ void RegisterEditorCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "editor.action.marker.next",
+    .title = "Go to Next Problem (Error, Warning)",
+    .category = "LSP",
+    .default_shortcut = "F8",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.Editor()) return ed->JumpToDiagnostic(true);
+      return false;
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *ed = ctx.Editor();
+      return ed && ed->HasDiagnostics();
+    },
+    .when = _EditorHasKeys,
+  });
+  reg.Register({
+    .id = "editor.action.marker.prev",
+    .title = "Go to Previous Problem (Error, Warning)",
+    .category = "LSP",
+    .default_shortcut = "Shift+F8",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.Editor()) return ed->JumpToDiagnostic(false);
+      return false;
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *ed = ctx.Editor();
+      return ed && ed->HasDiagnostics();
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
     .id = "editor.action.goToDefinition",
     .title = "Go to Definition",
     .category = "LSP",
