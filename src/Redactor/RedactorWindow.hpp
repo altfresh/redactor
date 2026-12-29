@@ -44,6 +44,7 @@
 #include "Basics/Box.hpp"
 #include <span>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -246,6 +247,28 @@ struct RedactorWindow
     TextInput filter;
     std::unordered_set<std::string> collapsed;
   } outline;
+
+  // Results of Find All References (textDocument/references), shown in the
+  // References sidebar panel. Kept separate from the text-search view so a
+  // reference search never clobbers the user's search results.
+  struct ReferenceHit {
+    std::string path;   // file path (normalized)
+    int line = 0;       // 1-based
+    int column = 0;     // 0-based
+    int length = 0;     // length to highlight in the snippet (0 = none)
+    std::string text;   // the matched line's text
+  };
+  struct ReferencesView {
+    std::string symbol;                  // the symbol searched, for the header
+    std::vector<ReferenceHit> hits;      // sorted by path, then line, then column
+    int selected = -1;                   // index into hits
+    std::set<std::string> collapsed;     // file paths whose group is collapsed
+    std::optional<ReferenceHit> pending_jump;  // applied at a safe point, not mid-draw
+  } references_view;
+  // Populate and open the References panel (sorts hits, shows the sidebar).
+  void ShowReferences(const std::string &symbol, std::vector<ReferenceHit> hits);
+  // Apply a queued references jump (open the file, move the cursor).
+  void UpdateReferencesView();
 
   // Debounce for the quick-fix lightbulb: when the cursor settles on a line that
   // carries a diagnostic, code actions for it are fetched once, and the bulb

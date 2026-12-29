@@ -335,6 +335,48 @@ void RedactorWindow::UpdateOutline()
   }
 }
 
+void RedactorWindow::ShowReferences(const std::string &symbol, std::vector<RedactorWindow::ReferenceHit> hits)
+{
+  std::sort(hits.begin(), hits.end(), [](const ReferenceHit &a, const ReferenceHit &b) {
+    if (a.path != b.path) return a.path < b.path;
+    if (a.line != b.line) return a.line < b.line;
+    return a.column < b.column;
+  });
+  this->references_view.symbol = symbol;
+  this->references_view.hits = std::move(hits);
+  this->references_view.selected = this->references_view.hits.empty() ? -1 : 0;
+  this->references_view.collapsed.clear();
+  this->references_view.pending_jump.reset();
+  this->sidebar_view = SidebarViewKind::REFERENCES;
+  this->layout.show_sidebar = true;
+  this->layout.show_sidebar_panel = true;
+}
+
+void RedactorWindow::UpdateReferencesView()
+{
+  if (!this->references_view.pending_jump) return;
+  ReferenceHit hit = std::move(*this->references_view.pending_jump);
+  this->references_view.pending_jump.reset();
+  this->PushNavLocation();
+  Editor *ed = this->GetEditor();
+  if (!ed || !ed->IsFile(hit.path)) {
+    TryOpenFile(*this, hit.path);
+    ed = this->GetEditor();
+  }
+  if (!ed) return;
+  int line = hit.line - 1;  // hits are 1-based
+  int last_line = (int)ed->buffer.lines.size() - 1;
+  if (line > last_line) line = last_line;
+  if (line < 0) line = 0;
+  int col = hit.column;
+  int line_len = (int)ed->buffer.lines[line].data.size();
+  if (col > line_len) col = line_len;
+  if (col < 0) col = 0;
+  ed->cursor_a = {line, col};
+  ed->cursor_b = (hit.length > 0) ? BufferCurs{line, std::min(col + hit.length, line_len)} : ed->cursor_a;
+  ed->CenterScrollToCursor();
+}
+
 void RedactorWindow::UpdateCodeActionLightbulb()
 {
   Editor *ed = this->GetEditor();

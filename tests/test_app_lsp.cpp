@@ -402,3 +402,38 @@ void test_app_lsp_code_action_lightbulb()
   assert(t.FramesUntil([&] { return !editor->HasCodeActionLightbulb(); }, 1000));
 }
 REGISTER_TEST(test_app_lsp_code_action_lightbulb);
+
+// Find All References fills its own panel (grouped, with the symbol and counts),
+// jumps on demand, and does not clobber the text-search view.
+void test_app_lsp_references_panel()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  // A text search is in place; references must not overwrite it.
+  w.search_view.query_input.buf = "mysearch";
+  w.search_view.results.push_back(SearchResult{"x", 1, 0, "a line"});
+
+  // Cursor on "total" (line 1, col 4) -> two references (lines 1 and 2).
+  _At(editor, 1, 4);
+  assert(t.Command("editor.action.findReferences"));
+  assert(t.FramesUntil([&] { return !w.references_view.hits.empty(); }, 3000));
+
+  assert(w.references_view.hits.size() == 2);
+  assert(w.references_view.symbol == "total");
+  assert(w.sidebar_view == SidebarViewKind::REFERENCES);
+  // Sorted by line (stored 1-based): file lines 2 and 3.
+  assert(w.references_view.hits[0].line == 2 && w.references_view.hits[1].line == 3);
+  assert(w.references_view.hits[0].length == 5);  // len("total"), for the highlight
+
+  // The text search is untouched.
+  assert(w.search_view.query_input.buf == "mysearch" && w.search_view.results.size() == 1);
+
+  // Jumping to the second hit moves the cursor to that reference.
+  w.references_view.pending_jump = w.references_view.hits[1];
+  t.Frames(2);
+  assert(t.ActiveEditor()->cursor_a.line == 2);  // 0-based line of file line 3
+}
+REGISTER_TEST(test_app_lsp_references_panel);

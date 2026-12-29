@@ -323,6 +323,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           case SidebarViewKind::OUTLINE:
             ui.MediaText("font.ui", "Outline", header_text_color);
             break;
+          case SidebarViewKind::REFERENCES:
+            ui.MediaText("font.ui", "References", header_text_color);
+            break;
           case SidebarViewKind::GIT: // resolved to the Git panel above
             break;
           case SidebarViewKind::DOCTOR:
@@ -1134,6 +1137,10 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     PutOutlineView(window, ui);
     break;
   }
+  case SidebarViewKind::REFERENCES: {
+    PutReferencesView(window, ui);
+    break;
+  }
   }
 }
 
@@ -1296,6 +1303,128 @@ void PutOutlineView(RedactorWindow &window, UiBuilder &ui)
 
     if (rendered_count == 0 && !filter_str.empty()) {
       ui.MediaText(sfont, "No matching symbols", 0x888888FF);
+    }
+
+  ui.End();
+}
+
+void PutReferencesView(RedactorWindow &window, UiBuilder &ui)
+{
+  F32 zoom = window.GetSidebarZoom(SidebarViewKind::REFERENCES);
+  const char *sfont = window.res.pack.GetFont("font.sidebar") ? "font.sidebar" : "font.ui";
+  const char *sfont_small = window.res.pack.GetFont("font.sidebar.small") ? "font.sidebar.small" : "font.ui.small";
+  auto &rv = window.references_view;
+
+  auto base_name = [](const std::string &p) -> std::string {
+    std::string::size_type pos = p.find_last_of("/\\");
+    return pos == std::string::npos ? p : p.substr(pos + 1);
+  };
+  std::string root = GetProjectRoot(window);
+  auto rel_dir = [&](const std::string &p) -> std::string {
+    std::string::size_type pos = p.find_last_of("/\\");
+    std::string dir = (pos == std::string::npos) ? "" : p.substr(0, pos);
+    if (!root.empty() && dir.rfind(root, 0) == 0) {
+      dir = dir.substr(root.size());
+      while (!dir.empty() && (dir.front() == '/' || dir.front() == '\\')) dir.erase(dir.begin());
+    }
+    return dir;
+  };
+
+  ui.SetPadding(8, 8);
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.SetID("references_sidebar_scroll");
+    ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.SetInteractive(false);
+
+    if (rv.hits.empty()) {
+      ui.MediaText(sfont, "No references", 0x888888FF);
+      ui.End();
+      return;
+    }
+
+    // Summary: "N references to `symbol`" (files counted distinctly).
+    size_t file_count = 0;
+    for (size_t i = 0; i < rv.hits.size(); i++) {
+      if (i == 0 || rv.hits[i].path != rv.hits[i - 1].path) file_count++;
+    }
+    std::string summary = std::to_string(rv.hits.size()) + (rv.hits.size() == 1 ? " reference" : " references");
+    if (!rv.symbol.empty()) summary += " to " + rv.symbol;
+    summary += " · " + std::to_string(file_count) + (file_count == 1 ? " file" : " files");
+    ui.MediaText(sfont_small, summary, 0x9CDCFEFF);
+    ui.InsertGap(0, 6.0f * zoom);
+
+    for (size_t i = 0; i < rv.hits.size();) {
+      const std::string &path = rv.hits[i].path;
+      // Count the run of hits in this file.
+      size_t j = i;
+      while (j < rv.hits.size() && rv.hits[j].path == path) j++;
+      bool collapsed = rv.collapsed.count(path) > 0;
+
+      // File header row: chevron + basename + dim relative dir + count.
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("ref_file_%zu", i).data);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(4.0f * zoom, 3.0f * zoom);
+        ui.SetPointerCursor();
+        if (ui.IsHovered()) ui.SetColor(0x444444FF);
+        ui.MediaImage(collapsed ? "img.icons.expand" : "img.icons.collapse", 10.0f * zoom, 0xAAAAAAFF);
+        ui.InsertGap(4.0f * zoom, 0);
+        ui.MediaText(sfont, base_name(path), 0xFFFFFFFF);
+        std::string dir = rel_dir(path);
+        if (!dir.empty()) {
+          ui.InsertGap(6.0f * zoom, 0);
+          ui.MediaText(sfont_small, dir, 0x777777FF);
+        }
+        ui.Spring(1.0f);
+        ui.MediaText(sfont_small, std::to_string(j - i), 0x777777FF);
+        if (ui.IsClicked()) {
+          if (collapsed) rv.collapsed.erase(path);
+          else rv.collapsed.insert(path);
+        }
+      ui.End();
+
+      if (!collapsed) {
+        for (size_t k = i; k < j; k++) {
+          const auto &hit = rv.hits[k];
+          bool is_sel = ((int)k == rv.selected);
+
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("ref_hit_%zu", k).data);
+            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+            ui.SetPadding(4.0f * zoom, 2.0f * zoom);
+            ui.SetPointerCursor();
+            if (is_sel || ui.IsHovered()) ui.SetColor(is_sel ? 0x335577FF : 0x3A3A3AFF);
+            ui.InsertGap(18.0f * zoom, 0);
+            ui.MediaText(sfont_small, std::to_string(hit.line), 0x707070FF);
+            ui.InsertGap(8.0f * zoom, 0);
+
+            // The matched line, left-trimmed, with the match itself highlighted.
+            std::string snippet = hit.text;
+            std::string::size_type lead = snippet.find_first_not_of(" \t");
+            if (lead == std::string::npos) lead = snippet.size();
+            int col = hit.column - (int)lead;
+            snippet.erase(0, lead);
+            if (hit.length > 0 && col >= 0 && col <= (int)snippet.size()) {
+              size_t mlen = std::min((size_t)hit.length, snippet.size() - (size_t)col);
+              std::string before = snippet.substr(0, (size_t)col);
+              std::string match = snippet.substr((size_t)col, mlen);
+              std::string after = snippet.substr((size_t)col + mlen);
+              if (!before.empty()) ui.MediaText(sfont_small, before, 0xB0B0B0FF);
+              ui.MediaText(sfont_small, match, 0xE0AF68FF);
+              if (!after.empty()) ui.MediaText(sfont_small, after, 0xB0B0B0FF);
+            } else {
+              ui.MediaText(sfont_small, snippet, 0xB0B0B0FF);
+            }
+            if (ui.IsClicked()) {
+              rv.selected = (int)k;
+              rv.pending_jump = hit;
+            }
+          ui.End();
+        }
+      }
+
+      i = j;
     }
 
   ui.End();
