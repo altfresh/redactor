@@ -142,6 +142,9 @@ struct Editor
   DocInfo doc_info;
   bool is_dirty;
   bool is_hovered;
+  // Last window-space mouse position while hovered ({-1,-1} when not), used to
+  // light up the git change strip as a revert target under the cursor.
+  Vector2f hover_pos = {-1.0f, -1.0f};
   bool is_focused;
   EditorFileTarget file_target;
   // Shown in place of the text while set: a table, an image or a hexdump
@@ -317,6 +320,16 @@ struct Editor
 
   void RefreshGitBaseline();
   void UpdateGutterDiff();
+  // Live (uncommitted) Git changes vs the baseline, as shown in the gutter.
+  // These are distinct from Hunks() (merge-conflict / Claude-review hunks).
+  // HasGitChanges is cheap (scans the gutter cache); the other two recompute
+  // the precise hunks on demand, so call them only on a user action.
+  bool HasGitChanges() const;
+  // Reverts the hunk containing the cursor back to the baseline (undoable),
+  // leaving the rest of the file untouched. False if the cursor isn't on one.
+  bool RevertGitHunkAtCursor();
+  // Moves the cursor to the next/previous uncommitted change (wraps around).
+  bool JumpToGitHunk(bool forward);
   // Takes the file's text from disk as one undoable edit of only the lines
   // that differ, keeping the cursor and scroll; then the buffer is saved.
   bool ReloadFromFile();
@@ -480,6 +493,10 @@ struct Editor
   // true and out_line is non-null, *out_line is the (0-based) line the point
   // hit, whether or not that line actually starts a fold.
   bool HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
+  // True when (x, y) is on the git change strip (the thin bar just left of the
+  // text) of a line that differs from the baseline — the click target for
+  // reverting that hunk. out_line gets the buffer line under the cursor.
+  bool HitTestGitStrip(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
   auto GetCompletions() -> std::vector<std::string>;
   std::string GetWordAtCursor() const;
 

@@ -345,6 +345,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .spell_marks = &editor.SpellMarks(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
+    .hover_pos = editor.is_hovered ? editor.hover_pos : Vector2f{-1.0f, -1.0f},
     .breakpoints = &editor.breakpoints,
     .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
@@ -1786,6 +1787,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
+    this->hover_pos = {event.motion.x, event.motion.y};
     if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->IsTableShown()) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(resources, {event.motion.x, event.motion.y});
@@ -1919,6 +1921,15 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
                 return true;
               }
             }
+          }
+
+          // A click on the change strip (just left of the text, on a changed
+          // line) reverts that hunk instead of toggling a breakpoint.
+          I32 strip_line = 0;
+          if (!fold_handled && HitTestGitStrip(resources, event.button.x, event.button.y, &strip_line)) {
+            cursor_a = cursor_b = {strip_line, 0};
+            RevertGitHunkAtCursor();
+            return true;  // the strip is the revert zone; don't also toggle a breakpoint
           }
 
           if (!fold_handled) {
@@ -2263,6 +2274,33 @@ void Editor::SetRect(Rect new_rect)
     this->center_on_layout = false;
     this->CenterScrollToCursor();
   }
+}
+
+bool Editor::HitTestGitStrip(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
+{
+  if (!this->has_git_baseline || this->gutter_diffs.empty() || buffer.lines.empty()) return false;
+
+  // The strip sits in the padding gap between the line number and the text; use
+  // the same metrics as the gutter draw (with the no-font 8px/byte fallback, so
+  // this works headless too).
+  char last_number[32] = {0};
+  snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
+  F32 number_w = GetTextSize(resources, "font.code", last_number).x;
+  F32 base = rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + number_w;
+  F32 band_left = base + LINE_NUMBER_PADDING * 2 - 4;   // a hair left of the 3px bar
+  F32 band_right = base + LINE_NUMBER_PADDING * 3;       // the gutter's right edge
+  if (x < band_left || x >= band_right) return false;
+
+  TTF_Font *font = resources.GetFont("font.code");
+  F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
+  if (line < 0 || line >= (I32)buffer.lines.size() || line >= (I32)gutter_diffs.size()) return false;
+  if (gutter_diffs[line] == GutterDiffKind::NONE) return false;
+
+  if (out_line) *out_line = line;
+  return true;
 }
 
 bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
@@ -3166,6 +3204,99 @@ bool Editor::ResolveAllHunks(HunkChoice choice)
     _EdResolveHunk(*this, last, hunks[last].KeepFor(choice));
   }
   _EdAfterNonTypingEdit(*this);
+  _EdFocusCursor(*this);
+  return true;
+}
+
+// One uncommitted change against the git baseline, in buffer-line terms.
+struct _GitHunk
+{
+  I32 b_start;      // first buffer line the change occupies (0-based)
+  I32 b_count;      // how many buffer lines it occupies (0 for a pure deletion)
+  std::string baseline;  // the baseline text for this span (empty for a pure addition)
+};
+
+// The uncommitted hunks vs the baseline, newline-exact, computed on demand.
+// ctxlen 0 keeps each hunk a tight change block. Converts unified-diff's 1-based,
+// count==0-quirked ranges into plain 0-based buffer spans.
+static auto _EdGitHunks(const Editor &editor) -> std::vector<_GitHunk>
+{
+  std::vector<_GitHunk> out;
+  if (!editor.has_git_baseline || !editor.git_baseline_text || !editor.IsEditable()) return out;
+
+  std::string current = editor.buffer.GetRange(editor.buffer.GetWholeRange());
+  std::string_view baseline = *editor.git_baseline_text;
+  if (baseline == current) return out;
+
+  DiffParsed diff = DiffCompute(baseline, current, "a", "b", 0);
+  for (const DiffHunk &h : diff.diff) {
+    IZ count_a = h.line_to_a - h.line_from_a;  // removed/baseline lines
+    IZ count_b = h.line_to_b - h.line_from_b;  // added/current lines
+
+    // Unified diff puts `from` one short when its count is 0 (the change sits
+    // after that line); otherwise `from` is 1-based at the first line.
+    I32 b_start = (I32)(count_b == 0 ? h.line_from_b : h.line_from_b - 1);
+    if (b_start < 0) b_start = 0;
+
+    // Rebuild the baseline span from the hunk's own removed lines (DiffParse
+    // stripped each line's newline), so we don't re-slice the baseline text.
+    std::string baseline_block;
+    for (const DiffLine &dl : h.lines) {
+      if (dl.kind == DiffLine::Kind::REMOVE) { baseline_block += dl.value; baseline_block += '\n'; }
+    }
+
+    out.push_back({ b_start, (I32)count_b, std::move(baseline_block) });
+  }
+  return out;
+}
+
+bool Editor::HasGitChanges() const
+{
+  for (GutterDiffKind k : this->gutter_diffs) {
+    if (k != GutterDiffKind::NONE) return true;
+  }
+  return false;
+}
+
+bool Editor::RevertGitHunkAtCursor()
+{
+  if (!IsEditable()) return false;
+  std::vector<_GitHunk> hunks = _EdGitHunks(*this);
+  I32 line = cursor_a.line;
+  for (const _GitHunk &h : hunks) {
+    // An add/modify hunk occupies [b_start, b_start+b_count); a pure deletion
+    // has no buffer lines, so match the line on either side of the gap.
+    bool hit = h.b_count > 0
+      ? (line >= h.b_start && line < h.b_start + h.b_count)
+      : (line == h.b_start || line == h.b_start - 1);
+    if (!hit) continue;
+    // Replacing [b_start, b_start+b_count) with the baseline span restores the
+    // modify/add cases; for a pure deletion b_count is 0, so it inserts.
+    ReplaceLines(h.b_start, h.b_start + h.b_count, h.baseline);
+    return true;
+  }
+  return false;
+}
+
+bool Editor::JumpToGitHunk(bool forward)
+{
+  std::vector<_GitHunk> hunks = _EdGitHunks(*this);
+  if (hunks.empty()) return false;
+  I32 cur = cursor_a.line;
+  const _GitHunk *target = nullptr;
+  if (forward) {
+    for (const _GitHunk &h : hunks) { if (h.b_start > cur) { target = &h; break; } }
+    if (!target) target = &hunks.front();  // wrap
+  } else {
+    for (auto it = hunks.rbegin(); it != hunks.rend(); ++it) {
+      if (it->b_start < cur) { target = &(*it); break; }
+    }
+    if (!target) target = &hunks.back();  // wrap
+  }
+  I32 dest = target->b_start;
+  if (dest > (I32)buffer.lines.size() - 1) dest = (I32)buffer.lines.size() - 1;
+  if (dest < 0) dest = 0;
+  cursor_a = cursor_b = {dest, 0};
   _EdFocusCursor(*this);
   return true;
 }

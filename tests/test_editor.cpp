@@ -720,6 +720,146 @@ void test_editor_segment_weight_and_shape()
 }
 REGISTER_TEST(test_editor_segment_weight_and_shape);
 
+// Canonical buffer representation of a string (so a test's baseline matches what
+// the editor's buffer would hold for the same bytes — trailing newline and all).
+static std::string _Canon(const std::string &s)
+{
+  Buffer b;
+  b.Insert({0, 0}, s);
+  return b.GetRange(b.GetWholeRange());
+}
+
+// A fresh editor whose buffer holds `current` and whose git baseline is `baseline`.
+static void _SetupGitRevert(Editor &ed, const std::string &baseline, const std::string &current)
+{
+  ed.buffer = Buffer();
+  ed.buffer.Insert({0, 0}, current);
+  ed.git_baseline_text = RefCnt<const std::string>::Make(_Canon(baseline));
+  ed.has_git_baseline = true;
+}
+
+static std::string _BufText(Editor &ed) { return ed.buffer.GetRange(ed.buffer.GetWholeRange()); }
+
+// Revert-hunk restores one uncommitted change back to the git baseline, leaving
+// the rest of the file alone — across modify / add / delete, at the edges, and
+// with several hunks present.
+void test_editor_revert_git_hunk()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+
+  const std::string base = "line1\nline2\nline3\n";
+
+  {  // modify: line 2 changed -> reverts to baseline
+    Editor ed(lsp, hl, res, registry);
+    _SetupGitRevert(ed, base, "line1\nCHANGED\nline3\n");
+    ed.cursor_a = ed.cursor_b = {1, 0};
+    assert(ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon(base));
+  }
+  {  // add: an inserted line -> reverting removes it
+    Editor ed(lsp, hl, res, registry);
+    _SetupGitRevert(ed, base, "line1\nline2\nNEW\nline3\n");
+    ed.cursor_a = ed.cursor_b = {2, 0};  // on the inserted "NEW"
+    assert(ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon(base));
+  }
+  {  // delete: a removed line -> reverting brings it back
+    Editor ed(lsp, hl, res, registry);
+    _SetupGitRevert(ed, base, "line1\nline3\n");  // line2 gone
+    ed.cursor_a = ed.cursor_b = {1, 0};  // now "line3", adjacent to the gap
+    assert(ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon(base));
+  }
+  {  // add at the very start
+    Editor ed(lsp, hl, res, registry);
+    _SetupGitRevert(ed, base, "NEW\nline1\nline2\nline3\n");
+    ed.cursor_a = ed.cursor_b = {0, 0};
+    assert(ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon(base));
+  }
+  {  // delete at the end
+    Editor ed(lsp, hl, res, registry);
+    _SetupGitRevert(ed, base, "line1\nline2\n");  // line3 gone
+    ed.cursor_a = ed.cursor_b = {1, 0};
+    assert(ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon(base));
+  }
+  {  // two hunks: reverting one leaves the other
+    Editor ed(lsp, hl, res, registry);
+    const std::string b2 = "a\nb\nc\nd\n";
+    _SetupGitRevert(ed, b2, "a\nX\nc\nY\n");  // b->X, d->Y
+    ed.cursor_a = ed.cursor_b = {1, 0};        // on X (first hunk)
+    assert(ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon("a\nb\nc\nY\n"));  // only first hunk reverted
+    // Undo puts the whole file back to its edited state (revert is one edit).
+    ed.Undo();
+    assert(_BufText(ed) == _Canon("a\nX\nc\nY\n"));
+  }
+  {  // cursor not on any change -> no-op, returns false
+    Editor ed(lsp, hl, res, registry);
+    _SetupGitRevert(ed, base, "line1\nCHANGED\nline3\n");
+    ed.cursor_a = ed.cursor_b = {0, 0};  // on the unchanged "line1"
+    assert(!ed.RevertGitHunkAtCursor());
+    assert(_BufText(ed) == _Canon("line1\nCHANGED\nline3\n"));
+  }
+  {  // navigation wraps across the uncommitted hunks
+    Editor ed(lsp, hl, res, registry);
+    const std::string b2 = "a\nb\nc\nd\ne\n";
+    _SetupGitRevert(ed, b2, "a\nX\nc\nY\ne\n");  // hunks at lines 1 and 3
+    ed.cursor_a = ed.cursor_b = {0, 0};
+    assert(ed.JumpToGitHunk(true) && ed.cursor_a.line == 1);
+    assert(ed.JumpToGitHunk(true) && ed.cursor_a.line == 3);
+    assert(ed.JumpToGitHunk(true) && ed.cursor_a.line == 1);  // wrapped
+    assert(ed.JumpToGitHunk(false) && ed.cursor_a.line == 3); // wrapped back
+  }
+}
+REGISTER_TEST(test_editor_revert_git_hunk);
+
+// Clicking the change strip (just left of the text) on a changed line reverts
+// that hunk; clicking the gutter on an unchanged line does not.
+void test_editor_revert_git_hunk_gutter_click()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // no font: 8 px/byte, 16 px font
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.is_hovered = true;
+  ed.SetRect({0, 0, 800, 600});
+
+  const std::string base = "line1\nline2\nline3\n";
+  _SetupGitRevert(ed, base, "line1\nCHANGED\nline3\n");
+  ed.UpdateGutterDiff();
+  assert(ed.gutter_diffs.size() >= 2 && ed.gutter_diffs[1] == GutterDiffKind::MODIFIED);
+
+  // The 92 px gutter puts the change strip at roughly x 78..92; click it on line 1.
+  const F32 line_h = 16.0f * 1.5f;  // LINE_HEIGHT_SCALE, no-font path
+  const F32 top = ed.TextRect().y;
+  const F32 click_x = 85.0f;
+  const F32 click_y = top + 1 * line_h + line_h / 2;
+
+  I32 hit_line = -1;
+  assert(ed.HitTestGitStrip(res, click_x, click_y, &hit_line) && hit_line == 1);
+  // A click on an unchanged line's gutter is not a strip hit (stays a breakpoint).
+  assert(!ed.HitTestGitStrip(res, click_x, top + 0 * line_h + line_h / 2, nullptr));
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.clicks = 1;
+  ev.button.x = click_x;
+  ev.button.y = click_y;
+  ed.Event(ev, res);
+
+  assert(_BufText(ed) == _Canon(base));           // the hunk was reverted
+  assert(ed.breakpoints.empty());                  // and no breakpoint was toggled
+}
+REGISTER_TEST(test_editor_revert_git_hunk_gutter_click);
+
 void test_image_view_lifecycle_and_events()
 {
   LspService lsp({});

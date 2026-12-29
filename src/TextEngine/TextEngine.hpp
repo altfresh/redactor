@@ -161,6 +161,9 @@ struct TextViewInfo
 
   // Live Git Diff Gutter Change Indicators
   const std::vector<GutterDiffKind> *gutter_diffs = nullptr;
+  // Window-space mouse position (−1 when the view isn't hovered), so the change
+  // strip can light up as a revert target under the cursor.
+  Vector2f hover_pos = {-1.0f, -1.0f};
 
   // DAP Breakpoints & Execution Pointer
   const std::vector<int> *breakpoints = nullptr;
