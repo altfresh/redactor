@@ -4,8 +4,18 @@
 // every tick as always.
 #include "test_app.hpp"
 #include "UI/Theme.hpp"
+#include "Ext/HighlightScopes.hpp"
 
 namespace {
+
+// Gray level of an 0xRRGGBBAA color (its R channel); only meaningful when gray.
+int _Lum(Rgba c) { return (int)((c >> 24) & 0xFF); }
+bool _IsGray(Rgba c) { return ((c >> 24) & 0xFF) == ((c >> 16) & 0xFF) && ((c >> 16) & 0xFF) == ((c >> 8) & 0xFF); }
+
+Rgba _ScopeColor(RedactorApp *app, const char *scope)
+{
+  return app->hl.GetOr(app->hl.Map(scope), {0}).color;
+}
 
 Editor *_Open(TestApp &t, const std::string &file = "notes.txt")
 {
@@ -76,6 +86,16 @@ void test_app_eink_profile()
     assert(GetUiTheme() == UiTheme::LIGHT);    // paper theme
     assert(ReduceMotion());                    // snap scrolling, no idle motion
     assert(!t.app->config.terminal_cursor_blink);
+
+    // Grayscale syntax: tokens separate by darkness, not hue.
+    Rgba comment = _ScopeColor(t.app.get(), "editor.scope.comment");
+    Rgba keyword = _ScopeColor(t.app.get(), "editor.scope.keyword");
+    Rgba str     = _ScopeColor(t.app.get(), "editor.scope.string");
+    assert(_IsGray(comment) && _IsGray(keyword) && _IsGray(str));
+    // Comments recede (lightest); code keywords are the most prominent (darkest);
+    // strings sit between them.
+    assert(_Lum(comment) > _Lum(str));
+    assert(_Lum(str) > _Lum(keyword));
   }
   {
     // A plain app leaves the display globals off (per-construction reset).

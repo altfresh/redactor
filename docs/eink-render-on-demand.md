@@ -86,6 +86,10 @@ profile, applied over the loaded config for this run only (nothing is written ba
   so a scroll is one clean redraw, not an eased sequence of partial refreshes.
 - **No blinking cursor** — forces `terminal_cursor_blink` off (the code-editor
   caret never blinked).
+- **Grayscale syntax** — remaps the syntax scopes to a gray ramp chosen for
+  darkness separation (comments lightest/receding, keywords and identifiers
+  darkest, strings/numbers/punctuation distinct mids), so tokens stay readable on
+  a 16-level panel where hue is lost.
 
 ### Try it (Linux)
 
@@ -106,10 +110,12 @@ REDACTOR_EINK=1 ./build/redactor                      # same, via env
    (or return a "changed" signal the loop forwards). Well-scoped, one hook per
    producer.
 2. **E-ink display profile** — `--eink` landed: paper theme, snap scrolling,
-   no blink. Remaining within the profile:
-   - **Grayscale syntax by weight/shape, not hue** — on a 16-level panel the
-     light syntax colors collapse to similar grays; distinguish tokens by
-     bold/italic and darkness instead.
+   no blink, and **grayscale syntax by darkness** (comments lightest/receding,
+   code darkest, strings/numbers/punctuation distinct mids — see the gray palette
+   in the constructor). Remaining within the profile:
+   - **Weight/shape as a second axis** — `HighlightStyle` is color-only today; add
+     bold/italic so keywords vs identifiers separate by weight as well as darkness
+     (needs the segment renderer to pick a font variant per token).
    - Any remaining fades/hover shimmer → off under reduce-motion.
    - Coalesce updates to whole-line / whole-region rectangles.
 3. **Refresh-mode control** (device-specific, the part that needs real hardware):

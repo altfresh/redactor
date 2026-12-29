@@ -146,6 +146,45 @@ RedactorApp::RedactorApp(std::span<char*> args)
     Doctor::EnableContext(context);
   }
 
+  // E-ink: remap syntax to grayscale by darkness, not hue. On a 16-level panel
+  // the light theme's syntax colors collapse to similar grays; this spaces the
+  // token classes across the ink range — comments lightest (recede), code
+  // identifiers and keywords darkest (prominent), strings/numbers/punctuation as
+  // distinct mids — so tokens stay distinguishable without color.
+  if (this->eink) {
+    static const std::pair<const char *, Rgba> kEinkSyntax[] = {
+      {"editor.text", 0x242424FF},
+      {"editor.scope.keyword", 0x161616FF},
+      {"editor.scope.operator", 0x161616FF},
+      {"editor.scope.tag", 0x161616FF},
+      {"editor.scope.type", 0x2A2A2AFF},
+      {"editor.scope.namespace", 0x2A2A2AFF},
+      {"editor.scope.enum", 0x2A2A2AFF},
+      {"editor.scope.function", 0x333333FF},
+      {"editor.scope.macro", 0x333333FF},
+      {"editor.scope.variable", 0x242424FF},
+      {"editor.scope.parameter", 0x242424FF},
+      {"editor.scope.property", 0x242424FF},
+      {"editor.scope.attribute", 0x404040FF},
+      {"editor.scope.constant", 0x404040FF},
+      {"editor.scope.number", 0x404040FF},
+      {"editor.scope.string", 0x565656FF},
+      {"editor.scope.string.escape", 0x3A3A3AFF},
+      {"editor.scope.text.literal", 0x565656FF},
+      {"editor.scope.punctuation.delimiter", 0x6E6E6EFF},
+      {"editor.scope.punctuation.bracket", 0x6E6E6EFF},
+      {"editor.scope.punctuation.special", 0x565656FF},
+      {"editor.scope.comment", 0x8C8C8CFF},
+      {"editor.scope.text.title", 0x101010FF},
+      {"editor.scope.text.strong", 0x1A1A1AFF},
+      {"editor.scope.text.emphasis", 0x2A2A2AFF},
+      {"editor.scope.text.uri", 0x565656FF},
+      {"editor.scope.text.reference", 0x565656FF},
+      {"editor.scope.tag.error", 0x555555FF},
+    };
+    for (const auto &[scope, gray] : kEinkSyntax) this->config.colorscheme[scope] = gray;
+  }
+
   // Initialize highlight scopes
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
 
