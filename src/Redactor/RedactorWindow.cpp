@@ -437,6 +437,11 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
       break;
     }
   }
+  // Snapshot every tooltip (keyed by element hash) as accessible-name hints for
+  // icon-only buttons, before the per-frame registry is cleared.
+  window.a11y_tooltips.clear();
+  for (auto &reg : s_tooltip_regs)
+    if (reg.text) window.a11y_tooltips[reg.hash] = reg.text;
   s_tooltip_regs.clear();
 
   if (!tip_text) {
@@ -665,7 +670,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         (a11y_ed && a11y_ed->file_target.is_file && !a11y_ed->file_target.filename.empty())
             ? a11y_ed->file_target.filename + " — Redactor"
             : std::string("Redactor");
-    window.a11y.Update(layout_result, window.focus, a11y_ed, a11y_title.c_str());
+    window.a11y.Update(layout_result, window.focus, a11y_ed, a11y_title.c_str(),
+                       &window.a11y_tooltips);
   }
 
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);

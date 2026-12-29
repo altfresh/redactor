@@ -75,8 +75,18 @@ static std::string NameFromId(std::string_view id)
   return out;
 }
 
+// An icon resource id like "img.icons.toggle_terminal" -> "Toggle Terminal":
+// take the last dotted component and title-case it.
+static std::string NameFromResource(std::string_view res)
+{
+  UZ dot = res.rfind('.');
+  std::string_view tail = (dot == std::string_view::npos) ? res : res.substr(dot + 1);
+  return NameFromId(tail);
+}
+
 void A11yManager::Update(LayoutResult &layout, FocusManager &focus,
-                         Editor *active_editor, const char *window_title)
+                         Editor *active_editor, const char *window_title,
+                         const std::unordered_map<U64, std::string> *name_hints)
 {
   if (!Running()) return;
 
@@ -143,8 +153,19 @@ void A11yManager::Update(LayoutResult &layout, FocusManager &focus,
     if (interactive)
     {
       n.role = AccRole::PushButton;
-      n.name = !el->text.empty() ? std::string(el->text)
-               : !el->id.empty() ? NameFromId(el->id) : std::string("button");
+      // Name priority: a visible label, else the tooltip (icon buttons), else a
+      // readable form of the element id, else its icon resource, else "button".
+      std::string nm;
+      if (!el->text.empty()) nm = std::string(el->text);
+      if (nm.empty() && name_hints)
+      {
+        auto it = name_hints->find(el->hash);
+        if (it != name_hints->end()) nm = it->second;
+      }
+      if (nm.empty() && !el->id.empty()) nm = NameFromId(el->id);
+      if (nm.empty() && !el->resource.empty()) nm = NameFromResource(el->resource);
+      if (nm.empty()) nm = "button";
+      n.name = nm;
       n.states = ButtonStates(focus, el->hash);
       n.actions = {"activate"};
       n.action_cookie = el->hash;

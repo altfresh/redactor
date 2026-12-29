@@ -39,8 +39,11 @@ struct A11yManager
 
   // Build this frame's tree from the layout and sync it to the AT. `active_editor`
   // may be null (no document open). `window_title` names the top-level window.
+  // `name_hints` (optional) maps an element hash to an accessible name — used to
+  // label icon-only buttons from their tooltip text.
   void Update(LayoutResult &layout, FocusManager &focus, Editor *active_editor,
-              const char *window_title);
+              const char *window_title,
+              const std::unordered_map<U64, std::string> *name_hints = nullptr);
 
   // Process pending AT requests; call once per frame.
   void Pump() { if (bridge) bridge->Pump(); }

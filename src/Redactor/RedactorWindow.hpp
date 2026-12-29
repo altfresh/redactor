@@ -72,6 +72,7 @@ struct RedactorWindow
   FocusManager focus;
   LayoutResult layout_result; // each frame's layout, reusing its buffers from the last one
   A11yManager a11y;           // screen-reader bridge (AT-SPI/UIA/NSAccessibility)
+  std::unordered_map<U64, std::string> a11y_tooltips; // per-frame accessible-name hints by element hash
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
