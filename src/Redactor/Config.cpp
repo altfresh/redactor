@@ -432,8 +432,14 @@ struct Key
 
   // `access` is `FIELD(...)`: one generic lambda, as the const and the mutable way in.
   template <class Access>
-  Key(const char *key, Access access, Options opts = {}, LoadFn load_fn = nullptr, CheckFn check_fn = nullptr)
-    : name(key), get(access), set(access), options(opts), load(load_fn), check(check_fn) {}
+  Key(const char *key, Access, Options opts = {}, LoadFn load_fn = nullptr, CheckFn check_fn = nullptr)
+    : name(key),
+      // Not get(access): clang can't deduce a generic lambda's `auto &` return
+      // when converting it to a function pointer (GCC can). Access is
+      // captureless, so it can be made where it's needed (C++20).
+      get([](const Root &root) -> const T & { return Access{}(root); }),
+      set([](Root &root) -> T & { return Access{}(root); }),
+      options(opts), load(load_fn), check(check_fn) {}
 
   auto Load(const toml_table_t *table, Root &root, const Context &context) const -> std::optional<Config::Error>
   {

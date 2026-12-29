@@ -1,6 +1,7 @@
 #include "Redactor/RedactorApp.hpp"
 #include "UI/Theme.hpp"
 #include "Basics/EditorConfig.hpp"
+#include "Basics/QueryParam.hpp"
 #include "Services/GitService.hpp"
 #include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
@@ -636,15 +637,7 @@ bool RedactorApp::ConnectRemote(const std::string &url)
   auto qpos = u.find('?');
   if (qpos != std::string::npos) {
     host_port = u.substr(0, qpos);
-    std::string query = u.substr(qpos + 1);
-    auto tpos = query.find("token=");
-    if (tpos != std::string::npos) {
-      token = query.substr(tpos + 6);
-      auto amp = token.find('&');
-      if (amp != std::string::npos) {
-        token = token.substr(0, amp);
-      }
-    }
+    if (auto t = QueryParam(u, "token")) token = std::string(*t);
   }
 
   // Remove trailing slashes from host_port

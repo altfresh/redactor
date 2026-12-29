@@ -22,3 +22,7 @@ bench_current.json
 .mcp.json
 .claude/
 CLAUDE.md
+
+# Python bytecode caches (tests/attack, fuzz scripts)
+__pycache__/
+*.pyc

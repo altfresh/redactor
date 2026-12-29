@@ -55,6 +55,130 @@ void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uin
   }
 }
 
+// Takes the tab out of `window`, closing the split pane it leaves empty.
+// Returns its editor index, or -1 when there's no such tab.
+static int DetachTab(RedactorWindow &window, uint64_t leaf_id, size_t position)
+{
+  DockNode *leaf = window.dock.FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf() || position >= leaf->tabs.size()) return -1;
+  int editor_index = leaf->tabs[position];
+  if (editor_index < 0) return -1;
+  window.dock.CloseTab(leaf_id, position);
+  if (leaf->tabs.empty() && window.dock.LeafCount() > 1) {
+    window.dock.CloseLeaf(leaf_id);
+  }
+  return editor_index;
+}
+
+// Whether a window has nothing left worth keeping it open for: no tab, and
+// no terminal anyone typed into (each window starts with one of its own,
+// which is untouched until then) or that belongs to a remote session.
+static bool WindowIsEmpty(RedactorWindow &window)
+{
+  for (DockNode *leaf : window.dock.GetAllLeaves()) {
+    if (!leaf->tabs.empty()) return false;
+  }
+  for (const Box<TerminalUI> &term : window.terminals) {
+    if (term->is_process_exited) continue;
+    if (term->has_input || !term->remote_session_id.empty()) return false;
+  }
+  return true;
+}
+
+bool MoveTabToWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, RedactorWindow &to)
+{
+  if (&from == &to) return false;
+  int editor_index = DetachTab(from, leaf_id, position);
+  if (editor_index < 0) return false;
+  EnsureEditorInTabs(to, editor_index);
+  // Its last tab gone to another window, the window it left would sit there
+  // empty: it closes (it has no tab, so nothing unsaved to ask about).
+  if (WindowIsEmpty(from)) from.pending_close = true;
+  return true;
+}
+
+RedactorWindow *MoveTabToNewWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, int x, int y)
+{
+  int editor_index = DetachTab(from, leaf_id, position);
+  if (editor_index < 0) return nullptr;
+  int w = 1280, h = 720;
+  SDL_GetWindowSize(from.sdl_window, &w, &h);
+  RedactorWindow *window = from.app->CreateWindow("redactor", w, h);
+  SDL_SetWindowPosition(window->sdl_window, x, y);
+  EnsureEditorInTabs(*window, editor_index);
+  return window;
+}
+
+bool GlobalMouseIsReliable()
+{
+  // Only drivers known to report SDL_GetGlobalMouseState in the same
+  // coordinates as SDL_GetWindowPosition. Wayland can't place windows (every
+  // position reads 0, 0); others fall back to window-relative coordinates.
+  const char *driver = SDL_GetCurrentVideoDriver();
+  if (!driver) return false;
+  return SDL_strcmp(driver, "cocoa") == 0 || SDL_strcmp(driver, "windows") == 0 ||
+         SDL_strcmp(driver, "x11") == 0;
+}
+
+// Whether (x, y) is on `window`, its title bar and borders included.
+static bool WindowFrameContains(RedactorWindow &window, float x, float y)
+{
+  int wx = 0, wy = 0, ww = 0, wh = 0;
+  SDL_GetWindowPosition(window.sdl_window, &wx, &wy);
+  SDL_GetWindowSize(window.sdl_window, &ww, &wh);
+  int top = 0, left = 0, bottom = 0, right = 0;
+  if (!SDL_GetWindowBordersSize(window.sdl_window, &top, &left, &bottom, &right)) {
+    top = left = bottom = right = 0;
+  }
+  return x >= wx - left && x < wx + ww + right && y >= wy - top && y < wy + wh + bottom;
+}
+
+TabDropOutside ResolveTabDropOutside(RedactorWindow &source, uint64_t leaf_id, size_t position,
+                                     float global_x, float global_y)
+{
+  TabDropOutside drop;
+  DockNode *leaf = source.dock.FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf() || position >= leaf->tabs.size()) return drop;
+  // Let go over its own window (say on the title bar): nothing moves, as
+  // before. The window under the point wins over `source` only when the
+  // point is off `source` (the app doesn't know the windows' stacking order).
+  if (WindowFrameContains(source, global_x, global_y)) return drop;
+
+  RedactorWindow *target = source.app->FindWindowAtGlobal(global_x, global_y);
+  if (target && target != &source) {
+    drop.kind = TabDropOutside::Kind::OTHER_WINDOW;
+    drop.window = target;
+    return drop;
+  }
+  // The only tab, moved to a window of its own, would just leave an empty one.
+  bool only_tab = source.dock.LeafCount() == 1 && leaf->tabs.size() == 1;
+  if (!only_tab) drop.kind = TabDropOutside::Kind::NEW_WINDOW;
+  return drop;
+}
+
+bool DropTabOutsideWindow(RedactorWindow &source, uint64_t leaf_id, size_t position,
+                          float global_x, float global_y)
+{
+  TabDropOutside drop = ResolveTabDropOutside(source, leaf_id, position, global_x, global_y);
+  switch (drop.kind) {
+    case TabDropOutside::Kind::OTHER_WINDOW:
+      if (!MoveTabToWindow(source, leaf_id, position, *drop.window)) return false;
+      SDL_RaiseWindow(drop.window->sdl_window);
+      return true;
+    case TabDropOutside::Kind::NEW_WINDOW: {
+      // The new window's tab bar ends up about under the cursor.
+      RedactorWindow *window = MoveTabToNewWindow(source, leaf_id, position,
+                                                  (int)global_x - 80, (int)global_y - 16);
+      if (!window) return false;
+      SDL_RaiseWindow(window->sdl_window);
+      return true;
+    }
+    case TabDropOutside::Kind::CANCEL:
+      return false;
+  }
+  return false;
+}
+
 std::string GetProjectRoot(RedactorWindow &window)
 {
   if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
@@ -75,12 +199,13 @@ static std::string ImportDroppedFile(const std::string &dir, const std::string &
 
   std::string stem = from.stem().string(), ext = from.extension().string();
   fs::path to = fs::path(dir) / from.filename();
-  for (int n = 2; fs::exists(to, ec); n++) {
+  for (int n = 2; FS::Exists(to.string()); n++) {
     to = fs::path(dir) / (stem + " (" + std::to_string(n) + ")" + ext);
   }
-  // A copy, not a rename: the source is on a different mount (EXDEV).
-  if (!fs::copy_file(from, to, ec)) {
-    Doctor::LogWarning("Couldn't import dropped file %s: %s", src.c_str(), ec.message().c_str());
+  // The drop is in the browser's filesystem; `dir` may be on a server.
+  auto bytes = FS::Local::ReadRawFile(src);
+  if (!bytes || !FS::WriteRawFile(to.string(), *bytes)) {
+    Doctor::LogWarning("Couldn't import dropped file %s", src.c_str());
     return src;
   }
   fs::remove(from, ec);

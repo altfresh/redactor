@@ -913,3 +913,64 @@ void test_git_revert_hunk_against_head()
   assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == *ed.git_baseline_text);
 }
 REGISTER_TEST(test_git_revert_hunk_against_head);
+#if !defined(_WIN32)
+// A repository's config must not make the editor's own git calls run
+// programs: status runs core.fsmonitor; diff, show and log -p run an external
+// diff driver and a textconv filter; blame runs textconv. Each points here at
+// a script that leaves a marker file; after the editor's status, diffs, show,
+// history and blame none is there. (A folder can arrive with its .git/config:
+// an uploaded workspace, an extracted archive.)
+void test_git_repo_config_runs_no_programs()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = TestGitInit("git_repo_config_runs_no_programs");
+  fs::path marks = TestTempDir("git_repo_config_runs_no_programs_marks");
+  auto script = [&](const std::string &name) {
+    fs::path p = marks / (name + ".sh");
+    std::ofstream(p) << "#!/bin/sh\ntouch '" << (marks / name).string() << "'\ncat \"$1\" 2>/dev/null\nexit 0\n";
+    fs::permissions(p, fs::perms::owner_all);
+    return p.string();
+  };
+  std::ofstream(repo / "a.txt") << "one\n";
+  std::ofstream(repo / ".gitattributes") << "*.txt diff=evil\n";
+  TestGit(repo, "add -A");
+  TestGit(repo, "commit -q -m first");
+  std::ofstream(repo / "a.txt") << "two\n";
+  TestGit(repo, "config core.fsmonitor '" + script("fsmonitor") + "'");
+  TestGit(repo, "config diff.evil.textconv '" + script("textconv") + "'");
+  TestGit(repo, "config diff.evil.command '" + script("extdiff") + "'");
+  TestGit(repo, "config diff.external '" + script("external") + "'");
+
+  // The setup works: plain git runs them.
+  TestGit(repo, "status");
+  TestGit(repo, "diff");
+  TestGit(repo, "diff --no-ext-diff");
+  assert(fs::exists(marks / "fsmonitor"));
+  assert(fs::exists(marks / "extdiff") || fs::exists(marks / "external"));
+  assert(fs::exists(marks / "textconv"));
+  for (const char *name : {"fsmonitor", "textconv", "extdiff", "external"}) fs::remove(marks / name);
+
+  std::string root = repo.string();
+  GitService::GetStatus(root);
+  GitService::GetChangedPaths(root);
+  std::string diff = GitService::GetFileDiff(root, "a.txt");
+  GitService::GetFileDiff(root, "a.txt", true);
+  std::vector<GitCommitInfo> commits = GitService::GetCommits(root, 5);
+  assert(!commits.empty());
+  GitService::GetCommitDiff(root, commits[0].hash);
+  GitService::GetCommitFileDiff(root, commits[0].hash, "a.txt");
+  GitService::GetFileHistory(root, "a.txt", 5);
+  GitService::GetBlame(root, "a.txt");
+  GitService::GetFileAtHead(root, "a.txt");
+
+  // Still a working diff, git's own.
+  assert(diff.find("-one") != std::string::npos && diff.find("+two") != std::string::npos);
+  for (const char *name : {"fsmonitor", "textconv", "extdiff", "external"}) {
+    if (fs::exists(marks / name)) fprintf(stderr, "ran: %s\n", name);
+    assert(!fs::exists(marks / name));
+  }
+  fs::remove_all(repo);
+  fs::remove_all(marks);
+}
+REGISTER_TEST(test_git_repo_config_runs_no_programs);
+#endif
