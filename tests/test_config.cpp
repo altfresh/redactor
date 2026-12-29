@@ -39,7 +39,7 @@ constexpr size_t _FieldCount()
   else return N;
 }
 
-static_assert(_FieldCount<Config>() == 42, "a Config field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
+static_assert(_FieldCount<Config>() == 43, "a Config field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 static_assert(_FieldCount<EditorConfig>() == 18, "an EditorConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 static_assert(_FieldCount<LlmConfig>() == 8, "an LlmConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
 static_assert(_FieldCount<PrConfig>() == 3, "a PrConfig field was added or removed: add a Key row in Config.cpp and update test_config.cpp");
@@ -144,6 +144,10 @@ auto _EveryFieldChanged() -> Config
   c.color_overrides["editor.background"] = 0x101820FF;
   c.color_overrides["editor.scrollbar.thumb"] = 0x12345678;
   c.color_overrides["my.extension.color"] = 0xABCDEF01;
+  c.style_overrides["editor.scope.keyword"] = kSegStyleBold;
+  c.style_overrides["editor.scope.comment"] = kSegStyleItalic;
+  c.style_overrides["editor.scope.type"] = (U8)(kSegStyleBold | kSegStyleItalic);
+  c.style_overrides["editor.scope.string"] = 0;  // "regular"
   // colorscheme follows from theme and color_overrides.
   c.SetTheme(c.theme);
   return c;
@@ -160,7 +164,7 @@ void _CollectKeys(const toml_table_t *table, const std::string &prefix, std::set
     std::string name = prefix == "lsp." ? "*" : key;
     if (const toml_table_t *sub = toml_table_table(table, raw)) {
       _CollectKeys(sub, prefix + name + ".", out);
-    } else if (prefix == "keybindings." || prefix == "colors.") {
+    } else if (prefix == "keybindings." || prefix == "colors." || prefix == "styles.") {
       out.insert(prefix + "*");
     } else {
       out.insert(prefix + name);
@@ -200,6 +204,7 @@ const std::set<std::string> _ALL_KEYS = {
   "llm.enabled", "llm.provider", "llm.endpoint", "llm.model", "llm.api_key", "llm.debounce_ms",
   "llm.max_tokens", "llm.temperature",
   "colors.*",
+  "styles.*",
   "lsp.*.enabled", "lsp.*.command", "lsp.*.extensions", "lsp.*.root_markers", "lsp.*.language_id",
   "lsp.*.format_on_save",
 };
@@ -241,6 +246,7 @@ void test_config_round_trip_every_key()
   assert(back.llm == original.llm);
   assert(back.lsp == original.lsp);
   assert(back.color_overrides == original.color_overrides);
+  assert(back.style_overrides == original.style_overrides);
   assert(back == original);
 
   // Saving what was loaded writes the same file.
@@ -353,6 +359,35 @@ void test_config_load_hand_written_values()
   assert(std::get<Config::Error>(loaded).find("editor.file_exclude") != std::string::npos);
 }
 REGISTER_TEST(test_config_load_hand_written_values);
+
+// [styles] marks a syntax scope bold and/or italic, and it flows into the
+// highlight scopes as a second axis beyond color.
+void test_config_scope_styles()
+{
+  std::string path = (TestTempDir("config_styles") / "redactor.toml").string();
+  std::ofstream(path) << "[styles]\n"
+                         "\"editor.scope.keyword\" = \"bold\"\n"
+                         "\"editor.scope.comment\" = \"italic\"\n"
+                         "\"editor.scope.type\" = \"bold italic\"\n"
+                         "\"editor.scope.function\" = \"regular\"\n";
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  Config c = std::get<Config>(loaded);
+
+  HighlightScopes hl = c.GetHighlightScopes();
+  auto st = [&](const char *scope) { return hl.GetOr(hl.Map(scope), {0}); };
+  assert(st("editor.scope.keyword").bold && !st("editor.scope.keyword").italic);
+  assert(!st("editor.scope.comment").bold && st("editor.scope.comment").italic);
+  assert(st("editor.scope.type").bold && st("editor.scope.type").italic);
+  assert(!st("editor.scope.function").bold && !st("editor.scope.function").italic);
+
+  // An unknown weight word is rejected with a message naming the scope.
+  std::ofstream(path) << "[styles]\n\"editor.scope.keyword\" = \"heavy\"\n";
+  loaded = Config::Load(path);
+  assert(std::holds_alternative<Config::Error>(loaded));
+  assert(std::get<Config::Error>(loaded).find("editor.scope.keyword") != std::string::npos);
+}
+REGISTER_TEST(test_config_scope_styles);
 
 // Out-of-range values move to the nearest valid one, unknown choices and NaN
 // to the default; the settings in range stay as they are.

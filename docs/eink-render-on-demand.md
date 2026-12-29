@@ -124,10 +124,12 @@ REDACTOR_EINK=1 ./build/redactor                      # same, via env
      (the font's own face next to it, else faux). Both the tree-sitter and
      LSP-semantic paths honour it. `--eink` sets keywords/types/tags bold and
      comments/strings/doc-emphasis italic, so classes separate by weight as well
-     as darkness. The capability is theme-agnostic (any scope can be marked
-     bold/italic); config-file control of it is the one piece left. Covered by
-     `test_editor_segment_weight_and_shape` and the `--eink` style assertions in
-     `test_app_eink_profile`.
+     as darkness. The capability is theme-agnostic: a `[styles]` table in
+     `redactor.toml` marks any scope (`"editor.scope.keyword" = "bold"`,
+     `"editor.scope.comment" = "italic"`, `"bold italic"`, or `"regular"`), so any
+     theme — not just `--eink` — gets real bold/italic syntax. Covered by
+     `test_editor_segment_weight_and_shape`, `test_config_scope_styles`, and the
+     `--eink` style assertions in `test_app_eink_profile`.
    - Any remaining fades/hover shimmer → off under reduce-motion.
    - Coalesce updates to whole-line / whole-region rectangles.
 3. **Refresh-mode control** (device-specific, the part that needs real hardware):
@@ -148,7 +150,8 @@ REDACTOR_EINK=1 ./build/redactor                      # same, via env
   packed through `src/Ext/Treesitter.cpp` and the semantic path in
   `src/TextEngine/Editor.cpp`, drawn in `src/TextEngine/TextEngine.cpp`
   (`TxtDrawSeg`), font variants in `src/Redactor/RedactorWindow.cpp`, e-ink
-  assignment in `src/Redactor/RedactorApp.cpp`.
+  assignment in `src/Redactor/RedactorApp.cpp`, `[styles]` config parse/apply in
+  `src/Redactor/Config.cpp`.
 - Tests: `tests/test_app_render_on_demand.cpp`, `tests/test_editor.cpp`.
 
 ## Hardest part
