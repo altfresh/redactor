@@ -159,6 +159,30 @@ struct RedactorApp
   // one re-reads it at its next frame.
   U64 files_generation = 0;
 
+  // --- Render-on-demand (e-ink / low-power), opt-in via --render-on-demand ---
+  // Off by default (the loop presents every vsync tick, as always). When on,
+  // Iterate presents a frame only after input, during animation, or while async
+  // work is pending; when nothing is happening it sleeps and presents nothing,
+  // so an e-ink panel holds its last image at zero refresh. See RequestFrame().
+  bool render_on_demand = false;
+  // Keep drawing for this long after the last wake, so interaction-driven async
+  // (completions, hover, diagnostics for the edit just made) and layout settle.
+  Uint64 render_settle_ms = 750;
+  // While idle in render-on-demand, sleep this long between polls (also the
+  // upper bound on input-to-draw latency). 16 ms ≈ the old 60 Hz poll cadence.
+  Uint64 render_idle_poll_ms = 16;
+  // Draw while SDL_GetTicks() < this. Bumped by RequestFrame().
+  Uint64 render_wake_until = 0;
+  // Count of ticks that actually drew (presented). Lets tests and profiling see
+  // render-on-demand quiescing; monotonic, wraps are not a concern.
+  U64 frames_drawn = 0;
+  // Wake the renderer now and extend the settle window. Cheap; call it from any
+  // code path that changes something visible (input, async results, a11y).
+  void RequestFrame();
+  // Should this tick draw? True when not in render-on-demand, inside the settle
+  // window, or any window is animating (smooth scroll, a visible toast).
+  bool WantsFrameNow(Uint64 now);
+
   // Constructor
   RedactorApp(std::span<char*> args);
   ~RedactorApp();
@@ -200,7 +224,7 @@ struct RedactorApp
   void ApplyTerminalColors();
   // Files or folders were made, moved or removed on disk: every window's file
   // tree re-reads its folder, once, at its next frame.
-  void FilesChanged() { this->files_generation++; }
+  void FilesChanged() { this->files_generation++; this->RequestFrame(); }
   // Carries out what the editors queued (EditorEvent), once per frame.
   void DrainEditorEvents();
 

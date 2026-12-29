@@ -20,6 +20,9 @@ static std::string KeyChordName(const SDL_KeyboardEvent &key)
 
 auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
 {
+  // Any input wakes the renderer (render-on-demand); a no-op in default mode.
+  this->RequestFrame();
+
   // Route event to the appropriate window
   if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
       event.type == SDL_EVENT_WINDOW_RESIZED ||
@@ -132,6 +135,21 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
   return SDL_APP_CONTINUE;
 }
 
+void RedactorApp::RequestFrame()
+{
+  this->render_wake_until = (Uint64)SDL_GetTicks() + this->render_settle_ms;
+}
+
+bool RedactorApp::WantsFrameNow(Uint64 now)
+{
+  if (!this->render_on_demand) return true;        // default: always draw
+  if (now < this->render_wake_until) return true;  // inside the settle window
+  for (auto &w : this->windows) {                  // a window still animating
+    if (w->WantsContinuousFrame()) return true;
+  }
+  return false;
+}
+
 auto RedactorApp::Iterate() -> SDL_AppResult
 {
   // Check if quit was requested
@@ -159,9 +177,38 @@ auto RedactorApp::Iterate() -> SDL_AppResult
 
   // What background work handed back (MainInbox), once per frame for all
   // windows. Tasks find their own window: none is current here.
-  this->main_inbox.Drain();
+  // Anything delivered (LLM output, async jobs, Claude bridge) changes the UI,
+  // so wake the renderer when something arrived.
+  if (this->main_inbox.Drain() > 0) this->RequestFrame();
 
   this->PumpServices();
+
+  // Render-on-demand gate: decide whether this tick draws. Default mode always
+  // draws (unchanged behaviour). In render-on-demand we present only when there
+  // is something to show, so an idle e-ink panel refreshes zero times.
+  Uint64 now_ticks = (Uint64)SDL_GetTicks();
+  bool draw = this->WantsFrameNow(now_ticks);
+  if (this->render_on_demand && !draw) {
+    // Idle: still service screen-reader (AT) requests so the UI stays operable
+    // without a mouse; a queued activation (an AT "activate") wakes the renderer
+    // so the synthetic click is applied on the very next tick.
+    for (auto &w : this->windows) {
+      if (w->a11y.Running()) {
+        w->a11y.Pump();
+        if (w->a11y.HasPendingActivation()) { this->RequestFrame(); draw = true; }
+      }
+    }
+  }
+
+  if (!draw) {
+    // Nothing to render: sleep briefly instead of spinning. Events arriving in
+    // this window call RequestFrame (HandleEvent), so input latency is bounded
+    // by render_idle_poll_ms.
+    SDL_Delay((Uint32)this->render_idle_poll_ms);
+    return SDL_APP_CONTINUE;
+  }
+
+  this->frames_drawn++;
 
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is

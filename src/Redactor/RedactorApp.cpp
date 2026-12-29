@@ -43,10 +43,21 @@ RedactorApp::RedactorApp(std::span<char*> args)
   std::string screenshot_path;
   std::string target_path;
   std::string connect_url;
+  // Env opt-in too, so it can be set without touching the launch command.
+  if (const char *e = SDL_getenv("REDACTOR_RENDER_ON_DEMAND")) {
+    render_on_demand = (e[0] != '\0' && e[0] != '0');
+  }
   for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
     if (a == "--embed") {
       embed = true;
+    } else if (a == "--render-on-demand") {
+      render_on_demand = true;
+    } else if (a.rfind("--render-on-demand=", 0) == 0) {
+      // Optional settle window in ms, e.g. --render-on-demand=400
+      render_on_demand = true;
+      int ms = SDL_atoi(std::string(a.substr(sizeof("--render-on-demand=") - 1)).c_str());
+      if (ms > 0) render_settle_ms = (Uint64)ms;
     } else if (a == "--terminal") {
       terminal_only = true;
     } else if (a == "--agent") {
@@ -713,6 +724,8 @@ RedactorWindow* RedactorApp::CreateWindow(const char* title, int w, int h)
   auto window = Box<RedactorWindow>::Make(this, title, w, h);
   RedactorWindow *ptr = window.get();
   this->windows.push_back(std::move(window));
+  // A new window must paint its first frames (render-on-demand); no-op otherwise.
+  this->RequestFrame();
   return ptr;
 }
 

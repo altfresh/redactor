@@ -489,6 +489,24 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
 void RedactorWindow::ShowToast(std::string text, Toast::Level level, std::function<void()> on_click)
 {
   this->toasts.Show(SDL_GetTicks(), std::move(text), level, std::move(on_click));
+  // A toast has to appear even if nothing else asked for a frame.
+  if (this->app) this->app->RequestFrame();
+}
+
+bool RedactorWindow::WantsContinuousFrame()
+{
+  // A visible toast must keep being drawn so it can expire on its own.
+  if (!this->toasts.toasts.empty()) return true;
+  // A smooth scroll still easing toward its target (Editor.cpp approaches
+  // view.scroll to target_scroll by halves each frame).
+  for (auto *leaf : this->dock.GetAllLeaves()) {
+    if (!leaf || leaf->editor_index < 0) continue;
+    Editor *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
+    if (!ed) continue;
+    if (SDL_fabsf(ed->view.scroll - ed->target_scroll) > 0.5f) return true;
+    if (SDL_fabsf(ed->view.scroll_x - ed->target_scroll_x) > 0.5f) return true;
+  }
+  return false;
 }
 
 static bool _ToastContains(const FocusElement *element, F32 x, F32 y)
