@@ -145,36 +145,40 @@ bool ProgramImage::Load(const std::string &file_path, std::string &error)
   return true;
 }
 
-int ProgramImage::FindUnit(const std::string &source, const std::string &object_path) const
+int ProgramImage::FindUnit(const std::string &source, const std::string &object_path, bool only_one, UZ &differences) const
 {
+  differences = 0;
   std::string base = std::filesystem::path(source).filename().string();
   std::vector<int> candidates;
   for (UZ i = 0; i < units.size(); i++) {
     if (units[i].file == base) candidates.push_back((int)i);
   }
-  if (candidates.size() <= 1) return candidates.empty() ? -1 : candidates[0];
+  if (candidates.empty()) return -1;
+  if (candidates.size() == 1 && only_one) return candidates[0];
 
-  // Sources in different directories can share a name; their static symbols tell them apart.
+  // Sources in different directories can share a name; their symbols tell them apart. Only the static ones are
+  // sure to be in the program under this file; but a linker (mold) may put all the others there too.
   std::string file;
   Elf elf;
   if (!ReadFile(object_path, file) || !elf.Read(file)) return -1;
   std::vector<std::string> names;
+  std::unordered_set<std::string_view> all;
   for (const Elf64_Sym &symbol : elf.symbols) {
     U8 type = ELF64_ST_TYPE(symbol.st_info);
-    if (ELF64_ST_BIND(symbol.st_info) != STB_LOCAL || type == STT_FILE || type == STT_SECTION || symbol.st_name == 0) continue;
+    if (type == STT_FILE || type == STT_SECTION || symbol.st_name == 0) continue;
+    all.insert(elf.Name(symbol));
+    if (ELF64_ST_BIND(symbol.st_info) != STB_LOCAL) continue;
     names.push_back(std::string(elf.Name(symbol)));
   }
   int best = -1;
   bool tied = false;
-  UZ best_score = 0;
   for (int candidate : candidates) {
     const Table &symbols = units[(UZ)candidate].symbols;
-    UZ found = 0;
-    for (const std::string &name : names) found += symbols.contains(name);
-    UZ missing = names.size() - found + (symbols.size() > found ? symbols.size() - found : 0);
-    UZ score = 1000000000 - std::min<UZ>(missing, 999999999);
-    if (score == best_score) tied = true;
-    if (score > best_score) { best = candidate; best_score = score; tied = false; }
+    UZ differs = 0;
+    for (const std::string &name : names) differs += !symbols.contains(name);
+    for (const auto &[name, symbol] : symbols) differs += !all.contains(name);
+    if (best >= 0 && differs == differences) tied = true;
+    if (best < 0 || differs < differences) { best = candidate; differences = differs; tied = false; }
   }
   return tied ? -1 : best;
 }

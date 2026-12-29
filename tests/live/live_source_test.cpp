@@ -58,7 +58,20 @@ int main()
   Expect("a function try block without members", "int F() try { return 1; } catch (...) { return 2; }\nint G() { return 1; }", "int F() try { return 1; } catch (...) { return 3; }\nint G() { return 1; }", "F");
   Expect("a byte order mark", "\xef\xbb\xbf#include <a>\nint F() { return 1; }", "\xef\xbb\xbf#include <a>\nint F() { return 2; }", "F");
   if (MapSource("\xef\xbb\xbf#include <a>\nint x;").preamble_end != 16 || MapSource("\xef\xbb\xbfint x;").preamble_end != 3) { printf("FAIL preamble after a byte order mark\n"); failures++; }
-  Expect("a brace in both branches", "int F(int x) {\n#if 1\n if (x) {\n#else\n if (!x) {\n#endif\n return 1; } return 2; }", "int F(int x) {\n#if 1\n if (x) {\n#else\n if (!x) {\n#endif\n return 3; } return 2; }", "build");
+  Expect("a brace in both branches", "int F(int x) {\n#if 1\n if (x) {\n#else\n if (!x) {\n#endif\n return 1; } return 2; }", "int F(int x) {\n#if 1\n if (x) {\n#else\n if (!x) {\n#endif\n return 3; } return 2; }", "F");
+  Expect("branches with different braces", "int F(int x) {\n#if 1\n if (x) {\n#else\n {{\n#endif\n return 1; } return 2; }", "int F(int x) {\n#if 1\n if (x) {\n#else\n {{\n#endif\n return 3; } return 2; }", "build");
+  for (const char *head : {"auto F(int a) -> int", "static auto F() -> std::vector<int>", "auto A::F() const noexcept -> decltype(x)", "static\nauto F(X x = {}) -> const T *", "auto A::operator->() -> T *", "[[nodiscard]] auto F() -> struct S"}) {
+    std::string start = head, name = start.find("->()") != start.npos ? "A::operator->" : start.find("A::") != start.npos ? "A::F" : "F";
+    Expect(head, start + " { return 1; }\nint G() { return 1; }", start + " { return 2; }\nint G() { return 1; }", name);
+    Expect("below a type said after the parameters", start + " { return 1; }\nint G() { return 1; }", start + " { return 1; }\nint G() { return 2; }", "G");
+  }
+  Expect("a type said after the parameters changed", "auto F() -> int { return 1; }", "auto F() -> long { return 1; }", "build");
+  for (const char *head : {"auto F() -> auto", "auto F() -> decltype(auto)", "auto F(auto x) -> int", "int F(auto x)", "auto F(int x) -> int requires true", "inline auto F() -> int", "auto f = [](int) -> int", "template <class T> auto F(T t) -> int", "constexpr auto F() -> int"}) {
+    std::string start = head, end = start.find('=') != start.npos ? "};" : "}";
+    Expect(head, start + " { return 1; " + end, start + " { return 2; " + end, "build");
+    Expect("below it", start + " { return 1; " + end + "\nint G() { return 1; }", start + " { return 1; " + end + "\nint G() { return 2; }", "G");
+  }
+  Expect("below a template with classes", "template <class T> auto F(T t) -> std::vector<T> { return 1; }\nint G() { return 1; }\nint x;", "template <class T> auto F(T t) -> std::vector<T> { return 1; }\nint G() { return 2; }\nint x;", "G");
   // Macros around functions: the body is what changed, whatever they stand for.
   auto body = [&](const char *what, std::string text, const char *name) {
     std::string before = text, after = text;

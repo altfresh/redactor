@@ -147,6 +147,7 @@ private:
 
   bool ReadBuild(std::string &error);
   void ReadIncludes();
+  void FindSources(Unit &unit);
   void CheckAge();
   bool NumberLambdas(Unit &unit, std::string &error);
   std::vector<std::string> RunningIds(const Unit &unit, const UnitSummary &was, bool &numbered_here);

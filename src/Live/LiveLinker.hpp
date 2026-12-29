@@ -43,7 +43,8 @@ struct ProgramImage
 
   bool Load(const std::string &path, std::string &error);
   // Which of `units` an object file became; -1 if none fits.
-  int FindUnit(const std::string &source, const std::string &object_path) const;
+  // `only_one`: no other source of the build has that file name. `differences`: symbols that one has and the other doesn't.
+  int FindUnit(const std::string &source, const std::string &object_path, bool only_one, UZ &differences) const;
   // `shared`: the name means the same in every unit, so it isn't only this one's.
   const Symbol *Find(std::string_view name, int unit, bool shared) const;
   // What is at an address when the program starts, before any of its code runs. False if that can't be told.

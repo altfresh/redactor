@@ -1514,6 +1514,12 @@ std::string PathOf(clang::FileEntryRef file)
   return real.empty() ? RealPath(file.getName().str()) : real.str();
 }
 
+// Clang may say ./x for x.
+bool SamePath(const std::string &a, const std::string &b)
+{
+  return a == b || std::filesystem::path(a).lexically_normal() == std::filesystem::path(b).lexically_normal();
+}
+
 // At each `#include "x.live-rest"`: leaves a checkpoint, or, in a patch, gives
 // the compiler the new text. At other files: gives it the text the program was built from.
 struct CheckpointHook : clang::PPCallbacks
@@ -1575,7 +1581,12 @@ struct CheckpointHook : clang::PPCallbacks
       std::string real = RealPath(path);
       if (auto text = state.request.texts.find(real); text != state.request.texts.end()) {
         for (const LiveFile &source : state.files) {
-          if (source.path == path) Replace(file, "#line 1 \"" + path + "\"\n" + text->second); // its #includes are guarded
+          if (!SamePath(source.path, path)) continue;
+          // What's before the cut has been read, unless it's another now; then its #includes had better be guarded.
+          UZ from = text->second.compare(0, source.preamble_end, source.text, 0, source.preamble_end) == 0 ? source.preamble_end : 0;
+          UZ line = 1 + (UZ)std::count(text->second.begin(), text->second.begin() + (IZ)from, '\n');
+          Replace(file, "#line " + std::to_string(line) + " \"" + path + "\"\n" + text->second.substr(from));
+          break;
         }
       }
       return;
@@ -1706,9 +1717,18 @@ struct CheckpointHook : clang::PPCallbacks
       }
       request.functions.push_back(std::move(wanted));
     }
+    clang::IdentifierTable &names = compiler.getPreprocessor().getIdentifierTable();
+    count = message.Number();
+    for (U64 i = 0; i < count; i++) {
+      UZ begin = message.Number(), end = message.Number();
+      // Something before may use it without the file saying its name.
+      if (names.find(message.Text()) != names.end()) continue;
+      for (UZ at = begin; at < end; at++) {
+        if (request.rest[at] != '\n') request.rest[at] = at == begin ? ';' : ' ';
+      }
+    }
     request.old_text = message.Text();
     request.places_from = message.Number();
-    clang::IdentifierTable &names = compiler.getPreprocessor().getIdentifierTable();
     if (!request.old_text.empty()) {
       for (const auto &entry : names) state.names_before.insert(entry.getKey().str());
     }
@@ -2120,7 +2140,7 @@ const CompilerUnit::Checkpoint *CompilerUnit::WaitFor(const std::string &path, s
 {
   for (;;) {
     for (const Checkpoint &checkpoint : checkpoints) {
-      if (checkpoint.path == path) return &checkpoint;
+      if (SamePath(checkpoint.path, path)) return &checkpoint;
     }
     if (finished) {
       error = failure.empty() ? path + " isn't part of this unit" : failure;
@@ -2167,6 +2187,12 @@ CompileSession CompilerUnit::Compile(const SessionRequest &request)
     message.Text(wanted.called);
     message.Number(wanted.is_macro);
     message.Number(wanted.only_if_placed);
+  }
+  message.Number(request.unneeded.size());
+  for (const UnneededBody &body : request.unneeded) {
+    message.Number(body.begin);
+    message.Number(body.end);
+    message.Text(body.name);
   }
   message.Text(request.old_text);
   message.Number(request.places_from);

@@ -37,6 +37,7 @@ if wait(0, 60)[1]['event'] != 'running': sys.exit(f'did not start: {events}')
 rows = []
 try:
     for i, (f, at, name) in enumerate(picked):
+        times = os.stat(f)
         with open(f, 'rb') as h: original = h.read()
         text = original.decode('utf-8', 'surrogateescape')
         if text[:at].count('\n') < 1: continue
@@ -48,13 +49,16 @@ try:
         finally:
             n2 = len(events)
             with open(f, 'wb') as h: h.write(original)
+            os.utime(f, ns=(times.st_atime_ns, times.st_mtime_ns)) # or the build takes it for changed
         rows.append({'name': name, 'file': os.path.basename(f), 'ms': (t - start) * 1000, **{k: v for k, v in e.items() if k not in ('ms', 'file')}})
         r = rows[-1]
-        print(f"{r['event']:12}{r['ms']:8.0f} ms  wait {r.get('waitMs',0):5.0f} compile {r.get('compileMs',0):4.0f} = fork {r.get('forkMs',0):3.0f} front {r.get('frontMs',0):5.0f} back {r.get('backMs',0):4.0f} + ?, link {r.get('linkMs',0):3.0f} apply {r.get('applyMs',0):3.0f}  {r['file']}: {name}" + ('' if r['event'] == 'swapped' else '  ' + r.get('detail', '')[:300].replace('\n', ' | ')), flush=True)
+        print(f"{r['event']:12}{r['ms']:8.0f} ms  wait {r.get('waitMs',0):5.0f} compile {r.get('compileMs',0):4.0f} = fork {r.get('forkMs',0):3.0f} front {r.get('frontMs',0):5.0f} back {r.get('backMs',0):4.0f} + ?, link {r.get('linkMs',0):3.0f} apply {r.get('applyMs',0):3.0f}  {r['file']}: {name}" + (f"  WHOLE: {r.get('wholeBecause')}" if r.get('whole') else '') + ('' if r['event'] == 'swapped' else '  ' + r.get('detail', '')[:300].replace('\n', ' | ')), flush=True)
         if e['event'] in ('timeout', 'ended', 'exited'): break
         wait(n2, a.timeout) # the restore
 finally:
     live.terminate()
+    try: live.wait(10) # which ends the program first
+    except subprocess.TimeoutExpired: live.kill()
 warm = [r['ms'] for r in rows if r['event'] == 'swapped' and r.get('waitMs', 0) < 5]
 cold = [r['ms'] for r in rows if r['event'] == 'swapped' and r.get('waitMs', 0) >= 5]
 print(f"{len(rows)} edits, {len(warm) + len(cold)} swapped, {len(cold)} of them waited for a first parse")

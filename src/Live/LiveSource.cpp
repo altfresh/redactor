@@ -139,12 +139,34 @@ UZ ClosingParen(std::string_view text, const Head &head, UZ from)
   return head.tokens.size();
 }
 
+// Where `-> T` begins after the parameters of `auto f() -> T`; past the last token if there's none, or if the
+// type isn't said there either.
+UZ TrailingReturn(std::string_view text, const Head &head)
+{
+  auto word_at = [&](UZ i) { return text.substr(head.tokens[i].begin, head.tokens[i].end - head.tokens[i].begin); };
+  UZ none = head.tokens.size();
+  int depth = 0;
+  UZ arrow = none;
+  for (UZ i = 0; i < head.tokens.size(); i++) {
+    if (head.tokens[i].kind == TokenKind::LITERAL) continue;
+    std::string_view word = word_at(i);
+    if (arrow != none && (word == "auto" || word == "requires")) return none;
+    if (word == "(") depth++;
+    if (word == ")") depth--;
+    if (word == "=" && depth == 0 && arrow == none && (i == 0 || word_at(i - 1) != "operator")) return none; // a value, maybe a lambda
+    if (arrow != none || depth != 0 || word != "-" || i == 0 || i + 1 == none || word_at(i - 1) == "operator") continue;
+    if (word_at(i + 1) == ">" && head.tokens[i + 1].begin == head.tokens[i].end) arrow = i;
+  }
+  return arrow;
+}
+
 // The name in `ret Name::Name(args) const : init(...) {`, if it is that.
 std::string_view PlainFunctionName(std::string_view text, const Head &head)
 {
   int angle = 0;
   UZ paren = 0;
   UZ start = 0; // past attributes, and macros with arguments
+  bool says_type = TrailingReturn(text, head) < head.tokens.size();
   UZ operator_at = 0; // in `A::operator<=(`; 0 if it has an ordinary name
   bool found = false;
   auto char_at = [&](UZ i) { return i < head.tokens.size() && head.tokens[i].kind == TokenKind::PUNCT ? text[head.tokens[i].begin] : '\0'; };
@@ -154,6 +176,7 @@ std::string_view PlainFunctionName(std::string_view text, const Head &head)
   }
   for (UZ i = start; i < head.tokens.size() && !found; i++) {
     std::string_view word = text.substr(head.tokens[i].begin, head.tokens[i].end - head.tokens[i].begin);
+    if (word == "auto" && says_type) continue;
     if (head.tokens[i].kind == TokenKind::WORD && RulesOutPlainFunction(word)) return {};
     if (word == "operator" && angle <= 0) {
       // Its name goes on to the parameters: `=`, `<`, `bool`, `()`, `[]`, `std::vector<int>`.
@@ -184,11 +207,10 @@ std::string_view PlainFunctionName(std::string_view text, const Head &head)
     }
     return first;
   };
-  // `auto f() -> T` has been ruled out with auto, so what follows are qualifiers or macros, unless
-  // this was a macro that comes before the function: `API(int) f() {`, `NOTE("x") void f() {`.
+  // What follows are qualifiers, `-> T` or macros, unless this was a macro that comes before the function: `API(int) f() {`, `NOTE("x") void f() {`.
   for (UZ close = closing(paren); !operator_at && close + 1 < head.tokens.size(); close = closing(paren)) {
     std::string_view next = text.substr(head.tokens[close + 1].begin, head.tokens[close + 1].end - head.tokens[close + 1].begin);
-    if (next == "const" || next == "noexcept" || next == "override" || next == "final" || next == ":" || next == "&" || next == "try") break;
+    if (next == "const" || next == "noexcept" || next == "override" || next == "final" || next == ":" || next == "&" || next == "try" || next == "-") break;
     if (head.tokens[close + 1].kind != TokenKind::WORD) return {};
     UZ again = close + 1;
     while (again < head.tokens.size() && char_at(again) != '(' && !(char_at(again) == ':' && head.tokens[again].end == head.tokens[again].begin + 1)) again++;
@@ -199,8 +221,25 @@ std::string_view PlainFunctionName(std::string_view text, const Head &head)
     start = close + 1;
     paren = again;
   }
+  for (UZ i = paren; i < closing(paren); i++) { // `f(auto x)` is a template
+    if (text.substr(head.tokens[i].begin, head.tokens[i].end - head.tokens[i].begin) == "auto") return {};
+  }
   UZ first = beginning(operator_at ? operator_at : paren - 1);
   return text.substr(head.tokens[first].begin, head.tokens[paren - 1].end - head.tokens[first].begin);
+}
+
+// The name in `static auto Name(args) {`: a function of its own whose body has to be read to know its type.
+std::string_view DeducedName(std::string_view text, const Head &head)
+{
+  auto word_at = [&](UZ i) { return i < head.tokens.size() ? text.substr(head.tokens[i].begin, head.tokens[i].end - head.tokens[i].begin) : std::string_view(); };
+  UZ at = word_at(0) == "static" ? 1 : 0;
+  if (word_at(at++) != "auto") return {};
+  if (word_at(at) == "&" || word_at(at) == "*") at++;
+  if (at + 1 >= head.tokens.size() || head.tokens[at].kind != TokenKind::WORD || word_at(at + 1) != "(" || ClosingParen(text, head, at + 1) + 1 != head.tokens.size()) return {};
+  for (UZ i = at + 1; i < head.tokens.size(); i++) {
+    if (word_at(i) == "auto") return {}; // a template
+  }
+  return word_at(at);
 }
 
 } // namespace
@@ -280,7 +319,9 @@ SourceMap MapSource(std::string_view text)
       open = true;
       begin = token.begin;
       UZ after = text.find_first_not_of(" \t\r", token.end);
-      if (token.kind == TokenKind::WORD && (after == std::string_view::npos || text[after] == '\n')) map.may_open_scopes = true;
+      static const std::string_view ordinary[] = {"static", "inline", "extern", "constexpr", "const", "namespace", "auto", "void", "int", "bool", "struct", "class", "enum", "template"};
+      bool may_be_macro = token.kind == TokenKind::WORD && std::find(std::begin(ordinary), std::end(ordinary), word) == std::end(ordinary);
+      if (may_be_macro && (after == std::string_view::npos || text[after] == '\n')) map.may_open_scopes = true;
     }
 
     if (word == "}" && parens <= 0) {
@@ -329,6 +370,8 @@ SourceMap MapSource(std::string_view text)
     bool has_init_list = false;
     for (UZ i = 0; i < head.tokens.size(); i++) has_init_list |= head_word(i) == ":";
     int depth = 1;
+    // `#if A` `if (a) {` `#else` `if (b) {` `#endif` opens one brace. What each #if we're in began and its first part ended with:
+    std::vector<std::pair<int, int>> parts;
     hash = HashInto(hash, word);
     UZ end = token.end;
     while (depth > 0) {
@@ -340,6 +383,15 @@ SourceMap MapSource(std::string_view text)
         UZ from = word.find_first_not_of(" \t", 1);
         std::string_view what = from == std::string_view::npos ? std::string_view() : word.substr(from);
         has_directives |= !what.starts_with("if") && !what.starts_with("el") && !what.starts_with("endif");
+        if (what.starts_with("if")) {
+          parts.push_back({depth, 0});
+        } else if (!parts.empty() && (what.starts_with("el") || what.starts_with("endif"))) {
+          auto &[before, first] = parts.back();
+          if (first != 0 && depth != first) map.balanced = false; // they differ: no telling which one counts
+          if (first == 0) first = depth;
+          depth = what.starts_with("el") ? before : first;
+          if (what.starts_with("endif")) parts.pop_back();
+        }
       }
       if (token.kind == TokenKind::PUNCT && word == "{") depth++;
       if (token.kind == TokenKind::PUNCT && word == "}") depth--;
@@ -378,13 +430,14 @@ SourceMap MapSource(std::string_view text)
     bool is_type_or_value = false;
     // `struct stat F() {` is a function too, as is anything named operator.
     std::string_view last = head_word(head.tokens.size() - 1);
-    bool ends_like_function = last == ")" || last == "const" || last == "noexcept" || last == "override";
+    bool ends_like_function = last == ")" || last == "const" || last == "noexcept" || last == "override" || TrailingReturn(text, head) < head.tokens.size();
     for (UZ i = 0; i < head.tokens.size(); i++) {
       std::string_view w = head_word(i);
       if (w == "(" || w == "operator") break;
       if (ends_like_function && w != "=") continue;
       if (w == "struct" || w == "class" || w == "union" || w == "enum" || w == "=") is_type_or_value = true;
     }
+    std::string deduced(DeducedName(text, head));
     if (is_type_or_value) {
       while (next.kind != TokenKind::END) {
         next = scan.Next();
@@ -406,6 +459,10 @@ SourceMap MapSource(std::string_view text)
       }
     }
     finish(ChunkKind::OTHER, end, {});
+    if (!deduced.empty()) {
+      map.chunks.back().body = body;
+      map.chunks.back().deduced = std::move(deduced);
+    }
   }
 
   if (open) finish(ChunkKind::OTHER, text.size(), {});
@@ -539,8 +596,9 @@ void AddMacrosWith(std::string_view text, std::vector<std::string> &words)
 
 bool HasAttribute(std::string_view text, std::string_view name)
 {
+  if (text.find(name) == std::string_view::npos) return false;
   auto in = [&](UZ from, UZ to) { // `[[gnu::name]]`, `__attribute__((a, __name__))`
-    for (UZ at = text.find(name, from); at < to; at = text.find(name, at + 1)) {
+    for (UZ at = text.substr(0, to).find(name, from); at != std::string_view::npos; at = text.substr(0, to).find(name, at + 1)) {
       UZ before = at, after = at + name.size();
       while (before > 0 && text[before - 1] == '_') before--;
       while (after < text.size() && text[after] == '_') after++;

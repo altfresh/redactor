@@ -82,6 +82,40 @@ static std::vector<std::string> IncludedSources(std::string_view text)
   return found;
 }
 
+// Whether including it again has no effect.
+static bool IncludedOnce(const SourceMap &map, std::string_view text)
+{
+  for (const SourceChunk &chunk : map.chunks) {
+    if (chunk.kind != ChunkKind::DIRECTIVE || chunk.end > map.preamble_end) break;
+    std::string_view line = text.substr(chunk.begin + 1, chunk.end - chunk.begin - 1);
+    UZ word = line.find_first_not_of(" \t");
+    if (word == std::string_view::npos || !line.substr(word).starts_with("pragma")) continue;
+    UZ what = line.find_first_not_of(" \t", word + 6);
+    if (what != std::string_view::npos && line.substr(what, 4) == "once") return true;
+  }
+  return false;
+}
+
+// Where clang finds `#include "name"`, as it spells that and in full; empty if it's in neither the directory of
+// the file that says it nor one of the project's.
+static std::pair<std::string, std::string> FindIncluded(const CompileCommand &command, const std::string &spelled, const std::string &full, const std::string &name)
+{
+  std::error_code ignored;
+  fs::path beside = fs::path(full).parent_path() / name;
+  if (fs::exists(beside, ignored)) return {(fs::path(spelled).parent_path() / name).string(), beside.string()};
+  for (std::string_view flag : {"-iquote", "-I"}) { // in the order clang goes through them
+    for (UZ i = 0; i < command.args.size(); i++) {
+      if (!command.args[i].starts_with(flag)) continue;
+      std::string dir = command.args[i].substr(flag.size());
+      if (dir.empty() && i + 1 < command.args.size()) dir = command.args[i + 1];
+      if (dir.empty()) continue;
+      fs::path found = fs::path(command.directory) / dir / name; // just `dir` if that's absolute
+      if (fs::exists(found, ignored)) return {(fs::path(dir) / name).string(), found.string()};
+    }
+  }
+  return {};
+}
+
 // The last -O wins. Without one, clang doesn't optimize.
 static std::string OptimizationFlag(const std::vector<std::string> &args)
 {
@@ -109,8 +143,24 @@ bool LiveEngine::ReadBuild(std::string &error)
   std::vector<CompileCommand> commands;
   if (!LoadCompileCommands(options.build_dir, commands, error)) return false;
 
-  for (CompileCommand &command : commands) {
-    int image_unit = image.FindUnit(command.file, command.output);
+  std::unordered_map<std::string, int> named;
+  for (const CompileCommand &command : commands) named[fs::path(command.file).filename().string()]++;
+  // Another program's main.cpp isn't this one's: of two that seem to be the same part of it, it's the one that fits better.
+  std::vector<int> image_units;
+  std::unordered_map<int, std::pair<UZ, UZ>> taken; // by which command, with how many differences
+  for (UZ i = 0; i < commands.size(); i++) {
+    UZ differences = 0;
+    int found = image.FindUnit(commands[i].file, commands[i].output, named[fs::path(commands[i].file).filename().string()] == 1, differences);
+    if (found >= 0) {
+      auto [other, fresh] = taken.try_emplace(found, std::pair{i, differences});
+      if (!fresh && differences >= other->second.second) found = -1;
+      else if (!fresh) { image_units[other->second.first] = -1; other->second = {i, differences}; }
+    }
+    image_units.push_back(found);
+  }
+  for (UZ i = 0; i < commands.size(); i++) {
+    CompileCommand &command = commands[i];
+    int image_unit = image_units[i];
     if (image_unit < 0) continue; // another program's
     Unit unit;
     unit.command = std::move(command);
@@ -135,7 +185,6 @@ bool LiveEngine::ReadBuild(std::string &error)
     for (const std::string &name : IncludedSources(running[unit.files[0].key])) {
       add((fs::path(unit.command.spelled).parent_path() / name).string(), (fs::path(unit.command.file).parent_path() / name).string());
     }
-    for (UZ i = 0; i < unit.files.size(); i++) where[unit.files[i].key].push_back({units.size(), i});
     units.push_back(std::move(unit));
   }
   if (units.empty()) {
@@ -143,6 +192,12 @@ bool LiveEngine::ReadBuild(std::string &error)
     return false;
   }
   ReadIncludes();
+  for (Unit &unit : units) {
+    if (unit.includes_known) FindSources(unit);
+  }
+  for (UZ at = 0; at < units.size(); at++) {
+    for (UZ i = 0; i < units[at].files.size(); i++) where[units[at].files[i].key].push_back({at, i});
+  }
   // If the build doesn't say, any header there may be in any unit. The compiler finds out when one changes.
   if (std::any_of(units.begin(), units.end(), [](const Unit &unit) { return !unit.includes_known; })) {
     std::error_code ignored;
@@ -158,6 +213,42 @@ bool LiveEngine::ReadBuild(std::string &error)
   }
   CheckAge();
   return true;
+}
+
+// The .cpp files the unit's file includes, and those that these include at their start, which a unity file's parts
+// may do too. In the order in which the compiler gets to what comes after their #includes, but for the unit's own file,
+// which is the first here.
+void LiveEngine::FindSources(Unit &unit)
+{
+  std::vector<SourceFile> files;
+  std::vector<std::string> inside; // the files being gone through
+  std::function<void(const std::string &, const std::string &)> visit = [&](const std::string &spelled, const std::string &full) {
+    SourceFile file;
+    file.key = RealPath(full);
+    file.path = spelled;
+    auto text = running.find(file.key);
+    if (text == running.end() || !unit.includes.contains(file.key)) return; // it's in an #if that's false
+    if (std::find(inside.begin(), inside.end(), file.key) != inside.end()) return;
+    file.map = MapSource(text->second);
+    bool is_main = inside.empty();
+    auto known = std::find_if(files.begin(), files.end(), [&](const SourceFile &other) { return other.key == file.key; });
+    if (known != files.end() && IncludedOnce(file.map, text->second)) return;
+    std::string directives; // of a part, those at its start: it can only be cut in two outside of everything
+    for (const SourceChunk &chunk : file.map.chunks) {
+      if (chunk.kind != ChunkKind::DIRECTIVE || chunk.end > file.map.preamble_end) break;
+      directives += text->second.substr(chunk.begin, chunk.end - chunk.begin) + "\n";
+    }
+    inside.push_back(file.key);
+    for (const std::string &name : IncludedSources(is_main ? text->second : directives)) {
+      auto [as_spelled, in_full] = FindIncluded(unit.command, spelled, full, name);
+      if (!in_full.empty()) visit(as_spelled, in_full);
+    }
+    inside.pop_back();
+    if (is_main) files.insert(files.begin(), std::move(file));
+    else files.push_back(std::move(file));
+  };
+  visit(unit.command.spelled, unit.command.file);
+  if (!files.empty()) unit.files = std::move(files);
 }
 
 // A source saved after it was compiled isn't what the program runs, and there is no telling what is.
@@ -579,25 +670,30 @@ LiveResult LiveEngine::Save(const std::vector<std::string> &paths)
   }
 
   bool handled = false;
+  std::string because = "more than one file changed"; // why it has to be compared whole
   if (changed.size() == 1) {
     const auto &[key, text] = *changed.begin();
     auto found = where.find(key);
+    std::string base = fs::path(key).filename().string();
+    because = found == where.end() ? base + " isn't a source file of its own, nor one that such a file includes at its start" : base + " is compiled in more than one place";
     if (found != where.end() && found->second.size() == 1) {
       auto [unit, file] = found->second[0];
       last_saved = found->second[0];
       // Another unit may have it too, by way of a header.
-      std::string quoted = fs::path(key).filename().string() + "\"";
+      std::string quoted = base + "\"";
       bool only_here = true;
       for (UZ i = 0; i < units.size(); i++) {
         if (i == unit) continue;
         if (units[i].includes_known) only_here &= !units[i].includes.contains(key);
         else only_here &= std::none_of(running.begin(), running.end(), [&](const auto &other) { return other.first != units[unit].files[0].key && other.second.find(quoted) != std::string::npos; });
       }
-      if (only_here) handled = SaveBodies(unit, file, text, result);
+      if (only_here) {
+        handled = SaveBodies(unit, file, text, result);
+        because = std::move(result.whole_because);
+      }
     }
   }
   if (!handled) {
-    std::string because = std::move(result.whole_because);
     result = {};
     SaveWhole(changed, result);
     result.whole_because = std::move(because);
@@ -640,6 +736,26 @@ static SessionRequest RequestBodies(const std::string &path, const SourceMap &ma
     const SourceChunk &chunk = map.chunks[index];
     request.functions.push_back({chunk.begin - map.preamble_end, chunk.end - map.preamble_end, false, {}});
   }
+
+  // Clang skips the bodies that aren't wanted, but for those that say what a function returns. If one of these is used
+  // after all, clang says there's no telling its type, and the unit is compared whole.
+  std::vector<const SourceChunk *> unsure;
+  std::vector<std::string_view> read;
+  auto text_of = [&](const SourceChunk &chunk) { return std::string_view(text).substr(chunk.begin, chunk.end - chunk.begin); };
+  for (UZ i = 0; i < map.chunks.size(); i++) {
+    const SourceChunk &chunk = map.chunks[i];
+    if (chunk.begin < map.preamble_end || chunk.end - map.preamble_end > request.rest.size()) continue;
+    if (!chunk.deduced.empty() && text_of(chunk).find('#') == std::string_view::npos) unsure.push_back(&chunk);
+    else if (chunk.kind != ChunkKind::FUNCTION || std::find(functions.begin(), functions.end(), i) != functions.end()) read.push_back(text_of(chunk));
+  }
+  for (UZ i = 0; i < read.size() && !unsure.empty(); i++) { // what's used by one that is used is too
+    std::erase_if(unsure, [&](const SourceChunk *chunk) {
+      if (!MentionsWord(read[i], chunk->deduced)) return false;
+      read.push_back(text_of(*chunk));
+      return true;
+    });
+  }
+  for (const SourceChunk *chunk : unsure) request.unneeded.push_back({chunk->body - map.preamble_end, chunk->end - map.preamble_end, chunk->deduced});
   return request;
 }
 
@@ -654,6 +770,7 @@ SessionRequest LiveEngine::RequestRunning(const Unit &unit, UZ from)
   request.rest = text.substr(file.map.preamble_end);
   request.rest_line = "#line " + std::to_string(LineOf(text, file.map.preamble_end)) + " \"" + file.path + "\"\n";
   for (UZ i = from + 1; i < unit.files.size(); i++) request.texts[unit.files[i].key] = running[unit.files[i].key];
+  if (from > 0) request.texts[unit.files[0].key] = running[unit.files[0].key]; // which goes on after all the others
   return request;
 }
 
@@ -673,10 +790,12 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   if (change.Nothing()) return true;
   auto leave = [&](std::string why) { // it has to be compared whole
     if (why.find("error:") != std::string::npos) why = "a changed function doesn't compile on its own";
+    if (why.empty()) why = "the changed functions can't be compiled on their own";
     result.whole_because = std::move(why);
     return false;
   };
-  if (!unit.cant.empty() || !change.other.empty()) return leave(change.other);
+  if (!unit.cant.empty()) return leave(unit.cant);
+  if (!change.other.empty()) return leave(change.other);
   if (HasAttribute(text, "flatten")) return leave("a function may have copies of others in it (`flatten`)");
 
   double at = NowMs();

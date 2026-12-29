@@ -70,6 +70,13 @@ struct WantedFunction
   bool only_if_placed = false; // it only moved: wanted if something it calls is told the line
 };
 
+struct UnneededBody // of a function that nothing wanted uses, but clang would read for its type
+{
+  UZ begin = 0; // offsets in `rest`
+  UZ end = 0;
+  std::string name;
+};
+
 struct SessionRequest
 {
   // Everything from the file on, for comparing; or only the functions wanted.
@@ -78,6 +85,7 @@ struct SessionRequest
   std::string rest;      // its text from its preamble on (if not whole, up to the last function wanted)
   std::string rest_line; // the line number `rest` starts at
   std::vector<WantedFunction> functions;
+  std::vector<UnneededBody> unneeded;
   // Where the part begins that is on other lines now, if something in the unit is told its caller's line by
   // a default argument: what isn't one of `functions` mustn't use it from there on.
   UZ places_from = ~(UZ)0;

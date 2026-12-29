@@ -60,7 +60,7 @@ case('function-try', a('struct T { int v; T(int x); };\nT::T(int x) try : v(x) {
      a('struct T { int v; T(int x); };\nT::T(int x) try : v(x) { if (x) throw 4; } catch (int c) { printf("%d!\\n", c); }\nvoid Print() { try { T t(1); } catch (int) { printf("out\\n"); } }'))
 case('byte-order-mark', {'a.cpp': '\ufeff' + a('void Print() { printf("1\\n"); }')['a.cpp']}, {'a.cpp': '\ufeff' + a('void Print() { printf("2\\n"); }')['a.cpp']})
 IFS = 'int F(int x) {\n#if 1\n if (x) {\n#else\n if (!x) {\n#endif\n return %d; } return 2; }\nvoid Print() { printf("%%d\\n", F(1)); }'
-case('braces-in-both-branches', a(IFS % 1), a(IFS % 3), whole=True)
+case('braces-in-both-branches', a(IFS % 1), a(IFS % 3), whole=False)
 GEN = '''#include <coroutine>
 struct Gen { struct promise_type { int value; Gen get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
   std::suspend_always initial_suspend() { return {}; } std::suspend_always final_suspend() noexcept { return {}; }
@@ -397,6 +397,49 @@ case('unity-new-function-used-later', UNITY, unity('one.inc.cpp', 'static int On
      steps=[(unity('three.inc.cpp', 'One(), TwoF()', 'Zero(), TwoF()'), 'swapped', None, None)])
 case('unity-two-files', UNITY, {**unity('one.inc.cpp', 'return 1;', 'return 5;'), **unity('three.inc.cpp', '%d %d', '%d, %d')}, units=['main.cpp', 'unity.cpp'])
 case('unity-header', UNITY, {'a.hpp': '#pragma once\nvoid Print();\ninline int Extra() { return 9; }\n', **unity('two.inc.cpp', '+ One()', '* Extra()')}, whole=True, units=['main.cpp', 'unity.cpp'])
+# A part of a unity file with parts of its own, one of them not guarded, found by way of -I, and not compiled.
+NESTED = {'show.cpp': '', 'main.cpp': MAIN, 'unity.cpp': '#include "group.inc.cpp"\n#include "sub/last.inc.cpp"\nint Tail() { return 7; }\n',
+          'group.inc.cpp': '#pragma once\n#include "a.hpp"\n#include "leaf.inc.cpp"\n#ifdef NEVER\n#include "never.inc.cpp"\n#else\n#include "bare.inc.cpp"\n#endif\nint Group() { return Leaf() + Bare(); }\n',
+          'leaf.inc.cpp': '#pragma once\nstatic int leaf_calls;\nstatic int Leaf() { leaf_calls++; return 1; }\n', 'bare.inc.cpp': 'static int Bare() { return 10; }\n',
+          'never.inc.cpp': 'static int Bare() { return 11; }\n',
+          'dir/sub/last.inc.cpp': '#include <cstdio>\nint Tail();\nvoid Print() { printf("#%d\\n", leaf_calls + 1); printf("%d %d\\n", Group(), Tail()); }\nvoid Show() { static int calls; printf("#%d\\n", ++calls); Print(); }\n'}
+def nested(name, old, new):
+  assert old in NESTED[name]
+  return {name: NESTED[name].replace(old, new)}
+NESTED_AS = dict(units=['main.cpp', 'unity.cpp'], flags=['-I../src/dir'])
+case('unity-nested', NESTED, nested('leaf.inc.cpp', 'return 1;', 'return 5;'), whole=False, **NESTED_AS,
+     steps=[(nested('bare.inc.cpp', '10', '20'), 'swapped', False, None), (nested('group.inc.cpp', '+ Bare', '* Bare'), 'swapped', False, None),
+            (nested('dir/sub/last.inc.cpp', '%d %d', '%d, %d'), 'swapped', False, None), (nested('unity.cpp', 'return 7', 'return 8'), 'swapped', False, None),
+            (nested('never.inc.cpp', '11', '12'), 'unchanged', None, None)])
+case('unity-nested-whole', NESTED, nested('leaf.inc.cpp', 'static int leaf_calls;', 'static int leaf_calls, more = 3;') | nested('unity.cpp', 'return 7', 'return 8'), whole=True, **NESTED_AS,
+     steps=[(nested('bare.inc.cpp', 'static int Bare() { return 10; }', 'static int ten = 30;\nstatic int Bare() { return ten; }'), 'swapped', True, None),
+            (nested('group.inc.cpp', '+ Bare()', '* Bare()'), 'swapped', None, None), (nested('unity.cpp', 'return 7', 'return 9'), 'swapped', None, None),
+            (nested('bare.inc.cpp', 'static int Bare() { return 10; }', 'static int ten = 30, two = 2;\nstatic int Bare() { return ten * two; }'), 'swapped', True, None)])
+case('unity-part-named-twice', {**NESTED, 'unity.cpp': '#include "leaf.inc.cpp"\n' + NESTED['unity.cpp']}, nested('leaf.inc.cpp', 'return 1;', 'return 5;'), whole=False, **NESTED_AS)
+case('unity-part-twice', {**UNITY, 'unity.cpp': '#define NAME First\n#include "each.inc.cpp"\n#undef NAME\n#define NAME Second\n#include "each.inc.cpp"\n#undef NAME\n' + UNITY['unity.cpp'],
+      'each.inc.cpp': 'static int NAME() { return __LINE__ * 2; }\n', 'three.inc.cpp': '#include <cstdio>\nvoid Print() { printf("%d %d\\n", First(), Second()); }\n'},
+     {'each.inc.cpp': 'static int NAME() { return __LINE__ * 3; }\n'}, whole=True, units=['main.cpp', 'unity.cpp'])
+# Functions whose type their body says: read only if something wanted uses them, by whatever way.
+DEDUCED = '#include <functional>\nstatic auto Unused(int x)\n{\n  std::function<int(int)> f = [](int y) { return y; };\n  return f(x);\n}\nstatic auto Base() { return 2.5; }\nstatic auto Next() { return Base() * 2; }\n#define NEXT Next()\nstatic auto &Kept() { static int kept = 40; return ++kept; }\n' \
+          'static int By(int x) { return x + (int)NEXT; }\nvoid Print() { printf("%d %d %d\\n", By(1), Unused(3), (int)Fetch(Tag()) + By(0)); printf("#%d\\n", Kept()); }'
+DEDUCED_H = {'a.hpp': '#pragma once\nvoid Print();\nstruct Tag {};\ntemplate <class T> long Get(T, ...) { return 1; }\ntemplate <class T> long Fetch(T t) { return Get(t); }\n'}
+case('deduced-types', {**DEDUCED_H, **a(DEDUCED)}, a(DEDUCED.replace('return x + (int)', 'return x * 7 + (int)')), whole=False,
+     steps=[(a(DEDUCED.replace('Print() { ', 'Print() {\n  printf("more\\n"); ')), 'swapped', False, None),
+            (a(DEDUCED.replace('Base() { return 2.5; }', 'Base() { return 7; }')), 'swapped', True, None),
+            (a(DEDUCED.replace('Base() { return 2.5; }', 'Base() { return 7; }').replace('return x + (int)', 'return x * 5 + (int)')), 'swapped', False, None)])
+case('deduced-type-found-by-argument', {**DEDUCED_H, **a('static auto Get(Tag) { return 20l; }\nvoid Print() { printf("%ld\\n", Fetch(Tag())); }')},
+     a('static auto Get(Tag) { return 20l; }\nvoid Print() { printf("%ld!\\n", Fetch(Tag())); }'), whole=False)
+# mold puts all of an object's symbols under its file's name, not only the static ones; both have a Helper().
+case('same-file-name', {**a('int X();\nint Y();\nvoid Print() { printf("%d %d\\n", X(), Y()); }'), 'x/part.cpp': 'static int Helper() { return 100; }\nint X() { return Helper(); }\n',
+      'y/part.cpp': 'static int Helper() { return 1; }\nint Y1() { return 1; }\nint Y2() { return 2; }\nint Y3() { return 3; }\nint Y4() { return 4; }\nint Y() { return Helper() + Y1(); }\n'},
+     {'y/part.cpp': 'static int Helper() { return 1; }\nint Y1() { return 1; }\nint Y2() { return 2; }\nint Y3() { return 3; }\nint Y4() { return 4; }\nint Y() { return Helper() + Y2(); }\n'}, whole=False,
+     units=['main.cpp', 'show.cpp', 'a.cpp', 'x/part.cpp', 'y/part.cpp'], flags=['-fuse-ld=mold'],
+     steps=[({'x/part.cpp': 'static int Helper() { return 200; }\nint X() { return Helper(); }\n'}, 'swapped', False, None)])
+case('type-after-parameters', a('struct T { int v = 1; auto Get() const -> int; };\nauto T::Get() const -> int { return v; }\nstatic auto Twice(int x) -> int { return x * 2; }\nauto Unused() -> const char * { return "a"; }\nvoid Print() { printf("%d %d\\n", T().Get(), Twice(4)); }'),
+     a('struct T { int v = 1; auto Get() const -> int; };\nauto T::Get() const -> int { return v + 5; }\nstatic auto Twice(int x) -> int { return x * 3; }\nauto Unused() -> const char * { return "a"; }\nvoid Print() { printf("%d %d\\n", T().Get(), Twice(4)); }'), whole=False,
+     steps=[(a('struct T { int v = 1; auto Get() const -> int; };\nauto T::Get() const -> int { return v + 5; }\nstatic auto Twice(int x) -> long { return x * 3 + (1l << 40); }\nauto Unused() -> const char * { return "a"; }\nvoid Print() { printf("%d %ld\\n", T().Get(), Twice(4)); }'), 'swapped', True, None)])
+case('assert-below-type-after-parameters', a('#include <cassert>\nint F(int x) { return x; }\nauto G(int x) -> int { assert(x); return x; }\nvoid Print() { printf("%d %d\\n", F(1), G(2)); }'),
+     a('#include <cassert>\nint F(int x) {\n  return x + 1; }\nauto G(int x) -> int { assert(x); return x; }\nvoid Print() { printf("%d %d\\n", F(1), G(2)); }'), whole=False)
 case('source-in-two-units', {**a('#include "part.cpp"\nint B();\nvoid Print() { printf("%d %d\\n", Part(), B()); }'), 'b.cpp': '#include "part.cpp"\nint B() { return Part() * 2; }\n', 'part.cpp': 'static int Part() { return 1; }\n'},
      {'part.cpp': 'static int Part() { return 5; }\n'})
 case('signature-across-files', {'a.hpp': H + 'int Sum(int);\n', **a('void Print() { printf("%d\\n", Sum(1)); }'), 'b.cpp': '#include "a.hpp"\nint Sum(int a) { return a; }\n'},
@@ -416,21 +459,22 @@ def compile_all(dir, files, std, flags, objects, deps=True, units=None):
   os.makedirs(objects, exist_ok=True)
   for unit in units:
     obj = os.path.join(objects, unit + '.o')
+    os.makedirs(os.path.dirname(obj), exist_ok=True)
     command = [CXX, '-std=' + std, '-g', '-fpatchable-function-entry=5', *flags, '-I', src, *(['-MMD' if deps == 'own' else '-MD', '-MF', obj + '.d'] if deps else []), '-o', obj, '-c', os.path.join(src, unit)]
     commands.append({'directory': objects, 'file': os.path.join(src, unit), 'output': obj, 'arguments': command})
-    running.append(subprocess.Popen(command, stderr=subprocess.PIPE, text=True))
+    running.append(subprocess.Popen(command, stderr=subprocess.PIPE, text=True, cwd=objects))
   for process in running:
     error = process.communicate()[1]
     if process.returncode: raise Failed('the clean build failed: ' + error[:600])
   exe = os.path.join(objects, 'program')
-  subprocess.run([CXX, *(c['output'] for c in commands), '-o', exe], check=True)
+  subprocess.run([CXX, *(f for f in flags if f.startswith('-fuse-ld')), *(c['output'] for c in commands), '-o', exe], check=True)
   json.dump(commands, open(os.path.join(objects, 'compile_commands.json'), 'w'))
   return exe
 
 
 def write(dir, files):
-  os.makedirs(os.path.join(dir, 'src'), exist_ok=True)
   for name, text in files.items():
+    os.makedirs(os.path.dirname(os.path.join(dir, 'src', name)), exist_ok=True)
     with open(os.path.join(dir, 'src', name), 'w') as out: out.write(text)
 
 
@@ -511,7 +555,10 @@ def play(options, name, files, steps, std, flags, deps, units):
       while waiting:
         next_event = live.event(60)
         if next_event['event'] in ('', 'ended', 'exited'): raise Failed(f'no answer to the save: {next_event}')
-        if next_event.get('file') in waiting: waiting.discard(next_event['file']); event = next_event
+        if next_event.get('file') not in waiting: continue
+        waiting.discard(next_event['file'])
+        # On a busy machine two files may be noticed one after the other: the first save takes in both.
+        if not (next_event['event'] == 'unchanged' and event.get('event') == 'swapped'): event = next_event
       said = event['event'] + (': ' + event.get('detail', '') if event.get('detail') else '')
       seen.append(f"{said.splitlines()[0]} ({'whole' if event.get('whole') else 'bodies'}, {event.get('ms', 0) - event.get('waitMs', 0):.0f} ms)" + (' because: ' + event['wholeBecause'].splitlines()[0] if event.get('wholeBecause') else '') + ''.join(' note: ' + n for n in event.get('notes', [])))
       if want is None:

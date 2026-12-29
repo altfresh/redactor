@@ -34,6 +34,8 @@ struct SourceChunk
   UZ line = 0;            // where it begins, from 1
   int conditional_depth = 0; // how many #ifs it is in
   bool is_macro = false;       // a FUNCTION whose head is only `TEST(A, b)`: `name` is the macro's
+  // For an OTHER that is `auto Name(args) {`, whose type is what its body returns: `Name`. The body begins at `body`.
+  std::string deduced;
   bool has_directives = false; // #define and the like in a FUNCTION: what comes after it can change with it
 };
 
