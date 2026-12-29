@@ -494,14 +494,31 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
   return info.buffer.lines.size() * draw_info.line_height;
 }
 
+// The styled face for a run's weight/shape. Only the code font ships bold/italic
+// variants (registered in RedactorWindow), and only when a real or faux face
+// loaded; every other view, and the regular style, uses the base font. Measuring
+// and drawing in the same face keeps a line's segments aligned.
+static std::string_view _TxtSegFont(ResourcePack &res, std::string_view base, U8 style)
+{
+  if (style == 0 || base != "font.code") return base;
+  const char *variant =
+      (style & kSegStyleBold) && (style & kSegStyleItalic) ? "font.code.bold_italic"
+    : (style & kSegStyleBold)                              ? "font.code.bold"
+    : (style & kSegStyleItalic)                            ? "font.code.italic"
+    :                                                         nullptr;
+  if (variant && res.GetFont(variant)) return variant;
+  return base;
+}
+
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
 {
   I32 l = seg.range.from.line;
   I32 to = seg.range.to.line == l ? seg.range.to.column : (I32)info.buffer.LineLength(l);
   TxtShown seg_str = TxtShownText(info.buffer, res.tab_width, l, seg.range.from.column, to);
-  Vector2f seg_dm = GetTextSize(res, info.font_id, seg_str);
+  std::string_view font = _TxtSegFont(res, info.font_id, seg.style);
+  Vector2f seg_dm = GetTextSize(res, font, seg_str);
   line_rect.x += x;
-  DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
+  DrawTextAligned(gfx, res, font, seg_str, seg.color, line_rect, 0.0, 0.5);
 
   return seg_dm.x;
 }

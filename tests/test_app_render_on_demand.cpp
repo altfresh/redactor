@@ -96,6 +96,14 @@ void test_app_eink_profile()
     // strings sit between them.
     assert(_Lum(comment) > _Lum(str));
     assert(_Lum(str) > _Lum(keyword));
+
+    // Second axis beyond darkness: weight/shape. Keywords/types bold; comments
+    // and strings italic. (See the font.code.* variants for how it renders.)
+    auto style = [&](const char *scope) { return t.app->hl.GetOr(t.app->hl.Map(scope), {0}); };
+    assert(style("editor.scope.keyword").bold && !style("editor.scope.keyword").italic);
+    assert(style("editor.scope.type").bold);
+    assert(style("editor.scope.comment").italic && !style("editor.scope.comment").bold);
+    assert(style("editor.scope.string").italic);
   }
   {
     // A plain app leaves the display globals off (per-construction reset).

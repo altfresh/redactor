@@ -667,6 +667,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.h3", window.scale*22);
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
+  for (const char *id : {"font.code.bold", "font.code.italic", "font.code.bold_italic"}) {
+    window.res.pack.SetRenderFontSize(id, window.scale*20*window.font_scale);
+  }
   window.res.pack.SetRenderFontSize("font.terminal", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
   for (const char *id : {"font.terminal.bold", "font.terminal.italic", "font.terminal.bold_italic"}) {
     window.res.pack.SetRenderFontSize(id, window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
@@ -968,6 +971,16 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   // The code font at UI size: font.code follows the editor's zoom as well.
   fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
+  // Bold and italic code: the font's own faces next to it, or else faux from it.
+  // Drive weighted/shaped syntax (keywords, comments) — mainly the e-ink second
+  // axis, but available to any theme that marks a scope bold/italic.
+  for (auto [id, name, style] : {std::tuple{"font.code.bold", "Bold", (U32)TTF_STYLE_BOLD},
+                                 std::tuple{"font.code.italic", "Italic", (U32)TTF_STYLE_ITALIC},
+                                 std::tuple{"font.code.bold_italic", "BoldItalic", (U32)(TTF_STYLE_BOLD | TTF_STYLE_ITALIC)}}) {
+    std::string face = FindStyleFace(Paths::Resource(config.font_code), name, exists);
+    fonts.push_back({id, face.empty() ? config.font_code : face, 20,
+                     face.empty() ? style : (U32)TTF_STYLE_NORMAL, mono_fallbacks});
+  }
   fonts.push_back({"font.terminal", config.TerminalFont(), config.terminal_font_size, TTF_STYLE_NORMAL, mono_fallbacks});
   // Bold and italic text in the terminal: the font's own faces next to it,
   // or else made from it.

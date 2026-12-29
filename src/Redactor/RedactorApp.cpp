@@ -188,6 +188,20 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Initialize highlight scopes
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
 
+  // E-ink: a second axis beyond darkness so token classes separate even where
+  // their grays are close. Structure in bold (keywords, operators, types, tags),
+  // prose set apart in italic (comments, doc emphasis, strings). The renderer
+  // picks the matching code face; see TxtDrawSeg / the font.code.* variants.
+  if (this->eink) {
+    for (const char *s : {"editor.scope.keyword", "editor.scope.operator", "editor.scope.tag",
+                          "editor.scope.type", "editor.scope.namespace", "editor.scope.enum",
+                          "editor.scope.text.title", "editor.scope.text.strong"})
+      this->hl.SetStyle(s, /*bold*/ true, /*italic*/ false);
+    for (const char *s : {"editor.scope.comment", "editor.scope.string", "editor.scope.text.literal",
+                          "editor.scope.text.emphasis"})
+      this->hl.SetStyle(s, /*bold*/ false, /*italic*/ true);
+  }
+
   // Initialize LSP service
   this->lsp_service = Box<LspService>::Make(LspLaunches(this->config.lsp));
   this->lsp_service->format_on_save = this->config.editor.format_on_save;

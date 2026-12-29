@@ -113,12 +113,21 @@ REDACTOR_EINK=1 ./build/redactor                      # same, via env
    state actually moves — otherwise render-on-demand could never idle during a
    remote debug session. Covered by `test_app_lsp_update_signals_work`.
 2. **E-ink display profile** — `--eink` landed: paper theme, snap scrolling,
-   no blink, and **grayscale syntax by darkness** (comments lightest/receding,
+   no blink, **grayscale syntax by darkness** (comments lightest/receding,
    code darkest, strings/numbers/punctuation distinct mids — see the gray palette
-   in the constructor). Remaining within the profile:
-   - **Weight/shape as a second axis** — `HighlightStyle` is color-only today; add
-     bold/italic so keywords vs identifiers separate by weight as well as darkness
-     (needs the segment renderer to pick a font variant per token).
+   in the constructor), and **weight/shape as a second axis** (below). Remaining
+   within the profile:
+   - **Weight/shape as a second axis — done.** `HighlightStyle` now carries
+     `bold`/`italic`; a run's weight is packed into the segmenter's U64 cell
+     alongside its color (`SegStyleBits`), so it survives RLE merging, and
+     `TxtDrawSeg` picks a `font.code.bold` / `.italic` / `.bold_italic` face
+     (the font's own face next to it, else faux). Both the tree-sitter and
+     LSP-semantic paths honour it. `--eink` sets keywords/types/tags bold and
+     comments/strings/doc-emphasis italic, so classes separate by weight as well
+     as darkness. The capability is theme-agnostic (any scope can be marked
+     bold/italic); config-file control of it is the one piece left. Covered by
+     `test_editor_segment_weight_and_shape` and the `--eink` style assertions in
+     `test_app_eink_profile`.
    - Any remaining fades/hover shimmer → off under reduce-motion.
    - Coalesce updates to whole-line / whole-region rectangles.
 3. **Refresh-mode control** (device-specific, the part that needs real hardware):
@@ -135,7 +144,12 @@ REDACTOR_EINK=1 ./build/redactor                      # same, via env
   `src/Redactor/RedactorApp.{hpp,cpp}`.
 - Per-window animation check: `src/Redactor/RedactorWindow.{hpp,cpp}`.
 - Theme base: `src/UI/Theme.cpp` (dark→light mapping already present).
-- Tests: `tests/test_app_render_on_demand.cpp`.
+- Weight/shape: `HighlightStyle`/`SegStyleBits` in `src/Ext/HighlightScopes.{hpp,cpp}`,
+  packed through `src/Ext/Treesitter.cpp` and the semantic path in
+  `src/TextEngine/Editor.cpp`, drawn in `src/TextEngine/TextEngine.cpp`
+  (`TxtDrawSeg`), font variants in `src/Redactor/RedactorWindow.cpp`, e-ink
+  assignment in `src/Redactor/RedactorApp.cpp`.
+- Tests: `tests/test_app_render_on_demand.cpp`, `tests/test_editor.cpp`.
 
 ## Hardest part
 

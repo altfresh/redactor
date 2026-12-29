@@ -134,6 +134,7 @@ auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg
     if (seg.range.from.column >= seg.range.to.column) return;
     if (!result.empty() &&
         result.back().color == seg.color &&
+        result.back().style == seg.style &&
         result.back().range.to == seg.range.from) {
       result.back().range.to = seg.range.to;
     } else {
@@ -181,12 +182,12 @@ auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg
   return result;
 }
 
-static Rgba _EdResolveSemanticColor(const Editor &editor, std::string_view token_type)
+static HighlightStyle _EdResolveSemanticColor(const Editor &editor, std::string_view token_type)
 {
   std::string scope_name = "editor.scope." + std::string(token_type);
   auto id = editor.hl.Map(scope_name);
   if (id != 0) {
-    if (auto style = editor.hl.Get(id)) return style->color;
+    if (auto style = editor.hl.Get(id)) return *style;
   }
 
   // Fallback mappings according to standard LSP semantic token types
@@ -211,11 +212,11 @@ static Rgba _EdResolveSemanticColor(const Editor &editor, std::string_view token
   if (fallback_scope) {
     auto fid = editor.hl.Map(fallback_scope);
     if (fid != 0) {
-      if (auto style = editor.hl.Get(fid)) return style->color;
+      if (auto style = editor.hl.Get(fid)) return *style;
     }
   }
 
-  return editor.hl.GetOr(editor.hl.Map("ui.text"), {0xCCCCCCFF}).color;
+  return editor.hl.GetOr(editor.hl.Map("ui.text"), {0xCCCCCCFF});
 }
 
 void Editor::RebuildSemanticHighlights(const std::vector<TextLine> &base_lines)
@@ -245,13 +246,14 @@ void Editor::RebuildSemanticHighlights(const std::vector<TextLine> &base_lines)
       const auto &tok = this->lsp_semantic_tokens[tok_idx++];
       if (tok.start_col >= tok.end_col) continue;
 
-      Rgba color = _EdResolveSemanticColor(*this, tok.token_type);
+      HighlightStyle st = _EdResolveSemanticColor(*this, tok.token_type);
       line_overlays.push_back({
         .range = {
           .from = { (int)line_idx, (int)tok.start_col },
           .to   = { (int)line_idx, (int)tok.end_col }
         },
-        .color = color
+        .color = st.color,
+        .style = SegStyleBits(st),
       });
     }
 
