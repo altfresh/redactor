@@ -54,6 +54,18 @@ static bool WriteAll(int fd, const void *from, UZ size)
 
 LiveEngine::~LiveEngine() { Stop(); }
 
+// A file the kernel makes as it's read: it has no size to ask for first. Empty if there is none.
+static std::string ReadProc(const std::string &path)
+{
+  std::string text;
+  int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (file < 0) return text;
+  char buffer[16384];
+  for (ssize_t got; (got = read(file, buffer, sizeof buffer)) > 0;) text.append(buffer, (UZ)got);
+  close(file);
+  return text;
+}
+
 // The .cpp files a unity file includes: `#include "x.cpp"`, next to it.
 static std::vector<std::string> IncludedSources(std::string_view text)
 {
@@ -85,6 +97,9 @@ bool LiveEngine::ReadBuild(std::string &error)
 {
   units.clear();
   others.clear();
+  edits++;
+  ahead = {};
+  last_saved = {~(UZ)0, 0};
   where.clear();
   running.clear();
   stamps.clear();
@@ -339,10 +354,9 @@ bool LiveEngine::Knows(const std::string &path) const { return running.contains(
 
 bool LiveEngine::BeingDebugged() const
 {
-  auto status = FS::Local::ReadRawFileString("/proc/" + std::to_string(program_pid) + "/status");
-  if (!status) return false;
-  UZ at = status->find("TracerPid:\t");
-  return at != std::string::npos && (*status)[at + 11] != '0';
+  auto status = ReadProc("/proc/" + std::to_string(program_pid) + "/status");
+  UZ at = status.find("TracerPid:\t");
+  return at != std::string::npos && status[at + 11] != '0';
 }
 
 bool LiveEngine::Request(U32 type, const std::string &body, U32 answer, std::string &reply)
@@ -469,8 +483,48 @@ FileTexts LiveEngine::Changed(bool &half_written)
   return changed;
 }
 
+// Whether a header says what it said, on other lines, and nothing in it tells which: then no code changes.
+// It takes the compiler to know what does: `assert` is a macro with __LINE__ in it.
+bool LiveEngine::OnlyLinesMoved(const std::string &key, const std::string &text)
+{
+  const std::string &old_text = running[key];
+  SourceMap was = MapSource(old_text), now = MapSource(text);
+  SourceChange change = CompareSources(was, old_text, now, text);
+  if (!change.other.empty() || !change.functions.empty() || !now.balanced || !was.balanced) return false;
+  if (change.moved.empty()) return true;
+  IZ with = -1;
+  for (UZ i = 0; i < units.size(); i++) {
+    if (!units[i].includes_known || !units[i].includes.contains(key) || !units[i].cant.empty()) continue;
+    if (with < 0 || (units[i].compiler && !units[(UZ)with].compiler)) with = (IZ)i;
+  }
+  if (with < 0) return false;
+  std::string ignored;
+  CompilerUnit *compiler = Compiler(units[(UZ)with], ignored);
+  const CompilerUnit::Checkpoint *checkpoint = compiler ? compiler->WaitFor(units[(UZ)with].files[0].path, ignored) : nullptr;
+  // One read after the checkpoint may use macros that aren't known there.
+  if (!checkpoint || checkpoint->tells_callers_line || !checkpoint->files.contains(key)) return false;
+  std::vector<std::string> words = checkpoint->line_macros;
+  words.insert(words.end(), checkpoint->place_words.begin(), checkpoint->place_words.end());
+  for (UZ before = 0; before != words.size();) { // a header may take its macros back at its end
+    before = words.size();
+    for (const auto &[path, project_text] : running) {
+      if (std::any_of(words.begin(), words.end(), [&, &in = project_text](const std::string &word) { return in.find(word) != std::string::npos; })) AddMacrosWith(project_text, words);
+    }
+    std::sort(words.begin(), words.end());
+    words.erase(std::unique(words.begin(), words.end()), words.end());
+  }
+  for (auto [before, after] : change.moved) {
+    const SourceChunk &chunk = now.chunks[after];
+    if (chunk.kind == ChunkKind::DIRECTIVE) continue; // a macro says the line of where it's used
+    if (MentionsAny(std::string_view(text).substr(chunk.begin, chunk.end - chunk.begin), words)) return false;
+  }
+  return true;
+}
+
 void LiveEngine::Commit(const FileTexts &changed)
 {
+  edits++;
+  ahead = {}; // of what no longer runs; that ends its process
   for (const auto &[key, text] : changed) {
     auto found = where.find(key);
     if (found != where.end()) {
@@ -507,12 +561,24 @@ LiveResult LiveEngine::Save(const std::vector<std::string> &paths)
     return done(LiveOutcome::UNCHANGED, known || paths.empty() ? "" : fs::path(paths[0]).filename().string() + " isn't part of the running program");
   }
 
+  // Comments in headers: known to change nothing without compiling every file that includes them.
+  FileTexts moved;
+  for (const auto &[key, text] : changed) {
+    if (!where.contains(key) && OnlyLinesMoved(key, text)) moved[key] = text;
+  }
+  if (!moved.empty()) {
+    Commit(moved);
+    for (const auto &[key, text] : moved) changed.erase(key);
+    if (changed.empty()) return done(LiveOutcome::UNCHANGED, "");
+  }
+
   bool handled = false;
   if (changed.size() == 1) {
     const auto &[key, text] = *changed.begin();
     auto found = where.find(key);
     if (found != where.end() && found->second.size() == 1) {
       auto [unit, file] = found->second[0];
+      last_saved = found->second[0];
       // Another unit may have it too, by way of a header.
       std::string quoted = fs::path(key).filename().string() + "\"";
       bool only_here = true;
@@ -551,14 +617,14 @@ void LiveEngine::AddNews(const Unit &unit, SessionRequest &request)
 }
 
 // The file up to the end of the last function wanted, with what is open there closed.
-static SessionRequest RequestBodies(const std::string &path, const SourceMap &map, const std::string &text, const std::vector<UZ> &functions)
+static SessionRequest RequestBodies(const std::string &path, const SourceMap &map, const std::string &text, const std::vector<UZ> &functions, bool to_the_end = false)
 {
   SessionRequest request;
   request.path = path;
-  const SourceChunk &last = map.chunks[*std::max_element(functions.begin(), functions.end())];
-  if (map.may_open_scopes) { // then what is open there can't be told
+  if (to_the_end || map.may_open_scopes) { // then what is open there can't be told
     request.rest = text.substr(map.preamble_end);
   } else {
+    const SourceChunk &last = map.chunks[*std::max_element(functions.begin(), functions.end())];
     request.rest = text.substr(map.preamble_end, last.end - map.preamble_end) + "\n";
     for (int i = 0; i < last.conditional_depth; i++) request.rest += "#endif\n";
     for (int i = 0; i < last.scope_depth; i++) request.rest += "}\n";
@@ -568,6 +634,20 @@ static SessionRequest RequestBodies(const std::string &path, const SourceMap &ma
     const SourceChunk &chunk = map.chunks[index];
     request.functions.push_back({chunk.begin - map.preamble_end, chunk.end - map.preamble_end, false, {}});
   }
+  return request;
+}
+
+// One file as the program runs it and all that comes after it in the unit, to summarize.
+SessionRequest LiveEngine::RequestRunning(const Unit &unit, UZ from)
+{
+  const SourceFile &file = unit.files[from];
+  const std::string &text = running[file.key];
+  SessionRequest request;
+  request.whole = true;
+  request.path = file.path;
+  request.rest = text.substr(file.map.preamble_end);
+  request.rest_line = "#line " + std::to_string(LineOf(text, file.map.preamble_end)) + " \"" + file.path + "\"\n";
+  for (UZ i = from + 1; i < unit.files.size(); i++) request.texts[unit.files[i].key] = running[unit.files[i].key];
   return request;
 }
 
@@ -586,11 +666,12 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   SourceChange change = CompareSources(file.map, old_text, map, text);
   if (change.Nothing()) return true;
   auto leave = [&](std::string why) { // it has to be compared whole
+    if (why.find("error:") != std::string::npos) why = "a changed function doesn't compile on its own";
     result.whole_because = std::move(why);
     return false;
   };
   if (!unit.cant.empty() || !change.other.empty()) return leave(change.other);
-  if (text.find("flatten") != std::string::npos) return leave("a function may have copies of others in it (`flatten`)");
+  if (HasAttribute(text, "flatten")) return leave("a function may have copies of others in it (`flatten`)");
 
   double at = NowMs();
   std::string error;
@@ -608,45 +689,71 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   std::vector<std::string> line_macros = checkpoint->line_macros, counter_macros = checkpoint->counter_macros;
   std::vector<std::string> place_words = checkpoint->place_words, inline_words = checkpoint->inline_words;
   for (auto *words : {&line_macros, &counter_macros, &place_words, &inline_words}) AddMacrosWith(text, *words);
-  if (!change.moved.empty() && (checkpoint->tells_callers_line || MentionsAny(text, place_words))) {
-    return leave("lines moved, and a function may be told which one it's called from");
-  }
-  if (checkpoint->inlines_calls) return leave("a header has a call that copies the function (`always_inline`)");
+  if (checkpoint->inlines_calls) return leave("a header has code with copies of what it calls (`always_inline`, `flatten`)");
+  std::vector<std::string> flatten_words = checkpoint->flatten_words; // the word itself is a name like any other
+  std::erase_if(flatten_words, [](const std::string &word) { return word == "flatten" || word == "__flatten__"; });
+  if (MentionsAny(text, flatten_words)) return leave("a function may have copies of others in it (`flatten`)");
   for (const SourceChunk &chunk : map.chunks) { // before the body it's about the function itself, which the compiler tells
     std::string_view all = std::string_view(text).substr(chunk.begin, chunk.end - chunk.begin);
-    UZ body = all.find('{');
+    UZ body = chunk.kind == ChunkKind::FUNCTION ? chunk.body - chunk.begin : all.find('{');
     if (body != std::string_view::npos && MentionsAny(all.substr(body), inline_words)) return leave("a function may have copies of others in it (`always_inline`)");
   }
 
   // What only moved is as it was, unless it says where it is.
   auto text_of = [](const SourceMap &in, std::string_view of, UZ chunk) { return of.substr(in.chunks[chunk].begin, in.chunks[chunk].end - in.chunks[chunk].begin); };
   std::vector<std::pair<UZ, UZ>> pairs = change.before;
+  std::vector<std::string> line_words = line_macros; // `assert` has __LINE__ in it, or __builtin_LINE()
+  line_words.insert(line_words.end(), place_words.begin(), place_words.end());
+  // Something may be told its caller's line by a default argument, without the caller saying so. Then the
+  // compiler looks at everything that moved.
+  bool tells = checkpoint->tells_callers_line;
+  for (const SourceChunk &chunk : map.chunks) {
+    if (tells || change.moved.empty()) break;
+    if (chunk.kind != ChunkKind::DIRECTIVE) tells = MentionsAny(std::string_view(text).substr(chunk.begin, chunk.body - chunk.begin), place_words);
+  }
+  std::unordered_set<UZ> only_if_placed;
+  UZ places_from = ~(UZ)0;
   for (auto [was, now] : change.moved) {
-    if (!MentionsAny(text_of(map, text, now), line_macros)) continue;
-    if (map.chunks[now].kind == ChunkKind::DIRECTIVE) continue; // the macro itself
-    if (map.chunks[now].kind != ChunkKind::FUNCTION) return leave("a declaration that says its line moved");
+    if (map.chunks[now].kind == ChunkKind::DIRECTIVE) continue; // a macro says the line of where it's used
+    if (tells) places_from = std::min(places_from, map.chunks[now].begin - map.preamble_end);
+    bool says = MentionsAny(text_of(map, text, now), line_words);
+    if (!says && !tells) continue;
+    if (map.chunks[now].kind != ChunkKind::FUNCTION) {
+      if (says) return leave("a declaration that says its line moved");
+      continue;
+    }
     if (map.chunks[now].name == "main") { result.notes.push_back("main keeps its old line numbers"); continue; }
+    if (!says) only_if_placed.insert(now);
     change.functions.push_back(now);
     pairs.push_back({was, now});
   }
-  if (change.functions.empty()) return true;
+  if (change.functions.empty() && places_from == ~(UZ)0) return true;
+  for (auto [was, now] : pairs) { // `TEST(A, b)` may have registered itself with its line when the program started
+    if (!map.chunks[now].is_macro || map.chunks[now].line == file.map.chunks[was].line || !MentionsAny(map.chunks[now].name, line_words)) continue;
+    result.notes.push_back("what " + map.chunks[now].name + " did when the program started keeps its old line numbers");
+    break;
+  }
   bool compare = false;
   for (auto [was, now] : pairs) {
     std::string_view before = text_of(file.map, old_text, was), after = text_of(map, text, now);
     if (MentionsAny(before, counter_macros) || MentionsAny(after, counter_macros)) return leave("__COUNTER__ is used");
-    compare |= HasLocalThings(before) || HasLocalThings(after);
+    if (!only_if_placed.contains(now)) compare |= HasLocalThings(before) || HasLocalThings(after);
   }
   for (UZ added : change.added) {
     if (MentionsAny(text_of(map, text, added), counter_macros)) return leave("__COUNTER__ is used");
   }
 
   at = NowMs();
-  SessionRequest request = RequestBodies(file.path, map, text, change.functions);
+  SessionRequest request = RequestBodies(file.path, map, text, change.functions, places_from != ~(UZ)0);
+  request.places_from = places_from;
   for (UZ i = 0; i < change.functions.size(); i++) {
+    request.functions[i].only_if_placed = only_if_placed.contains(change.functions[i]);
     if (std::find(change.added.begin(), change.added.end(), change.functions[i]) == change.added.end()) continue;
     const std::string &name = map.chunks[change.functions[i]].name;
     request.functions[i].is_added = true;
-    if (name.find("::") == std::string::npos) request.functions[i].called = name; // a member has been declared
+    request.functions[i].is_macro = map.chunks[change.functions[i]].is_macro;
+    if (request.functions[i].is_macro) request.old_text = old_text;
+    else if (name.find("::") == std::string::npos) request.functions[i].called = name; // a member has been declared
   }
   AddNews(unit, request);
   SessionRequest old_request;
@@ -655,6 +762,7 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
     for (auto [was, now] : pairs) old_functions.push_back(was);
     old_request = RequestBodies(file.path, file.map, old_text, old_functions);
     old_request.names_only = true;
+    for (UZ i = 0; i < pairs.size(); i++) old_request.functions[i].only_if_placed = only_if_placed.contains(pairs[i].second);
     old_request.added_symbols = request.added_symbols;
     old_request.outdated_symbols = request.outdated_symbols;
   }
@@ -663,13 +771,14 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   UnitSummary now, was;
   PatchResult patch;
   // An error here may be ours, from taking the text apart: clang has the say on it whole.
-  if (!after.ReadNames(now, patch)) return leave(patch.errors);
+  if (!after.ReadNames(now, patch)) return patch.unaffected || leave(patch.errors); // nothing that moved says where it is
   std::vector<std::string> ids;
   int left_behind = 0;
   // Macros can hide lambdas and static variables from HasLocalThings.
   if (!pairs.empty() && (compare || !now.lambdas.empty() || !now.statics.empty() || !now.records.empty())) {
     if (!before.Open()) before = compiler->Compile(old_request);
-    if (!before.ReadNames(was, patch)) return leave(patch.errors);
+    bool had = before.ReadNames(was, patch);
+    if (!had && !patch.unaffected) return leave(patch.errors);
     if (!CompareStatics(was.statics, now.statics).empty() || !CompareRecords(was.records, now.records).empty()) return leave("a static variable or type in a function changed");
     if (!was.lambdas.empty() || !now.lambdas.empty()) {
       std::unordered_map<std::string_view, UZ> seen;
@@ -678,8 +787,8 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
         UZ index = seen[lambda.context]++;
         ids.push_back(known != unit.lambda_ids.end() && index < known->second.size() ? known->second[index] : "");
       }
-      before.SendIds(ids);
-      if (!before.ReadSummary(was, patch)) return leave(patch.errors);
+      if (had) before.SendIds(ids);
+      if (had && !before.ReadSummary(was, patch)) return leave(patch.errors);
       LambdaMatch match = MatchLambdas(was.lambdas, now.lambdas, next_lambda);
       ids = match.ids;
       left_behind = match.left_behind;
@@ -698,13 +807,17 @@ bool LiveEngine::SaveBodies(UZ unit_index, UZ file_index, const std::string &tex
   LinkObject object;
   object.object = &patch.object;
   object.functions = &patch.functions;
+  object.constructors = &patch.constructors;
   object.unit = unit.image_unit;
   LinkOutput linked;
   if (!Apply({object}, result, linked)) return linked.ok || leave(linked.error); // what can't be linked may work as a whole; what the program refused won't
 
   result.outcome = LiveOutcome::SWAPPED;
-  result.functions = (int)change.functions.size();
-  for (UZ index : change.functions) result.detail += (result.detail.empty() ? "" : ", ") + map.chunks[index].name;
+  for (UZ i = 0; i < change.functions.size(); i++) {
+    if (std::find(patch.skipped.begin(), patch.skipped.end(), std::to_string(i)) != patch.skipped.end()) continue;
+    result.functions++;
+    result.detail += (result.detail.empty() ? "" : ", ") + map.chunks[change.functions[i]].name;
+  }
   if (left_behind) result.notes.push_back(LambdaNote(left_behind));
   std::unordered_map<std::string, std::vector<std::string>> lists;
   for (UZ i = 0; i < now.lambdas.size(); i++) lists[now.lambdas[i].context].push_back(ids[i]);
@@ -782,22 +895,22 @@ void LiveEngine::NoteRunning(const LinkOutput &linked, LiveResult &result)
   if (memory < 0) return;
   std::unordered_set<U64> on_stack;
   std::error_code ignored;
-  auto maps = FS::Local::ReadRawFileString("/proc/" + std::to_string(program_pid) + "/maps");
+  auto maps = ReadProc("/proc/" + std::to_string(program_pid) + "/maps");
   for (const auto &thread : fs::directory_iterator("/proc/" + std::to_string(program_pid) + "/task", ignored)) {
     // `nr args.. sp pc` for a thread that waits in the kernel; `running` for one that doesn't.
-    auto call = FS::Local::ReadRawFileString(thread.path().string() + "/syscall");
-    if (!call || !maps) continue;
-    UZ last = call->rfind(' ');
-    UZ before = last == std::string::npos ? last : call->rfind(' ', last - 1);
+    auto call = ReadProc(thread.path().string() + "/syscall");
+    if (call.empty() || maps.empty()) continue;
+    UZ last = call.rfind(' ');
+    UZ before = last == std::string::npos ? last : call.rfind(' ', last - 1);
     if (before == std::string::npos) continue;
-    U64 stack = strtoull(call->c_str() + before + 1, nullptr, 16);
+    U64 stack = strtoull(call.c_str() + before + 1, nullptr, 16);
     U64 end = 0;
-    for (UZ at = 0; at < maps->size() && !end; at = maps->find('\n', at) + 1) {
+    for (UZ at = 0; at < maps.size() && !end; at = maps.find('\n', at) + 1) {
       char *next = nullptr;
-      U64 from = strtoull(maps->c_str() + at, &next, 16);
+      U64 from = strtoull(maps.c_str() + at, &next, 16);
       U64 to = strtoull(next + 1, nullptr, 16);
       if (stack >= from && stack < to) end = to;
-      if (maps->find('\n', at) == std::string::npos) break;
+      if (maps.find('\n', at) == std::string::npos) break;
     }
     if (!end) continue;
     std::vector<U64> words((std::min<U64>(end - stack, 1 << 20)) / 8);
@@ -872,6 +985,71 @@ bool LiveEngine::NumberLambdas(Unit &unit, std::string &error)
   return true;
 }
 
+// What the program calls the lambdas of what it runs, for giving them the same names again; empty for as
+// clang does. `numbered_here`: there are some with a number that counts everything in the unit.
+std::vector<std::string> LiveEngine::RunningIds(const Unit &unit, const UnitSummary &was, bool &numbered_here)
+{
+  std::vector<std::string> ids;
+  std::unordered_map<std::string_view, UZ> seen;
+  numbered_here = false;
+  for (const LambdaInfo &lambda : was.lambdas) {
+    auto known = unit.lambda_ids.find(lambda.context);
+    UZ index = seen[lambda.context]++;
+    ids.push_back(known != unit.lambda_ids.end() && index < known->second.size() ? known->second[index] : "");
+    numbered_here |= lambda.at_namespace_scope && lambda.id.empty() && ids.back().empty();
+  }
+  return ids;
+}
+
+// In MB. Compiling ahead of time isn't worth making the machine swap.
+static U64 MemoryAvailable()
+{
+  auto text = ReadProc("/proc/meminfo");
+  UZ at = text.find("MemAvailable:");
+  return at == std::string::npos ? 0 : strtoull(text.c_str() + at + strlen("MemAvailable:"), nullptr, 10) / 1024;
+}
+
+void LiveEngine::Idle()
+{
+  if (!ahead.session.Open()) {
+    if (ahead_tried == edits || last_saved.first >= units.size() || MemoryAvailable() < 1500) return;
+    ahead_tried = edits;
+    auto [index, from] = last_saved;
+    Unit &unit = units[index];
+    std::string ignored;
+    // Only for one whose compiler is there already, and has got that far.
+    if (!unit.compiler || !unit.cant.empty() || (unit.base_known && unit.base_from == from)) return;
+    SessionRequest request = RequestRunning(unit, from);
+    request.in_background = true;
+    ahead.session = unit.compiler->Compile(request);
+    ahead.unit = index;
+    ahead.from = from;
+    ahead.edits = edits;
+    ahead.has_ids = false;
+    return;
+  }
+  if (!ahead.session.Ready()) return;
+  Unit &unit = units[ahead.unit];
+  UnitSummary was;
+  PatchResult why;
+  if (!ahead.has_ids) {
+    bool numbered_here = false;
+    if (!ahead.session.ReadNames(was, why)) { ahead = {}; return; }
+    std::vector<std::string> ids = RunningIds(unit, was, numbered_here);
+    // Then it takes more than this to find out what they are called.
+    if (numbered_here && (ahead.from > 0 || unit.patched_in_part)) { ahead = {}; return; }
+    ahead.session.SendIds(ids);
+    ahead.has_ids = true;
+    return;
+  }
+  if (ahead.session.ReadSummary(was, why)) {
+    unit.base = std::move(was);
+    unit.base_known = true;
+    unit.base_from = ahead.from;
+  }
+  ahead = {};
+}
+
 bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &affected, const std::vector<UnitChange> &before, UnitChange &change, LiveResult &result)
 {
   Unit &unit = units[change.unit];
@@ -899,6 +1077,8 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
   double at = NowMs();
   std::optional<UnitComparison> comparison;
   CompileSession before_session, after_session;
+  bool compared = false;
+  bool started_ahead = false; // `before_session` was, while nothing was being saved
   for (int attempt = 0; attempt < 4; attempt++) {
     change.from = use_checkpoint ? from : 0;
     change.from_start = !use_checkpoint;
@@ -914,20 +1094,14 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
         return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't parse its file: " + error);
       }
       const SourceFile &file = unit.files[from];
-      SessionRequest request;
-      request.whole = true;
-      request.path = file.path;
-      UZ preamble = file.map.preamble_end;
-      const std::string &was = running[file.key];
-      request.rest_line = "#line " + std::to_string(LineOf(was, preamble)) + " \"" + file.path + "\"\n";
-      for (UZ i = from + 1; i < unit.files.size(); i++) request.texts[unit.files[i].key] = running[unit.files[i].key];
-      if (want_before) {
-        request.rest = was.substr(preamble);
-        before_session = compiler->Compile(request);
-      }
-      request.rest = changed.at(file.key).substr(preamble);
+      SessionRequest request = RequestRunning(unit, from);
+      started_ahead = want_before && ahead.session.Open() && ahead.edits == edits && ahead.unit == change.unit && ahead.from == from;
+      if (started_ahead) before_session = std::move(ahead.session);
+      else if (want_before) before_session = compiler->Compile(request);
+      request.rest = changed.at(file.key).substr(file.map.preamble_end);
       after_session = compiler->Compile(request);
     } else {
+      started_ahead = false;
       auto main = changed.find(unit.files[0].key);
       UZ split = main == changed.end() ? 0 : CommonStart(unit.files[0].map, running[main->first], main->second);
       FileTexts old_texts;
@@ -946,19 +1120,27 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
       if (why.unaffected) return true;
       return refuse(why.unsupported ? LiveOutcome::NEEDS_BUILD : LiveOutcome::BAD_CODE, why.errors);
     }
-    if (want_before) {
-      if (!before_session.ReadNames(was, why)) return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + why.errors);
-      std::vector<std::string> ids;
-      bool numbered_here = false; // lambdas with a number that counts everything in the unit
-      std::unordered_map<std::string_view, UZ> seen;
-      for (const LambdaInfo &lambda : was.lambdas) {
-        auto known = unit.lambda_ids.find(lambda.context);
-        UZ index = seen[lambda.context]++;
-        ids.push_back(known != unit.lambda_ids.end() && index < known->second.size() ? known->second[index] : "");
-        numbered_here |= lambda.at_namespace_scope && lambda.id.empty() && ids.back().empty();
+    // One started ahead of time ends with the compiler it came from. Then it's done again.
+    auto again = [&] {
+      if (!started_ahead) return false;
+      before_session = {};
+      after_session = {};
+      return true;
+    };
+    if (want_before && started_ahead && ahead.has_ids) {
+      if (!before_session.ReadSummary(was, why)) { again(); continue; }
+      unit.base = std::move(was);
+      unit.base_known = true;
+      unit.base_from = change.from;
+    } else if (want_before) {
+      if (!before_session.ReadNames(was, why)) {
+        if (again()) continue;
+        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + why.errors);
       }
+      bool numbered_here = false;
+      std::vector<std::string> ids = RunningIds(unit, was, numbered_here);
       // Clang gives the numbers it gave in the build only to the whole of what the build compiled.
-      if (numbered_here && use_checkpoint && from > 0 && attempt == 0) {
+      if (numbered_here && use_checkpoint && from > 0) {
         use_checkpoint = false;
         continue;
       }
@@ -972,7 +1154,10 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
         continue;
       }
       before_session.SendIds(ids);
-      if (!before_session.ReadSummary(was, why)) return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + why.errors);
+      if (!before_session.ReadSummary(was, why)) {
+        if (again()) continue;
+        return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler can't compile what the program was built from: " + why.errors);
+      }
       unit.base = std::move(was);
       unit.base_known = true;
       unit.base_from = change.from;
@@ -981,8 +1166,10 @@ bool LiveEngine::CompareUnit(const FileTexts &changed, const std::vector<UZ> &af
     change.lambdas_left = match.left_behind;
     after_session.SendIds(match.ids);
     if (!after_session.ReadSummary(change.after, why)) return refuse(why.unsupported ? LiveOutcome::NEEDS_BUILD : LiveOutcome::BAD_CODE, why.errors);
+    compared = true;
     break;
   }
+  if (!compared) return refuse(LiveOutcome::NEEDS_BUILD, "the live compiler couldn't compare the two versions of the file");
 
   // Which other units' code is current: those that aren't part of this, and those done.
   std::vector<const UnitChange *> done(units.size(), nullptr);

@@ -24,12 +24,14 @@ struct SourceChunk
   ChunkKind kind = ChunkKind::OTHER;
   UZ begin = 0; // offsets in the text
   UZ end = 0;
+  UZ body = 0;            // where a FUNCTION's body begins, or its initializers do
   int scope_depth = 0;    // namespaces open around it
   U64 head_hash = 0;      // the tokens before a FUNCTION's body
   U64 hash = 0;           // all its tokens (not comments or whitespace)
   std::string name;       // a FUNCTION's name as written ("Foo::Bar")
   UZ line = 0;            // where it begins, from 1
   int conditional_depth = 0; // how many #ifs it is in
+  bool is_macro = false;       // a FUNCTION whose head is only `TEST(A, b)`: `name` is the macro's
   bool has_directives = false; // #define and the like in a FUNCTION: what comes after it can change with it
 };
 
@@ -63,6 +65,8 @@ SourceChange CompareSources(const SourceMap &before, std::string_view before_tex
 bool MentionsAny(std::string_view text, const std::vector<std::string> &words);
 // Adds the macros the text defines, anywhere in it, that have one of the words in them or another such macro.
 void AddMacrosWith(std::string_view text, std::vector<std::string> &words);
+// Whether there's an attribute of that name, or a macro with one, and not only something else called that.
+bool HasAttribute(std::string_view text, std::string_view name);
 // Whether a function has things of its own that outlive a call, or may: lambdas, static variables, types.
 bool HasLocalThings(std::string_view text);
 

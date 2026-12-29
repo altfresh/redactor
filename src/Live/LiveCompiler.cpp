@@ -1,4 +1,5 @@
 #include "LiveCompiler.hpp"
+#include "LiveSource.hpp"
 
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/ASTContext.h>
@@ -46,10 +47,13 @@
 #include <csignal>
 #include <cstring>
 #include <filesystem>
+#include <thread>
 #include <map>
 #include <unordered_set>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <poll.h>
+#include <sys/resource.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -357,6 +361,9 @@ struct UnitState
   clang::FileID rest_id;
   bool rest_read = false; // to its end
   std::vector<std::pair<UZ, const clang::FunctionDecl *>> found; // the wanted functions, as parsed
+  std::vector<std::string> skipped; // numbers of those that needn't change
+  std::vector<const clang::VarDecl *> added_variables; // that came with an added function, by a macro
+  std::unordered_set<std::string> names_before; // all that the headers mention, if a macro adds something
   double started = 0;
   PatchTimes times;
   std::string errors;
@@ -512,11 +519,32 @@ U64 HashText(std::string_view text, bool skip_space)
 
 U64 Mix(U64 a, U64 b) { return (a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2))) * 0x100000001b3ull; }
 
+// Whether it is one that says a line, and not only a file or a function.
+bool IsLine(const clang::SourceLocExpr *place)
+{
+  switch (place->getIdentKind()) {
+  case clang::SourceLocIdentKind::Line:
+  case clang::SourceLocIdentKind::Column:
+  case clang::SourceLocIdentKind::SourceLocStruct: return true;
+  default: return false;
+  }
+}
+
+// Whether code gets told what line it's on, by itself or by the defaults of what it calls. What depends on a
+// template's parameters may be.
+struct PlaceFinder : clang::RecursiveASTVisitor<PlaceFinder>
+{
+  bool found = false;
+  bool shouldVisitImplicitCode() const { return true; } // defaults are
+  bool VisitSourceLocExpr(clang::SourceLocExpr *place) { found |= IsLine(place); return !found; }
+  bool VisitExpr(clang::Expr *expr) { found |= expr->isInstantiationDependent(); return !found; }
+};
+
 // Whether an expression used as a default is a line number, which is then that of where it's used.
 bool SaysLine(const clang::Stmt *stmt)
 {
   if (!stmt) return false;
-  if (llvm::isa<clang::SourceLocExpr>(stmt)) return true;
+  if (const auto *place = llvm::dyn_cast<clang::SourceLocExpr>(stmt)) return IsLine(place);
   if (const auto *argument = llvm::dyn_cast<clang::CXXDefaultArgExpr>(stmt)) return SaysLine(argument->getExpr());
   if (const auto *member = llvm::dyn_cast<clang::DependentScopeDeclRefExpr>(stmt)) return member->getDeclName().getAsString() == "current"; // `T::current()`
   for (const clang::Stmt *child : stmt->children()) {
@@ -564,6 +592,7 @@ struct CallInliner : clang::RecursiveASTVisitor<CallInliner>
     if (decl && !llvm::isa<clang::TranslationUnitDecl>(decl) && sources.isInSystemHeader(decl->getLocation())) return true;
     return RecursiveASTVisitor::TraverseDecl(decl);
   }
+  bool VisitFunctionDecl(clang::FunctionDecl *function) { found |= function->hasAttr<clang::FlattenAttr>(); return !found; }
   bool VisitAttributedStmt(clang::AttributedStmt *stmt)
   {
     for (const clang::Attr *attribute : stmt->getAttrs()) found |= llvm::isa<clang::AlwaysInlineAttr>(attribute);
@@ -958,9 +987,17 @@ struct PatchConsumer : clang::ASTConsumer
     // What must be in the object whatever uses it is in the program already. The
     // rest the generator keeps, and emits only if a wanted function uses it.
     int wanted = IsWantedIndex(decl);
-    bool is_code = function || llvm::isa<clang::VarDecl>(decl);
-    if (is_code && wanted < 0 && compiler.getASTContext().DeclMustBeEmitted(decl)) return;
+    auto *variable = llvm::dyn_cast<clang::VarDecl>(decl);
+    bool is_new = wanted >= 0 && state.request.functions[(UZ)wanted].is_added;
+    // (An edited TEST(A, b) has a variable too, which registered it when the program started.)
+    if ((function ? wanted < 0 : variable && !is_new) && compiler.getASTContext().DeclMustBeEmitted(decl)) return;
+    if (variable && is_new && variable->isThisDeclarationADefinition()) state.added_variables.push_back(variable);
     if (function && wanted >= 0 && function->doesThisDeclarationHaveABody()) {
+      if (state.request.functions[(UZ)wanted].only_if_placed) {
+        PlaceFinder places;
+        places.TraverseDecl(function);
+        if (!places.found) { state.skipped.push_back(std::to_string(wanted)); return; } // the program's will do
+      }
       // A static function would only be emitted if this object used it.
       if (!function->hasAttr<clang::UsedAttr>()) function->addAttr(clang::UsedAttr::CreateImplicit(compiler.getASTContext()));
       state.symbols->known[function->getCanonicalDecl()] = false; // the program's is the old one
@@ -1093,6 +1130,153 @@ struct PatchConsumer : clang::ASTConsumer
     return true;
   }
 
+  // Lines moved: is there anything but the wanted functions that's told on which it is?
+  void CheckPlaces()
+  {
+    if (state.request.places_from == ~(UZ)0) return;
+    const clang::SourceManager &sources = compiler.getSourceManager();
+    auto check = [&](auto &again, clang::Decl *decl) -> void {
+      if (llvm::isa<clang::NamespaceDecl, clang::LinkageSpecDecl>(decl)) {
+        for (clang::Decl *inner : llvm::cast<clang::DeclContext>(decl)->decls()) again(again, inner);
+        return;
+      }
+      auto [file, offset] = sources.getDecomposedExpansionLoc(decl->getEndLoc());
+      if (file != state.rest_id || offset < state.request.places_from + state.request.rest_line.size() || IsWantedIndex(decl) >= 0) return;
+      PlaceFinder places;
+      places.TraverseDecl(decl);
+      if (places.found) FailPatch(state, "\x01lines moved, and something outside plain functions may be told which one it's on");
+    };
+    for (auto [what, decl] : said) {
+      if (what == Said::TOP_LEVEL) check(check, (clang::Decl *)decl);
+    }
+  }
+
+  // ---- What a macro adds
+  //
+  // `TEST(A, b) { }` can make a class, a variable that registers it and a function. They can be added to
+  // the program like a function if nothing that was there means something else now. Returns what's in the way.
+
+  std::string CheckAdded(clang::Decl *decl, int wanted)
+  {
+    if (llvm::isa<clang::EmptyDecl, clang::StaticAssertDecl>(decl)) return {};
+    auto *named = llvm::dyn_cast<clang::NamedDecl>(decl);
+    auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
+    auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
+    auto *variable = llvm::dyn_cast<clang::VarDecl>(decl);
+    if (!named || !(record || function || variable || llvm::isa<clang::TypedefNameDecl>(decl)) || (!named->getIdentifier() && !llvm::isa<clang::CXXMethodDecl>(decl))) {
+      return "a macro adds more than classes, functions and variables";
+    }
+    if (named->isTemplated() || llvm::isa<clang::ClassTemplateSpecializationDecl, clang::VarTemplateSpecializationDecl>(decl) ||
+        (function && function->getTemplateSpecializationKind() != clang::TSK_Undeclared)) return "a macro adds a template, or a case of one";
+    if (variable && variable->getTLSKind() != clang::VarDecl::TLS_None) return "a macro adds a thread_local variable";
+    if (record && record->isThisDeclarationADefinition()) {
+      for (const clang::FriendDecl *with : record->friends()) {
+        if (with->getFriendDecl()) return "a macro adds a class with a friend"; // which others can find
+      }
+    }
+    std::string name = named->getNameAsString();
+    if (IsWantedIndex(named->getCanonicalDecl()) != wanted) return "`" + name + "` was declared already";
+    // A member of what it adds: found only through that.
+    if (const auto *in = llvm::dyn_cast<clang::CXXRecordDecl>(named->getDeclContext())) {
+      return IsWantedIndex(in) == wanted ? std::string() : "a macro adds to `" + in->getNameAsString() + "`";
+    }
+    if (state.names_before.contains(name)) return "`" + name + "` is a name headers use too";
+    if (MentionsAny(state.request.old_text, {name})) return "the file already mentioned `" + name + "`";
+    for (const clang::DeclContext *in = named->getDeclContext(); in; in = in->getParent()) {
+      if (in->isTransparentContext()) continue;
+      for (const clang::NamedDecl *other : in->lookup(named->getDeclName())) {
+        if (IsWantedIndex(other) != wanted) return "`" + name + "` already means something";
+      }
+    }
+    return {};
+  }
+
+  void CheckMacros()
+  {
+    if (std::none_of(state.request.functions.begin(), state.request.functions.end(), [](const WantedFunction &f) { return f.is_added && f.is_macro; })) return;
+    UnitSummary ignored;
+    NameCollector inside(state, compiler.getASTContext(), ignored);
+    auto check = [&](auto &again, clang::Decl *decl) -> void {
+      if (llvm::isa<clang::NamespaceDecl, clang::LinkageSpecDecl>(decl)) { // one it's in, or its own
+        for (clang::Decl *inner : llvm::cast<clang::DeclContext>(decl)->decls()) again(again, inner);
+        return;
+      }
+      int wanted = IsWantedIndex(decl);
+      if (wanted < 0 || !state.request.functions[(UZ)wanted].is_added || !state.request.functions[(UZ)wanted].is_macro) return;
+      if (std::string why = CheckAdded(decl, wanted); !why.empty()) FailPatch(state, "\x01" + why);
+      // The function's lambdas get their numbers from the engine; these wouldn't.
+      if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl); !function || !function->doesThisDeclarationHaveABody()) inside.TraverseDecl(decl);
+    };
+    for (auto [what, decl] : said) {
+      if (what == Said::TOP_LEVEL) check(check, (clang::Decl *)decl);
+    }
+    if (!ignored.lambdas.empty()) FailPatch(state, "\x01a macro adds a lambda outside its function");
+  }
+
+  static std::vector<const llvm::GlobalVariable *> VariablesIn(const llvm::Function &function)
+  {
+    std::vector<const llvm::GlobalVariable *> variables;
+    llvm::SmallVector<const llvm::User *, 16> look;
+    for (const llvm::BasicBlock &block : function) {
+      for (const llvm::Instruction &instruction : block) look.push_back(&instruction);
+    }
+    while (!look.empty()) {
+      const llvm::User *user = look.pop_back_val();
+      for (const llvm::Use &use : user->operands()) {
+        if (const auto *global = llvm::dyn_cast<llvm::GlobalVariable>(use.get())) variables.push_back(global);
+        else if (llvm::isa<llvm::ConstantExpr>(use.get())) look.push_back(llvm::cast<llvm::User>(use.get()));
+      }
+    }
+    return variables;
+  }
+
+  // The initializers of the variables a macro added, which are to run. The unit's other ones ran when the program started.
+  std::vector<std::string> AddedConstructors(llvm::Module &module)
+  {
+    std::vector<std::string> constructors;
+    if (state.added_variables.empty()) return constructors;
+    std::unordered_set<std::string> added;
+    for (const clang::VarDecl *variable : state.added_variables) {
+      std::string name = gen->GetMangledName(clang::GlobalDecl(variable)).str();
+      const llvm::GlobalVariable *global = module.getGlobalVariable(name, true);
+      if (state.HasSymbol(name, variable->isExternallyVisible())) FailPatch(state, "\x01`" + Demangle(name) + "` is already defined");
+      if (global && !global->isDeclaration()) added.insert(name);
+      else if (compiler.getASTContext().DeclMustBeEmitted(variable)) FailPatch(state, NOT_EMITTED);
+    }
+    for (llvm::Function &function : module) {
+      if (function.isDeclaration() || !function.getName().starts_with("__cxx_global_var_init")) continue;
+      bool is_added = false;
+      std::string unknown;
+      for (const llvm::GlobalVariable *variable : VariablesIn(function)) {
+        if (added.contains(variable->getName().str())) is_added = true;
+        else if (!variable->isDeclaration() && !variable->isConstant() && !variable->hasPrivateLinkage()) unknown = variable->getName().str();
+      }
+      if (is_added) {
+        function.setLinkage(llvm::GlobalValue::ExternalLinkage); // nothing refers to it, so it would be dropped
+        function.setComdat(nullptr);
+        constructors.push_back(function.getName().str());
+      } else if (!unknown.empty()) {
+        FailPatch(state, "\x01`" + Demangle(unknown) + "` was added, and may need its constructor run");
+      }
+    }
+    if (llvm::GlobalVariable *list = module.getGlobalVariable("llvm.global_ctors")) list->eraseFromParent();
+    for (const char *kind : {"_GLOBAL__", "__cxx_global_var_init"}) { // the first call the others
+      for (llvm::Function &function : llvm::make_early_inc_range(module)) {
+        if (!function.hasLocalLinkage() || !function.getName().starts_with(kind)) continue;
+        function.removeDeadConstantUsers();
+        if (function.use_empty()) function.eraseFromParent();
+      }
+    }
+    return constructors;
+  }
+
+  // Whether it's the function whose body is written there: a macro can make others besides, and can put the body in a lambda.
+  bool HasTheBody(const clang::FunctionDecl *function, const WantedFunction &wanted) const
+  {
+    auto [file, offset] = compiler.getSourceManager().getDecomposedExpansionLoc(function->getEndLoc());
+    return file == state.rest_id && offset + 1 == wanted.end + state.request.rest_line.size();
+  }
+
   // ---- The end of the unit, and all of the conversation
 
   void HandleTranslationUnit(clang::ASTContext &context) override
@@ -1128,6 +1312,14 @@ struct PatchConsumer : clang::ASTConsumer
         summary.files.push_back(std::move(path));
       }
     } else {
+      CheckMacros();
+      CheckPlaces();
+      CallInliner inliner{compiler.getSourceManager()}; // what's read after the checkpoint
+      for (auto [what, decl] : said) {
+        if (what == Said::TOP_LEVEL) inliner.TraverseDecl((clang::Decl *)decl);
+      }
+      if (inliner.found) FailPatch(state, "\x01a function may have copies of others in it");
+      if (held.empty() && state.skipped.size() == state.request.functions.size()) FailPatch(state, "\x02"); // nothing to change
       for (clang::Decl *decl : held) names.TraverseDecl(decl);
     }
     names.AddTypes();
@@ -1173,6 +1365,7 @@ struct PatchConsumer : clang::ASTConsumer
     // A patch without one of its functions would look applied and change nothing.
     std::vector<std::string> wanted;
     for (UZ i = 0; i < state.request.functions.size(); i++) {
+      if (std::find(state.skipped.begin(), state.skipped.end(), std::to_string(i)) != state.skipped.end()) continue;
       bool emitted = false;
       for (auto [index, function] : state.found) {
         if (index != i) continue;
@@ -1184,15 +1377,18 @@ struct PatchConsumer : clang::ASTConsumer
         if (!code || code->isDeclaration()) continue;
         // One the program has is another file's, or a macro made a name that was taken.
         if (state.request.functions[i].is_added && state.HasSymbol(name, !code->hasLocalLinkage())) FailPatch(state, "\x01`" + Demangle(name) + "` is already defined");
+        // A name made of its line, for one: the program would go on calling what it has under the old one.
+        if (!state.request.functions[i].is_added && !state.HasSymbol(name, !code->hasLocalLinkage())) FailPatch(state, "\x01the program has no `" + Demangle(name) + "`");
         // Its callers have copies of it.
         if (!state.request.functions[i].is_added && code->hasFnAttribute(llvm::Attribute::AlwaysInline)) FailPatch(state, "\x01`" + Demangle(name) + "` is always inlined");
-        emitted = true;
+        emitted |= HasTheBody(function, state.request.functions[i]);
         wanted.push_back(name);
       }
       if (!emitted) FailPatch(state, NOT_EMITTED);
     }
     std::vector<std::string> emitted;
     DropKnown(module, state, emitted);
+    std::vector<std::string> constructors = AddedConstructors(module);
     // What gets at a thread_local variable for the first time also has to initialize it, which isn't in here.
     for (const llvm::Function &function : module) {
       llvm::StringRef name = function.getName();
@@ -1203,7 +1399,7 @@ struct PatchConsumer : clang::ASTConsumer
     for (llvm::Function &function : module) {
       if (!function.isDeclaration() && function.hasLocalLinkage()) emitted.push_back(function.getName().str());
     }
-    Emit(module, emitted, {});
+    Emit(module, emitted, {}, constructors);
   }
 
   void FinishWhole(llvm::Module &module, const NameCollector &names, UnitSummary &summary)
@@ -1234,17 +1430,7 @@ struct PatchConsumer : clang::ASTConsumer
     std::unordered_set<UZ> taken;
     for (const InitFunction &init : init_functions) {
       std::vector<std::string> refers;
-      llvm::SmallVector<const llvm::User *, 16> look;
-      for (const llvm::BasicBlock &block : *module.getFunction(init.name)) {
-        for (const llvm::Instruction &instruction : block) look.push_back(&instruction);
-      }
-      while (!look.empty()) {
-        const llvm::User *user = look.pop_back_val();
-        for (const llvm::Use &use : user->operands()) {
-          if (const auto *global = llvm::dyn_cast<llvm::GlobalVariable>(use.get())) refers.push_back(global->getName().str());
-          else if (llvm::isa<llvm::ConstantExpr>(use.get())) look.push_back(llvm::cast<llvm::User>(use.get()));
-        }
-      }
+      for (const llvm::GlobalVariable *variable : VariablesIn(*module.getFunction(init.name))) refers.push_back(variable->getName().str());
       auto refers_to = [&](UZ i) { return std::find(refers.begin(), refers.end(), summary.variables[i].name) != refers.end(); };
       std::string file = std::filesystem::path(init.file).filename().string();
       UZ target = summary.variables.size();
@@ -1282,7 +1468,8 @@ struct PatchConsumer : clang::ASTConsumer
     Emit(module, {}, locals);
   }
 
-  [[noreturn]] void Emit(llvm::Module &module, const std::vector<std::string> &functions, const std::vector<std::string> &locals)
+  [[noreturn]] void Emit(llvm::Module &module, const std::vector<std::string> &functions, const std::vector<std::string> &locals,
+                         const std::vector<std::string> &constructors = {})
   {
     double back_start = NowMs();
     clang::DiagnosticsEngine &diags = compiler.getDiagnostics();
@@ -1297,6 +1484,8 @@ struct PatchConsumer : clang::ASTConsumer
     reply.Text({object.data(), object.size()});
     PackList(reply, functions);
     PackList(reply, locals);
+    PackList(reply, constructors);
+    PackList(reply, state.skipped);
     reply.Real(state.times.fork_ms);
     reply.Real(state.times.front_ms);
     reply.Real(state.times.back_ms);
@@ -1399,17 +1588,24 @@ struct CheckpointHook : clang::PPCallbacks
     std::vector<std::string> place_words = {"source_location", "__builtin_LINE", "__builtin_source_location"};
     // `Place::current()`, with a name of the project's own for the class. It's too common a word otherwise.
     if (names.find("source_location") != names.end()) place_words.push_back("current");
-    const std::vector<std::vector<std::string>> lists = {{"__LINE__"}, {"__COUNTER__"}, place_words, {"always_inline", "__always_inline__"}};
+    const std::vector<std::vector<std::string>> lists = {{"__LINE__"}, {"__COUNTER__"}, place_words, {"always_inline", "__always_inline__"}, {"flatten", "__flatten__"}};
     for (const std::vector<std::string> &words : lists) {
       about += '\0';
       for (const std::string &macro : MacrosWith(words)) about += macro + " ";
     }
-    if (about.size() > 60000) about = path + std::string("\0*\0*\0*\0*", 8); // any may be one
+    if (about.size() > 60000) about = path + std::string("\0*\0*\0*\0*\0*", 10); // any may be one
     about += '\0';
     if (TellsCallersLine(compiler.getASTContext().getTranslationUnitDecl())) about += 'L';
     CallInliner inliner{compiler.getSourceManager()};
     inliner.TraverseDecl(compiler.getASTContext().getTranslationUnitDecl());
     if (inliner.found) about += 'I';
+    std::string files;
+    const clang::SourceManager &sources = compiler.getSourceManager();
+    for (auto it = sources.fileinfo_begin(); state.texts && it != sources.fileinfo_end(); ++it) {
+      std::string real = PathOf(it->first);
+      if (state.texts->contains(real)) files += '\n' + real;
+    }
+    if (about.size() + files.size() < 60500) about += files;
     SendFd(state.events, pair[1], 'C', about);
     pid_t child = fork();
     if (child == 0) { // goes on through the unit
@@ -1475,6 +1671,15 @@ struct CheckpointHook : clang::PPCallbacks
     request.path = path;
     request.whole = message.Number();
     request.names_only = message.Number();
+    if (message.Number()) { // in_background
+      setpriority(PRIO_PROCESS, 0, 10);
+      // When it isn't wanted any more it ends at once, not when it next has something to say.
+      std::thread([session] {
+        pollfd wait = {session, POLLRDHUP, 0};
+        while (poll(&wait, 1, -1) <= 0) {}
+        _exit(0);
+      }).detach();
+    }
     request.rest_line = message.Text();
     request.rest = message.Text();
     U64 count = message.Number();
@@ -1484,14 +1689,20 @@ struct CheckpointHook : clang::PPCallbacks
       wanted.end = message.Number();
       wanted.is_added = message.Number();
       wanted.called = message.Text();
+      wanted.is_macro = message.Number();
+      wanted.only_if_placed = message.Number();
       // Something before may call it instead of what it calls now, without the file saying its name.
       if (!wanted.called.empty() && compiler.getPreprocessor().getIdentifierTable().find(wanted.called) != compiler.getPreprocessor().getIdentifierTable().end()) {
         FailPatch(state, "\x01`" + wanted.called + "` is a name headers use too");
       }
       request.functions.push_back(std::move(wanted));
     }
+    request.old_text = message.Text();
+    request.places_from = message.Number();
     clang::IdentifierTable &names = compiler.getPreprocessor().getIdentifierTable();
-    if (!request.whole && names.find("flatten") != names.end()) FailPatch(state, "\x01the file may have a function that others are copied into (`flatten`)");
+    if (!request.old_text.empty()) {
+      for (const auto &entry : names) state.names_before.insert(entry.getKey().str());
+    }
     count = message.Number();
     for (U64 i = 0; i < count; i++) {
       std::string name = message.Text();
@@ -1635,7 +1846,7 @@ struct PatchAction : clang::ASTFrontendAction
     std::string base = std::filesystem::path(rest_name).filename().string();
     // The parser reads one token past a declaration to end it. Without something in between that would be the
     // #include, and the checkpoint would come before the headers' last declaration is there.
-    memory->addFile(file.path, 0, llvm::MemoryBuffer::getMemBufferCopy(file.text.substr(0, end) + "extern \"C\" {}\n#include \"" + base + "\"\n"));
+    memory->addFile(file.path, 0, llvm::MemoryBuffer::getMemBufferCopy(file.text.substr(0, end) + (end && file.text[end - 1] != '\n' ? "\n" : "") + "extern \"C\" {}\n#include \"" + base + "\"\n"));
     memory->addFile(rest_name, 0, llvm::MemoryBuffer::getMemBufferCopy("#line " + std::to_string(lines) + " \"" + file.path + "\"\n" + file.text.substr(end)));
   };
   FileTexts old_main, new_main;
@@ -1726,6 +1937,12 @@ CompileSession &CompileSession::operator=(CompileSession &&other) noexcept
   return *this;
 }
 
+bool CompileSession::Ready() const
+{
+  pollfd wait = {socket, POLLIN, 0};
+  return socket >= 0 && poll(&wait, 1, 0) > 0;
+}
+
 static bool NextMessage(int socket, Unpack &message, PatchResult &result)
 {
   result.ok = false;
@@ -1786,6 +2003,8 @@ PatchResult CompileSession::ReadObject()
   result.object = message.Text();
   result.functions = UnpackList(message);
   result.locals = UnpackList(message);
+  result.constructors = UnpackList(message);
+  result.skipped = UnpackList(message);
   result.times.fork_ms = message.Real();
   result.times.front_ms = message.Real();
   result.times.back_ms = message.Real();
@@ -1858,15 +2077,22 @@ bool CompilerUnit::ReadEvent(std::string &error)
     };
     UZ at = text.find('\0');
     checkpoint.path = text.substr(0, at);
-    for (auto *list : {&checkpoint.line_macros, &checkpoint.counter_macros, &checkpoint.place_words, &checkpoint.inline_words}) {
+    for (auto *list : {&checkpoint.line_macros, &checkpoint.counter_macros, &checkpoint.place_words, &checkpoint.inline_words, &checkpoint.flatten_words}) {
       if (at == std::string::npos) break;
       UZ next = text.find('\0', at + 1);
       *list = words(at + 1, std::min(next, text.size()));
       at = next;
     }
     if (at != std::string::npos) {
-      checkpoint.tells_callers_line = text.find('L', at) != std::string::npos;
-      checkpoint.inlines_calls = text.find('I', at) != std::string::npos;
+      UZ file = std::min(text.find('\n', at), text.size());
+      std::string_view flags = std::string_view(text).substr(at, file - at);
+      checkpoint.tells_callers_line = flags.find('L') != std::string_view::npos;
+      checkpoint.inlines_calls = flags.find('I') != std::string_view::npos;
+      while (file < text.size()) {
+        UZ end = std::min(text.find('\n', file + 1), text.size());
+        checkpoint.files.insert(text.substr(file + 1, end - file - 1));
+        file = end;
+      }
     }
     for (cmsghdr *header = CMSG_FIRSTHDR(&msg); header; header = CMSG_NXTHDR(&msg, header)) {
       if (header->cmsg_type == SCM_RIGHTS) memcpy(&checkpoint.fd, CMSG_DATA(header), sizeof(int));
@@ -1916,6 +2142,7 @@ CompileSession CompilerUnit::Compile(const SessionRequest &request)
   Pack message;
   message.Number(request.whole);
   message.Number(request.names_only);
+  message.Number(request.in_background);
   message.Text(request.rest_line);
   message.Text(request.rest);
   message.Number(request.functions.size());
@@ -1924,7 +2151,11 @@ CompileSession CompilerUnit::Compile(const SessionRequest &request)
     message.Number(wanted.end);
     message.Number(wanted.is_added);
     message.Text(wanted.called);
+    message.Number(wanted.is_macro);
+    message.Number(wanted.only_if_placed);
   }
+  message.Text(request.old_text);
+  message.Number(request.places_from);
   PackTexts(message, request.texts);
   PackList(message, request.added_symbols);
   PackList(message, request.outdated_symbols);

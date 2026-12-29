@@ -94,6 +94,18 @@ int main()
   Expect("an #if in a body", "int F() {\n#if X\n return 1;\n#endif\n return 2; }", "int F() {\n#if X\n return 3;\n#endif\n return 2; }", "F");
   if (!HasLocalThings("f([&] { })") || !HasLocalThings("return [] { };") || !HasLocalThings("static int x;") || HasLocalThings("a[1][2] = f()[3]; // static") ) { printf("FAIL local things\n"); failures++; }
   if (!MentionsAny("a; assert(b);", {"assert"}) || MentionsAny("\"assert\" /* assert */", {"assert"})) { printf("FAIL mentions\n"); failures++; }
+  Expect("a test added", "TEST(A, b) { return; }\nTEST(A, d) { return; }", "TEST(A, b) { return; }\nTEST(A, c) { return; }\nTEST(A, d) { return; }", "TEST moved TEST");
+  Expect("a test edited", "TEST(A, b) { return; }\nTEST(A, c) { return; }", "TEST(A, b) { return; }\nTEST(A, c) { return 1; }", "TEST");
+  Expect("a test renamed", "TEST(A, b) { return; }", "TEST(A, c) { return; }", "build");
+  if (!MapSource("TEST(A, f(b)) { }").chunks[0].is_macro || MapSource("int F(int a) { }").chunks[0].is_macro || MapSource("API(int) F(int a) { }").chunks[0].is_macro ||
+      MapSource("A::A(int a) { }").chunks[0].is_macro || MapSource("struct A { };").chunks[0].is_macro) { printf("FAIL macro heads\n"); failures++; }
+  if (std::string head = "int F(A a = {}, int b = 1) "; MapSource(head + "{ return {1}; }").chunks[0].body != std::string("int F(A a = {}, int b = 1) ").size()) { printf("FAIL where a body begins\n"); failures++; }
+  for (const char *with : {"__attribute__((flatten)) int F() { }", "[[gnu::flatten]] int F();", "#define HOT __attribute__((hot, __flatten__))\n", "[[ using gnu : flatten ]] int F();"}) {
+    if (!HasAttribute(with, "flatten")) { printf("FAIL attribute in %s\n", with); failures++; }
+  }
+  for (const char *without : {"int flatten(int x) { return flatten(x - 1); }", "// __attribute__((flatten))\nint F();", "a.flatten();", "const char *s = \"(flatten)\";", "Json::flatten(a);"}) {
+    if (HasAttribute(without, "flatten")) { printf("FAIL no attribute in %s\n", without); failures++; }
+  }
   auto macros = [&](const char *text, std::vector<std::string> want) {
     std::vector<std::string> words = {"__LINE__"};
     AddMacrosWith(text, words);

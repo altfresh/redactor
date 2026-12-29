@@ -76,6 +76,8 @@ struct LiveEngine
   // couldn't be swapped in stays part of every later change, until Rebuild.
   LiveResult Save(const std::vector<std::string> &paths);
   LiveResult Save(const std::string &path) { return Save(std::vector<std::string>{path}); }
+  // For when nothing has been saved for a while: prepares what the next save may need, a step at a time.
+  void Idle();
   // Builds, and if that works restarts the program from the new build.
   bool Rebuild(std::string &error, double &ms);
   void Stop();
@@ -132,6 +134,8 @@ private:
   void ReadIncludes();
   void CheckAge();
   bool NumberLambdas(Unit &unit, std::string &error);
+  std::vector<std::string> RunningIds(const Unit &unit, const UnitSummary &was, bool &numbered_here);
+  bool OnlyLinesMoved(const std::string &key, const std::string &text);
   void Track(const std::string &key);
   static Stamp StampOf(const std::string &path);
   FileTexts Changed(bool &half_written);
@@ -144,6 +148,7 @@ private:
   bool Request(U32 type, const std::string &body, U32 answer, std::string &reply);
   bool BeingDebugged() const;
 
+  SessionRequest RequestRunning(const Unit &unit, UZ from);
   // What a session needs to know that changed since the unit's compiler was started.
   void AddNews(const Unit &unit, SessionRequest &request);
   // False if it isn't only function bodies: it has to be compared whole.
@@ -165,6 +170,18 @@ private:
   std::vector<std::pair<int, std::string>> patch_names; // added by patches, in order; -1: for all units
   // Shared and strong names, and "unit:name", whose code in the program isn't what the source says now.
   std::unordered_set<std::string> outdated;
+  // The summary of what a unit runs, on its way: so an edit that has to be compared only has the new text to compile.
+  struct Ahead
+  {
+    CompileSession session;
+    UZ unit = 0, from = 0;
+    U64 edits = 0;          // as of which it is
+    bool has_ids = false;   // its lambdas have been named, and the summary comes next
+  };
+  Ahead ahead;
+  U64 ahead_tried = ~0ull;  // `edits` when one was last started
+  U64 edits = 0;            // times that what runs changed
+  std::pair<UZ, UZ> last_saved = {~(UZ)0, 0}; // unit, and file in it
   IZ warm_next = -1; // a unit whose compiler has to start again after this change
   U64 next_lambda = 1000; // past any number clang gives
   U64 arena = 0;

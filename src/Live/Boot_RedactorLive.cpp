@@ -161,6 +161,7 @@ int main(int argc, char **argv)
   report.Say("running", options.program, nullptr, "pid " + std::to_string(engine.Pid()), 0);
   for (const std::string &file : warm) engine.Warm(file);
 
+  int quiet = 0; // how many times nothing was saved
   while (!quit_requested) {
     if (int status = engine.Poll(); status >= 0) {
       report.Say("exited", "", nullptr, "status " + std::to_string(status), 0);
@@ -184,7 +185,11 @@ int main(int argc, char **argv)
       }
       return saved.size() > before;
     };
-    if (!read_saves(100)) continue;
+    if (!read_saves(100)) {
+      if (++quiet > 10) engine.Idle(); // a second after the last save, so as not to be in the way of the next
+      continue;
+    }
+    quiet = 0;
     // Files written together (a checkout, a rename across files) are one change.
     while (read_saves(2)) {}
     LiveResult result = engine.Save(std::vector<std::string>(saved.begin(), saved.end()));

@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Clang, kept in memory. For each translation unit the engine works on there is
@@ -65,6 +66,8 @@ struct WantedFunction
   UZ end = 0;
   bool is_added = false; // there was no such function before
   std::string called;    // its name, for one that others may find by it
+  bool is_macro = false; // `TEST(A, b) { }`: may make types and variables too
+  bool only_if_placed = false; // it only moved: wanted if something it calls is told the line
 };
 
 struct SessionRequest
@@ -75,7 +78,12 @@ struct SessionRequest
   std::string rest;      // its text from its preamble on (if not whole, up to the last function wanted)
   std::string rest_line; // the line number `rest` starts at
   std::vector<WantedFunction> functions;
+  // Where the part begins that is on other lines now, if something in the unit is told its caller's line by
+  // a default argument: what isn't one of `functions` mustn't use it from there on.
+  UZ places_from = ~(UZ)0;
+  std::string old_text;  // of the whole file, if a macro adds something: whether what it adds had a meaning there
   bool names_only = false; // no object, just how the lambdas in them are numbered
+  bool in_background = false; // nobody waits for it yet
   // What changed since the unit was started:
   FileTexts texts;
   std::vector<std::string> added_symbols;   // the program has them now
@@ -98,6 +106,8 @@ struct PatchResult
   std::string object; // an ELF .o
   std::vector<std::string> functions; // symbols that replace what the program has
   std::vector<std::string> locals;    // names it refers to that are the unit's own
+  std::vector<std::string> skipped;      // numbers of the wanted functions that needn't change after all
+  std::vector<std::string> constructors; // of variables that came with an added function, to run in this order
   PatchTimes times;
 };
 
@@ -115,6 +125,7 @@ struct CompileSession
   CompileSession &operator=(const CompileSession &) = delete;
 
   bool Open() const { return socket >= 0; }
+  bool Ready() const; // whether the next Read has something to read
   // The lambdas, static variables, types and files. On failure `result` says why.
   bool ReadNames(UnitSummary &out, PatchResult &result);
   void SendIds(const std::vector<std::string> &ids); // per lambda; none, or an empty one: as clang numbers it
@@ -139,8 +150,10 @@ struct CompilerUnit
     // The words that a default argument, or a macro in one, gets the caller's line with.
     std::vector<std::string> place_words;
     std::vector<std::string> inline_words; // `always_inline` and the macros with it
+    std::vector<std::string> flatten_words;
     bool tells_callers_line = false; // something in the headers has such a default
-    bool inlines_calls = false; // a header has a statement that copies what it calls into itself
+    bool inlines_calls = false; // a header has a function or statement that copies what it calls into itself
+    std::unordered_set<std::string> files; // the project's that it has read, by real path; none if there are too many to say
   };
 
   CompilerUnit() = default;

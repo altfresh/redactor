@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <cstring>
 
 namespace
 {
@@ -127,6 +128,18 @@ struct Head
   U64 hash = HASH_START;
 };
 
+// The token that closes the parenthesis at `from`.
+UZ ClosingParen(std::string_view text, const Head &head, UZ from)
+{
+  int depth = 0;
+  for (UZ i = from; i < head.tokens.size(); i++) {
+    if (head.tokens[i].kind != TokenKind::PUNCT) continue;
+    if (text[head.tokens[i].begin] == '(') depth++;
+    if (text[head.tokens[i].begin] == ')' && --depth == 0) return i;
+  }
+  return head.tokens.size();
+}
+
 // The name in `ret Name::Name(args) const : init(...) {`, if it is that.
 std::string_view PlainFunctionName(std::string_view text, const Head &head)
 {
@@ -160,14 +173,7 @@ std::string_view PlainFunctionName(std::string_view text, const Head &head)
     else if (word == "(" && angle <= 0) { paren = i; found = true; }
   }
   if (!found || paren <= start || (!operator_at && head.tokens[paren - 1].kind != TokenKind::WORD)) return {};
-  auto closing = [&](UZ from) {
-    int depth = 0;
-    for (UZ i = from; i < head.tokens.size(); i++) {
-      if (char_at(i) == '(') depth++;
-      if (char_at(i) == ')' && --depth == 0) return i;
-    }
-    return head.tokens.size();
-  };
+  auto closing = [&](UZ from) { return ClosingParen(text, head, from); };
   // Where a name that ends before `at` begins, with its qualifiers.
   auto beginning = [&](UZ at) {
     UZ first = at;
@@ -216,6 +222,7 @@ SourceMap MapSource(std::string_view text)
   UZ begin = 0;
   UZ line = 1, line_at = 0;
   bool has_directives = false;
+  UZ body = 0;
 
   auto finish = [&](ChunkKind kind, UZ end, std::string_view name) {
     SourceChunk chunk;
@@ -231,6 +238,10 @@ SourceMap MapSource(std::string_view text)
     line_at = begin;
     chunk.line = line;
     chunk.has_directives = has_directives;
+    chunk.body = kind == ChunkKind::FUNCTION ? body : end;
+    // No type and no class: a definition can't look like that at namespace scope, unless a macro makes one of it.
+    chunk.is_macro = kind == ChunkKind::FUNCTION && head.tokens.size() > 2 && head.tokens[0].kind == TokenKind::WORD &&
+                     text[head.tokens[1].begin] == '(' && ClosingParen(text, head, 1) + 1 == head.tokens.size();
     has_directives = false;
     map.chunks.push_back(chunk);
     head = {};
@@ -314,6 +325,7 @@ SourceMap MapSource(std::string_view text)
     }
 
     std::string_view name = PlainFunctionName(text, head);
+    body = token.begin;
     // Through the matching brace. `: a{1}, b{2} {` has bodies of its own first.
     bool has_init_list = false;
     for (UZ i = 0; i < head.tokens.size(); i++) has_init_list |= head_word(i) == ":";
@@ -443,7 +455,8 @@ SourceChange CompareSources(const SourceMap &before, std::string_view before_tex
       // instead of what it calls now (a new overload, a changed parameter).
       std::string_view name = now.name;
       if (UZ colon = name.rfind(':'); colon != std::string_view::npos) name.remove_prefix(colon + 1);
-      if (MentionsWord(before_text, name)) {
+      // What a macro makes has names that can't be told from here: the compiler checks them.
+      if (!now.is_macro && MentionsWord(before_text, name)) {
         change.other = "the signature of `" + now.name + "` changed";
         return change;
       }
@@ -523,6 +536,26 @@ void AddMacrosWith(std::string_view text, std::vector<std::string> &words)
       again = true;
     }
   }
+}
+
+bool HasAttribute(std::string_view text, std::string_view name)
+{
+  auto in = [&](UZ from, UZ to) { // `[[gnu::name]]`, `__attribute__((a, __name__))`
+    for (UZ at = text.find(name, from); at < to; at = text.find(name, at + 1)) {
+      UZ before = at, after = at + name.size();
+      while (before > 0 && text[before - 1] == '_') before--;
+      while (after < text.size() && text[after] == '_') after++;
+      while (before > 0 && isspace((unsigned char)text[before - 1])) before--;
+      while (after < text.size() && isspace((unsigned char)text[after])) after++;
+      if (before > 0 && after < text.size() && strchr("(,:", text[before - 1]) && strchr("),]", text[after])) return true;
+    }
+    return false;
+  };
+  Scanner scan{text};
+  for (Token token = scan.Next(); token.kind != TokenKind::END; token = scan.Next()) {
+    if ((token.kind == TokenKind::DIRECTIVE || token.kind == TokenKind::WORD) && in(token.begin, token.end)) return true;
+  }
+  return false;
 }
 
 bool HasLocalThings(std::string_view text)
