@@ -26,7 +26,7 @@ const std::map<std::string, int> kLayers = {
   {"Gfx", 1}, {"LSP", 1}, {"Rpc", 1}, {"Live", 1},
   {"Acp", 2}, {"DAP", 2}, {"UI", 2}, {"Services", 2},
   {"TextEngine", 3}, {"Ext", 3},
-  {"Terminal", 4},
+  {"Terminal", 4}, {"A11y", 4},  // A11y reads the UI and editors; the window drives it
   {"Redactor", 5},
   {"Boot", 6},
 };
