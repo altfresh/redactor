@@ -240,6 +240,10 @@ class Repo:
     self.engine, self.hold = options.snapshot, options.hold
     self.env = {'PATH': '/usr/bin:/bin', 'HOME': self.home, 'LANG': 'C.UTF-8', 'TMPDIR': self.tmp, 'TEST_TMPDIR': self.tmp,
                 'CCACHE_DIR': os.path.join(options.work, 'ccache'), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0'}
+    # The compiler may be one that is only unpacked somewhere: found on our own PATH, with its libraries.
+    self.cc, self.cxx = (shutil.which(os.environ.get(var, name)) for var, name in (('LIVE_CC', 'clang-23'), ('LIVE_CXX', 'clang++-23')))
+    if not self.cc or not self.cxx: sys.exit('replay.py: clang-23 and clang++-23 are not on the PATH (or set LIVE_CC and LIVE_CXX)')
+    if 'LD_LIBRARY_PATH' in os.environ: self.env['LD_LIBRARY_PATH'] = os.environ['LD_LIBRARY_PATH']
     # The binary itself: pip's `cmake` is a script that needs the real HOME.
     root = subprocess.run(['cmake', '-P', '/dev/stdin'], input='message(${CMAKE_COMMAND})', capture_output=True, text=True).stderr.strip()
     self.cmake = root or shutil.which('cmake')
@@ -264,7 +268,7 @@ class Repo:
     shutil.rmtree(self.build, ignore_errors=True)
     self.fresh_tmp()
     # ccache only saves time: the same compiler on the same input, and the engine never sees it.
-    args = [self.cmake, '-S', self.src, '-B', self.build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_CXX_COMPILER=' + os.environ.get('LIVE_CXX', 'clang++-23'), '-DCMAKE_C_COMPILER=clang-23',
+    args = [self.cmake, '-S', self.src, '-B', self.build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_CXX_COMPILER=' + self.cxx, '-DCMAKE_C_COMPILER=' + self.cc,
             '-DCMAKE_CXX_FLAGS=-fpatchable-function-entry=5', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
             '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache', '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
             '-DFETCHCONTENT_BASE_DIR=' + os.path.join(self.work, 'deps'), *self.config['cmake']]
