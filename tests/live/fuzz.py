@@ -3,7 +3,7 @@
 
 Makes random multi-file C++20 programs and random edits to them, saves the edits
 while the program runs under the engine, and compares what it prints from then on
-with clean builds of the edited source by clang++-18 and g++. The two clean builds
+with clean builds of the edited source by clang 23 and g++. The two clean builds
 have to agree, or the program is thrown away.
 
   fuzz.py --self-test                 can the harness tell a difference at all?
@@ -16,10 +16,11 @@ the workload depends on) and prints the workload's results, so a program that ha
 lived through edits and a fresh one print the same; `s` prints state that is never
 reset, which has to have counted every `r` since the program started.
 """
-import argparse, collections, ctypes, difflib, fcntl, hashlib, json, os, random, re, select, shutil, signal, subprocess, sys, tempfile, threading, time
+import argparse, collections, ctypes, difflib, fcntl, hashlib, itertools, json, os, random, re, select, shutil, signal, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+CXX = os.environ.get('LIVE_CXX', 'clang++-23')
 STD = ['-std=c++20']
 WARM_TIMEOUT = 60
 REPLY_TIMEOUT = 15
@@ -171,7 +172,7 @@ class Builder:
     if os.path.exists(std) and open(std).read() == STD_HPP and os.path.exists(std + '.gch') and os.path.exists(std + '.pch'): return
     open(std, 'w').write(STD_HPP)
     subprocess.run(['g++', *STD, '-O0', '-w', '-x', 'c++-header', std, '-o', std + '.gch'], check=True)
-    subprocess.run(['clang++-18', *STD, '-O0', '-w', '-x', 'c++-header', std, '-o', std + '.pch'], check=True)
+    subprocess.run([CXX, *STD, '-O0', '-w', '-x', 'c++-header', std, '-o', std + '.pch'], check=True)
 
   def command(self, compiler):
     std = os.path.join(self.inc, 'std.hpp')
@@ -214,11 +215,11 @@ class Builder:
         # Not with the precompiled header: it was made without the sanitizers.
         text = files[tu].replace('rlimit data = {400u << 20, 400u << 20}', 'rlimit data = {RLIM_INFINITY, RLIM_INFINITY}')
         with open(os.path.join(tree, tu), 'w') as f: f.write(text)
-        r = subprocess.run(['clang++-18', *STD, *flags, '-w', '-I', self.inc, '-I', tree, '-c', os.path.join(tree, tu), '-o', obj], capture_output=True, text=True, errors='replace')
+        r = subprocess.run([CXX, *STD, *flags, '-w', '-I', self.inc, '-I', tree, '-c', os.path.join(tree, tu), '-o', obj], capture_output=True, text=True, errors='replace')
         if r.returncode: return 'does not build: ' + r.stderr[:500]
         objects.append(obj)
       exe = os.path.join(tree, 'program')
-      subprocess.run(['clang++-18', *flags, *objects, '-o', exe, '-pthread'], check=True)
+      subprocess.run([CXX, *flags, *objects, '-o', exe, '-pthread'], check=True)
       r = subprocess.run([exe], input='r\nr\nr\nq\n', capture_output=True, text=True, errors='replace', timeout=60, env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0:detect_stack_use_after_return=1'})
       return '' if r.returncode == 0 else f'status {r.returncode}: ' + r.stderr[:1500]
     finally: shutil.rmtree(tree, ignore_errors=True)
@@ -239,7 +240,7 @@ class Builder:
     for files in versions:
       shared = [(p, t) for p, t in sorted(files.items()) if p not in tus]
       for tu in tus:
-        obj = self.object('clang++-18', tu, files, shared)
+        obj = self.object(CXX, tu, files, shared)
         if not os.path.exists(obj): jobs.setdefault(obj, (tu, files))
     left = list(jobs.items())
     def work():
@@ -248,7 +249,7 @@ class Builder:
         except IndexError: return
         tree = tempfile.mkdtemp(dir=self.dir)
         write_tree(tree, files)
-        self.compile('clang++-18', tree, tu, obj) # an error comes up again when it's needed
+        self.compile(CXX, tree, tu, obj) # an error comes up again when it's needed
         shutil.rmtree(tree, ignore_errors=True)
     threads = [threading.Thread(target=work) for _ in range(2)]
     for t in threads: t.start()
@@ -272,7 +273,7 @@ class Builder:
     if key in self.outputs: return self.outputs[key]
     if not both:
       if key + 'c' not in self.outputs:
-        exe, error = self.build('clang++-18', files, tus)
+        exe, error = self.build(CXX, files, tus)
         result = self.run(exe) if exe else (None, 'clang: does not build: ' + error[:1500])
         if result[0] is None: return result
         self.outputs[key + 'c'] = result
@@ -283,9 +284,9 @@ class Builder:
       got[compiler] = self.run(exe) if exe else (None, 'does not build: ' + error)
     other = threading.Thread(target=one, args=('g++',))
     other.start()
-    one('clang++-18')
+    one(CXX)
     other.join()
-    a, b = got['clang++-18'], got['g++']
+    a, b = got[CXX], got['g++']
     if a[0] is None or b[0] is None: result = (None, 'clang: ' + a[1][:1500] + ' g++: ' + b[1][:1500])
     elif a[0] != b[0]: result = (None, 'the compilers disagree: ' + first_difference(a[0], b[0]))
     else: result = a
@@ -336,7 +337,7 @@ class Live:
       os.makedirs(os.path.dirname(obj), exist_ok=True)
       objects.append(obj)
       commands.append({'directory': self.obj, 'file': os.path.join(self.src, tu), 'output': obj,
-                       'arguments': ['clang++-18', *STD, *case.flags, '-I', options.builder.inc, '-I', self.src, '-o', obj, '-c', os.path.join(self.src, tu)]})
+                       'arguments': [CXX, *STD, *case.flags, '-I', options.builder.inc, '-I', self.src, '-o', obj, '-c', os.path.join(self.src, tu)]})
     json.dump(commands, open(os.path.join(self.obj, 'compile_commands.json'), 'w'))
     self.exe = os.path.join(dir, 'program')
     shared = sorted((p, t) for p, t in case.files.items() if p not in case.tus)
@@ -350,7 +351,7 @@ class Live:
         if r.returncode: raise ValueError('the first build failed: ' + e[:2000])
       for c in needed[i:i + 2]: shutil.copy(c['output'], keep[c['output']])
     for c in commands: shutil.copy(keep[c['output']], c['output'])
-    subprocess.run(['clang++-18', *objects, '-o', self.exe, '-pthread'], check=True)
+    subprocess.run([CXX, *objects, '-o', self.exe, '-pthread'], check=True)
 
     self.answers = os.path.join(dir, 'answers')
     os.mkfifo(self.answers)
@@ -555,6 +556,14 @@ def attempt(options, case, counts=None, on_refusal=None, validity=None):
           for path, t in between:
             older = builder.expected({**accepted, path: t}, case.tus, both=False)
             if older[0] is not None: allowed.append(older[0])
+        # Of files saved together, those before the refused one may be in already. Then it has to say so.
+        said_partly = any('already swapped in' in note for e in last.values() for note in e.get('notes', []))
+        if said_partly and not bad_code:
+          # Each of them as it was, or as it was at one of its saves.
+          versions = [[(p, t) for t in dict.fromkeys([current[p], *(t for q, t in step['writes'] if q == p)])] for p in sorted(refused)]
+          for some in itertools.islice(itertools.product(*versions), 100):
+            part = builder.expected({**accepted, **dict(some)}, case.tus, both=False)
+            if part[0] is not None: allowed.append(part[0])
         got = [live.ask('r')]
         if step.get('again', True): got.append(live.ask('r'))
         got = got[-1] if options.last_only else got[0] if got[0] not in allowed else got[-1]
@@ -582,7 +591,8 @@ def attempt(options, case, counts=None, on_refusal=None, validity=None):
           except Dead as e: return Failure('CRASH', n, 'after a refusal: ' + str(e), tags)
           for p, e in last.items():
             if e is None: return Failure('HANG', n, f'no answer to restoring {p}', tags)
-            if e['event'] not in ('unchanged', 'needs-build') + (('swapped',) if between else ()): return Failure('WRONG', n, f"restoring {p} after a refusal: {e['event']}", tags)
+            if (said_partly or between) and e['event'] == 'needs-build': return None # what is in can't be taken out again: only a build knows what comes next
+            if e['event'] not in ('unchanged', 'needs-build') + (('swapped',) if between or said_partly else ()): return Failure('WRONG', n, f"restoring {p} after a refusal: {e['event']}", tags)
     if builder.expected(current, case.tus)[0] is None: return 'invalid: ' + builder.expected(current, case.tus)[1]
     try:
       live.ask('q')

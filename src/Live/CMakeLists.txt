@@ -13,7 +13,7 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/live")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/live") # redactor-live finds the agent next to itself
 
-find_program(REDACTOR_LLVM_CONFIG NAMES llvm-config-18 llvm-config)
+find_program(REDACTOR_LLVM_CONFIG NAMES llvm-config-23 llvm-config)
 if(REDACTOR_LLVM_CONFIG)
   execute_process(COMMAND ${REDACTOR_LLVM_CONFIG} --includedir OUTPUT_VARIABLE LIVE_LLVM_INCLUDE OUTPUT_STRIP_TRAILING_WHITESPACE)
   execute_process(COMMAND ${REDACTOR_LLVM_CONFIG} --libdir OUTPUT_VARIABLE LIVE_LLVM_LIB OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -23,11 +23,11 @@ if(REDACTOR_LLVM_CONFIG)
   find_library(REDACTOR_LLVM_SO NAMES LLVM-${LIVE_LLVM_MAJOR} LLVM HINTS ${LIVE_LLVM_LIB})
 endif()
 # Only the version it's written against: clang's C++ API changes with each.
-if(NOT REDACTOR_CLANG_CPP OR NOT REDACTOR_LLVM_SO OR NOT LIVE_LLVM_MAJOR EQUAL 18 OR NOT EXISTS "${LIVE_LLVM_INCLUDE}/clang/AST/AST.h")
+if(NOT REDACTOR_CLANG_CPP OR NOT REDACTOR_LLVM_SO OR NOT LIVE_LLVM_MAJOR EQUAL 23 OR NOT EXISTS "${LIVE_LLVM_INCLUDE}/clang/AST/AST.h")
   if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    message(FATAL_ERROR "redactor-live needs clang 18's development files (Debian/Ubuntu: libclang-18-dev)")
+    message(FATAL_ERROR "redactor-live needs clang 23's development files (Debian/Ubuntu: libclang-23-dev)")
   endif()
-  message(STATUS "redactor-live: off (needs clang 18's development files)")
+  message(STATUS "redactor-live: off (needs clang 23's development files)")
   return()
 endif()
 
@@ -51,7 +51,7 @@ add_executable(redactor-live Boot_RedactorLive.cpp)
 target_compile_options(redactor-live PRIVATE ${LIVE_WARNINGS})
 target_link_libraries(redactor-live PRIVATE redactor_live_core cJSON)
 # With all of clang's types in its debug info, g++ takes over 2 GB for this file.
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/LiveCompiler.cpp PROPERTIES COMPILE_OPTIONS -g1)
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/LiveCompiler.cpp PROPERTIES COMPILE_OPTIONS "-g1;-Wno-nonnull") # clang's headers set that one off
 
 add_dependencies(redactor-live redactor_live_agent)
 

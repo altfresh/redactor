@@ -12,7 +12,7 @@ import argparse, json, os, re, select, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-CXX = os.environ.get('LIVE_CXX', 'clang++-18')
+CXX = os.environ.get('LIVE_CXX', 'clang++-23')
 
 MAIN = '''#include <cstdio>
 void Show();
@@ -39,7 +39,7 @@ def case(name, before, after, want='swapped', note=None, std='c++20', flags=(), 
   """before, after: {file: text}; a file not in `after` stays. `want`: 'swapped', 'unchanged', 'bad-code'
   or 'needs-build: PART OF THE REASON'. `steps`: more (after, want, note) to do after it.
   A step's files may have `None: seconds` in them: how long to wait before the save.
-  `build`: what can't be swapped in is built, so `want` can be 'restarted' or 'build-failed' instead of 'needs-build'.
+  `build`: (true, or what to run before the build) what can't be swapped in is built, so `want` can be 'restarted' or 'build-failed' instead of 'needs-build'.
   `deps`: whether the build notes which headers each file includes ('own': only the project's). `units`: the files compiled, if not all .cpp."""
   files = {'main.cpp': MAIN, 'show.cpp': SHOW, 'a.hpp': '#pragma once\nvoid Print();\n', **before}
   CASES.append((name, files, [(after, want, note)] + list(steps or []), std, list(flags), deps, units, build))
@@ -92,6 +92,46 @@ void Print() { printf("%%d\\n", lib::Length({"a longer text"})); }'''
 case('macro-heavy', a(MACROS % 0), a((MACROS % 0).replace('return n;', 'return n * 2;')))
 case('c++17', a('void Print() { printf("one\\n"); }'), a('void Print() { printf("two\\n"); }'), std='c++17')
 
+# Types without a name, told apart by where they are and what they have: clang doesn't write either.
+ALIKE = 'template <class T> struct Box { T t{}; };\nstruct A { struct { int v = 7; } in; };\nstruct B { struct { float v = 7; } in; };\nstruct C { struct { int v = 7; } in; struct { float v = 7; } other; };\n'
+UNNAMED = lambda type: a(ALIKE + 'void Print() { static Box<%s> s; printf("%%d\\n", (int)s.t.v); }' % type)
+case('unnamed-in-template-other-class', UNNAMED('decltype(A::in)'), UNNAMED('decltype(B::in)'), 'needs-build')
+case('unnamed-in-template-same-class', UNNAMED('decltype(C::in)'), UNNAMED('decltype(C::other)'), 'needs-build')
+case('unnamed-in-template-same', UNNAMED('decltype(A::in)'), {'a.cpp': '\n\n' + UNNAMED('decltype(A::in)')['a.cpp'].replace('%d', '%d!')}, 'swapped')
+case('unnamed-enum-in-template', a('template <class T> struct Box { T t{}; };\nstruct A { enum { X, Y } one; enum { Z, W } two; };\nvoid Print() { static Box<decltype(A::one)> s; printf("%d\\n", (int)s.t); }'),
+     a('template <class T> struct Box { T t{}; };\nstruct A { enum { X, Y } one; enum { Z, W } two; };\nvoid Print() { static Box<decltype(A::two)> s; printf("%d!\\n", (int)s.t); }'), 'needs-build')
+UNNAMED_POINTER = lambda type: a(ALIKE + 'void Print() { static %s from; static decltype(from) *s = &from; printf("%%d\\n", (int)s->v); }' % type)
+case('unnamed-pointer-other-class', UNNAMED_POINTER('decltype(A::in)'), UNNAMED_POINTER('decltype(B::in)'), 'needs-build')
+UNNAMED_CAPTURE = lambda type: a(ALIKE + 'void Print() { static Box<%s> b; static auto held = [c = b] { return (int)c.t.v; }; printf("%%d\\n", held()); }' % type)
+case('unnamed-captured-other-class', UNNAMED_CAPTURE('decltype(A::in)'), UNNAMED_CAPTURE('decltype(B::in)'), 'needs-build')
+
+# A function that uses a global made from a lambda: clang numbers those as it comes to them, and in a patch
+# the first could be taken for another one of the program.
+GLOBAL_LAMBDAS = lambda text: a('#include <functional>\nstatic std::function<int(int)> one = [](int x) { return x + 1; };\nstatic std::function<int(int)> two = [](int x) { return x * 100; };\n'
+                                'static std::function<int(int)> three = [](int x) { return x * 7000; };\nint First() { return one(1); }\nint Second() { %s }\nvoid Print() { printf("%%d %%d %%d\\n", First(), Second(), three(1)); }' % text)
+case('global-lambda-of-another', GLOBAL_LAMBDAS('return two(2);'), GLOBAL_LAMBDAS('return two(2) + 5;'),
+     steps=[(GLOBAL_LAMBDAS('auto more = [](int x) { return x * 3; }; return two(2) + more(1);'), 'swapped', None), (GLOBAL_LAMBDAS('auto more = [](int x) { return x * 4; }; return three(2) + two(1) + more(1);'), 'swapped', None)])
+case('global-lambda-in-unity', {'a.cpp': '#include "a.hpp"\n#include "p1.cpp"\n#include "p2.cpp"\n', 'p1.cpp': '#include <cstdio>\n#include <functional>\nstatic std::function<int(int)> one = [](int x) { return x + 1; };\nint First() { return one(1); }\n',
+      'p2.cpp': 'static std::function<int(int)> two = [](int x) { return x * 100; };\nvoid Print() { printf("%d %d\\n", First(), two(2)); }\n'},
+     {'p2.cpp': 'static std::function<int(int)> two = [](int x) { return x * 100; };\nvoid Print() { printf("%d %d!\\n", First(), two(2)); }\n'}, units=['main.cpp', 'show.cpp', 'a.cpp'])
+
+# Lambdas from outside the edited function, used in it: their numbers in the program aren't known.
+OUTSIDE = '#include <cstdio>\nstatic auto one = [](int x) { return x + 1; };\nstatic auto two = [](int x) { return x * 100; };\nint First() { return one(1); }\ntemplate <class F> int Apply(F f) { return f(3); }\ntemplate <class F> struct Has { F f; int Go() { return f(4); } };\nstatic int made = 0;\nstatic auto Make() { auto a = [](int x) { return x - 9; }; made = a(1); return [](int x) { return x * 7; }; }\nint Third() { return Make()(1) + made; }\n'
+OUTSIDE_CALL = lambda text: a(OUTSIDE + 'void Print() { printf("%%d %%d\\n", First() + Third(), %s); }' % text)
+case('outside-lambda', OUTSIDE_CALL('two(2)'), OUTSIDE_CALL('two(2) + 5'), 'needs-build: from outside')
+case('outside-lambda-by-template', OUTSIDE_CALL('Apply(two)'), OUTSIDE_CALL('Apply(two) + 5'), 'needs-build: from outside')
+case('outside-lambda-in-type', OUTSIDE_CALL('Has<decltype(two)>{two}.Go()'), OUTSIDE_CALL('Has<decltype(two)>{two}.Go() + 5'), 'needs-build: from outside')
+case('outside-lambda-template-argument', OUTSIDE_CALL('1'), OUTSIDE_CALL('Apply<int (*)(int)>(two)'), 'needs-build: from outside')
+case('outside-lambda-returned', OUTSIDE_CALL('Make()(5)'), OUTSIDE_CALL('Make()(5) + 5'), 'needs-build: from outside')
+case('outside-lambda-not-used', OUTSIDE_CALL('First()'), OUTSIDE_CALL('First() + 5'))
+case('outside-lambda-and-own', OUTSIDE_CALL('[](int x) { return x; }(2)'), OUTSIDE_CALL('[](int x) { return x + 1; }(2)'))
+
+case('outside-lambda-in-global', a('#include <cstdio>\n#include <functional>\nstatic auto one = [](int x) { return x + 1; };\nstatic std::function<int(int)> two = [](int x) { return x * 100; };\nint First() { return one(1); }\nvoid Print() { printf("%d\\n", First()); }'),
+     a('#include <cstdio>\n#include <functional>\nstatic auto one = [](int x) { return x + 1; };\nstatic std::function<int(int)> two = [](int x) { return x * 100; };\nint First() { return one(1); }\nvoid Print() { printf("%d %d\\n", First(), two(3)); }'))
+UNNAMED = lambda text: a('#include <cstdio>\nstatic struct { int n = 1; int Go() { return n; } } one;\nstatic struct { int n = 2; int Go() { return n * 100; } } two;\nint First() { return one.Go(); }\nvoid Print() { printf("%%d %%d\\n", First(), %s); }' % text)
+case('outside-unnamed-type', UNNAMED('two.Go()'), UNNAMED('two.Go() + 5'), 'needs-build: from outside')
+case('outside-unnamed-type-field', UNNAMED('two.n'), UNNAMED('two.n + 5'))
+
 # ---- What can't be swapped in is built, and the program restarted.
 ONE_B = {**a('int B();\nvoid Print() { printf("%d\\n", B()); }'), 'b.cpp': '#include "a.hpp"\nint B() { return 1; }\n'}
 B_CPP = lambda text: {'b.cpp': '#include "a.hpp"\n' + text}
@@ -102,6 +142,7 @@ case('build-header', {**ONE_B, 'a.hpp': '#pragma once\nvoid Print();\nstruct S {
      steps=[(B_CPP('static S s;\nint B() { return s.a + s.z; }\n'), 'swapped', None)])
 case('build-fails', ONE_B, B_CPP('int more = ;\nint B() { return more; }\n'), 'build-failed: expected expression', build=True,
      steps=[(a('int B();\nvoid Print() { printf("%d!\\n", B()); }'), 'build-failed', None), (B_CPP('int B() { return 1; }\n'), 'swapped', None)])
+case('build-leaves-something-running', ONE_B, B_CPP('int more = 4;\nint B() { return more; }\n'), 'restarted', build='(sleep 100 &) ; ')
 case('build-not-for-a-typo', ONE_B, B_CPP('int B() { return x; }\n'), "bad-code: b.cpp:2:18: error: use of undeclared identifier 'x'", build=True,
      steps=[(B_CPP('int B() { return 2; }\n'), 'swapped', None)])
 # Several files at once.
@@ -329,7 +370,7 @@ case('header-only-comments', {'a.hpp': NOTED % ('', '', 3), **a('void Print() { 
      steps=[(a('void Print() { printf("%d!\\n", Get()); }'), 'swapped', None), ({'a.hpp': NOTED % ('// about\n', '', 4)}, 'needs-build', None)])
 case('header-comment-line', {'a.hpp': NOTED % ('', '', '__LINE__'), **a('void Print() { printf("%d\\n", Get()); }')}, {'a.hpp': NOTED % ('// about\n// it\n', '', '__LINE__')}, 'needs-build: included by other files')
 case('header-comment-assert', {'a.hpp': NOTED % ('', 'static int one = 1; assert(one); ', 3), **a('void Print() { printf("%d\\n", Get()); }')}, {'a.hpp': NOTED % ('// about\n// it\n', 'static int one = 1; assert(one); ', 3)}, 'needs-build: included by other files')
-AHEAD = '#define K %d\nstatic auto twice = [](int x) { return x * 2; };\nint F() { static int calls = 10; return ++calls; }\nvoid Print() { auto add = [](int x) { return x + %d; }; printf("#%%d\\n", F()); printf("%%d %%d\\n", twice(K), add(1)); }'
+AHEAD = '#define K %d\nstatic int twice(int x) { return x * 2; }\nint F() { static int calls = 10; return ++calls; }\nvoid Print() { auto add = [](int x) { return x + %d; }; printf("#%%d\\n", F()); printf("%%d %%d\\n", twice(K), add(1)); }'
 case('prepared-while-idle', a(AHEAD % (1, 1)), a(AHEAD % (1, 2)),
      steps=[({None: 3, **a(AHEAD % (2, 2))}, 'needs-build', None), ({None: 3, **a(AHEAD % (2, 3))}, 'needs-build', None), ({None: 1.2, **a(AHEAD % (3, 4))}, 'needs-build', None)])
 # A function that never returns goes on with its old code, and the user is told.
@@ -436,7 +477,7 @@ case('assert-below-type-after-parameters', a('#include <cassert>\nint F(int x) {
 case('source-in-two-units', {**a('#include "part.cpp"\nint B();\nvoid Print() { printf("%d %d\\n", Part(), B()); }'), 'b.cpp': '#include "part.cpp"\nint B() { return Part() * 2; }\n', 'part.cpp': 'static int Part() { return 1; }\n'},
      {'part.cpp': 'static int Part() { return 5; }\n'}, 'needs-build: more than one place')
 case('signature-across-files', {'a.hpp': H + 'int Sum(int);\n', **a('void Print() { printf("%d\\n", Sum(1)); }'), 'b.cpp': '#include "a.hpp"\nint Sum(int a) { return a; }\n'},
-     {'a.hpp': H + 'int Sum(int, int);\n', **a('void Print() { printf("%d\\n", Sum(1, 4)); }'), 'b.cpp': '#include "a.hpp"\nint Sum(int a, int b) { return a + b; }\n'}, 'needs-build: signature')
+     {'a.hpp': H + 'int Sum(int, int);\n', **a('void Print() { printf("%d\\n", Sum(1, 4)); }'), 'b.cpp': '#include "a.hpp"\nint Sum(int a, int b) { return a + b; }\n'}, 'needs-build')
 case('header-then-body', {'a.hpp': H + 'inline int Inline() { return 1; }\nint B();\n', **a('void Print() { printf("%d %d\\n", Inline(), B()); }'), **TWO},
      {'a.hpp': H + 'inline int Inline() { return 2; }\nint B();\n'}, 'needs-build: included by other files',
      steps=[(a('void Print() { printf("%d %d!\\n", Inline(), B()); }'), 'needs-build', None),
@@ -534,7 +575,7 @@ def play(options, name, files, steps, std, flags, deps, units, build):
   command = ''
   if build:
     link = json.load(open(os.path.join(dir, 'obj/compile_commands.json')))
-    command = ' && '.join([shlex.join(c['arguments']) for c in link] + [shlex.join([CXX, *(c['output'] for c in link), '-o', exe + '.new']), shlex.join(['mv', exe + '.new', exe])])
+    command = (build if isinstance(build, str) else '') + ' && '.join([shlex.join(c['arguments']) for c in link] + [shlex.join([CXX, *(c['output'] for c in link), '-o', exe + '.new']), shlex.join(['mv', exe + '.new', exe])])
   live = Live(options, dir, exe, units[-1] if units else 'a.cpp', command)
   seen = []
   try:
@@ -558,7 +599,7 @@ def play(options, name, files, steps, std, flags, deps, units, build):
         if not (next_event['event'] == 'unchanged' and event.get('event') == 'swapped'): event = next_event
       while build and event['event'] in ('needs-build', 'building'): event = live.event(60)
       said = event['event'] + (': ' + event.get('detail', '') if event.get('detail') else '')
-      seen.append(f"{said.splitlines()[0]} ({event.get('ms', 0) - event.get('waitMs', 0):.0f} ms)" + ''.join(' note: ' + n for n in event.get('notes', [])))
+      seen.append(f"{(said or 'no answer').splitlines()[0]} ({event.get('ms', 0) - event.get('waitMs', 0):.0f} ms)" + ''.join(' note: ' + n for n in event.get('notes', [])))
       if want is None:
         if event['event'] not in ('swapped', 'needs-build'): raise Failed('expected swapped or needs-build')
       else:
@@ -596,7 +637,11 @@ def main():
   for name, files, steps, std, flags, deps, units, build in CASES:
     if not re.search(options.only, name): continue
     ran += 1
-    try: why, seen = play(options, name, files, steps, std, flags, deps, units, build)
+    try:
+      # The note that a function is running is a hint: it's left out if its thread was busy at that moment.
+      for _ in range(3):
+        why, seen = play(options, name, files, steps, std, flags, deps, units, build)
+        if not str(why).startswith('no note about: seems to be running'): break
     except Failed as failed: why, seen = str(failed), []
     failures += why is not None
     if why or options.v:

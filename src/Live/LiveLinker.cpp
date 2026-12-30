@@ -529,9 +529,9 @@ LinkOutput LinkPatch(const LinkInput &input)
   for (U64 frame : frames) append(frame);
   for (U64 constructor : constructors) append(constructor);
   for (const LiveRedirect &redirect : redirects) append(redirect);
-  for (const std::string &copy : debug) {
-    append((U64)copy.size());
-    output.message.append(copy);
+  for (const std::string &file : debug) {
+    append((U64)file.size());
+    output.message.append(file);
   }
   output.ok = true;
   return output;

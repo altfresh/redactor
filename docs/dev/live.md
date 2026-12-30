@@ -9,15 +9,22 @@ experimental: see [Known limits](#known-limits).
 
 ## Trying it
 
+It needs clang 23 with its development files. Most distributions don't have that version yet;
+https://apt.llvm.org does:
+
 ```bash
-sudo apt install clang-18 libclang-18-dev ninja-build
+wget https://apt.llvm.org/llvm.sh && sudo bash llvm.sh 23
+sudo apt install libclang-23-dev ninja-build
 scripts/live-demo.sh          # a small program to edit while it runs
 ```
+
+The scripts also take an LLVM from elsewhere: `LIVE_LLVM=DIR`, or packages unpacked into `build-live-llvm`.
+The program has to be built with clang 23 too; one built with another version is refused.
 
 For another CMake project, configure a build directory for it:
 
 ```bash
-cmake -B build-live -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-18 \
+cmake -B build-live -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-23 \
   -DCMAKE_CXX_FLAGS=-fpatchable-function-entry=5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build-live
 redactor-live -p build-live -s . build-live/program
@@ -69,6 +76,10 @@ generated code, so breakpoints work in them. Start the program from the debugger
 
 - **Also built and restarted:** `main`, C files, anything built with `-O1` or higher, functions that use
   `__COUNTER__`, and files with `always_inline` or `flatten` calls in them.
+- **Also built and restarted:** edited functions that use a lambda or an unnamed type from outside any function, or
+  from a function that has several and returns one. Clang numbers those in the order it meets them, so a patch can't tell which is which.
+- **The note that an edited function is still running** (and so goes on in its old code) is a hint. It can be missing.
+- **Files saved together** are swapped in one by one. If a later one needs a build, the earlier ones are in already, and it says so.
 - **A first save in a file waits** until its unit has been parsed: seconds for Redactor's big ones.
   Two units are kept ready (each takes a few hundred MB).
 - **Debugging:** patches have line tables only, unless `--debug-info` is given.
@@ -76,6 +87,9 @@ generated code, so breakpoints work in them. Start the program from the debugger
 
 ## Rules for changing it
 
+- It works with one version of clang, whose C++ API changes with each. After moving to another, run
+  the edit cases and the fuzzer, and look at how clang now writes types without a name (`Written` in
+  `LiveCompiler.cpp`): that decides what counts as the same type.
 - Refusing an edit costs a restart; a swap that isn't true costs the user's trust. When
   in doubt, refuse, with a reason.
 - A patch must contain every function it claims (`LiveCompiler` checks).

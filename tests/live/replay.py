@@ -264,7 +264,7 @@ class Repo:
     shutil.rmtree(self.build, ignore_errors=True)
     self.fresh_tmp()
     # ccache only saves time: the same compiler on the same input, and the engine never sees it.
-    args = [self.cmake, '-S', self.src, '-B', self.build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_CXX_COMPILER=clang++-18', '-DCMAKE_C_COMPILER=clang-18',
+    args = [self.cmake, '-S', self.src, '-B', self.build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_CXX_COMPILER=' + os.environ.get('LIVE_CXX', 'clang++-23'), '-DCMAKE_C_COMPILER=clang-23',
             '-DCMAKE_CXX_FLAGS=-fpatchable-function-entry=5', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
             '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache', '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
             '-DFETCHCONTENT_BASE_DIR=' + os.path.join(self.work, 'deps'), *self.config['cmake']]

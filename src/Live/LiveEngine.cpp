@@ -153,10 +153,19 @@ bool LiveEngine::ReadBuild(std::string &error)
     }
     image_units.push_back(found);
   }
+  std::unordered_set<std::string> right; // compilers
   for (UZ i = 0; i < commands.size(); i++) {
     CompileCommand &command = commands[i];
     int image_unit = image_units[i];
     if (image_unit < 0) continue; // another program's
+    if (command.args.empty()) continue;
+    if (!right.contains(command.args[0])) {
+      if (std::string wrong = WrongCompiler(command); !wrong.empty()) {
+        error = fs::path(command.file).filename().string() + " is built with " + wrong;
+        return false;
+      }
+      right.insert(command.args[0]);
+    }
     Unit unit;
     unit.command = std::move(command);
     unit.image_unit = image_unit;
@@ -383,6 +392,9 @@ bool LiveEngine::Launch(std::string &error)
   fs::remove(path, ignored);
   fs::remove(dir, ignored);
 
+  // It says hello before anything of its own runs. If it doesn't, that's not worth waiting for.
+  timeval limit = {20, 0};
+  if (agent_socket >= 0) setsockopt(agent_socket, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
   LiveMsg msg;
   LiveHello hello;
   if (agent_socket < 0 || !ReadAll(agent_socket, &msg, sizeof msg) || msg.type != LIVE_MSG_HELLO || msg.size != sizeof hello ||
@@ -394,6 +406,8 @@ bool LiveEngine::Launch(std::string &error)
     error = "there's no free memory near the program for new code";
     return false;
   }
+  limit = {};
+  setsockopt(agent_socket, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
   program_pid = (int)hello.pid;
   image.exe_base = hello.exe_base;
   arena = hello.arena;
@@ -1059,13 +1073,27 @@ bool LiveEngine::Rebuild(std::string &error, double &ms)
 {
   double start = NowMs();
   std::string command = options.build_command.empty() ? "cmake --build '" + options.build_dir + "'" : options.build_command;
+  // Its output goes to a file, not a pipe: what a build leaves running could keep a pipe open for good.
+  char log[] = "/tmp/redactor-live-build-XXXXXX";
+  int file = mkostemp(log, O_CLOEXEC);
+  if (file < 0) { error = "can't make a temporary file"; return false; }
+  pid_t child = fork();
+  if (child == 0) {
+    dup2(file, 1);
+    dup2(file, 2);
+    execl("/bin/sh", "sh", "-c", command.c_str(), nullptr);
+    _exit(127);
+  }
+  int status = -1;
+  while (child > 0 && waitpid(child, &status, 0) < 0 && errno == EINTR) {}
   std::string output;
-  FILE *pipe = popen(("{ " + command + "\n} 2>&1").c_str(), "r");
-  if (!pipe) { error = "can't run " + command; return false; }
   char buffer[4096];
-  while (UZ got = fread(buffer, 1, sizeof buffer, pipe)) output.append(buffer, got);
-  if (pclose(pipe) != 0) {
-    error = output;
+  lseek(file, 0, SEEK_SET);
+  for (ssize_t got; (got = read(file, buffer, sizeof buffer)) > 0;) output.append(buffer, (UZ)got);
+  close(file);
+  unlink(log);
+  if (child < 0 || status != 0) {
+    error = child < 0 ? "can't run " + command : output;
     ms = NowMs() - start;
     return false;
   }

@@ -193,7 +193,12 @@ int main(int argc, char **argv)
     // One that doesn't work as it is may be half of something that is still being written.
     while ((result.outcome == LiveOutcome::NEEDS_BUILD || result.outcome == LiveOutcome::BAD_CODE) && read_saves(60)) {
       while (read_saves(2)) {}
+      std::vector<std::string> before = std::move(result.notes);
       result = engine.Save(std::vector<std::string>(saved.begin(), saved.end()));
+      // What went in the first time is in, whatever became of the rest.
+      for (std::string &note : before) {
+        if (note.starts_with("already swapped in")) result.notes.push_back(std::move(note));
+      }
     }
     bool build = result.outcome == LiveOutcome::NEEDS_BUILD;
     const char *event = result.outcome == LiveOutcome::SWAPPED   ? "swapped"

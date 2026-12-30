@@ -16,13 +16,14 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/TargetInfo.h>
+#include <clang/Basic/Version.h>
 #include <clang/CodeGen/BackendUtil.h>
 #include <clang/CodeGen/ModuleBuilder.h>
+#include <clang/Driver/CreateInvocationFromArgs.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/CompilerInvocation.h>
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
-#include <clang/Frontend/Utils.h>
 #include <clang/Lex/Lexer.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Preprocessor.h>
@@ -30,10 +31,13 @@
 #include <clang/Tooling/JSONCompilationDatabase.h>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallString.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/Program.h>
 #include <llvm/Support/Signals.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/TimeProfiler.h>
@@ -308,10 +312,9 @@ struct ErrorSink : clang::DiagnosticConsumer
   llvm::raw_string_ostream out;
   clang::TextDiagnosticPrinter printer;
 
-  explicit ErrorSink(UnitState &unit) : state(unit), out(unit.errors), printer(out, &options)
+  explicit ErrorSink(UnitState &unit) : state(unit), out(unit.errors), printer(out, options)
   {
     options.ShowPresumedLoc = true; // the file as saved, not the piece of it clang read
-    options.Retain(); // it's a member here, not one of the reference counted ones
   }
   void BeginSourceFile(const clang::LangOptions &lang, const clang::Preprocessor *pp) override { printer.BeginSourceFile(lang, pp); }
   void EndSourceFile() override { printer.EndSourceFile(); }
@@ -523,7 +526,7 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
   NameCollector(UnitState &unit, clang::ASTContext &ast, UnitSummary &summary)
     : state(unit), context(ast), sources(ast.getSourceManager()), policy(ast.getPrintingPolicy()), out(summary)
   {
-    policy.AnonymousTagLocations = false; // lines move
+    policy.AnonymousTagNameStyle = (unsigned)clang::PrintingPolicy::AnonymousTagMode::Plain; // lines move
     policy.SuppressUnwrittenScope = false;
   }
 
@@ -580,42 +583,59 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
     const clang::TypedefNameDecl *alias = record->getTypedefNameForAnonDecl();
     if (!record->getIdentifier() && !alias) return Scope(record) + "unnamed " + record->getKindName().str();
     if (FunctionAround(record)) return Scope(record) + (alias ? alias->getNameAsString() : record->getNameAsString());
-    clang::QualType type = context.getTypeDeclType(record);
+    clang::QualType type = context.getCanonicalTagType(record);
     std::string functions;
     AddFunctions(type, functions);
     return Written(type) + (functions.empty() ? "" : "\x1f" + functions);
+  }
+
+  // Goes through the classes and enums that a type is made of. `visit` says whether to go into one too.
+  template <class Visit>
+  void ForEachTag(clang::QualType type, const Visit &visit)
+  {
+    type = type.getCanonicalType();
+    if (const auto *tag = type->getAs<clang::TagType>()) {
+      const clang::TagDecl *decl = tag->getDecl();
+      if (const clang::TagDecl *definition = decl->getDefinition()) decl = definition;
+      if (!visit(decl)) return;
+      if (const auto *made = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(decl)) ForEachTag(made->getTemplateArgs().asArray(), visit);
+      if (const auto *in = llvm::dyn_cast<clang::RecordDecl>(decl->getDeclContext())) ForEachTag(context.getCanonicalTagType(in), visit);
+    } else if (const auto *array = type->getAsArrayTypeUnsafe()) {
+      ForEachTag(array->getElementType(), visit);
+    } else if (const auto *function = type->getAs<clang::FunctionProtoType>()) {
+      ForEachTag(function->getReturnType(), visit);
+      for (clang::QualType parameter : function->getParamTypes()) ForEachTag(parameter, visit);
+    } else if (const auto *member = type->getAs<clang::MemberPointerType>()) {
+      if (const clang::CXXRecordDecl *of = member->getMostRecentCXXRecordDecl()) ForEachTag(context.getCanonicalTagType(of), visit);
+      ForEachTag(member->getPointeeType(), visit);
+    } else if (clang::QualType to = type->getPointeeType(); !to.isNull()) {
+      ForEachTag(to, visit);
+    }
+  }
+  template <class Visit>
+  void ForEachTag(llvm::ArrayRef<clang::TemplateArgument> arguments, const Visit &visit)
+  {
+    for (const clang::TemplateArgument &argument : arguments) {
+      if (argument.getKind() == clang::TemplateArgument::Type) ForEachTag(argument.getAsType(), visit);
+      if (argument.getKind() == clang::TemplateArgument::Pack) ForEachTag(argument.pack_elements(), visit);
+    }
+  }
+  static bool IsLambda(const clang::TagDecl *decl)
+  {
+    const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
+    return record && record->isLambda(); // told by its shape
   }
 
   // The functions that the types a type is made of are in. Clang leaves them out: `Box<Local>` can be
   // two types, of the `Local` of one function and that of another.
   void AddFunctions(clang::QualType type, std::string &out_text)
   {
-    type = type.getCanonicalType();
-    if (const auto *tag = type->getAs<clang::TagType>()) {
-      const clang::TagDecl *decl = tag->getDecl();
-      const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
-      if (record && record->isLambda()) return; // told by its shape
-      if (const clang::FunctionDecl *around = FunctionAround(decl)) { out_text += KeyOf(around) + ";"; return; }
-      if (const auto *made = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(decl)) AddFunctions(made->getTemplateArgs().asArray(), out_text);
-      if (const auto *in = llvm::dyn_cast<clang::RecordDecl>(decl->getDeclContext())) AddFunctions(context.getTypeDeclType(in), out_text);
-    } else if (const auto *array = type->getAsArrayTypeUnsafe()) {
-      AddFunctions(array->getElementType(), out_text);
-    } else if (const auto *function = type->getAs<clang::FunctionProtoType>()) {
-      AddFunctions(function->getReturnType(), out_text);
-      for (clang::QualType parameter : function->getParamTypes()) AddFunctions(parameter, out_text);
-    } else if (const auto *member = type->getAs<clang::MemberPointerType>()) {
-      AddFunctions(clang::QualType(member->getClass(), 0), out_text);
-      AddFunctions(member->getPointeeType(), out_text);
-    } else if (clang::QualType to = type->getPointeeType(); !to.isNull()) {
-      AddFunctions(to, out_text);
-    }
-  }
-  void AddFunctions(llvm::ArrayRef<clang::TemplateArgument> arguments, std::string &out_text)
-  {
-    for (const clang::TemplateArgument &argument : arguments) {
-      if (argument.getKind() == clang::TemplateArgument::Type) AddFunctions(argument.getAsType(), out_text);
-      if (argument.getKind() == clang::TemplateArgument::Pack) AddFunctions(argument.pack_elements(), out_text);
-    }
+    ForEachTag(type, [&](const clang::TagDecl *decl) {
+      if (IsLambda(decl)) return false;
+      const clang::FunctionDecl *around = FunctionAround(decl);
+      if (around) out_text += KeyOf(around) + ";";
+      return !around;
+    });
   }
 
   // How clang writes a type, with what a lambda captures in place of `(lambda)`: a template made
@@ -625,7 +645,7 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
     std::string text = type.getAsString(policy);
     if (text.find("(lambda)") == std::string::npos) return text;
     clang::PrintingPolicy with_places = policy;
-    with_places.AnonymousTagLocations = true;
+    with_places.AnonymousTagNameStyle = (unsigned)clang::PrintingPolicy::AnonymousTagMode::SourceLocation;
     text = type.getAsString(with_places);
     std::string out_text;
     for (UZ at = 0;;) {
@@ -649,21 +669,26 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
     }
   }
 
+  // Also with what the types without a name in it contain, as nothing else tells `Box<(unnamed)>` from another.
   std::string TypeText(clang::QualType type)
   {
     std::string text = Written(type.getCanonicalType());
-    // What has no name is what it contains.
-    const clang::Type *inner = type.getCanonicalType()->getBaseElementTypeUnsafe();
-    const auto *record = inner->getAsRecordDecl();
-    if (record && !record->getIdentifier() && record->isCompleteDefinition() && !record->isDependentType() && !record->isInvalidDecl()) {
+    ForEachTag(type, [&](const clang::TagDecl *decl) {
+      if (IsLambda(decl)) return false;
+      if (decl->getIdentifier() || decl->isInvalidDecl() || decl->isDependentType() || !decl->isCompleteDefinition()) return true;
       text += "{";
-      for (const clang::FieldDecl *field : record->fields()) {
-        text += TypeText(field->getType()) + " " + field->getNameAsString();
-        if (field->isBitField()) text += " : " + std::to_string(field->getBitWidthValue(context));
-        text += ";";
+      if (const auto *record = llvm::dyn_cast<clang::RecordDecl>(decl)) {
+        for (const clang::FieldDecl *field : record->fields()) {
+          text += TypeText(field->getType()) + " " + field->getNameAsString();
+          if (field->isBitField()) text += " : " + std::to_string(field->getBitWidthValue());
+          text += ";";
+        }
+      } else if (const auto *list = llvm::dyn_cast<clang::EnumDecl>(decl)) {
+        for (const clang::EnumConstantDecl *value : list->enumerators()) text += value->getNameAsString() + "=" + llvm::toString(value->getInitVal(), 10) + ";";
       }
       text += "}";
-    }
+      return true;
+    });
     return text;
   }
 
@@ -768,7 +793,7 @@ struct NameCollector : clang::RecursiveASTVisitor<NameCollector>
       hash = Mix(hash, offset);
       if (of_a_library) continue;
       std::string type = TypeText(field->getType());
-      if (field->isBitField()) type += " : " + std::to_string(field->getBitWidthValue(context));
+      if (field->isBitField()) type += " : " + std::to_string(field->getBitWidthValue());
       info.fields.push_back({field->getNameAsString(), std::move(type), offset});
     }
     info.layout = hash;
@@ -797,8 +822,8 @@ struct PatchConsumer : clang::ASTConsumer
   std::vector<clang::Decl *> held; // wanted functions, until it's known how their lambdas are numbered
 
   PatchConsumer(UnitState &unit, clang::CompilerInstance &ci, llvm::LLVMContext &llvm) : state(unit), compiler(ci), llvm_context(llvm)
-  {    gen = clang::CreateLLVMCodeGen(compiler.getDiagnostics(), "live", &compiler.getVirtualFileSystem(), compiler.getHeaderSearchOpts(),
-                                   compiler.getPreprocessorOpts(), compiler.getCodeGenOpts(), llvm_context);
+  {
+    gen = clang::CreateLLVMCodeGen(compiler, "live", llvm_context).release();
   }
 
   // Which of the wanted functions this is; -1 for none.
@@ -991,6 +1016,78 @@ struct PatchConsumer : clang::ASTConsumer
       if (!name_in_order(wanted)) return false;
     }
     return true;
+  }
+
+  // A lambda or an unnamed type from outside the functions compiled here gets a number that may be another one's in
+  // the program. What only a variable's initializer needs is left out, as that has run. Is there anything else?
+  void CheckOutsiders(llvm::Module &module, const std::vector<std::string> &wanted)
+  {
+    for (llvm::Function &function : module) {
+      if (function.isDeclaration() || !function.getName().starts_with("__cxx_global_var_init")) continue;
+      bool has_run = true;
+      for (const llvm::GlobalVariable *variable : VariablesIn(function)) has_run &= variable->isDeclaration() || variable->isConstant() || variable->hasPrivateLinkage();
+      if (!has_run) continue;
+      auto linkage = function.getLinkage();
+      function.deleteBody();
+      function.setLinkage(linkage);
+      function.setPersonalityFn(nullptr);
+      llvm::ReturnInst::Create(module.getContext(), llvm::BasicBlock::Create(module.getContext(), "", &function));
+    }
+    // `Z4mainE`: how the name of what's in a function starts. A constructor or destructor has a few names.
+    auto one_name = [](std::string name) {
+      for (UZ i = 0; i + 2 < name.size(); i++) {
+        if ((name[i] == 'C' || name[i] == 'D') && name[i + 1] >= '0' && name[i + 1] <= '2' && name[i + 2] == 'E') name[i + 1] = '2';
+      }
+      return name;
+    };
+    // Whether `visit` takes each of the lambdas and unnamed types in a name, given what comes before it and its number.
+    auto each = [&](const llvm::GlobalObject &object, const auto &visit) {
+      std::string whole = one_name(object.getName().str());
+      std::string_view name = whole;
+      for (UZ at = name.find("$_"); at != std::string_view::npos; at = name.find("$_", at + 1)) {
+        // A function's own come right after its name: `Z4mainENK3$_0`.
+        std::string_view before = name.substr(0, at);
+        while (!before.empty() && isdigit((unsigned char)before.back())) before.remove_suffix(1);
+        for (char c : {'K', 'N'}) {
+          if (before.ends_with(c)) before.remove_suffix(1);
+        }
+        if (!visit(before, atoi(name.data() + at + 2))) return false;
+      }
+      return true;
+    };
+    std::vector<std::string> insides; // of the functions whose lambdas have the right numbers
+    for (const llvm::Function &function : module) {
+      std::string name = function.getName().str();
+      if (function.isDeclaration() || !name.starts_with("_Z")) continue;
+      std::string inside = one_name(name.substr(1) + "E");
+      // Another one that the program has: its first is only sure to be the program's first if it's the only one.
+      bool is_sure = std::find(wanted.begin(), wanted.end(), name) != wanted.end() || !state.HasSymbol(name, !function.hasLocalLinkage());
+      if (!is_sure) {
+        is_sure = true;
+        for (const llvm::GlobalObject &object : module.global_objects()) {
+          is_sure &= each(object, [&](std::string_view before, int number) { return number == 0 || !before.ends_with(inside); });
+        }
+      }
+      if (is_sure) insides.push_back(std::move(inside));
+    }
+    auto is_outsider = [&](const llvm::GlobalObject &object) {
+      return !each(object, [&](std::string_view before, int) {
+        return std::any_of(insides.begin(), insides.end(), [&](const std::string &inside) { return before.ends_with(inside); });
+      });
+    };
+    for (bool again = true; again;) {
+      again = false;
+      for (llvm::Function &function : llvm::make_early_inc_range(module)) {
+        function.removeDeadConstantUsers();
+        if (!function.hasLocalLinkage() || !function.use_empty() || !is_outsider(function)) continue;
+        function.eraseFromParent();
+        again = true;
+      }
+    }
+    for (const llvm::GlobalObject &object : module.global_objects()) {
+      if (object.isDeclaration() && object.use_empty()) continue;
+      if (is_outsider(object)) FailPatch(state, "\001a lambda or an unnamed type from outside the function is used");
+    }
   }
 
   // Lines moved: is there anything but the wanted functions that's told on which it is?
@@ -1217,6 +1314,7 @@ struct PatchConsumer : clang::ASTConsumer
     }
     std::vector<std::string> emitted;
     DropKnown(module, state, emitted);
+    CheckOutsiders(module, wanted);
     std::vector<std::string> constructors = AddedConstructors(module);
     // What gets at a thread_local variable for the first time also has to initialize it, which isn't in here.
     for (const llvm::Function &function : module) {
@@ -1236,9 +1334,8 @@ struct PatchConsumer : clang::ASTConsumer
     double back_start = NowMs();
     clang::DiagnosticsEngine &diags = compiler.getDiagnostics();
     llvm::SmallVector<char, 0> object;
-    clang::EmitBackendOutput(diags, compiler.getHeaderSearchOpts(), compiler.getCodeGenOpts(), compiler.getTargetOpts(), compiler.getLangOpts(),
-                             compiler.getTarget().getDataLayoutString(), &module, clang::Backend_EmitObj, &compiler.getVirtualFileSystem(),
-                             std::make_unique<llvm::raw_svector_ostream>(object));
+    clang::emitBackendOutput(compiler, compiler.getCodeGenOpts(), compiler.getTarget().getDataLayoutString(), &module, clang::Backend_EmitObj,
+                             compiler.getVirtualFileSystemPtr(), std::make_unique<llvm::raw_svector_ostream>(object));
     state.times.back_ms = NowMs() - back_start;
     if (diags.hasErrorOccurred()) FailPatch(state, state.errors);
     Pack reply;
@@ -1317,7 +1414,7 @@ struct CheckpointHook : clang::PPCallbacks
   }
 
   void InclusionDirective(clang::SourceLocation, const clang::Token &, llvm::StringRef name, bool, clang::CharSourceRange,
-                          clang::OptionalFileEntryRef file, llvm::StringRef, llvm::StringRef, const clang::Module *,
+                          clang::OptionalFileEntryRef file, llvm::StringRef, llvm::StringRef, const clang::Module *, bool,
                           clang::SrcMgr::CharacteristicKind) override
   {
     if (!file) return;
@@ -1534,11 +1631,17 @@ struct PatchAction : clang::ASTFrontendAction
   };
 
   ErrorSink sink(state);
+  clang::DiagnosticOptions diag_options;
   llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diags =
-    clang::CompilerInstance::createDiagnostics(new clang::DiagnosticOptions, &sink, false);
+    clang::CompilerInstance::createDiagnostics(*llvm::vfs::getRealFileSystem(), diag_options, &sink, false);
 
   std::vector<const char *> args;
   for (UZ i = 0; i < unit.command.args.size(); i++) args.push_back(unit.command.args[i].c_str());
+  // Clang looks for its own headers next to the compiler, so that has to have its path.
+  std::string compiler_path;
+  if (!args.empty() && !strchr(args[0], '/')) {
+    if (auto found = llvm::sys::findProgramByName(args[0])) args[0] = (compiler_path = *found).c_str();
+  }
   clang::CreateInvocationOptions options;
   options.Diags = diags;
   std::shared_ptr<clang::CompilerInvocation> invocation = clang::createInvocation(args, options);
@@ -1548,6 +1651,8 @@ struct PatchAction : clang::ASTFrontendAction
   if (!unit.full_debug_info) invocation->getCodeGenOpts().setDebugInfo(llvm::codegenoptions::DebugLineTablesOnly);
   invocation->getDiagnosticOpts().Warnings.clear();
   invocation->getDiagnosticOpts().IgnoreWarnings = true;
+  invocation->getDiagnosticOpts().ShowCarets = false; // which also says how many errors there were, on its own
+  diags->setIgnoreAllWarnings(true);
 
   // Each file, cut in two: at the end of its #includes.
   auto overlay = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::vfs::getRealFileSystem());
@@ -1565,10 +1670,10 @@ struct PatchAction : clang::ASTFrontendAction
   }
   overlay->pushOverlay(memory);
 
-  clang::CompilerInstance compiler;
-  compiler.setInvocation(invocation);
-  compiler.setDiagnostics(diags.get());
-  compiler.createFileManager(overlay);
+  clang::CompilerInstance compiler(invocation);
+  compiler.setDiagnostics(diags);
+  compiler.setVirtualFileSystem(overlay);
+  compiler.createFileManager();
 
   if (getenv("REDACTOR_LIVE_TRACE")) llvm::timeTraceProfilerInitialize(50, "redactor-live");
   llvm::LLVMContext context;
@@ -1599,6 +1704,24 @@ void InitCompiler()
   llvm::InitializeNativeTarget();
   llvm::InitializeNativeTargetAsmPrinter();
   llvm::InitializeNativeTargetAsmParser();
+}
+
+std::string WrongCompiler(const CompileCommand &command)
+{
+  // A launcher comes before the compiler.
+  UZ at = command.args.size() > 1 && std::filesystem::path(command.args[0]).filename().string().ends_with("ccache") ? 1 : 0;
+  std::string quoted = "'";
+  for (char c : command.args[at]) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  std::string said;
+  if (FILE *pipe = popen((quoted + "' --version 2>&1").c_str(), "r")) {
+    char buffer[1024];
+    while (UZ got = fread(buffer, 1, sizeof buffer, pipe)) said.append(buffer, got);
+    pclose(pipe);
+  }
+  UZ found = said.find("clang version ");
+  int major = found == std::string::npos ? 0 : atoi(said.c_str() + found + strlen("clang version "));
+  if (major == CLANG_VERSION_MAJOR) return {};
+  return (major ? "clang " + std::to_string(major) : command.args[at]) + ", and live editing needs clang " + std::to_string(CLANG_VERSION_MAJOR);
 }
 
 bool LoadCompileCommands(const std::string &build_dir, std::vector<CompileCommand> &out, std::string &error)

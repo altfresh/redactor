@@ -28,6 +28,9 @@ struct CompileCommand
   std::vector<std::string> args; // the compiler first
 };
 
+// Empty if the command's compiler is the clang this was made with. Code of two versions can't be mixed:
+// they may lay out types, or number lambdas, in other ways.
+std::string WrongCompiler(const CompileCommand &command);
 bool LoadCompileCommands(const std::string &build_dir, std::vector<CompileCommand> &out, std::string &error);
 
 // Texts of files by their real path, to read instead of what is on the disk.
