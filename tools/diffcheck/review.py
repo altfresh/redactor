@@ -29,6 +29,22 @@ CXX_EXT = (".cpp", ".hpp", ".h", ".cc", ".cxx", ".hh")
 # ---------------------------------------------------------------- libclang ----
 import clang.cindex as CI
 
+# A libclang newer than its Python bindings reports cursor and type kinds the
+# bindings never registered (libclang 18 has attribute cursors, such as 437,
+# that the newest `libclang` package on PyPI, 18.1.1, lacks), and reading
+# `.kind` then raises ValueError. An unknown kind is never one this reviews,
+# so it reads as None and the walk goes on past it.
+def _kind_or_none(prop):
+    def get(self):
+        try:
+            return prop.fget(self)
+        except ValueError:
+            return None
+    return property(get)
+
+CI.Cursor.kind = _kind_or_none(CI.Cursor.kind)
+CI.Type.kind = _kind_or_none(CI.Type.kind)
+
 def _find_libclang(explicit=None):
     cands = []
     if explicit: cands.append(explicit)
