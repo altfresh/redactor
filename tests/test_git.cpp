@@ -5,6 +5,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "Services/GitService.hpp"
+#include "TextEngine/Editor.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -876,6 +877,42 @@ void test_git_changed_paths_and_committed_file()
 }
 REGISTER_TEST(test_git_changed_paths_and_committed_file);
 
+// End-to-end revert against the real HEAD: RefreshGitBaseline shells out to git,
+// and RevertGitHunkAtCursor restores one block to the committed content. (The
+// bare-editor cases in test_editor.cpp set the baseline by hand; this exercises
+// the GetFileAtHead -> DiffCompute path on a real repo.)
+void test_git_revert_hunk_against_head()
+{
+  if (TestRun("git --version") != 0) TestSkip("no git");
+  namespace fs = std::filesystem;
+  fs::path repo = TestGitInit("revert_hunk_head");
+  std::ofstream(repo / "f.txt", std::ios::binary) << "alpha\nbeta\ngamma\n";
+  TestGit(repo, "add -A");
+  TestGit(repo, "commit -q -m start");
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.file_target.is_file = true;
+  ed.file_target.filename = (repo / "f.txt").string();
+  ed.buffer.Insert({0, 0}, "alpha\nBETA\ngamma\nDELTA\n");  // modified line 2, added line 4
+  ed.RefreshGitBaseline();
+  assert(ed.has_git_baseline);
+  assert(ed.git_baseline_text && *ed.git_baseline_text == "alpha\nbeta\ngamma\n");
+
+  // Revert only the modified line; the added line stays.
+  ed.cursor_a = ed.cursor_b = {1, 0};
+  assert(ed.RevertGitHunkAtCursor());
+  assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "alpha\nbeta\ngamma\nDELTA\n");
+
+  // Revert the addition too; now it matches HEAD exactly.
+  ed.cursor_a = ed.cursor_b = {3, 0};
+  assert(ed.RevertGitHunkAtCursor());
+  assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == *ed.git_baseline_text);
+}
+REGISTER_TEST(test_git_revert_hunk_against_head);
 #if !defined(_WIN32)
 // A repository's config must not make the editor's own git calls run
 // programs: status runs core.fsmonitor; diff, show and log -p run an external

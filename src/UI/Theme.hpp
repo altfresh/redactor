@@ -27,3 +27,8 @@ struct ExactColor
 void SetUiTheme(UiTheme theme);
 auto GetUiTheme() -> UiTheme;
 auto Th(Rgba dark) -> Rgba;
+
+// Reduce-motion (e-ink / accessibility): when set, the UI snaps instead of
+// easing — no smooth-scroll animation, no idle motion. A global, like the theme.
+void SetReduceMotion(bool on);
+bool ReduceMotion();

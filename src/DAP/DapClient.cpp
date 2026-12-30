@@ -211,14 +211,17 @@ int DapClient::Evaluate(const std::string &expression, int frame_id)
   return SendRequest("evaluate", args);
 }
 
-void DapClient::Update()
+bool DapClient::Update()
 {
+  bool did_work = false;
   std::string raw_json;
   while (rpc && rpc->RecvRaw(raw_json)) {
     if (!raw_json.empty()) {
       HandleIncomingMessage(raw_json);
+      did_work = true;  // a DAP event/response can change the debugger UI
     }
   }
+  return did_work;
 }
 
 void DapClient::HandleIncomingMessage(const std::string &raw_json)

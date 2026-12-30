@@ -53,6 +53,43 @@ void _At(Editor *editor, int line, int column)
 
 } // namespace
 
+// Render-on-demand relies on LspService::Update() reporting when it applied an
+// async change (a published diagnostic), so the loop repaints even after the
+// editor has gone idle. This checks that signal end to end against the fake
+// server: it reports work when the diagnostic lands, and idles once drained.
+void test_app_lsp_update_signals_work()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake", {"--render-on-demand"});
+  Editor *editor = _Open(t);  // first diagnostic delivered and drained
+  assert(editor->GetDiagnostics()->size() == 1);
+
+  // Trigger a fresh diagnostic with an edit (one frame sends didChange), then
+  // drain directly — not via Iterate — so we can read the return value as the
+  // asynchronous diagnostic lands. A reply can't arrive within that single
+  // frame (it is a server round trip), so the direct loop is what catches it.
+  _At(editor, 0, 0);
+  t.Type("TODO ");
+  bool saw_work = false;
+  for (int i = 0; i < 600 && !saw_work; i++) {
+    if (t.app->lsp_service->Update()) saw_work = true;
+    else SDL_Delay(5);
+  }
+  assert(saw_work);  // Update() reported work — this is what wakes the renderer
+  assert(editor->GetDiagnostics()->size() == 2);
+
+  // Once fully drained it returns to idle — no spurious wakes while nothing
+  // changes (so an idle e-ink panel can stay quiet with a server attached).
+  bool idle = false;
+  for (int tries = 0; tries < 40 && !idle; tries++) {
+    bool any = false;
+    for (int i = 0; i < 15; i++) { if (t.app->lsp_service->Update()) any = true; SDL_Delay(2); }
+    idle = !any;
+  }
+  assert(idle);
+}
+REGISTER_TEST(test_app_lsp_update_signals_work);
+
 // A diagnostic per TODO comes in on open, and follows the text as it changes.
 void test_app_lsp_diagnostics()
 {
@@ -334,3 +371,106 @@ void test_app_lsp_outline_filter()
   assert(shown() == "ParseHeader renderFrame parse_body Alpha");
 }
 REGISTER_TEST(test_app_lsp_outline_filter);
+
+// The quick-fix lightbulb end to end against the fake server: it appears after
+// the cursor settles on a diagnostic line and the server returns code actions,
+// clicking it (via the preview) opens the menu, and leaving the line clears it.
+void test_app_lsp_code_action_lightbulb()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);  // diagnostic on line 3 is in
+
+  // Off the diagnostic line: no bulb, and nothing is requested.
+  _At(editor, 0, 0);
+  t.Frames(5);
+  assert(!editor->HasCodeActionLightbulb());
+
+  // On the diagnostic line: after the debounce + server reply, the bulb lights.
+  _At(editor, 3, 0);
+  assert(t.FramesUntil([&] { return editor->HasCodeActionLightbulb(); }, 3000));
+
+  // Acting on the bulb hands the fetched actions to the code-action menu.
+  RedactorWindow &w = t.Window();
+  assert(editor->OpenCodeActionsFromPreview());
+  t.Frames(2);
+  assert(w.lsp_code_actions.open && !w.lsp_code_actions.actions.empty());
+  w.lsp_code_actions.open = false;
+
+  // Leaving the diagnostic line clears the bulb again.
+  _At(editor, 0, 0);
+  assert(t.FramesUntil([&] { return !editor->HasCodeActionLightbulb(); }, 1000));
+}
+REGISTER_TEST(test_app_lsp_code_action_lightbulb);
+
+// Find All References fills its own panel (grouped, with the symbol and counts),
+// jumps on demand, and does not clobber the text-search view.
+void test_app_lsp_references_panel()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  // A text search is in place; references must not overwrite it.
+  w.search_view.query_input.buf = "mysearch";
+  w.search_view.results.push_back(SearchResult{"x", 1, 0, "a line"});
+
+  // Cursor on "total" (line 1, col 4) -> two references (lines 1 and 2).
+  _At(editor, 1, 4);
+  assert(t.Command("editor.action.findReferences"));
+  assert(t.FramesUntil([&] { return !w.references_view.hits.empty(); }, 3000));
+
+  assert(w.references_view.hits.size() == 2);
+  assert(w.references_view.symbol == "total");
+  assert(w.sidebar_view == SidebarViewKind::REFERENCES);
+  // Sorted by line (stored 1-based): file lines 2 and 3.
+  assert(w.references_view.hits[0].line == 2 && w.references_view.hits[1].line == 3);
+  assert(w.references_view.hits[0].length == 5);  // len("total"), for the highlight
+
+  // The text search is untouched.
+  assert(w.search_view.query_input.buf == "mysearch" && w.search_view.results.size() == 1);
+
+  // Jumping to the second hit moves the cursor to that reference.
+  w.references_view.pending_jump = w.references_view.hits[1];
+  t.Frames(2);
+  assert(t.ActiveEditor()->cursor_a.line == 2);  // 0-based line of file line 3
+}
+REGISTER_TEST(test_app_lsp_references_panel);
+
+// The References panel takes keyboard focus on open: Up/Down move the selection
+// (wrapping), Enter jumps while keeping focus, and Escape releases it.
+void test_app_lsp_references_panel_keyboard()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  _At(editor, 1, 4);  // on "total" -> two references
+  assert(t.Command("editor.action.findReferences"));
+  assert(t.FramesUntil([&] { return w.references_view.hits.size() == 2; }, 3000));
+  assert(w.references_view.focused && w.references_view.selected == 0);
+
+  t.Key(SDLK_DOWN);
+  assert(w.references_view.selected == 1);
+  t.Key(SDLK_DOWN);
+  assert(w.references_view.selected == 0);   // wrapped past the end
+  t.Key(SDLK_UP);
+  assert(w.references_view.selected == 1);   // wrapped back
+
+  // Enter jumps to the selected reference (file line 3 -> 0-based line 2) and
+  // keeps focus so the next Up/Down keeps walking.
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(t.ActiveEditor()->cursor_a.line == 2);
+  assert(w.references_view.focused);
+
+  // Escape releases focus; the panel no longer eats arrow keys.
+  t.Key(SDLK_ESCAPE);
+  assert(!w.references_view.focused);
+  int before = w.references_view.selected;
+  t.Key(SDLK_DOWN);
+  assert(w.references_view.selected == before);
+}
+REGISTER_TEST(test_app_lsp_references_panel_keyboard);

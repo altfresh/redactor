@@ -34,6 +34,9 @@ struct TextSeg
 {
   BufferRange range;
   Rgba color;
+  // Weight/shape of the run: bit 0 bold, bit 1 italic (see SegStyleBits). 0 is
+  // the regular face, which is almost every run, so it is kept out of the way.
+  U8 style = 0;
 };
 
 struct TextLine
@@ -133,6 +136,11 @@ struct TextViewInfo
   std::string_view ghost_text = "";
   BufferCurs       ghost_cursor = {0, 0};
 
+  // IME preedit (composition) text, shown at the caret while composing before it
+  // commits. Empty when not composing.
+  std::string_view preedit_text = "";
+  BufferCurs       preedit_cursor = {0, 0};
+
   // Bracket Matching Highlight
   std::optional<BufferCurs> matching_bracket_a = std::nullopt;
   std::optional<BufferCurs> matching_bracket_b = std::nullopt;
@@ -153,6 +161,11 @@ struct TextViewInfo
 
   // Live Git Diff Gutter Change Indicators
   const std::vector<GutterDiffKind> *gutter_diffs = nullptr;
+  // Window-space mouse position (−1 when the view isn't hovered), so the change
+  // strip can light up as a revert target under the cursor.
+  Vector2f hover_pos = {-1.0f, -1.0f};
+  // Line (0-based) that should show a quick-fix lightbulb in its gutter, or −1.
+  I32 code_action_line = -1;
 
   // DAP Breakpoints & Execution Pointer
   const std::vector<int> *breakpoints = nullptr;

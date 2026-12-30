@@ -437,6 +437,11 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
       break;
     }
   }
+  // Snapshot every tooltip (keyed by element hash) as accessible-name hints for
+  // icon-only buttons, before the per-frame registry is cleared.
+  window.a11y_tooltips.clear();
+  for (auto &reg : s_tooltip_regs)
+    if (reg.text) window.a11y_tooltips[reg.hash] = reg.text;
   s_tooltip_regs.clear();
 
   if (!tip_text) {
@@ -484,6 +489,24 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
 void RedactorWindow::ShowToast(std::string text, Toast::Level level, std::function<void()> on_click)
 {
   this->toasts.Show(SDL_GetTicks(), std::move(text), level, std::move(on_click));
+  // A toast has to appear even if nothing else asked for a frame.
+  if (this->app) this->app->RequestFrame();
+}
+
+bool RedactorWindow::WantsContinuousFrame()
+{
+  // A visible toast must keep being drawn so it can expire on its own.
+  if (!this->toasts.toasts.empty()) return true;
+  // A smooth scroll still easing toward its target (Editor.cpp approaches
+  // view.scroll to target_scroll by halves each frame).
+  for (auto *leaf : this->dock.GetAllLeaves()) {
+    if (!leaf || leaf->editor_index < 0) continue;
+    Editor *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
+    if (!ed) continue;
+    if (SDL_fabsf(ed->view.scroll - ed->target_scroll) > 0.5f) return true;
+    if (SDL_fabsf(ed->view.scroll_x - ed->target_scroll_x) > 0.5f) return true;
+  }
+  return false;
 }
 
 static bool _ToastContains(const FocusElement *element, F32 x, F32 y)
@@ -644,6 +667,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.h3", window.scale*22);
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
+  for (const char *id : {"font.code.bold", "font.code.italic", "font.code.bold_italic"}) {
+    window.res.pack.SetRenderFontSize(id, window.scale*20*window.font_scale);
+  }
   window.res.pack.SetRenderFontSize("font.terminal", window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
   for (const char *id : {"font.terminal.bold", "font.terminal.italic", "font.terminal.bold_italic"}) {
     window.res.pack.SetRenderFontSize(id, window.scale*window.app->config.terminal_font_size*window.terminal_font_scale);
@@ -656,6 +682,18 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult &layout_result = window.layout_result;
   Layout(&ui_result, &window.focus, window.scale, &layout_result);
+
+  // Build this frame's accessibility tree from the layout and sync it to any
+  // screen reader. Cheap and safe when no assistive tech is listening.
+  if (window.a11y.Running()) {
+    Editor *a11y_ed = window.GetEditor();
+    std::string a11y_title =
+        (a11y_ed && a11y_ed->file_target.is_file && !a11y_ed->file_target.filename.empty())
+            ? a11y_ed->file_target.filename + " — Redactor"
+            : std::string("Redactor");
+    window.a11y.Update(layout_result, window.focus, a11y_ed, a11y_title.c_str(),
+                       &window.a11y_tooltips);
+  }
 
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
@@ -933,6 +971,16 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   // The code font at UI size: font.code follows the editor's zoom as well.
   fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
+  // Bold and italic code: the font's own faces next to it, or else faux from it.
+  // Drive weighted/shaped syntax (keywords, comments) — mainly the e-ink second
+  // axis, but available to any theme that marks a scope bold/italic.
+  for (auto [id, name, style] : {std::tuple{"font.code.bold", "Bold", (U32)TTF_STYLE_BOLD},
+                                 std::tuple{"font.code.italic", "Italic", (U32)TTF_STYLE_ITALIC},
+                                 std::tuple{"font.code.bold_italic", "BoldItalic", (U32)(TTF_STYLE_BOLD | TTF_STYLE_ITALIC)}}) {
+    std::string face = FindStyleFace(Paths::Resource(config.font_code), name, exists);
+    fonts.push_back({id, face.empty() ? config.font_code : face, 20,
+                     face.empty() ? style : (U32)TTF_STYLE_NORMAL, mono_fallbacks});
+  }
   fonts.push_back({"font.terminal", config.TerminalFont(), config.terminal_font_size, TTF_STYLE_NORMAL, mono_fallbacks});
   // Bold and italic text in the terminal: the font's own faces next to it,
   // or else made from it.
@@ -1015,6 +1063,8 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   SDL_SetRenderDrawBlendMode(this->sdl_renderer, SDL_BLENDMODE_BLEND);
   SDL_StartTextInput(this->sdl_window);
   SDL_SetWindowMinimumSize(this->sdl_window, 400, 200);
+  // Bring up the screen-reader bridge. Inert if no assistive tech is present.
+  this->a11y.Init("Redactor");
 
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
@@ -1312,6 +1362,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->file_tree_generation = this->app->files_generation;
   this->UpdateSymbolPicker();
   this->UpdateOutline();
+  this->UpdateReferencesView();
+  this->UpdateCodeActionLightbulb();
 
   Editor *cur_ed = this->GetEditor();
   std::string cur_active_path = (cur_ed && cur_ed->file_target.is_file) ? cur_ed->file_target.filename : "";
@@ -1327,11 +1379,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       auto refs = std::move(*ed->lsp_references);
       ed->lsp_references = std::nullopt;
       if (!refs.empty()) {
-        this->search_view.Supersede();
-        this->search_view.truncated = false;
-        this->search_view.results.clear();
-        this->search_view.query_input.buf = "References";
-        this->search_view.query_input.cursor = this->search_view.query_input.buf.size();
+        std::string symbol = ed->GetWordAtCursor();
+        std::vector<ReferenceHit> hits;
+        hits.reserve(refs.size());
         for (const auto &ref : refs) {
           std::string line_snippet;
           if (ed->IsFile(ref.path)) {
@@ -1348,17 +1398,15 @@ auto RedactorWindow::Frame() -> SDL_AppResult
               }
             }
           }
-          SearchResult search_result;
-          search_result.file = ref.path;
-          search_result.line = (int)ref.line + 1;
-          search_result.column = (int)ref.column;
-          search_result.text = line_snippet;
-          this->search_view.results.push_back(search_result);
+          ReferenceHit hit;
+          hit.path = ref.path;
+          hit.line = (int)ref.line + 1;
+          hit.column = (int)ref.column;
+          hit.length = (int)symbol.size();
+          hit.text = std::move(line_snippet);
+          hits.push_back(std::move(hit));
         }
-        this->search_view.selected_result = 0;
-        this->sidebar_view = SidebarViewKind::SEARCH;
-        this->layout.show_sidebar = true;
-        this->layout.show_sidebar_panel = true;
+        this->ShowReferences(symbol, std::move(hits));
       }
     }
 
@@ -1420,6 +1468,16 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->res.pack.SetLayoutFontSize("font.sidebar.small", 15.0f * this->GetSidebarZoom(this->sidebar_view));
 
   this->focus.Clear();
+
+  // Apply a screen-reader "activate" as a synthetic click this frame, so the AT
+  // runs the same path a mouse click would. A real click this frame wins.
+  if (this->focus.clicked_element_hash == 0) {
+    U64 a11y_activate = 0;
+    if (this->a11y.TakeActivation(&a11y_activate)) {
+      this->focus.clicked_element_hash = a11y_activate;
+      this->focus.pressed_element_hash = a11y_activate;
+    }
+  }
 
   UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale, &this->ui_arena);
     ui.BeginScreen();
@@ -1516,6 +1574,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   this->focus.clicked_element_hash = 0;
   RenderFrame(*this, ui);
+
+  // Service pending screen-reader queries for this frame.
+  this->a11y.Pump();
 
   if (this->app->quit) {
     this->app->quit = false;

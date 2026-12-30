@@ -36,6 +36,7 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include "Terminal/TerminalUI.hpp"
 #include "TextEngine/Editor.hpp"
+#include "A11y/A11yManager.hpp"
 #include "UI/Builder.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "UI/Focus.hpp"
@@ -43,6 +44,7 @@
 #include "Basics/Box.hpp"
 #include <span>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -70,6 +72,8 @@ struct RedactorWindow
   // UI state
   FocusManager focus;
   LayoutResult layout_result; // each frame's layout, reusing its buffers from the last one
+  A11yManager a11y;           // screen-reader bridge (AT-SPI/UIA/NSAccessibility)
+  std::unordered_map<U64, std::string> a11y_tooltips; // per-frame accessible-name hints by element hash
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
@@ -243,6 +247,38 @@ struct RedactorWindow
     TextInput filter;
     std::unordered_set<std::string> collapsed;
   } outline;
+
+  // Results of Find All References (textDocument/references), shown in the
+  // References sidebar panel. Kept separate from the text-search view so a
+  // reference search never clobbers the user's search results.
+  struct ReferenceHit {
+    std::string path;   // file path (normalized)
+    int line = 0;       // 1-based
+    int column = 0;     // 0-based
+    int length = 0;     // length to highlight in the snippet (0 = none)
+    std::string text;   // the matched line's text
+  };
+  struct ReferencesView {
+    std::string symbol;                  // the symbol searched, for the header
+    std::vector<ReferenceHit> hits;      // sorted by path, then line, then column
+    int selected = -1;                   // index into hits
+    bool focused = false;                // the panel has keyboard focus (Up/Down/Enter)
+    std::set<std::string> collapsed;     // file paths whose group is collapsed
+    std::optional<ReferenceHit> pending_jump;  // applied at a safe point, not mid-draw
+  } references_view;
+  // Populate and open the References panel (sorts hits, shows the sidebar).
+  void ShowReferences(const std::string &symbol, std::vector<ReferenceHit> hits);
+  // Apply a queued references jump (open the file, move the cursor).
+  void UpdateReferencesView();
+
+  // Debounce for the quick-fix lightbulb: when the cursor settles on a line that
+  // carries a diagnostic, code actions for it are fetched once, and the bulb
+  // shows if any come back. `line` is the line being probed (-1 none).
+  struct CodeActionBulbState {
+    I32 line = -1;
+    Uint64 settle_ticks = 0;
+    bool requested = false;
+  } code_action_bulb;
 
   // Insert Color: grids of hues and shades to pick from, and the picked
   // color's hex, which can be typed too. Enter or Insert puts it in the
@@ -460,6 +496,11 @@ struct RedactorWindow
   bool HandleToastClick(F32 x, F32 y);
   void ShowToast(std::string text, Toast::Level level = Toast::Level::INFO, std::function<void()> on_click = {});
 
+  // Render-on-demand: true while this window has something that must keep
+  // animating frame to frame — a smooth scroll still easing, or a visible toast
+  // that has to expire on its own. Drives RedactorApp::WantsFrameNow.
+  bool WantsContinuousFrame();
+
   struct TooltipState {
     U64 hover_hash = 0;
     Uint64 hover_start_ticks = 0;
@@ -591,9 +632,13 @@ struct RedactorWindow
   void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
   void ApplyCodeAction(const LspCodeAction &action);
   void OpenSymbolPicker(bool workspace);
+  // Quick-pick listing every diagnostic across open files (errors first),
+  // filterable, that jumps to the chosen one. Reuses the generic quick-pick.
+  void OpenDiagnosticsPicker();
   void OpenColorPicker();
   void UpdateSymbolPicker();
   void UpdateOutline();
+  void UpdateCodeActionLightbulb();
   void RefreshOutline();
   void GoToSymbol(const LspSymbol &symbol);
 
@@ -643,6 +688,7 @@ struct RedactorWindow
   bool HandleSettingsFieldEvent(SDL_Event &event);
   bool HandleKeybindingsFilterEvent(SDL_Event &event);
   bool HandleOutlineFilterEvent(SDL_Event &event);
+  bool HandleReferencesPanelEvent(SDL_Event &event);
   bool HandleSearchQueryEvent(SDL_Event &event);
   bool HandleSearchPathEvent(SDL_Event &event);
   bool HandleSearchReplaceEvent(SDL_Event &event);
@@ -683,6 +729,32 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
 // Tab and dock operations (implemented in RedactorWindow_Tabs.cpp)
 void EnsureEditorInTabs(RedactorWindow &window, int editor_index);
 void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos);
+
+// Moving a tab between windows: the Move Tab to New/Next Window commands and
+// dragging a tab out of its window. The tab is the one at `position` in leaf
+// `leaf_id` of `from`; a split pane it leaves empty closes. MoveTabToWindow
+// closes `from` too when that was its last tab and no terminal in it has
+// been typed into; MoveTabToNewWindow leaves it open and empty.
+bool MoveTabToWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, RedactorWindow &to);
+// The new window is `from`'s size, its top-left at (x, y) in screen coordinates.
+RedactorWindow *MoveTabToNewWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, int x, int y);
+
+// Where a tab dragged out of `source` lands when let go at (global_x,
+// global_y), in screen coordinates (SDL_GetGlobalMouseState's).
+struct TabDropOutside {
+  enum class Kind { CANCEL, OTHER_WINDOW, NEW_WINDOW } kind = Kind::CANCEL;
+  RedactorWindow *window = nullptr;  // OTHER_WINDOW: the window under the point
+};
+// CANCEL when the point is over `source` itself (its frame included) or the
+// tab is `source`'s only one and would just move to a window of its own.
+TabDropOutside ResolveTabDropOutside(RedactorWindow &source, uint64_t leaf_id, size_t position,
+                                     float global_x, float global_y);
+// Resolves and carries out the drop; false when it was a cancel.
+bool DropTabOutsideWindow(RedactorWindow &source, uint64_t leaf_id, size_t position,
+                          float global_x, float global_y);
+// Whether this video driver gives desktop-wide mouse coordinates that match
+// window positions (not on Wayland, where windows don't know where they are).
+bool GlobalMouseIsReliable();
 std::string GetProjectRoot(RedactorWindow &window);
 void OpenFile(RedactorWindow &window, std::string_view file);
 void OpenFileCallback(void *userdata, const char *const *filelist, int filter);

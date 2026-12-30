@@ -494,14 +494,31 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
   return info.buffer.lines.size() * draw_info.line_height;
 }
 
+// The styled face for a run's weight/shape. Only the code font ships bold/italic
+// variants (registered in RedactorWindow), and only when a real or faux face
+// loaded; every other view, and the regular style, uses the base font. Measuring
+// and drawing in the same face keeps a line's segments aligned.
+static std::string_view _TxtSegFont(ResourcePack &res, std::string_view base, U8 style)
+{
+  if (style == 0 || base != "font.code") return base;
+  const char *variant =
+      (style & kSegStyleBold) && (style & kSegStyleItalic) ? "font.code.bold_italic"
+    : (style & kSegStyleBold)                              ? "font.code.bold"
+    : (style & kSegStyleItalic)                            ? "font.code.italic"
+    :                                                         nullptr;
+  if (variant && res.GetFont(variant)) return variant;
+  return base;
+}
+
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
 {
   I32 l = seg.range.from.line;
   I32 to = seg.range.to.line == l ? seg.range.to.column : (I32)info.buffer.LineLength(l);
   TxtShown seg_str = TxtShownText(info.buffer, res.tab_width, l, seg.range.from.column, to);
-  Vector2f seg_dm = GetTextSize(res, info.font_id, seg_str);
+  std::string_view font = _TxtSegFont(res, info.font_id, seg.style);
+  Vector2f seg_dm = GetTextSize(res, font, seg_str);
   line_rect.x += x;
-  DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
+  DrawTextAligned(gfx, res, font, seg_str, seg.color, line_rect, 0.0, 0.5);
 
   return seg_dm.x;
 }
@@ -965,6 +982,16 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", Th(0xE0AF68FF), {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
       }
 
+      // Draw the quick-fix lightbulb in the breakpoint column, when a code
+      // action is available on this line and nothing else claims that column.
+      if (this->code_action_line == l && this->execution_line != l + 1 &&
+          !(this->breakpoints &&
+            std::find(this->breakpoints->begin(), this->breakpoints->end(), l + 1) != this->breakpoints->end())) {
+        // U+1F4A1 LIGHT BULB
+        DrawTextAligned(gfx, res, this->font_id, "\xf0\x9f\x92\xa1", Th(0xE0AF68FF),
+                        {this->view_box.x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+      }
+
       // Draw extension gutter icon decoration
       if (this->decorations) {
         for (const auto &dec : *this->decorations) {
@@ -1009,13 +1036,20 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       } else if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
         GutterDiffKind kind = (*this->gutter_diffs)[l];
         F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
-        F32 strip_w = 3.0f;
+        F32 gutter_right = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*3;
+        // Under the cursor the strip widens into a revert target (the click
+        // reverts this hunk); a deletion's small tick grows to a full bar so
+        // there is something to aim at.
+        bool hovered = kind != GutterDiffKind::NONE
+          && this->hover_pos.x >= strip_x - 4 && this->hover_pos.x < gutter_right
+          && this->hover_pos.y >= y && this->hover_pos.y < y + h;
+        F32 strip_w = hovered ? 6.0f : 3.0f;
         if (kind == GutterDiffKind::ADDED) {
           gfx.AddRect(0x28A745FF, {strip_x, y, strip_w, h});
         } else if (kind == GutterDiffKind::MODIFIED) {
           gfx.AddRect(0x007ACCFF, {strip_x, y, strip_w, h});
         } else if (kind == GutterDiffKind::DELETED) {
-          gfx.AddRect(0xE5534BFF, {strip_x - 1, y, strip_w + 2, 3});
+          gfx.AddRect(0xE5534BFF, {strip_x - 1, y, strip_w + 2, hovered ? h : 3.0f});
         }
       }
 
@@ -1541,6 +1575,21 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     Vector2f ghost_size = GetTextSize(res, this->font_id, first_line);
     DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), Th(0x888888AA),
                     {cur_r.x + cur_r.w, cur_r.y, ghost_size.x, cur_r.h}, 0.0, 0.5);
+  }
+
+  // Render IME preedit (composition) text at the caret, underlined, with a
+  // backing box so it stays legible over any following text. Not in the buffer:
+  // it commits via SDL_EVENT_TEXT_INPUT.
+  if (!this->preedit_text.empty()) {
+    Rect cur_r = CursorRect(res, this->preedit_cursor);
+    std::string comp(this->preedit_text);
+    Vector2f comp_size = GetTextSize(res, this->font_id, comp);
+    Rect box = {cur_r.x, cur_r.y, comp_size.x, cur_r.h};
+    gfx.AddRect(Th(0x2A3342FF), box);
+    DrawTextAligned(gfx, res, this->font_id, comp.c_str(), Th(0xEAEFF5FF),
+                    box, 0.0, 0.5);
+    // Underline to mark it as composing (the IME convention).
+    gfx.AddRect(Th(0x6AA6FFFF), {box.x, box.y + box.h - 2.0f, box.w, 2.0f});
   }
 
   DrawReviewControls(*this, gfx, res, draw_info);

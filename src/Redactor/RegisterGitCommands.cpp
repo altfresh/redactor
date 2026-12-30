@@ -50,6 +50,58 @@ void RegisterGitCommands(RedactorApp &app)
     }
   });
 
+  // Uncommitted-change hunks vs the git baseline (what the gutter marks),
+  // acting on the active editor. Distinct from the merge.* commands below, which
+  // resolve merge-conflict / review hunks.
+  reg.Register({
+    .id = "git.revertHunk",
+    .title = "Revert Hunk at Cursor",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.Editor();
+      return editor && editor->RevertGitHunkAtCursor();
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.Editor();
+      return editor && editor->IsEditable() && editor->HasGitChanges();
+    },
+    // A find / REPL / picker field typing must not revert in the editor behind it.
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
+  });
+
+  reg.Register({
+    .id = "git.nextChange",
+    .title = "Next Changed Hunk",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.Editor();
+      return editor && editor->JumpToGitHunk(true);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.Editor();
+      return editor && editor->HasGitChanges();
+    },
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
+  });
+
+  reg.Register({
+    .id = "git.previousChange",
+    .title = "Previous Changed Hunk",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.Editor();
+      return editor && editor->JumpToGitHunk(false);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.Editor();
+      return editor && editor->HasGitChanges();
+    },
+    .when = [](const CommandContext &ctx) { return !ctx.window->TextFieldHasKeys(); },
+  });
+
   // Resolving hunks — merge conflicts, or the changes in a review tab — at
   // the cursor in the active editor (see Editor::ResolveHunkAtCursor). For a
   // review, "current" is the original and "incoming" Claude's proposal. The

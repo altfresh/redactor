@@ -107,7 +107,9 @@ struct LspService
   // Whether saving `path` formats it first: its server's format_on_save,
   // else the default. False for files no server serves.
   auto FormatOnSave(const std::string &path) const -> bool;
-  auto Update() -> void;
+  // Pumps every client; returns whether any produced a UI-visible change this
+  // tick (so render-on-demand can repaint).
+  auto Update() -> bool;
   // See Restarts. `in_use`: someone asks for the client now (GetClient);
   // else (Update) it's only restarted if documents are open on it. False:
   // it stays stopped, there's no client to hand out.

@@ -222,6 +222,36 @@ static auto _IsThemeColor(const std::string &key, Rgba color) -> bool
   return false;
 }
 
+// A [styles] value: space/comma-separated "bold" and/or "italic" (order free),
+// or "regular"/"normal"/"none"/"" for neither. Returns the SegStyleBits, or
+// nullopt on an unknown word.
+static auto _ParseFontStyle(std::string_view s) -> std::optional<U8>
+{
+  U8 bits = 0;
+  size_t i = 0;
+  while (i < s.size()) {
+    while (i < s.size() && (s[i] == ' ' || s[i] == ',' || s[i] == '\t')) i++;
+    size_t start = i;
+    while (i < s.size() && s[i] != ' ' && s[i] != ',' && s[i] != '\t') i++;
+    std::string_view tok = s.substr(start, i - start);
+    if (tok.empty()) continue;
+    if (tok == "bold") bits |= kSegStyleBold;
+    else if (tok == "italic") bits |= kSegStyleItalic;
+    else if (tok == "regular" || tok == "normal" || tok == "none") { /* no bits */ }
+    else return std::nullopt;
+  }
+  return bits;
+}
+
+// The [styles] value for a SegStyleBits byte (inverse of _ParseFontStyle).
+static auto _FontStyleString(U8 bits) -> std::string
+{
+  std::string out;
+  if (bits & kSegStyleBold) out += "bold";
+  if (bits & kSegStyleItalic) { if (!out.empty()) out += " "; out += "italic"; }
+  return out.empty() ? "regular" : out;
+}
+
 // Whether `table` has `key`, whatever its type: a setting given with the
 // wrong type is an error, one left out isn't.
 static auto _HasKey(const toml_table_t *table, const char *key) -> bool
@@ -766,6 +796,24 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     }
   }
 
+  toml_table_t *styles_table = toml_table_table(toml, "styles");
+  for (I64 i=0; styles_table && i<styles_table->nkval; i++) {
+    int keylen;
+    const char *key = toml_table_key(styles_table, i, &keylen);
+
+    std::optional<std::string> string = TomlString(styles_table, key);
+    if (!string) {
+      return "invalid style entry "+std::string(key);
+    }
+
+    std::optional<U8> bits = _ParseFontStyle(*string);
+    if (!bits.has_value()) {
+      return "invalid style value: "+std::string(key)+"="+*string;
+    }
+
+    into.style_overrides[key] = *bits;
+  }
+
   toml_table_t *colors_table = toml_table_table(toml, "colors");
   for (I64 i=0; colors_table && i<colors_table->nkval; i++) {
     int keylen;
@@ -906,6 +954,11 @@ auto Config::GetHighlightScopes() -> HighlightScopes
     result.Register(k, {.color = v});
   }
 
+  // Weight/shape overrides from [styles], a second axis beyond color.
+  for (const auto &[k, bits] : this->style_overrides) {
+    result.SetStyle(k, bits & kSegStyleBold, bits & kSegStyleItalic);
+  }
+
   return result;
 }
 
@@ -961,6 +1014,16 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
     }
   }
   table(toml, "colors", colors);
+
+  // Only the scope styles changed from the defaults'.
+  std::string styles;
+  for (const auto &[key, bits] : std::map(style_overrides.begin(), style_overrides.end())) {
+    auto base = defaults.style_overrides.find(key);
+    if (base == defaults.style_overrides.end() || base->second != bits) {
+      styles += _TomlString(key) + " = \"" + _FontStyleString(bits) + "\"\n";
+    }
+  }
+  table(toml, "styles", styles);
 
   for (const LspServerConfig &server : lsp) {
     auto base = std::find_if(defaults.lsp.begin(), defaults.lsp.end(),

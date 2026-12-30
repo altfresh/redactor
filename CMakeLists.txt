@@ -477,7 +477,12 @@ set(REDACTOR_CORE_SOURCES
   src/DAP/_amalgam.cpp
   src/Acp/_amalgam.cpp
   src/Terminal/_amalgam.cpp
+  src/A11y/_amalgam.cpp
 )
+# macOS accessibility backend is Objective-C++ and compiled on its own.
+if(APPLE)
+  list(APPEND REDACTOR_CORE_SOURCES src/A11y/NsAccessibility.mm)
+endif()
 add_library(redactor_core OBJECT ${REDACTOR_CORE_SOURCES})
 target_include_directories(redactor_core PRIVATE src)
 # SYSTEM: their headers' warnings aren't ours to fix (see REDACTOR_WARNING_FLAGS).
@@ -600,6 +605,25 @@ else()
   endif()
 endif()
 
+# Accessibility backend: desktop Linux talks to screen readers over AT-SPI,
+# which rides on libdbus. When dbus is present, compile the real AT-SPI backend
+# (REDACTOR_A11Y_ATSPI) and link it; otherwise the backend falls back to an
+# inert stub and the app runs with no accessibility (never a hard failure).
+set(REDACTOR_A11Y_LIBS "")
+if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(DBUS QUIET dbus-1)
+  endif()
+  if(DBUS_FOUND)
+    target_compile_definitions(redactor_core PRIVATE REDACTOR_A11Y_ATSPI=1)
+    target_include_directories(redactor_core SYSTEM PRIVATE ${DBUS_INCLUDE_DIRS})
+    set(REDACTOR_A11Y_LIBS ${DBUS_LIBRARIES})
+  else()
+    message(STATUS "libdbus not found: building without AT-SPI accessibility")
+  endif()
+endif()
+
 if(EMSCRIPTEN)
   set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
@@ -607,7 +631,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(redactor_core PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c uiautomationcore ole32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -616,16 +640,16 @@ else()
   set(COMMON_LIBRARIES
     SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
   if(APPLE)
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m "-framework CoreServices" "-framework CoreFoundation")
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m "-framework CoreServices" "-framework CoreFoundation" "-framework AppKit")
   elseif(ANDROID)
     target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m log)
   else()
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m ${REDACTOR_A11Y_LIBS})
   endif()
 endif()
 # PUBLIC: the core's objects need these at link time, and their include
 # directories at compile time.
-target_link_libraries(redactor_core PUBLIC ${COMMON_LIBRARIES} lua ${REDACTOR_QUICKJS_LIBRARIES})
+target_link_libraries(redactor_core PUBLIC ${COMMON_LIBRARIES} lua ${REDACTOR_QUICKJS_LIBRARIES} ${REDACTOR_A11Y_LIBS})
 target_link_libraries(${PROJECT_NAME} PRIVATE redactor_core)
 
 add_executable(unit_tests
@@ -723,6 +747,8 @@ add_executable(unit_tests
   tests/test_app_sqlite.cpp
   tests/test_app_agent.cpp
   tests/test_app_editing.cpp
+  tests/test_app_ime.cpp
+  tests/test_app_render_on_demand.cpp
   tests/test_app_terminal.cpp
   tests/test_app_ui.cpp
   tests/test_app_lifecycle.cpp

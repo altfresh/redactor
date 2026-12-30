@@ -200,6 +200,10 @@ struct Config
   std::unordered_map<std::string, Rgba> colorscheme;
   // [colors]: the colors changed from the theme's, kept across theme changes.
   std::unordered_map<std::string, Rgba> color_overrides;
+  // [styles]: the weight/shape (bold/italic) a scope is drawn in, as SegStyleBits
+  // (bit 0 bold, bit 1 italic). Applied in GetHighlightScopes; a second syntax
+  // axis beyond color (see TxtDrawSeg / the font.code.* variants).
+  std::unordered_map<std::string, U8> style_overrides;
 
   // A config file over Config's own defaults.
   static

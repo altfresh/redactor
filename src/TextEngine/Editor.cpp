@@ -6,6 +6,7 @@
 #include "Ext/HighlightScopes.hpp"
 
 #include "Gfx/ResourcePack.hpp"
+#include "UI/Theme.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Clipboard.hpp"
@@ -133,6 +134,7 @@ auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg
     if (seg.range.from.column >= seg.range.to.column) return;
     if (!result.empty() &&
         result.back().color == seg.color &&
+        result.back().style == seg.style &&
         result.back().range.to == seg.range.from) {
       result.back().range.to = seg.range.to;
     } else {
@@ -180,12 +182,12 @@ auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg
   return result;
 }
 
-static Rgba _EdResolveSemanticColor(const Editor &editor, std::string_view token_type)
+static HighlightStyle _EdResolveSemanticColor(const Editor &editor, std::string_view token_type)
 {
   std::string scope_name = "editor.scope." + std::string(token_type);
   auto id = editor.hl.Map(scope_name);
   if (id != 0) {
-    if (auto style = editor.hl.Get(id)) return style->color;
+    if (auto style = editor.hl.Get(id)) return *style;
   }
 
   // Fallback mappings according to standard LSP semantic token types
@@ -210,11 +212,11 @@ static Rgba _EdResolveSemanticColor(const Editor &editor, std::string_view token
   if (fallback_scope) {
     auto fid = editor.hl.Map(fallback_scope);
     if (fid != 0) {
-      if (auto style = editor.hl.Get(fid)) return style->color;
+      if (auto style = editor.hl.Get(fid)) return *style;
     }
   }
 
-  return editor.hl.GetOr(editor.hl.Map("ui.text"), {0xCCCCCCFF}).color;
+  return editor.hl.GetOr(editor.hl.Map("ui.text"), {0xCCCCCCFF});
 }
 
 void Editor::RebuildSemanticHighlights(const std::vector<TextLine> &base_lines)
@@ -244,13 +246,14 @@ void Editor::RebuildSemanticHighlights(const std::vector<TextLine> &base_lines)
       const auto &tok = this->lsp_semantic_tokens[tok_idx++];
       if (tok.start_col >= tok.end_col) continue;
 
-      Rgba color = _EdResolveSemanticColor(*this, tok.token_type);
+      HighlightStyle st = _EdResolveSemanticColor(*this, tok.token_type);
       line_overlays.push_back({
         .range = {
           .from = { (int)line_idx, (int)tok.start_col },
           .to   = { (int)line_idx, (int)tok.end_col }
         },
-        .color = color
+        .color = st.color,
+        .style = SegStyleBits(st),
       });
     }
 
@@ -331,6 +334,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .compact_hunk_controls = (bool)editor.merge_view,
     .ghost_text = editor.ghost.text,
     .ghost_cursor = editor.ghost.cursor,
+    .preedit_text = editor.ime_preedit,
+    .preedit_cursor = editor.cursor_a,
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = editor.GetDiagnostics(),
@@ -340,6 +345,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .spell_marks = &editor.SpellMarks(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
+    .hover_pos = editor.is_hovered ? editor.hover_pos : Vector2f{-1.0f, -1.0f},
+    .code_action_line = editor.HasCodeActionLightbulb() ? editor.cursor_a.line : -1,
     .breakpoints = &editor.breakpoints,
     .bookmarks = &editor.bookmarks,
     .execution_line = editor.execution_line,
@@ -1705,11 +1712,19 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       }
     }
     break;
+  case SDL_EVENT_TEXT_EDITING:
+    // IME composition update: show the composing text at the caret (not yet in
+    // the buffer). It commits as SDL_EVENT_TEXT_INPUT; an empty string clears it.
+    if (!is_focused)
+      return false;
+    this->ime_preedit = event.edit.text ? event.edit.text : "";
+    return true;
   case SDL_EVENT_TEXT_INPUT:
     if (!is_focused)
       return false;
     if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
       return false;
+    this->ime_preedit.clear();  // composition committed
 
     if (this->auto_close_pairs && strlen(event.text.text) == 1) {
       char ch = event.text.text[0];
@@ -1773,6 +1788,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
+    this->hover_pos = {event.motion.x, event.motion.y};
     if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->IsTableShown()) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(resources, {event.motion.x, event.motion.y});
@@ -1906,6 +1922,22 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
                 return true;
               }
             }
+          }
+
+          // A click on the quick-fix bulb (breakpoint column of the current
+          // line) opens the code-action menu instead of toggling a breakpoint.
+          if (!fold_handled && HitTestLightbulb(resources, event.button.x, event.button.y)) {
+            OpenCodeActionsFromPreview();
+            return true;
+          }
+
+          // A click on the change strip (just left of the text, on a changed
+          // line) reverts that hunk instead of toggling a breakpoint.
+          I32 strip_line = 0;
+          if (!fold_handled && HitTestGitStrip(resources, event.button.x, event.button.y, &strip_line)) {
+            cursor_a = cursor_b = {strip_line, 0};
+            RevertGitHunkAtCursor();
+            return true;  // the strip is the revert zone; don't also toggle a breakpoint
           }
 
           if (!fold_handled) {
@@ -2252,6 +2284,33 @@ void Editor::SetRect(Rect new_rect)
   }
 }
 
+bool Editor::HitTestGitStrip(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
+{
+  if (!this->has_git_baseline || this->gutter_diffs.empty() || buffer.lines.empty()) return false;
+
+  // The strip sits in the padding gap between the line number and the text; use
+  // the same metrics as the gutter draw (with the no-font 8px/byte fallback, so
+  // this works headless too).
+  char last_number[32] = {0};
+  snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
+  F32 number_w = GetTextSize(resources, "font.code", last_number).x;
+  F32 base = rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + number_w;
+  F32 band_left = base + LINE_NUMBER_PADDING * 2 - 4;   // a hair left of the 3px bar
+  F32 band_right = base + LINE_NUMBER_PADDING * 3;       // the gutter's right edge
+  if (x < band_left || x >= band_right) return false;
+
+  TTF_Font *font = resources.GetFont("font.code");
+  F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
+  if (line < 0 || line >= (I32)buffer.lines.size() || line >= (I32)gutter_diffs.size()) return false;
+  if (gutter_diffs[line] == GutterDiffKind::NONE) return false;
+
+  if (out_line) *out_line = line;
+  return true;
+}
+
 bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
 {
   if (x < rect.x + BREAKPOINT_COLUMN_W || x >= rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W) return false;
@@ -2524,8 +2583,15 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
     I32 top = std::max<I32>(0, (I32)(view.scroll / 16.0f));
     I32 bot = top + (I32)(rect.h / 16.0f) + 10;
     this->UpdateInlayHints(SDL_GetTicks(), top, bot);
-    view.scroll += (target_scroll - view.scroll) / 2.0f;
-    view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
+    if (ReduceMotion()) {
+      // E-ink / reduce-motion: snap, so scrolling is one clean redraw, not an
+      // eased sequence of partial refreshes.
+      view.scroll = target_scroll;
+      view.scroll_x = target_scroll_x;
+    } else {
+      view.scroll += (target_scroll - view.scroll) / 2.0f;
+      view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
+    }
     auto vi = _EdGetViewInfo(*this);
     this->UpdateSpellcheck(vi, resources);
     vi.Draw(gfx, resources);
@@ -3150,6 +3216,99 @@ bool Editor::ResolveAllHunks(HunkChoice choice)
   return true;
 }
 
+// One uncommitted change against the git baseline, in buffer-line terms.
+struct _GitHunk
+{
+  I32 b_start;      // first buffer line the change occupies (0-based)
+  I32 b_count;      // how many buffer lines it occupies (0 for a pure deletion)
+  std::string baseline;  // the baseline text for this span (empty for a pure addition)
+};
+
+// The uncommitted hunks vs the baseline, newline-exact, computed on demand.
+// ctxlen 0 keeps each hunk a tight change block. Converts unified-diff's 1-based,
+// count==0-quirked ranges into plain 0-based buffer spans.
+static auto _EdGitHunks(const Editor &editor) -> std::vector<_GitHunk>
+{
+  std::vector<_GitHunk> out;
+  if (!editor.has_git_baseline || !editor.git_baseline_text || !editor.IsEditable()) return out;
+
+  std::string current = editor.buffer.GetRange(editor.buffer.GetWholeRange());
+  std::string_view baseline = *editor.git_baseline_text;
+  if (baseline == current) return out;
+
+  DiffParsed diff = DiffCompute(baseline, current, "a", "b", 0);
+  for (const DiffHunk &h : diff.diff) {
+    IZ count_a = h.line_to_a - h.line_from_a;  // removed/baseline lines
+    IZ count_b = h.line_to_b - h.line_from_b;  // added/current lines
+
+    // Unified diff puts `from` one short when its count is 0 (the change sits
+    // after that line); otherwise `from` is 1-based at the first line.
+    I32 b_start = (I32)(count_b == 0 ? h.line_from_b : h.line_from_b - 1);
+    if (b_start < 0) b_start = 0;
+
+    // Rebuild the baseline span from the hunk's own removed lines (DiffParse
+    // stripped each line's newline), so we don't re-slice the baseline text.
+    std::string baseline_block;
+    for (const DiffLine &dl : h.lines) {
+      if (dl.kind == DiffLine::Kind::REMOVE) { baseline_block += dl.value; baseline_block += '\n'; }
+    }
+
+    out.push_back({ b_start, (I32)count_b, std::move(baseline_block) });
+  }
+  return out;
+}
+
+bool Editor::HasGitChanges() const
+{
+  for (GutterDiffKind k : this->gutter_diffs) {
+    if (k != GutterDiffKind::NONE) return true;
+  }
+  return false;
+}
+
+bool Editor::RevertGitHunkAtCursor()
+{
+  if (!IsEditable()) return false;
+  std::vector<_GitHunk> hunks = _EdGitHunks(*this);
+  I32 line = cursor_a.line;
+  for (const _GitHunk &h : hunks) {
+    // An add/modify hunk occupies [b_start, b_start+b_count); a pure deletion
+    // has no buffer lines, so match the line on either side of the gap.
+    bool hit = h.b_count > 0
+      ? (line >= h.b_start && line < h.b_start + h.b_count)
+      : (line == h.b_start || line == h.b_start - 1);
+    if (!hit) continue;
+    // Replacing [b_start, b_start+b_count) with the baseline span restores the
+    // modify/add cases; for a pure deletion b_count is 0, so it inserts.
+    ReplaceLines(h.b_start, h.b_start + h.b_count, h.baseline);
+    return true;
+  }
+  return false;
+}
+
+bool Editor::JumpToGitHunk(bool forward)
+{
+  std::vector<_GitHunk> hunks = _EdGitHunks(*this);
+  if (hunks.empty()) return false;
+  I32 cur = cursor_a.line;
+  const _GitHunk *target = nullptr;
+  if (forward) {
+    for (const _GitHunk &h : hunks) { if (h.b_start > cur) { target = &h; break; } }
+    if (!target) target = &hunks.front();  // wrap
+  } else {
+    for (auto it = hunks.rbegin(); it != hunks.rend(); ++it) {
+      if (it->b_start < cur) { target = &(*it); break; }
+    }
+    if (!target) target = &hunks.back();  // wrap
+  }
+  I32 dest = target->b_start;
+  if (dest > (I32)buffer.lines.size() - 1) dest = (I32)buffer.lines.size() - 1;
+  if (dest < 0) dest = 0;
+  cursor_a = cursor_b = {dest, 0};
+  _EdFocusCursor(*this);
+  return true;
+}
+
 void Editor::ReplaceLines(I32 from, I32 to, std::string_view text)
 {
   if (!IsEditable()) return;
@@ -3419,6 +3578,63 @@ void Editor::RequestCodeActions()
       this->lsp_code_actions = std::move(actions);
     });
   }
+}
+
+void Editor::RequestCodeActionPreview()
+{
+  LspClient *lsp_client = GetLSP();
+  if (!lsp_client) return;
+  I32 line = cursor_a.line;
+  if (line < 0 || line >= (I32)buffer.lines.size()) return;
+  this->code_action_preview_line = line;
+  I32 line_len = (I32)buffer.lines[line].data.size();
+  lsp_client->SendReqCodeAction({
+    .text_document_uri = file_target.filename,
+    .start_line = line,
+    .start_column = 0,
+    .end_line = line,
+    .end_column = line_len
+  }, this, [this, line](std::vector<LspCodeAction> actions) {
+    this->lsp_code_action_preview = std::move(actions);
+    this->code_action_preview_line = line;
+  });
+}
+
+void Editor::ClearCodeActionPreview()
+{
+  this->lsp_code_action_preview = std::nullopt;
+  this->code_action_preview_line = -1;
+}
+
+bool Editor::HasCodeActionLightbulb() const
+{
+  return lsp_code_action_preview && !lsp_code_action_preview->empty()
+      && code_action_preview_line == cursor_a.line;
+}
+
+bool Editor::OpenCodeActionsFromPreview()
+{
+  if (!HasCodeActionLightbulb()) return false;
+  // Hand the fetched actions to the menu the same way RequestCodeActions would,
+  // without a second round trip; the window opens the menu next frame.
+  this->lsp_code_actions = this->lsp_code_action_preview;
+  return true;
+}
+
+bool Editor::HitTestLightbulb(ResourcePack &resources, F32 x, F32 y) const
+{
+  if (!HasCodeActionLightbulb() || buffer.lines.empty()) return false;
+  // The bulb sits in the breakpoint column (leftmost) of the current line.
+  F32 band_left = rect.x;
+  F32 band_right = rect.x + BREAKPOINT_COLUMN_W;
+  if (x < band_left || x >= band_right) return false;
+
+  TTF_Font *font = resources.GetFont("font.code");
+  F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - TextRect().y + view.scroll) / line_height);
+  return line == cursor_a.line;
 }
 
 void Editor::RequestRename(const std::string &new_name)
@@ -3811,6 +4027,68 @@ const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
   if (lsp_diags) return lsp_diags;
   if (plug_diags) return plug_diags;
   return nullptr;
+}
+
+bool Editor::HasDiagnostics(int min_severity) const
+{
+  const std::vector<LspDiagnostic> *diags = GetDiagnostics();
+  if (!diags) return false;
+  for (const LspDiagnostic &d : *diags)
+    if (d.severity <= min_severity) return true;
+  return false;
+}
+
+bool Editor::JumpToDiagnostic(bool forward, int min_severity)
+{
+  const std::vector<LspDiagnostic> *diags = GetDiagnostics();
+  if (!diags || diags->empty() || buffer.lines.empty()) return false;
+
+  // Compare diagnostics by their start position, (line, col) lexicographically.
+  auto before = [](UZ la, UZ ca, UZ lb, UZ cb) {
+    return la < lb || (la == lb && ca < cb);
+  };
+
+  UZ cur_line = (UZ)std::max(0, cursor_a.line);
+  UZ cur_col = (UZ)std::max(0, cursor_a.column);
+
+  bool have_target = false, have_extreme = false;
+  UZ tgt_l = 0, tgt_c = 0;     // nearest in the search direction
+  UZ ext_l = 0, ext_c = 0;     // wrap target (first/last overall)
+
+  for (const LspDiagnostic &d : *diags) {
+    if (d.severity > min_severity) continue;
+    UZ dl = d.line_start, dc = d.col_start;
+
+    // Track the wrap target: the smallest (forward) or largest (backward).
+    if (!have_extreme
+        || (forward ? before(dl, dc, ext_l, ext_c) : before(ext_l, ext_c, dl, dc))) {
+      ext_l = dl; ext_c = dc; have_extreme = true;
+    }
+
+    // Track the nearest one strictly past the cursor in the search direction.
+    bool past = forward ? before(cur_line, cur_col, dl, dc)
+                        : before(dl, dc, cur_line, cur_col);
+    if (!past) continue;
+    if (!have_target
+        || (forward ? before(dl, dc, tgt_l, tgt_c) : before(tgt_l, tgt_c, dl, dc))) {
+      tgt_l = dl; tgt_c = dc; have_target = true;
+    }
+  }
+
+  if (!have_extreme) return false;  // nothing matched the severity filter
+  UZ go_l = have_target ? tgt_l : ext_l;  // wrap when there is none past the cursor
+  UZ go_c = have_target ? tgt_c : ext_c;
+
+  // Clamp to the live buffer: a diagnostic can lag an edit and point past EOF.
+  I32 line = std::min((I32)go_l, (I32)buffer.lines.size() - 1);
+  if (line < 0) line = 0;
+  I32 col = std::min((I32)go_c, (I32)buffer.lines[line].data.size());
+  if (col < 0) col = 0;
+
+  this->cursor_a = this->cursor_b = {line, col};
+  this->extra_cursors.clear();
+  _EdFocusCursor(*this);
+  return true;
 }
 
 void Editor::SetPluginDecorations(std::vector<Decoration> decs)

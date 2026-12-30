@@ -103,7 +103,9 @@ struct DapService {
   void EvaluateExpression(const std::string &expr, std::function<void(const std::string &)> on_result);
 
   // Frame update
-  void Update();
+  // Returns whether anything the debugger UI shows changed this tick (so
+  // render-on-demand can repaint).
+  bool Update();
 
   // Helper to detect adapter command line by file extension
   static std::vector<std::string> DetectAdapter(const std::string &file_path);
@@ -115,6 +117,6 @@ private:
   void SendRemoteToggleBreakpoint(const std::string &file, int line);
   void SendRemoteControl(const char *method);
   // Applies the replies that came in since the last Update (main thread).
-  void DrainRemoteReplies();
+  bool DrainRemoteReplies();
   void ApplyRemoteState(cJSON *res);
 };

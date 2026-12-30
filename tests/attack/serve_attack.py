@@ -541,24 +541,28 @@ def main():
     after = snapshot_outside(base)
     changed = sorted(set(before) ^ set(after) | {k for k in before if k in after and before[k] != after[k]})
     changed = [c for c in changed if c != "server.log"]
+    # The whole run's snapshot also holds what the tree race changed: each
+    # entry outside counts once, under the race if the race changed it.
+    raced = set(tree_race["changed"]) if tree_race else set()
+    changed_by_paths = [c for c in changed if c not in raced]
 
     executions = sum(r["executed"] for r in pre)
-    escapes = (sum(r["leaked"] for r in esc) + len(changed) + (race["leaks"] if race else 0)
-               + (len(tree_race["changed"]) if tree_race else 0))
+    escapes = (sum(r["leaked"] for r in esc) + len(set(changed) | raced)
+               + (race["leaks"] if race else 0))
     report = {
         "handler_executions": executions, "escapes": escapes,
         "preauth_cases": len(pre), "path_cases": len(esc),
         "preauth_hits": [r for r in pre if r["executed"]],
         "path_leaks": [r for r in esc if r["leaked"]],
-        "outside_changed": changed, "race": race, "tree_race": tree_race,
+        "outside_changed": changed_by_paths, "race": race, "tree_race": tree_race,
     }
     print(f"pre-auth cases: {len(pre)}, handler executions: {executions}")
     for r in report["preauth_hits"]:
         print(f"  EXECUTED  {r['case']}  answered={r['answered']} markers={r['markers']} spawned={r['spawned']}")
-    print(f"path cases: {len(esc)}, leaks: {len(report['path_leaks'])}, files changed outside: {len(changed)}")
+    print(f"path cases: {len(esc)}, leaks: {len(report['path_leaks'])}, files changed outside: {len(changed_by_paths)}")
     for r in report["path_leaks"]:
         print(f"  LEAK      {r['case']}")
-    for c in changed:
+    for c in changed_by_paths:
         print(f"  CHANGED   {c}")
     if race:
         print(f"race: {race['case']}: {race['leaks']} leaks")

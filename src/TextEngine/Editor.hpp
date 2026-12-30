@@ -134,6 +134,7 @@ struct Editor
   Buffer buffer;
   BufferCurs cursor_a;
   BufferCurs cursor_b;
+  std::string ime_preedit; // IME composition text shown at the caret, pre-commit
   F32 target_scroll;
   F32 target_scroll_x;
   TextView view;
@@ -141,6 +142,9 @@ struct Editor
   DocInfo doc_info;
   bool is_dirty;
   bool is_hovered;
+  // Last window-space mouse position while hovered ({-1,-1} when not), used to
+  // light up the git change strip as a revert target under the cursor.
+  Vector2f hover_pos = {-1.0f, -1.0f};
   bool is_focused;
   EditorFileTarget file_target;
   // Shown in place of the text while set: a table, an image or a hexdump
@@ -316,6 +320,16 @@ struct Editor
 
   void RefreshGitBaseline();
   void UpdateGutterDiff();
+  // Live (uncommitted) Git changes vs the baseline, as shown in the gutter.
+  // These are distinct from Hunks() (merge-conflict / Claude-review hunks).
+  // HasGitChanges is cheap (scans the gutter cache); the other two recompute
+  // the precise hunks on demand, so call them only on a user action.
+  bool HasGitChanges() const;
+  // Reverts the hunk containing the cursor back to the baseline (undoable),
+  // leaving the rest of the file untouched. False if the cursor isn't on one.
+  bool RevertGitHunkAtCursor();
+  // Moves the cursor to the next/previous uncommitted change (wraps around).
+  bool JumpToGitHunk(bool forward);
   // Takes the file's text from disk as one undoable edit of only the lines
   // that differ, keeping the cursor and scroll; then the buffer is saved.
   bool ReloadFromFile();
@@ -479,6 +493,10 @@ struct Editor
   // true and out_line is non-null, *out_line is the (0-based) line the point
   // hit, whether or not that line actually starts a fold.
   bool HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
+  // True when (x, y) is on the git change strip (the thin bar just left of the
+  // text) of a line that differs from the baseline — the click target for
+  // reverting that hunk. out_line gets the buffer line under the cursor.
+  bool HitTestGitStrip(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
   auto GetCompletions() -> std::vector<std::string>;
   std::string GetWordAtCursor() const;
 
@@ -496,6 +514,11 @@ struct Editor
   std::optional<LspDefinitionResult> lsp_goto;
   std::optional<std::vector<LspLocation>> lsp_references;
   std::optional<std::vector<LspCodeAction>> lsp_code_actions;
+  // Code actions fetched proactively for the current line to decide whether to
+  // show the quick-fix lightbulb. Unlike lsp_code_actions, setting this never
+  // opens a menu. code_action_preview_line is the line it was fetched for.
+  std::optional<std::vector<LspCodeAction>> lsp_code_action_preview;
+  I32 code_action_preview_line = -1;
   std::optional<LspWorkspaceEdit> lsp_rename;
   // The pending go-to: definition, declaration, implementation and type
   // definition are separate methods but one destination, so each cancels
@@ -509,6 +532,19 @@ struct Editor
   void RequestHover();
   void RequestReferences();
   void RequestCodeActions();
+  // Fetch code actions for the current line into lsp_code_action_preview, with
+  // no menu — the frame loop uses it to light (or clear) the quick-fix bulb.
+  void RequestCodeActionPreview();
+  void ClearCodeActionPreview();
+  // True when a quick-fix lightbulb should show on the current cursor line
+  // (a non-empty preview was fetched for exactly that line).
+  bool HasCodeActionLightbulb() const;
+  // Hand the already-fetched preview actions to the code-action menu, as if the
+  // user ran Quick Fix. Returns false when there is nothing to offer.
+  bool OpenCodeActionsFromPreview();
+  // True when (x, y) is on the quick-fix bulb (breakpoint column of the current
+  // line) and a bulb is showing there.
+  bool HitTestLightbulb(ResourcePack &resources, F32 x, F32 y) const;
   void RequestRename(const std::string &new_name);
   void RequestFormatting();
   // Formats with the language server now, waiting up to `timeout_ms` for
@@ -624,6 +660,13 @@ struct Editor
   void SetPluginDiagnostics(std::vector<LspDiagnostic> diags);
   void ClearPluginDiagnostics();
   const std::vector<LspDiagnostic>* GetDiagnostics() const;
+  // Move the cursor to the next/previous diagnostic in this file (wrapping),
+  // optionally restricting to errors. Returns false if there is nothing to go
+  // to. With min_severity set, only diagnostics at least that severe count
+  // (LSP severity: 1=Error, 2=Warning, 3=Info, 4=Hint).
+  bool JumpToDiagnostic(bool forward, int min_severity = 4);
+  // True when there is at least one diagnostic (optionally, error) to jump to.
+  bool HasDiagnostics(int min_severity = 4) const;
 
   // Decorations (plugin/ext-provided)
   std::vector<Decoration> plugin_decorations;

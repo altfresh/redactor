@@ -69,7 +69,8 @@ struct DapClient {
   int Evaluate(const std::string &expression, int frame_id = 0);
 
   // Poll incoming messages (called from main UI frame)
-  void Update();
+  // Returns whether any message was processed (a change the UI should show).
+  bool Update();
 
   // Message parsing helpers (public for testing)
   void HandleIncomingMessage(const std::string &raw_json);
