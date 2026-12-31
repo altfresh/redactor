@@ -545,6 +545,30 @@ void test_terminal_fds_not_inherited()
 }
 REGISTER_TEST(test_terminal_fds_not_inherited);
 
+// A shell that can't be started: the terminal says why, and the forked copy of
+// the editor ends without running the editor's exit handlers.
+void test_teletype_shell_that_cannot_start()
+{
+  static pid_t test_pid = getpid();
+  std::atexit([] { if (getpid() != test_pid) (void)!write(STDOUT_FILENO, "EXIT HANDLER", 12); });
+
+  Teletype tty(std::vector<std::string>{"/nonexistent/shell"}, "", 80, 25);
+  std::string output;
+  U8 buf[256];
+  int exit_code = 0;
+  bool exited = false;
+  for (int i = 0; i < 500 && !exited; i++) {
+    exited = tty.HasExited(&exit_code);
+    if (!exited) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    auto [ok, n] = tty.Read(sizeof(buf), buf);
+    if (n > 0) output.append((char*)buf, n);
+  }
+  assert(exited && exit_code == 127);
+  assert(output.find("/nonexistent/shell: No such file") != std::string::npos);
+  assert(output.find("EXIT HANDLER") == std::string::npos);
+}
+REGISTER_TEST(test_teletype_shell_that_cannot_start);
+
 // Destroying a terminal whose child has output nobody read used to hang
 // forever on macOS: the child blocks in exit until the output drains, and
 // the master was only closed after waiting for it (#155). Destroy on a
