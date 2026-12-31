@@ -1,11 +1,21 @@
 name: Tests
 
-# Manual runs only for now, to save runner minutes on a private repo. Start
-# one with `gh workflow run tests.yml --ref <branch>`, or restore the trigger
-# below to run it automatically again.
+# Every pull request, and main after a merge. For a branch without a pull
+# request: `gh workflow run tests.yml --ref <branch>`.
 on:
-  # [pull_request, push]
+  push:
+    branches: [ main ]
+  pull_request:
   workflow_dispatch:
+
+# A new push to a pull request replaces the run of the one before; on main
+# every commit gets its own result.
+concurrency:
+  group: tests-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   unit-tests:
