@@ -75,6 +75,23 @@ void test_app_render_on_demand_quiesces_and_wakes()
 }
 REGISTER_TEST(test_app_render_on_demand_quiesces_and_wakes);
 
+// A file queued while the window is idle (a file dialog's answer) opens
+// without any input.
+void test_app_render_on_demand_opens_file_when_idle()
+{
+  TestApp t({{"notes.txt", "hi\n"}, {"other.txt", "yo\n"}}, "notes.txt", {"--render-on-demand=80"});
+  _Open(t);
+  int tries = 0;
+  while (_DrawnOver(t, 12) > 0 && tries < 60) tries++;
+  assert(tries < 60);
+
+  OpenFile(t.Window(), (t.workspace / "other.txt").string());
+  assert(t.FramesUntil([&] {
+    return std::filesystem::path(t.ActiveEditor()->file_target.filename).filename() == "other.txt";
+  }));
+}
+REGISTER_TEST(test_app_render_on_demand_opens_file_when_idle);
+
 // --eink display profile: render-on-demand + paper theme + reduce-motion.
 void test_app_eink_profile()
 {

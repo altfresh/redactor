@@ -31,3 +31,11 @@ auto MsgQue::Peek(Packet &packet) -> bool
   SDL_UnlockMutex(this->mux);
   return true;
 }
+
+auto MsgQue::IsEmpty() -> bool
+{
+  SDL_LockMutex(this->mux.get());
+  bool empty = this->packets.empty();
+  SDL_UnlockMutex(this->mux.get());
+  return empty;
+}
