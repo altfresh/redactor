@@ -441,51 +441,76 @@ std::vector<ScoredChunk> ContextRetriever::QuerySemantic(const std::string &quer
 
 std::vector<ScoredChunk> ContextRetriever::QueryHybrid(const std::string &query_text, size_t top_k, double alpha) const
 {
-  auto bm25_results = Query(query_text, 100);
-  auto q_vec = ComputeEmbedding(query_text);
+  // Weighted Reciprocal Rank Fusion of the BM25 and vector rankings.
+  //
+  // The previous fusion added normalized score *magnitudes* ((1-alpha)*norm_bm25 +
+  // alpha*cosine), which mixes two incomparable scales and, with the current
+  // embeddings, scored below BM25 alone. RRF fuses by *rank* instead: a document's
+  // contribution from each ranker is 1/(RRF_K + rank), so the two lists combine on
+  // equal footing and a weak ranker can only add a small, bounded amount rather than
+  // dragging good results down. alpha stays the vector weight (1-alpha for BM25), so
+  // the knob keeps meaning; alpha=0.5 is equal-weight RRF.
+  //
+  // Each sub-query locks the retriever internally, so this holds no lock itself and
+  // avoids the old O(chunks * candidates) match loop.
+  constexpr double RRF_K = 60.0;
+  const size_t candidate_pool = std::max<size_t>(top_k * 10, 100);
 
-  std::lock_guard lock(mtx);
-  if (chunks.empty()) return {};
+  auto bm25_results = Query(query_text, candidate_pool);
+  auto vec_results = QuerySemantic(query_text, candidate_pool);
 
-  double max_bm25 = 0.0;
-  for (const auto &r : bm25_results) {
-    max_bm25 = std::max(max_bm25, r.bm25_score);
-  }
+  const double w_bm25 = 1.0 - alpha;
+  const double w_vec = alpha;
 
-  std::vector<ScoredChunk> hybrid_scored;
+  struct Acc {
+    ScoredChunk sc;
+    double rrf = 0.0;
+  };
+  std::vector<Acc> accs;
+  std::unordered_map<std::string, size_t> index;  // "path:start_line" -> accs idx
 
-  for (const auto &chunk : chunks) {
-    double bm25 = 0.0;
-    for (const auto &r : bm25_results) {
-      if (r.chunk.file_path == chunk.file_path && r.chunk.start_line == chunk.start_line) {
-        bm25 = r.bm25_score;
-        break;
+  auto key_of = [](const CodeChunk &c) {
+    return c.file_path + ":" + std::to_string(c.start_line);
+  };
+  auto fold = [&](const std::vector<ScoredChunk> &list, double weight, bool is_vec) {
+    for (size_t rank = 0; rank < list.size(); rank++) {
+      const ScoredChunk &r = list[rank];
+      double contrib = weight / (RRF_K + (double)rank + 1.0);
+      std::string key = key_of(r.chunk);
+      auto it = index.find(key);
+      if (it == index.end()) {
+        Acc a;
+        a.sc.chunk = r.chunk;
+        a.sc.bm25_score = is_vec ? 0.0 : r.bm25_score;
+        a.sc.vector_score = is_vec ? r.vector_score : 0.0;
+        a.rrf = contrib;
+        index.emplace(std::move(key), accs.size());
+        accs.push_back(std::move(a));
+      } else {
+        Acc &a = accs[it->second];
+        a.rrf += contrib;
+        if (is_vec) a.sc.vector_score = r.vector_score;
+        else a.sc.bm25_score = r.bm25_score;
       }
     }
+  };
 
-    double norm_bm25 = (max_bm25 > 0.0) ? (bm25 / max_bm25) : 0.0;
-    double vec_sim = !chunk.embedding.empty() ? CosineSimilarity(q_vec, chunk.embedding) : 0.0;
+  fold(bm25_results, w_bm25, false);
+  fold(vec_results, w_vec, true);
 
-    double combined = (1.0 - alpha) * norm_bm25 + alpha * vec_sim;
-    if (combined > 0.01) {
-      ScoredChunk sc;
-      sc.chunk = chunk;
-      sc.score = combined;
-      sc.bm25_score = bm25;
-      sc.vector_score = vec_sim;
-      hybrid_scored.push_back(std::move(sc));
-    }
+  std::vector<ScoredChunk> fused;
+  fused.reserve(accs.size());
+  for (auto &a : accs) {
+    a.sc.score = a.rrf;
+    fused.push_back(std::move(a.sc));
   }
 
-  std::sort(hybrid_scored.begin(), hybrid_scored.end(), [](const ScoredChunk &a, const ScoredChunk &b) {
+  std::sort(fused.begin(), fused.end(), [](const ScoredChunk &a, const ScoredChunk &b) {
     return a.score > b.score;
   });
 
-  if (hybrid_scored.size() > top_k) {
-    hybrid_scored.resize(top_k);
-  }
-
-  return hybrid_scored;
+  if (fused.size() > top_k) fused.resize(top_k);
+  return fused;
 }
 
 std::string ContextRetriever::FormatContextPrompt(const std::string &query_text, size_t top_k) const

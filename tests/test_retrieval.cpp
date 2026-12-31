@@ -243,7 +243,18 @@ void test_retrieval_quality() {
   Report("bm25", bm25_all, bm25_lex, bm25_para);
   Report("semantic", sem_all, sem_lex, sem_para);
   Report("hybrid", hyb_all, hyb_lex, hyb_para);
-  fprintf(stderr, "  embedding backend: %s\n\n", r.GetEmbeddingBackendName().c_str());
+
+  // Alpha sweep: how much weight the (currently weak) vector leg should get in the
+  // RRF fusion. With a stronger embedding the best alpha should move toward the
+  // vector leg; today it should favour BM25.
+  fprintf(stderr, "  hybrid alpha sweep (overall MRR):");
+  for (double a : {0.0, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0}) {
+    Metrics m;
+    for (const auto &q : kQueries) Accumulate(m, r.QueryHybrid(q.query, K, a), q.gold_path);
+    Finalize(m);
+    fprintf(stderr, "  a=%.2f:%.3f", a, m.mrr);
+  }
+  fprintf(stderr, "\n  embedding backend: %s\n\n", r.GetEmbeddingBackendName().c_str());
 
   // Loose sanity floors (not quality targets). BM25 must at least find most
   // lexical matches; hybrid must not be worse than BM25 on the lexical subset.
