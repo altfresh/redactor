@@ -716,6 +716,7 @@ add_executable(unit_tests
   tests/test_config.cpp
   tests/test_lua_sqlite.cpp
   tests/test_umka_sqlite.cpp
+  tests/test_retrieval.cpp
   tests/test_doc_detect.cpp
   tests/test_markdown_layout.cpp
   tests/test_markdown_images.cpp
