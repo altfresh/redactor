@@ -1,15 +1,13 @@
 #include "ClaudeBridge.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/RandomToken.hpp"
 #include "Basics/SameToken.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
 #include <cctype>
 #include <filesystem>
-#include <random>
-#include <sstream>
-#include <iomanip>
 #include <iostream>
 
 #ifdef _WIN32
@@ -24,18 +22,6 @@
 #include <ixwebsocket/IXUuid.h>
 #include <ixwebsocket/IXGetFreePort.h>
 #endif
-
-static std::string GenerateRandomToken() {
-  std::random_device rd;
-  std::mt19937_64 gen(rd());
-  std::uniform_int_distribution<uint64_t> dis;
-  uint64_t part1 = dis(gen);
-  uint64_t part2 = dis(gen);
-
-  std::ostringstream ss;
-  ss << std::hex << std::setfill('0') << std::setw(16) << part1 << std::setw(16) << part2;
-  return ss.str();
-}
 
 ClaudeBridge::ClaudeBridge(MainInbox *main_inbox) : inbox(main_inbox) {}
 
@@ -132,7 +118,7 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
   this->workspace_given = ws_dir;
   this->workspace_dir = NormalizeWorkspaceDir(ws_dir);
 
-  this->token = GenerateRandomToken();
+  this->token = RandomToken();
 
 #if !defined(REDACTOR_WEB)
   int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();

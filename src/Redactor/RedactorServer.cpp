@@ -3,6 +3,7 @@
 #include "Basics/FS.hpp"
 #include "Basics/WorkspaceFs.hpp"
 #include "Basics/QueryParam.hpp"
+#include "Basics/RandomToken.hpp"
 #include "Basics/SameToken.hpp"
 #include "Basics/Base64.hpp"
 #include "Services/GitService.hpp"
@@ -15,9 +16,6 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
-#include <random>
-#include <sstream>
-#include <iomanip>
 #include <thread>
 #include <utility>
 
@@ -35,22 +33,6 @@
 #endif
 
 namespace fs = std::filesystem;
-
-// Named distinctly from ClaudeBridge.cpp's identical helper — both files
-// land in the same translation unit via Redactor/_amalgam.cpp, where two
-// same-named static functions is a redefinition error, not just a shadow.
-static std::string GenerateServerToken()
-{
-  std::random_device rd;
-  std::mt19937_64 gen(rd());
-  std::uniform_int_distribution<uint64_t> dis;
-  uint64_t part1 = dis(gen);
-  uint64_t part2 = dis(gen);
-
-  std::ostringstream ss;
-  ss << std::hex << std::setfill('0') << std::setw(16) << part1 << std::setw(16) << part2;
-  return ss.str();
-}
 
 static cJSON *MakeError(int code, const std::string &message)
 {
@@ -359,7 +341,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port,
     this->workspace_dir = ec ? base.lexically_normal().string() : canon.string();
   }
 
-  this->token = preset_token.empty() ? GenerateServerToken() : preset_token;
+  this->token = preset_token.empty() ? RandomToken() : preset_token;
   this->host = listen_host.empty() ? std::string(kLoopbackHost) : listen_host;
 
 #if !defined(REDACTOR_WEB)
@@ -914,7 +896,7 @@ cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, 
     client->SendOpenFile({*resolved, content});
   }
 
-  std::string session_id = GenerateServerToken();
+  std::string session_id = RandomToken();
   Box<LspSession> session = Box<LspSession>::Make();
   session->connection_id = connection_id;
   session->service_connection_id = connection_id;
@@ -1275,7 +1257,7 @@ cJSON *RedactorServer::DapStart(cJSON *params, const std::string &connection_id,
     return nullptr;
   }
 
-  std::string session_id = GenerateServerToken();
+  std::string session_id = RandomToken();
   cJSON *result = cJSON_CreateObject();
   cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
   dap_sessions.emplace(std::move(session_id), std::move(session));
@@ -1559,7 +1541,7 @@ cJSON *RedactorServer::TermStart(cJSON *params, const std::string &connection_id
   session->connection_id = connection_id;
   session->tty = Box<Teletype>::Make(std::vector<std::string>{}, cwd, (I16)cols, (I16)rows);
 
-  std::string session_id = GenerateServerToken();
+  std::string session_id = RandomToken();
   cJSON *result = cJSON_CreateObject();
   cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
   term_sessions.emplace(std::move(session_id), std::move(session));

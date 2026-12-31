@@ -9,6 +9,7 @@
 #include <ixwebsocket/IXHttpClient.h>
 #include <ixwebsocket/IXWebSocket.h>
 #include "Basics/QueryParam.hpp"
+#include "Basics/RandomToken.hpp"
 #include "test_raw_ws.hpp"
 #include <atomic>
 #include <cassert>
@@ -932,6 +933,20 @@ void test_redactor_server_preset_token()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_redactor_server_preset_token);
+
+// 32 hex digits, and no two alike. (That all 128 bits are random can't be seen
+// from here: see RandomToken.)
+void test_random_token()
+{
+  std::set<std::string> seen;
+  for (int i = 0; i < 1000; i++) {
+    std::string token = RandomToken();
+    assert(token.size() == 32);
+    assert(token.find_first_not_of("0123456789abcdef") == std::string::npos);
+    assert(seen.insert(token).second);
+  }
+}
+REGISTER_TEST(test_random_token);
 
 void test_query_param()
 {
