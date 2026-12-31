@@ -495,6 +495,8 @@ void RedactorWindow::ShowToast(std::string text, Toast::Level level, std::functi
 
 bool RedactorWindow::WantsContinuousFrame()
 {
+  // A frame opens the queued files (a file dialog's answer comes with no event).
+  if (!this->open_file_que.IsEmpty()) return true;
   // A visible toast must keep being drawn so it can expire on its own.
   if (!this->toasts.toasts.empty()) return true;
   // A smooth scroll still easing toward its target (Editor.cpp approaches
