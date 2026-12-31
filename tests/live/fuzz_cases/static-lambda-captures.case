@@ -1,0 +1,20 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": ""}
+//// file a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  static auto l = [a = 1u](unsigned x) { return x + a; };
+  return l(1);
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  static auto l = [a = 1u, b = 2u, c = 3u](unsigned x) { return x + a + b + c; };
+  return l(1);
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

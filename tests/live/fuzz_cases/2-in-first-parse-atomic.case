@@ -1,0 +1,130 @@
+//// case {"tus": ["rt.cpp", "a.cpp", "b.cpp"], "warm": null, "notes": ""}
+//// file a.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 0u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// file b.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned keptb;
+unsigned b()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(2)
+  return 0u;
+}
+static Reg reg_b("b", [] { out(" %u", (unsigned)(b())); });
+//// step {"at_once": true, "gap": 0.3, "must": true, "atomic": true}
+//// save a.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 1u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save b.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned keptb;
+unsigned b()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(2)
+  return 1u;
+}
+static Reg reg_b("b", [] { out(" %u", (unsigned)(b())); });
+//// save a.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 2u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save b.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned keptb;
+unsigned b()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(2)
+  return 2u;
+}
+static Reg reg_b("b", [] { out(" %u", (unsigned)(b())); });
+//// step {"must": true}
+//// save a.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 9999u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// step {"must": true}
+//// save a.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 2u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save b.cpp
+#include <regex>
+#include <iostream>
+#include <unordered_map>
+#include "rt.hpp"
+static unsigned keptb;
+unsigned b()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(2)
+  return 7u;
+}
+static Reg reg_b("b", [] { out(" %u", (unsigned)(b())); });

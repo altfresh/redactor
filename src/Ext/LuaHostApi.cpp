@@ -27,7 +27,15 @@ namespace LuaHostApi {
 static void ScriptArgFail(lua_State *L, int i, ScriptHost::ArgType expected)
 {
   const char *got = lua_isnone(L, i) ? "no value" : luaL_typename(L, i);
-  luaL_error(L, "%s", ScriptHost::ArgError(i, expected, got).c_str());
+  // lua_error jumps out of here past any destructor: Lua gets its own copy of
+  // the text, and the string is gone, before it is raised.
+  luaL_where(L, 1);
+  {
+    std::string error = ScriptHost::ArgError(i, expected, got);
+    lua_pushlstring(L, error.data(), error.size());
+  }
+  lua_concat(L, 2);
+  lua_error(L);
 }
 
 static lua_Integer ScriptArgInt(lua_State *L, int i)

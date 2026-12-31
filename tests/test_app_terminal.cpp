@@ -35,6 +35,16 @@ TerminalUI &_OpenShell(TestApp &t)
   assert(term);
   w.FocusTerminal(term);
   t.Frames(3);
+  // Wait for the prompt: what's typed before it is echoed above it, and the
+  // output then lands on the prompt's own row.
+  // (sh's ends in $, or # for root.)
+  bool ready = t.FramesUntil([&] {
+    std::string screen = _Screen(*term);
+    size_t last = screen.find_last_not_of(" \n");
+    return last != std::string::npos && (screen[last] == '$' || screen[last] == '#');
+  }, 2000);
+  if (!ready) printf("no prompt, screen:\n%s\n", _Screen(*term).c_str());
+  assert(ready);
   return *term;
 }
 
@@ -239,6 +249,7 @@ void test_app_terminal_drag_select_copies()
   _Run(t, "echo select-$((4+4))");
   assert(_Shows(t, term, "select-8"));
   int row = _RowOf(term, "select-8");
+  if (row < 0) printf("screen:\n%s\n", _Screen(term).c_str());
   assert(row >= 0);
 
   auto drag = [&] {

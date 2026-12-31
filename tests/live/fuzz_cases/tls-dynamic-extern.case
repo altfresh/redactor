@@ -1,0 +1,24 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "a function that uses a thread_local with an initializer: refused, but the program already runs the new code"}
+//// file a.cpp
+#include "rt.hpp"
+static unsigned init() { return 7; }
+thread_local unsigned t = init();
+
+unsigned f()
+{
+  return t + 1;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned init() { return 7; }
+thread_local unsigned t = init();
+
+unsigned f()
+{
+  return t + 2;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

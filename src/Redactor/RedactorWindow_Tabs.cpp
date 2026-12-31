@@ -90,6 +90,7 @@ bool MoveTabToWindow(RedactorWindow &from, uint64_t leaf_id, size_t position, Re
   if (&from == &to) return false;
   int editor_index = DetachTab(from, leaf_id, position);
   if (editor_index < 0) return false;
+  from.app->editor_controller.editors[editor_index]->UseResources(to.res.pack);
   EnsureEditorInTabs(to, editor_index);
   // Its last tab gone to another window, the window it left would sit there
   // empty: it closes (it has no tab, so nothing unsaved to ask about).
@@ -105,6 +106,7 @@ RedactorWindow *MoveTabToNewWindow(RedactorWindow &from, uint64_t leaf_id, size_
   SDL_GetWindowSize(from.sdl_window, &w, &h);
   RedactorWindow *window = from.app->CreateWindow("redactor", w, h);
   SDL_SetWindowPosition(window->sdl_window, x, y);
+  from.app->editor_controller.editors[editor_index]->UseResources(window->res.pack);
   EnsureEditorInTabs(*window, editor_index);
   return window;
 }

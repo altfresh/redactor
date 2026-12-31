@@ -495,6 +495,8 @@ void RedactorWindow::ShowToast(std::string text, Toast::Level level, std::functi
 
 bool RedactorWindow::WantsContinuousFrame()
 {
+  // A frame opens the queued files (a file dialog's answer comes with no event).
+  if (!this->open_file_que.IsEmpty()) return true;
   // A visible toast must keep being drawn so it can expire on its own.
   if (!this->toasts.toasts.empty()) return true;
   // A smooth scroll still easing toward its target (Editor.cpp approaches
@@ -1265,6 +1267,17 @@ RedactorWindow::~RedactorWindow()
             }
           }
         }
+      }
+    }
+  }
+
+  // The editors another window still shows go on with that window's pack.
+  for (auto &win : app->windows) {
+    if (!win || win.get() == this || win->pending_close) continue;
+    for (auto *leaf : win->dock.GetAllLeaves()) {
+      for (int tab_idx : leaf->tabs) {
+        Editor *editor = app->editor_controller.GetEditorAt(tab_idx);
+        if (editor && editor->res == &this->res.pack) editor->UseResources(win->res.pack);
       }
     }
   }

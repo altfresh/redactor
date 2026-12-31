@@ -1,0 +1,39 @@
+//// case {"tus": ["rt.cpp", "a.cpp", "b.cpp"], "warm": ["a.cpp"], "notes": "a header change is refused and stays on disk, then a source is saved: it is compiled with the new header, while the program has the old one"}
+//// file h.hpp
+#pragma once
+#include "rt.hpp"
+struct P { unsigned a, b; };
+unsigned sum(const P &p);
+//// file a.cpp
+#include "rt.hpp"
+static unsigned one = 1;
+#include "h.hpp"
+unsigned f()
+{
+  P p; p.a = 1; p.b = 2;
+  return sum(p);
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// file b.cpp
+#include "h.hpp"
+unsigned sum(const P &p) { return p.a * 10 + p.b; }
+//// step {"must": true, "keep": true}
+//// save h.hpp
+#pragma once
+#include "rt.hpp"
+struct P { unsigned pad = 9;
+ unsigned a, b; };
+unsigned sum(const P &p);
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned one = 1;
+#include "h.hpp"
+unsigned f()
+{
+  P p; p.a = 3; p.b = 2;
+  return sum(p);
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

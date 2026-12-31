@@ -1,0 +1,40 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "several functions, one of which can not be redirected"}
+//// file a.cpp
+#include "rt.hpp"
+static unsigned init() { return 7; }
+static thread_local unsigned t = init();
+
+unsigned g()
+{
+  return 10;
+}
+unsigned f()
+{
+  return t + 1;
+}
+unsigned h()
+{
+  return 20;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(g() * 10000 + f() * 100 + h())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned init() { return 7; }
+static thread_local unsigned t = init();
+
+unsigned g()
+{
+  return 11;
+}
+unsigned f()
+{
+  return t + 2;
+}
+unsigned h()
+{
+  return 21;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(g() * 10000 + f() * 100 + h())); });

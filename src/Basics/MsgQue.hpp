@@ -24,6 +24,7 @@ public:
   auto Send(PacketView packet) -> void;
   /* returns true if there was a message in the queue */
   auto Peek(Packet &packet) -> bool;
+  auto IsEmpty() -> bool;
 private:
   Owned<SDL_Mutex *, SDL_DestroyMutex> mux;
   std::queue<Packet> packets;

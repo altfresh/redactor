@@ -1,0 +1,719 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": ""}
+//// file a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 0u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// step {"gap": 0.01, "must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 0u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 1u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 2u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 3u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 4u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 5u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 6u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 7u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 8u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 9u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 10u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 11u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 12u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 13u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 14u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 15u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 16u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 17u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 18u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 19u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 20u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 21u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 22u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 23u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 24u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 25u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 26u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 27u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 28u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 29u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 30u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 31u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 32u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 33u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 34u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 35u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 36u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 37u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 38u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 39u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 40u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 41u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 42u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 43u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 44u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 45u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 46u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 47u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 48u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 49u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 50u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 51u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 52u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 53u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 54u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 55u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 56u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 57u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 58u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  retrun 59u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 61u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// step {"gap": 0.05, "must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 5u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 61u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned kepta;
+unsigned a()
+{
+  static unsigned calls = 0;
+  calls++;
+  LIVES(1)
+  return 62u;
+}
+static Reg reg_a("a", [] { out(" %u", (unsigned)(a())); });

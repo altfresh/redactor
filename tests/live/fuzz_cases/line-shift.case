@@ -1,0 +1,21 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "__LINE__ in a function that only moved"}
+//// file a.cpp
+#include "rt.hpp"
+unsigned f()
+{
+  return __LINE__;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+
+
+
+unsigned f()
+{
+  return __LINE__;
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

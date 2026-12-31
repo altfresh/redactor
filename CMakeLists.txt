@@ -790,9 +790,13 @@ endif()
 if (REDACTOR_COVERAGE)
   # The core is what coverage is measured on; INTERFACE puts --coverage on the
   # link of everything that links it (the app too).
-  target_compile_options(redactor_core PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline)
+  # GCC's own exec saves the counters in the forked child first, and prints any
+  # error doing it to the child's stderr: in a terminal test, on its screen.
+  target_compile_options(redactor_core PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline
+                         -fno-builtin-execve -fno-builtin-execvp)
   target_link_options(redactor_core INTERFACE --coverage)
-  target_compile_options(unit_tests PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline)
+  target_compile_options(unit_tests PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline
+                         -fno-builtin-execve -fno-builtin-execvp)
   target_link_options(unit_tests PRIVATE --coverage)
 endif()
 
@@ -821,6 +825,12 @@ add_custom_target(run_tests
   COMMENT "Running unit tests"
 )
 
+
+# redactor-live: runs a C++ program and swaps saved functions into it. A program of
+# its own, since it links clang, and only built where clang's development files are.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND NOT ANDROID)
+  add_subdirectory(src/Live)
+endif()
 
 # libFuzzer targets in fuzz/ (see fuzz/README.md). Clang only; a build of its
 # own, since the whole core is compiled with ASan, UBSan and fuzzer coverage:

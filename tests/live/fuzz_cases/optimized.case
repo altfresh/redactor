@@ -1,0 +1,28 @@
+//// case {"tus": ["rt.cpp", "a.cpp"], "warm": null, "notes": "-O2: g is inlined into f, which is not recompiled", "flags": ["-O2", "-g", "-fpatchable-function-entry=5"]}
+//// file a.cpp
+#include "rt.hpp"
+static unsigned g()
+{
+  return 1;
+}
+
+unsigned f()
+{
+  return g();
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });
+//// step {"must": true}
+//// save a.cpp
+#include "rt.hpp"
+static unsigned g()
+{
+  return 2;
+}
+
+unsigned f()
+{
+  return g();
+}
+
+static Reg reg_x("x", [] { out(" %u", (unsigned)(f())); });

@@ -355,7 +355,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .show_indent_guides = editor.show_indent_guides,
     // A level is a tab stop in a file indented with tabs, else its indent size.
     .indent_unit = editor.doc_info.indent_style == DocIndentStyle::SPACES && editor.doc_info.indent_size > 0
-                     ? (I32)editor.doc_info.indent_size : editor.res.tab_width,
+                     ? (I32)editor.doc_info.indent_size : editor.res->tab_width,
     .large_file = editor.is_large_file,
     .max_line_width_cache = &editor.max_line_width_cache,
     .wrap_rows_cache = &editor.wrap_rows_cache,
@@ -392,7 +392,7 @@ static
 auto _EdFocusCursor(Editor &editor)
 {
   auto text_view = _EdGetViewInfo(editor);
-  text_view.KeepCursorInViewport(editor.res);
+  text_view.KeepCursorInViewport(*editor.res);
   editor.target_scroll = text_view.scroll;
   editor.target_scroll_x = text_view.scroll_x;
 }
@@ -827,7 +827,7 @@ auto _EdTab(Editor &editor) -> void
     return;
   }
   if (editor.doc_info.indent_style == DocIndentStyle::SPACES) {
-    I32 vcol = TabsVisualColumn(editor.buffer.lines[editor.cursor_a.line].data, editor.cursor_a.column, editor.res.tab_width);
+    I32 vcol = TabsVisualColumn(editor.buffer.lines[editor.cursor_a.line].data, editor.cursor_a.column, editor.res->tab_width);
     I32 count = editor.doc_info.indent_size - (vcol % editor.doc_info.indent_size);
 
     while (count--)
@@ -1005,7 +1005,7 @@ void _EdShowHex(Editor &editor)
 }
 
 Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry)
-  : lsp_service(lsp), hl(highlights), res(resources)
+  : lsp_service(lsp), hl(highlights), res(&resources)
 {
   this->completions_debounce = std::chrono::system_clock::now();
   this->cursor_a = {};
@@ -1170,6 +1170,16 @@ bool Editor::Save(SaveBy by)
     return true;
   }
   return false;
+}
+
+void Editor::UseResources(ResourcePack &resources)
+{
+  this->res = &resources;
+  if (this->content_view) this->content_view->UseResources(resources);
+  if (this->merge_view) {
+    this->merge_view->current.UseResources(resources);
+    this->merge_view->incoming.UseResources(resources);
+  }
 }
 
 Editor::~Editor()
@@ -1800,7 +1810,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         int max_line = std::max(anchor.line, result.cursor.line);
         // The box's edges are columns as drawn: with tabs, a character index
         // lands at a different place on each line.
-        I32 tab_width = this->res.tab_width;
+        I32 tab_width = this->res->tab_width;
         I32 anchor_vcol = TabsVisualColumn(this->buffer.lines[anchor.line].data, anchor.column, tab_width);
         I32 target_vcol = TabsVisualColumn(this->buffer.lines[result.cursor.line].data, result.cursor.column, tab_width);
 
@@ -2025,8 +2035,8 @@ auto Editor::MoveVertically(BufferCurs cursor, I32 lines) const -> BufferCurs
   cursor = buffer.SanitizeCursor(cursor);
   BufferCurs moved = buffer.MoveCursor(cursor, 0, lines);
   if (moved.line == cursor.line) return moved;
-  I32 vcol = TabsVisualColumn(buffer.lines[cursor.line].data, cursor.column, res.tab_width);
-  moved.column = TabsColumnAtVisual(buffer.lines[moved.line].data, vcol, res.tab_width);
+  I32 vcol = TabsVisualColumn(buffer.lines[cursor.line].data, cursor.column, res->tab_width);
+  moved.column = TabsColumnAtVisual(buffer.lines[moved.line].data, vcol, res->tab_width);
   return moved;
 }
 
@@ -2777,7 +2787,7 @@ void Editor::CenterScrollToCursor()
     return;
   }
   auto text_view = _EdGetViewInfo(*this);
-  auto caret_rect = text_view.CursorRect(this->res, this->cursor_a);
+  auto caret_rect = text_view.CursorRect(*this->res, this->cursor_a);
   // Calculate exact absolute Y position of cursor and center it
   F32 absolute_y = caret_rect.y - text_view.view_box.y + text_view.scroll;
   this->target_scroll = absolute_y - (text_view.view_box.h / 2.0f);
@@ -3659,7 +3669,7 @@ auto _EdSendFormatting(Editor &editor, LspClient &lsp_client, LspOnResult<std::v
 {
   bool insert_spaces = (editor.doc_info.indent_style == DocIndentStyle::SPACES);
   // Tabs are as wide as they're drawn; DocDetect gives a size only to spaces.
-  int tab_size = !insert_spaces ? editor.res.tab_width
+  int tab_size = !insert_spaces ? editor.res->tab_width
                : (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
   return lsp_client.SendReqFormatting({
     .text_document_uri = editor.file_target.filename,
