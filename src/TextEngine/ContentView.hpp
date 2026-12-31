@@ -26,6 +26,9 @@ struct ContentView
   // True when the event was used. Every event reaches the view, handled or
   // not, so keys never edit the hidden text.
   virtual auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool = 0;
+  // The editor went to another window, whose pack this is: textures belong to a
+  // window's renderer, so a view that has some makes them again there.
+  virtual auto UseResources(ResourcePack &res) -> void { (void)res; }
   // A view of the editor's buffer (the table), which keeps the text's saving,
   // printing and disk sync; the others show something that isn't the buffer.
   virtual auto ShowsBuffer() const -> bool { return false; }

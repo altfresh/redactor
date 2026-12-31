@@ -1269,6 +1269,17 @@ RedactorWindow::~RedactorWindow()
     }
   }
 
+  // The editors another window still shows go on with that window's pack.
+  for (auto &win : app->windows) {
+    if (!win || win.get() == this || win->pending_close) continue;
+    for (auto *leaf : win->dock.GetAllLeaves()) {
+      for (int tab_idx : leaf->tabs) {
+        Editor *editor = app->editor_controller.GetEditorAt(tab_idx);
+        if (editor && editor->res == &this->res.pack) editor->UseResources(win->res.pack);
+      }
+    }
+  }
+
   // If editor_controller.res points to our ResourcePack, redirect it
   // to a surviving window's ResourcePack (or nullptr if none remain).
   if (app->editor_controller.res == &this->res.pack) {

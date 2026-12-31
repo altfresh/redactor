@@ -43,6 +43,7 @@ struct ImageView : ContentView
   auto Reload(ResourcePack &resources) -> bool;
   auto Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void override;
   auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool override;
+  auto UseResources(ResourcePack &res) -> void override;
 
   auto ZoomIn(Vector2f center = {}, Rect view_rect = {}) -> void;
   auto ZoomOut(Vector2f center = {}, Rect view_rect = {}) -> void;

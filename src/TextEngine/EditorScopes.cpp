@@ -93,7 +93,7 @@ auto Editor::TextRect() const -> Rect
 {
   Rect text = this->rect;
   if (this->show_breadcrumbs && _EdHasScopeBars(*this)) {
-    F32 bar = std::min(_EdBreadcrumbBarHeight(this->res), std::max(text.h, 0.0f));
+    F32 bar = std::min(_EdBreadcrumbBarHeight(*this->res), std::max(text.h, 0.0f));
     text.y += bar;
     text.h -= bar;
   }
@@ -285,7 +285,7 @@ auto _EdGoToHeader(Editor &editor, I32 line) -> void
     for (const EditorScope &scope : editor.ScopesAt(line)) {
       if (scope.header_line < line && above < Editor::STICKY_SCROLL_MAX_LINES) above++;
     }
-    F32 lh = _EdCodeLineHeight(editor.res);
+    F32 lh = _EdCodeLineHeight(*editor.res);
     F32 highest = std::max(0.0f, (F32)(line - above) * lh);
     if (editor.target_scroll > highest) editor.target_scroll = highest;
   }

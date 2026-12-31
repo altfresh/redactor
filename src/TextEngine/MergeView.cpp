@@ -48,8 +48,8 @@ static Rgba _MvSideColor(bool is_review, bool is_left)
 }
 
 MergeView::MergeView(Editor &result, ExtensionRegistry &ext_registry)
-  : current(result.lsp_service, result.hl, result.res, ext_registry),
-    incoming(result.lsp_service, result.hl, result.res, ext_registry)
+  : current(result.lsp_service, result.hl, *result.res, ext_registry),
+    incoming(result.lsp_service, result.hl, *result.res, ext_registry)
 {
   is_review = result.review.has_value();
   std::string path = is_review ? result.review->target_path : result.file_target.filename;
@@ -76,7 +76,7 @@ MergeView::MergeView(Editor &result, ExtensionRegistry &ext_registry)
 
 void MergeView::Layout(Editor &result, Rect bounds)
 {
-  F32 text_h = _MvUiTextH(result.res);
+  F32 text_h = _MvUiTextH(*result.res);
   F32 header_h = text_h + 8.0f;
   F32 bar_h = text_h + 16.0f;
   full = bounds;
