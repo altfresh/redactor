@@ -81,6 +81,15 @@ auto ImageView::Reload(ResourcePack &resources) -> bool
   return false;
 }
 
+auto ImageView::UseResources(ResourcePack &res) -> void
+{
+  if (this->pack == &res) return;
+  bool had_image = this->loaded;
+  if (this->pack) this->Close(*this->pack);
+  this->pack = &res;
+  if (had_image) this->Reload(res);
+}
+
 auto ImageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void
 {
   (void)editor;

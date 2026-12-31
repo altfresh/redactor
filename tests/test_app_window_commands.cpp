@@ -48,7 +48,9 @@ void test_app_window_commands_move_tab_to_next_window()
   t.Frames(2);
   RedactorWindow &second = t.Window(1);
   size_t before = _Tabs(second);
-  assert(_RunOn(t, first, "workbench.action.moveTabToNextWindow"));
+  // No frame runs before the checks: it would close, and free, the first window.
+  CommandContext ctx(first);
+  assert(t.app->commands.Execute("workbench.action.moveTabToNextWindow", ctx));
   assert(_Tabs(second) == before + 1);
   assert(second.GetEditor());
   assert(!first.GetEditor());
@@ -155,6 +157,51 @@ void test_app_tab_drop_on_other_window_moves_tab()
   assert(second->dock.GetActiveLeaf()->tabs.size() == before + 2);
 }
 REGISTER_TEST(test_app_tab_drop_on_other_window_moves_tab);
+
+// A moved image tab takes its texture along: it draws in the window it went
+// to, and is freed there, with the window it came from long closed.
+void test_app_moved_image_tab_outlives_its_window()
+{
+  TestApp t;
+  std::filesystem::path logo = t.workspace / "logo.png";
+  std::filesystem::copy_file(Paths::Resource("assets/logo.png"), logo);
+  RedactorWindow &first = t.Window();
+  OpenFile(first, logo.string());
+  assert(t.FramesUntil([&] { return first.GetEditor() && first.GetEditor()->IsImage(); }));
+  Editor *editor = first.GetEditor();
+  assert(editor->Image()->loaded);
+
+  RedactorWindow *second = t.app->CreateWindow("second", 400, 300);
+  DockNode *leaf = first.dock.GetActiveLeaf();
+  assert(MoveTabToWindow(first, leaf->id, leaf->active_tab_index, *second));
+  assert(editor->res == &second->res.pack);
+  assert(editor->Image()->loaded && second->res.pack.GetImage(editor->Image()->image_res_id));
+  assert(!first.res.pack.GetImage(editor->Image()->image_res_id));
+  first.pending_close = true;
+  t.Frames(2);
+  assert(t.app->windows.size() == 1 && second->GetEditor() == editor);
+}
+REGISTER_TEST(test_app_moved_image_tab_outlives_its_window);
+
+// A file shown in two windows stays usable when the one it was opened in closes.
+void test_app_editor_in_two_windows_outlives_the_first()
+{
+  TestApp t({{"a.txt", "a\n"}}, "a.txt");
+  RedactorWindow &first = t.Window();
+  assert(t.FramesUntil([&] { return first.GetEditor() != nullptr; }));
+  Editor *editor = first.GetEditor();
+  int index = first.dock.GetActiveLeaf()->editor_index;
+
+  RedactorWindow *second = t.app->CreateWindow("second", 400, 300);
+  EnsureEditorInTabs(*second, index);
+  t.Frames(1);
+  assert(editor->res == &first.res.pack);
+  first.pending_close = true;
+  t.Frames(2);
+  assert(t.app->windows.size() == 1 && second->GetEditor() == editor);
+  assert(editor->res == &second->res.pack);
+}
+REGISTER_TEST(test_app_editor_in_two_windows_outlives_the_first);
 
 // ...but not when someone typed into a terminal of that window: its shell
 // would go with it.

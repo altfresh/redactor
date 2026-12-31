@@ -403,7 +403,7 @@ struct Editor
   bool is_large_file = false;
   bool is_focus_request;
   TxtActionLog action_log;
-  ResourcePack &res;
+  ResourcePack *res; // of the window the editor is in (see UseResources)
 
   std::chrono::time_point<std::chrono::system_clock> completions_debounce;
 
@@ -413,6 +413,10 @@ struct Editor
   Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents = std::nullopt);
 
   ~Editor();
+
+  // Moves the editor to the window with this pack. The pack it had goes away
+  // with its own window, which may close while the editor lives on.
+  void UseResources(ResourcePack &resources);
 
   // Who a save is for. Only a USER save raises EditorEvent::Saved: the
   // agent's writes to an open tab (TOOL) are its own changes, not the user's.

@@ -47,6 +47,7 @@ struct WebPageView : ContentView
   auto Close(ResourcePack &resources) -> void;
   auto Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void override;
   auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool override;
+  auto UseResources(ResourcePack &res) -> void override;
 
   // Loads what was typed in the address bar: a URL, a host name or a search.
   auto Navigate(std::string_view input) -> void;

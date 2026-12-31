@@ -312,6 +312,19 @@ auto WebPageView::Pump(ResourcePack &res) -> void
   }
 }
 
+auto WebPageView::UseResources(ResourcePack &res) -> void
+{
+  if (!this->pack || this->pack == &res) return;
+  I32 width = this->front >= 0 ? this->tex_w[this->front] : 0;
+  I32 height = this->front >= 0 ? this->tex_h[this->front] : 0;
+  for (const std::string &id : this->tex_ids) this->pack->RemoveTexture(id);
+  this->tex_w[0] = this->tex_w[1] = 0;
+  this->tex_h[0] = this->tex_h[1] = 0;
+  this->front = -1;
+  this->pack = nullptr;
+  this->TakeFrame(res, width, height); // the helper's last frame is still in its file
+}
+
 auto WebPageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void
 {
   this->page = view;
