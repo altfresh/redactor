@@ -35,6 +35,9 @@ TerminalUI &_OpenShell(TestApp &t)
   assert(term);
   w.FocusTerminal(term);
   t.Frames(3);
+  // Wait for the prompt: what's typed before it is echoed above it, and the
+  // output then lands on the prompt's own row.
+  assert(t.FramesUntil([&] { return _Screen(*term).find_first_not_of(" \n") != std::string::npos; }, 2000));
   return *term;
 }
 
