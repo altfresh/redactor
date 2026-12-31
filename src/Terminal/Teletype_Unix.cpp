@@ -17,7 +17,9 @@
 #include <signal.h>
 #include <dirent.h>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
+#include <string_view>
 #if defined(__linux__)
   #include <sys/syscall.h>
 #endif
@@ -104,6 +106,17 @@ static void CloseInheritedFds()
 #endif
 }
 
+// Ends a forked child that can't become the shell. Not exit(): that would run
+// the editor's own exit handlers, in a copy of it that has only this thread.
+[[noreturn]] static void _ChildFail(const char *what)
+{
+  std::string_view parts[] = {"Can't start the terminal: ", what, ": ", strerror(errno), "\r\n"};
+  for (std::string_view part : parts) {
+    if (write(STDERR_FILENO, part.data(), part.size()) < 0) break;
+  }
+  _exit(127);
+}
+
 struct TeletypeImpl
 {
   Owned<int, close, -1> master_fd;
@@ -151,7 +164,7 @@ struct TeletypeImpl
       close(master_fd.get());
       setsid();
       if (ioctl(slave_fd.get(), TIOCSCTTY, NULL) == -1) {
-        Doctor::Fatal("TeletypeImpl[Unix] ioctl(TIOCSCTTY) failed");
+        _ChildFail("ioctl(TIOCSCTTY)");
       }
 
       dup2(slave_fd.get(), 0);
@@ -167,7 +180,7 @@ struct TeletypeImpl
       }
 
       execve(argv[0], argv.data(), envp.data());
-      Doctor::Fatal("TeletypeImpl[Unix] execve failed");
+      _ChildFail(argv[0]);
     }
 
     child_pid = p;
