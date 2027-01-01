@@ -750,6 +750,7 @@ add_executable(unit_tests
   tests/test_app_ime.cpp
   tests/test_app_render_on_demand.cpp
   tests/test_app_terminal.cpp
+  tests/test_app_desktop.cpp
   tests/test_app_ui.cpp
   tests/test_app_lifecycle.cpp
   tests/test_app_lsp.cpp

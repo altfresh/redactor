@@ -1,3 +1,4 @@
+#include "TerminalTab.hpp"
 #include "Redactor/RedactorApp.hpp"
 #include "UI/Theme.hpp"
 #include "Basics/EditorConfig.hpp"
@@ -68,6 +69,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
       if (ms > 0) render_settle_ms = (Uint64)ms;
     } else if (a == "--terminal") {
       terminal_only = true;
+    } else if (a == "--desktop") {
+      desktop_mode = true;
     } else if (a == "--agent") {
       agent_only = true;
     } else if (a == "--sqlite") {
@@ -577,6 +580,13 @@ RedactorApp::RedactorApp(std::span<char*> args)
     this->ConnectRemote(connect_url);
   }
 
+  if (this->desktop_mode) {
+    SDL_SetWindowTitle(first_window->sdl_window, "Redactor Desktop");
+    SDL_SetWindowFullscreen(first_window->sdl_window, true);
+    first_window->layout.show_sidebar = false;
+    OpenTerminalTab(*first_window);
+  }
+
   if (this->terminal_only) {
     SDL_SetWindowTitle(first_window->sdl_window, "Redactor Terminal");
     first_window->layout.show_term = true;
@@ -709,8 +719,8 @@ static void ForRemoteTerminals(RedactorApp &app, const std::string &session_id,
                                const std::function<void(TerminalUI &)> &fn)
 {
   for (auto &win : app.windows) {
-    for (auto &term : win->terminals) {
-      if (term && term->remote_session_id == session_id) fn(*term);
+    for (Box<TerminalUI> *term : win->AllTerminals()) {
+      if (*term && (*term)->remote_session_id == session_id) fn(**term);
     }
   }
 }
@@ -825,7 +835,7 @@ void RedactorApp::ApplyTerminalColors()
   auto colors = this->config.GetTermColorscheme();
   if (!std::holds_alternative<TermColorscheme>(colors)) return;
   for (auto &window : this->windows) {
-    for (auto &term : window->terminals) term->colorscheme = std::get<TermColorscheme>(colors);
+    for (Box<TerminalUI> *term : window->AllTerminals()) (*term)->colorscheme = std::get<TermColorscheme>(colors);
   }
 }
 

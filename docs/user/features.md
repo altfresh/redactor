@@ -42,6 +42,12 @@ No need to switch to another window! Redactor includes a fully featured terminal
 - Supports 24-bit RGB colors, mouse reporting, and scrollback search.
 - Tab management with drag-to-reorder.
 - Can be launched standalone via `redactor --terminal`.
+- **Terminals in panes:** besides the panel, a terminal can be a tab of the editor area, in any split next to your files. `Ctrl+Alt+Enter` opens one in a new pane to the right, `Ctrl+Shift+Alt+Enter` below, and **Terminal: Open in Editor Area** in the current pane. In one, `Ctrl+Shift+Left/Right` moves between panes, `Ctrl+Shift+T` opens another tab and `Ctrl+Shift+W` closes it; other keys go to the shell. The tab closes when its shell exits. Saved sessions don't keep these terminals.
+
+### Desktop mode
+`redactor --desktop [dir]` is a home screen made of terminal panes: fullscreen, without a title bar or menus, starting on one shell. It runs on top of your window manager, which still handles other apps, monitors and screen locking. Split it with the keys above, open files with the command palette (`Ctrl+Shift+P`), show the sidebar with **Toggle Primary Sidebar**, and leave with **Close Window**. In Sway, `exec redactor --desktop ~` starts it at login.
+
+It goes well with the **Hacker** theme (Settings, or `theme = "hacker"` in `redactor.toml`): green phosphor on black, for the editor, the terminal and the interface.
 
 ## AI Integration
 Redactor is built for the AI era:

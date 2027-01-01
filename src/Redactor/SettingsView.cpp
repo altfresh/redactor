@@ -426,7 +426,9 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui, bool terminal_onl
     PutSettingsRow(ui, "Theme", text_color);
       bool is_light = (config.theme == "light");
       std::string light_label = is_light ? "[Light Mode]" : "Light Mode";
-      std::string dark_label  = !is_light ? "[Dark Mode]" : "Dark Mode";
+      bool is_hacker = (config.theme == "hacker");
+      std::string dark_label  = !is_light && !is_hacker ? "[Dark Mode]" : "Dark Mode";
+      std::string hacker_label = is_hacker ? "[Hacker]" : "Hacker";
 
       auto ApplyTheme = [&](const char *theme) {
         config.SetTheme(theme);
@@ -445,6 +447,10 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui, bool terminal_onl
       ui.InsertGap(10, 0);
       if (Button(ui, dark_label.c_str())) {
         ApplyTheme("dark");
+      }
+      ui.InsertGap(10, 0);
+      if (Button(ui, hacker_label.c_str())) {
+        ApplyTheme("hacker");
       }
     ui.End();
 

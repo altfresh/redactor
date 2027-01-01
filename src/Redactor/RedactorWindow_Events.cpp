@@ -1,3 +1,4 @@
+#include "TerminalTab.hpp"
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Redactor_Views.hpp"
@@ -113,7 +114,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
   // Terminals tell their programs (focus reports, ?1004)
   if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-    for (auto &term : this->terminals) term->window_focused = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+    for (Box<TerminalUI> *term : this->AllTerminals()) (*term)->window_focused = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
   }
 
   // Terminal mode: keys go to the shell, not to the editor's shortcuts
@@ -425,6 +426,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       bool on_term = this->layout.show_term &&
                      mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x &&
                      my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
+      if (DockNode *leaf = this->dock.FindLeafAt(mx, my); leaf && !on_term) {
+        on_term = TerminalViewOf(this->app->editor_controller.GetEditorAt(leaf->editor_index)) != nullptr;
+      }
       bool on_sidebar = this->layout.show_sidebar && this->layout.show_sidebar_panel &&
                         (this->app->config.sidebar_side == "right"
                            ? mx >= this->layout.sidebar_edge_x && mx <= this->layout.sidebar_edge_x + this->layout.sidebar_width * this->scale
@@ -510,6 +514,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       DockNode *clicked_leaf = this->dock.FindLeafAt(mx, my);
       if (clicked_leaf && clicked_leaf->id != this->dock.active_leaf_id) {
         this->dock.active_leaf_id = clicked_leaf->id;
+      }
+      // A press on a pane's terminal takes the keyboard from the panel's now,
+      // not next frame, so the same press can start a selection.
+      SDL_FPoint press = {mx, my};
+      if (TerminalUI *pane = this->PaneTerminal(); pane && SDL_PointInRectFloat(&press, &pane->m_viewport)) {
+        for (auto &term : this->terminals) term->is_focused = false;
       }
       this->focus.EventMouseDown(event.button.clicks);
     }
@@ -733,7 +743,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // native-titlebar convention most window managers already support.
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && event.button.clicks == 2) {
     U64 hover_hash = this->focus.GetImmediateHoverHash({event.button.x, event.button.y});
-    if (hover_hash == this->titlebar_hash) {
+    if (hover_hash != 0 && hover_hash == this->titlebar_hash) {
       bool is_fullscreen = (SDL_GetWindowFlags(this->sdl_window) & SDL_WINDOW_FULLSCREEN) != 0;
       SDL_SetWindowFullscreen(this->sdl_window, !is_fullscreen);
     }
@@ -814,6 +824,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       // move the cursor there before the item acts on it.
       !((this->context_menu.open || this->menu_bar.IsOpen()) && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_MOTION))) {
 
+    this->SyncPaneTerminals();
     bool term_consumed = false;
     if (this->layout.show_term) {
       if (this->split_terminal && this->GetLeftTerminal() && this->GetRightTerminal()) {
@@ -1403,7 +1414,17 @@ auto RedactorWindow::Keys() -> Keymap &
   return this->keymap;
 }
 
-bool RedactorWindow::TerminalHasKeys() const
+bool RedactorWindow::TerminalHasKeys()
+{
+  return this->PanelTerminalHasKeys() || this->PaneTerminalHasKeys();
+}
+
+bool RedactorWindow::PaneTerminalHasKeys()
+{
+  return this->PaneTerminal() && !this->PanelTerminalHasKeys() && !this->TextFieldHasKeys();
+}
+
+bool RedactorWindow::PanelTerminalHasKeys() const
 {
   return this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused;
 }

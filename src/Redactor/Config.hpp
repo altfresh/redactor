@@ -219,7 +219,7 @@ struct Config
 
   static
   auto ParseHex(std::string_view hex) -> std::optional<Rgba>;
-  // Every color a built-in theme ("dark" or "light") defines, without [colors].
+  // Every color a built-in theme ("dark", "light" or "hacker") defines, without [colors].
   static
   auto ThemeColors(std::string_view theme) -> std::unordered_map<std::string, Rgba>;
 

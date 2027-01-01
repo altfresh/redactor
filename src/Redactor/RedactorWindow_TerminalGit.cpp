@@ -1,5 +1,6 @@
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
+#include "TerminalTab.hpp"
 #include "Services/GitService.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Terminal/TerminalUI.hpp"
@@ -47,14 +48,16 @@ std::string RedactorWindow::TerminalCwd(const TerminalUI &term)
 // one in a window without focus flashes it too.
 void RedactorWindow::PumpTerminals()
 {
-  for (auto &term : this->terminals) {
+  for (Box<TerminalUI> *slot : this->AllTerminals()) {
+    Box<TerminalUI> &term = *slot;
     term->Pump();
     if (term->m_vt.notifications.empty()) continue;
     TerminalUI *ptr = term.get();
     for (auto &note : term->m_vt.notifications) {
       std::string text = note.title.empty() ? note.body : note.body.empty() ? note.title : note.title + ": " + note.body;
       this->ShowToast(text, Toast::Level::INFO, [this, ptr] {
-        for (auto &t : this->terminals) {
+        for (Box<TerminalUI> *other : this->AllTerminals()) {
+          Box<TerminalUI> &t = *other;
           if (t.get() == ptr) this->FocusTerminal(ptr);
         }
       });
@@ -173,6 +176,17 @@ TerminalUI* RedactorWindow::GetRightTerminal()
 void RedactorWindow::FocusTerminal(TerminalUI *term)
 {
   if (!term) return;
+  // One in a pane: its tab, not the panel.
+  for (DockNode *leaf : this->dock.GetAllLeaves()) {
+    for (size_t i = 0; i < leaf->tabs.size(); i++) {
+      TerminalView *view = TerminalViewOf(this->app->editor_controller.GetEditorAt(leaf->tabs[i]));
+      if (!view || view->term.get() != term) continue;
+      this->dock.SelectTab(leaf->id, i);
+      this->dock.active_leaf_id = leaf->id;
+      this->FocusPane();
+      return;
+    }
+  }
   this->layout.show_term = true;
   for (size_t i = 0; i < this->terminals.size(); i++) {
     if (this->terminals[i].get() == term) {
@@ -184,6 +198,11 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   term->is_focused = true;
   term->focus_requested = true;
   if (Editor *ed = this->GetEditor()) ed->is_focused = false;
+  this->BlurTextFields();
+}
+
+void RedactorWindow::BlurTextFields()
+{
   this->search_view.query_input.focused = false;
   this->search_view.path_input.focused = false;
   this->search_view.replace_input.focused = false;
@@ -192,6 +211,52 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   this->search.replace_buf.focused = false;
   this->keybindings_view.filter_input.focused = false;
   this->outline.filter.focused = false;
+}
+
+std::vector<Box<TerminalUI> *> RedactorWindow::AllTerminals()
+{
+  std::vector<Box<TerminalUI> *> all;
+  for (auto &term : this->terminals) all.push_back(&term);
+  for (DockNode *leaf : this->dock.GetAllLeaves()) {
+    for (int tab : leaf->tabs) {
+      if (TerminalView *view = TerminalViewOf(this->app->editor_controller.GetEditorAt(tab))) all.push_back(&view->term);
+    }
+  }
+  return all;
+}
+
+TerminalUI* RedactorWindow::PaneTerminal()
+{
+  TerminalView *view = TerminalViewOf(this->GetEditor());
+  return view ? view->term.get() : nullptr;
+}
+
+TerminalUI* RedactorWindow::FocusedTerminal()
+{
+  return this->PaneTerminalHasKeys() ? this->PaneTerminal() : this->terminal_ui;
+}
+
+void RedactorWindow::SyncPaneTerminals()
+{
+  TerminalUI *focused = this->PaneTerminalHasKeys() ? this->PaneTerminal() : nullptr;
+  for (DockNode *leaf : this->dock.GetAllLeaves()) {
+    for (int tab : leaf->tabs) {
+      TerminalView *view = TerminalViewOf(this->app->editor_controller.GetEditorAt(tab));
+      if (view) view->term->is_focused = view->term.get() == focused;
+    }
+  }
+}
+
+void RedactorWindow::FocusPane()
+{
+  for (auto &term : this->terminals) {
+    term->is_focused = false;
+    term->focus_requested = false;
+  }
+  // The panel's terminal follows the focused element each frame.
+  this->focus.focused_element_hash = 0;
+  this->BlurTextFields();
+  if (Editor *ed = this->GetEditor()) ed->Focus();
 }
 
 void RedactorWindow::FocusTerminalIndex(size_t index)
@@ -240,7 +305,7 @@ void RedactorWindow::ToggleSplitTerminal()
   this->FocusTerminal(this->terminal_ui);
 }
 
-TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
+Box<TerminalUI> RedactorWindow::MakeTerminal(const std::string &dir)
 {
   TermColorscheme term_colorscheme = {};
   auto term_colorscheme_result = this->app->config.GetTermColorscheme();
@@ -260,12 +325,19 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
     std::string cwd = dir;
     // Where the shell in the active tab is (OSC 7), then the open folder,
     // then the launch folder.
-    if (cwd.empty() && this->terminal_ui) cwd = TerminalCwd(*this->terminal_ui);
+    if (TerminalUI *from = this->FocusedTerminal(); cwd.empty() && from) cwd = TerminalCwd(*from);
     if (cwd.empty() && this->file_tree.has_value() && this->file_tree->GetRoot()) cwd = GetProjectRoot(*this);
     if (cwd.empty()) cwd = this->app->terminal_dir.empty() ? "." : this->app->terminal_dir;
     term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, term_colorscheme, cwd);
   }
 
+  term->title = "Terminal";
+  return term;
+}
+
+TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
+{
+  Box<TerminalUI> term = this->MakeTerminal(dir);
   term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
   this->terminals.push_back(std::move(term));
   this->active_terminal_idx = this->terminals.size() - 1;
@@ -281,8 +353,8 @@ void RedactorWindow::MoveIdleTerminalsToRemote()
   RemoteClient *remote = this->app->remote_client.get();
   if (!remote || !remote->IsConnected()) return;
 
-  for (size_t i = 0; i < this->terminals.size(); i++) {
-    TerminalUI &old_term = *this->terminals[i];
+  for (Box<TerminalUI> *slot : this->AllTerminals()) {
+    TerminalUI &old_term = **slot;
     if (old_term.has_input || !old_term.remote_session_id.empty()) continue;
     auto sid = remote->TermStart(80, 25);
     if (!sid) return; // the server starts none: the others would fail too
@@ -290,7 +362,7 @@ void RedactorWindow::MoveIdleTerminalsToRemote()
     term->title = old_term.title;
     term->is_focused = old_term.is_focused;
     if (this->terminal_ui == &old_term) this->terminal_ui = term.get();
-    this->terminals[i] = std::move(term);
+    *slot = std::move(term);
   }
 }
 
@@ -302,8 +374,8 @@ void RedactorWindow::OpenTerminalsInFolder(const std::string &dir)
   if (this->app->remote_client && this->app->remote_client->IsConnected()) return;
 
   bool in_folder = false;
-  for (size_t i = 0; i < this->terminals.size(); i++) {
-    TerminalUI &old_term = *this->terminals[i];
+  for (Box<TerminalUI> *slot : this->AllTerminals()) {
+    TerminalUI &old_term = **slot;
     if (old_term.has_input || !old_term.remote_session_id.empty()) continue;
     if (old_term.cwd == dir) {
       in_folder = true;
@@ -312,10 +384,11 @@ void RedactorWindow::OpenTerminalsInFolder(const std::string &dir)
     Box<TerminalUI> term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, old_term.colorscheme, dir);
     term->title = old_term.title;
     if (this->terminal_ui == &old_term) this->terminal_ui = term.get();
-    this->terminals[i] = std::move(term);
+    *slot = std::move(term);
     in_folder = true;
   }
-  if (!in_folder) this->CreateTerminal(dir);
+  // (A desktop window has its shells in panes, and no panel until asked.)
+  if (!in_folder && !this->app->desktop_mode) this->CreateTerminal(dir);
 }
 
 void RedactorWindow::CloseTerminal(size_t index)

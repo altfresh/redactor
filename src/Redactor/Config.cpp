@@ -179,11 +179,86 @@ static const std::pair<const char *, Rgba> _LIGHT_PALETTE[] = {
   {"editor.scrollbar.thumb",  0x00000040},
 };
 
+// Green phosphor on black. What a program means by red, yellow or blue still
+// has to read as that, so those keep a hue of their own.
+static const std::pair<const char *, Rgba> _HACKER_PALETTE[] = {
+  {"ui.text",       0x66E07AFF},
+  {"ui.background", 0x0D260DFF},
+
+  {"terminal.background", 0x030A04FF},
+  {"terminal.default",    0x33FF66FF},
+  {"terminal.black",      0x0A1F0DFF},
+  {"terminal.red",        0xFF5555FF},
+  {"terminal.green",      0x22CC4AFF},
+  {"terminal.yellow",     0xD7E05AFF},
+  {"terminal.blue",       0x3FA7C9FF},
+  {"terminal.cyan",       0x3FE0B5FF},
+  {"terminal.magenta",    0xB08CE0FF},
+  {"terminal.white",      0xB8F5C4FF},
+  {"terminal.light_black",   0x3F7A4CFF},
+  {"terminal.light_red",     0xFF8080FF},
+  {"terminal.light_green",   0x66FF8CFF},
+  {"terminal.light_yellow",  0xF0FF80FF},
+  {"terminal.light_blue",    0x70CFF0FF},
+  {"terminal.light_cyan",    0x80FFDDFF},
+  {"terminal.light_magenta", 0xD0B0FFFF},
+  {"terminal.light_white",   0xEAFFEEFF},
+
+  {"editor.scope.keyword",   0x00FF66FF},
+  {"editor.scope.function",  0xB6FF6AFF},
+  {"editor.scope.type",      0x4FE0B0FF},
+  {"editor.scope.constant",  0xE0FF70FF},
+  {"editor.scope.string",    0xC8E070FF},
+  {"editor.scope.variable",  0x8CEB9EFF},
+  {"editor.scope.comment",   0x3F8A50FF},
+  {"editor.scope.tag",       0x00FF66FF},
+  {"editor.scope.tag.error", 0xFF5555FF},
+  {"editor.scope.attribute", 0x4FE0B0FF},
+  {"editor.scope.punctuation.bracket",   0x5FB873FF},
+  {"editor.scope.punctuation.delimiter", 0x4C9960FF},
+  {"editor.scope.punctuation.special",   0x00FF66FF},
+  {"editor.scope.string.escape",  0xF0FF80FF},
+  {"editor.scope.text.title",     0xB6FF6AFF},
+  {"editor.scope.text.literal",   0xC8E070FF},
+  {"editor.scope.text.uri",       0x5FD0E0FF},
+  {"editor.scope.text.reference", 0x5FD0E0FF},
+  {"editor.scope.text.emphasis",  0xD7E05AFF},
+  {"editor.scope.text.strong",    0xEAFFEEFF},
+  {"editor.scope.diff.plus",      0x33FF66FF},
+  {"editor.scope.diff.minus",     0xFF7777FF},
+  {"editor.scope.diff.delta",     0xE0C060FF},
+  {"editor.scope.macro",          0x80FFDDFF},
+  {"editor.scope.parameter",      0xA8D8A0FF},
+  {"editor.scope.property",       0x6FD8A8FF},
+  {"editor.scope.enumMember",     0xE0FF70FF},
+  {"editor.scope.namespace",      0x4FE0B0FF},
+  {"editor.scope.number",         0xE0FF70FF},
+  {"editor.scope.operator",       0x8CEB9EFF},
+  {"editor.inlay_hint.text",       0x4C9960FF},
+  {"editor.inlay_hint.background", 0x0D260D88},
+  {"editor.spellcheck.underline",  0x5FD0E0DD},
+
+  {"editor.gutter.border",    0x15401CFF},
+  {"editor.gutter.text",      0x3F8A50FF},
+  {"editor.cursor",           0x66FF8CFF},
+  {"editor.cursor_unfocused", 0x1F5C2AFF},
+  {"editor.background",       0x030A04FF},
+  {"editor.current_line",     0x0A1F0DFF},
+  {"editor.line_highlight",   0x14662AFF},
+  {"editor.symbol_highlight",       0x33FF6626},
+  {"editor.symbol_highlight.write", 0xE0C06040},
+  {"editor.text",             0x8CEB9EFF},
+  {"editor.scrollbar.track",  0x33FF6618},
+  {"editor.scrollbar.thumb",  0x33FF6666},
+};
+
 static auto _ThemePalette(std::string_view name) -> std::unordered_map<std::string, Rgba>
 {
   std::unordered_map<std::string, Rgba> palette;
   if (name == "light") {
     for (auto &[key, color] : _LIGHT_PALETTE) palette[key] = color;
+  } else if (name == "hacker") {
+    for (auto &[key, color] : _HACKER_PALETTE) palette[key] = color;
   } else {
     for (auto &[key, color] : _DARK_PALETTE) palette[key] = color;
   }
@@ -1050,7 +1125,7 @@ void Config::SetTheme(std::string_view name)
   for (auto &[key, color] : this->color_overrides) {
     this->colorscheme[key] = color;
   }
-  SetUiTheme(name == "light" ? UiTheme::LIGHT : UiTheme::DARK);
+  SetUiTheme(name == "light" ? UiTheme::LIGHT : name == "hacker" ? UiTheme::HACKER : UiTheme::DARK);
 }
 
 // Only what each preset changes from the commands' defaults (the "standard"

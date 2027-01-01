@@ -25,7 +25,8 @@ void RegisterWindowCommands(RedactorApp &app)
     .category = "Window",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->app->windows.size() > 1) {
+      // (A desktop window has no close button: this is its way out.)
+      if (ctx.window->app->windows.size() > 1 || ctx.window->app->desktop_mode) {
         RequestCloseWindow(*ctx.window);
       }
       return true;
