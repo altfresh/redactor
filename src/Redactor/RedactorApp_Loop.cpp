@@ -26,6 +26,7 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
   // Route event to the appropriate window
   if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
       event.type == SDL_EVENT_WINDOW_RESIZED ||
+      event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
       event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
       event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
       event.type == SDL_EVENT_WINDOW_MINIMIZED ||

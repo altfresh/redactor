@@ -104,6 +104,13 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   // SDL initialization
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
+  // SDL prefers X11 on a Wayland compositor without fifo-v1, and XWayland is
+  // blurry on a scaled display. A desktop window asks for Wayland: it doesn't
+  // need what X11 adds (placing windows). SDL_VIDEO_DRIVER still decides.
+  const char *wayland = SDL_getenv("WAYLAND_DISPLAY");
+  if (this->desktop_mode && wayland && *wayland && !SDL_GetHint(SDL_HINT_VIDEO_DRIVER)) {
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+  }
   AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
   AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
 
@@ -556,6 +563,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
     std::filesystem::path dir = std::filesystem::absolute(target_path, ec).lexically_normal();
     if (!std::filesystem::is_directory(dir, ec)) dir = dir.parent_path();
     this->terminal_dir = dir.string();
+    // (Normalizing "." leaves a trailing separator.)
+    while (this->terminal_dir.size() > 1 && this->terminal_dir.back() == '/') this->terminal_dir.pop_back();
   }
   if (this->agent_only) {
     std::error_code ec;
@@ -613,6 +622,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
     }
 
     OpenSqliteDatabase(*first_window, db_to_open);
+  } else if (this->desktop_mode && !target_path.empty() && FS::IsDir(target_path)) {
+    // Where the shells start, not a project to open: that reads the whole tree
+    // before the first frame, and this is usually the home folder.
+    this->session_storage.Init(this->terminal_dir);
   } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
   } else {

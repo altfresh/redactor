@@ -127,6 +127,10 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
 
   SDL_Rect region_clip_rect = {(int)region.x, (int)region.y, (int)region.w, (int)region.h};
   SDL_SetRenderClipRect(renderer, &region_clip_rect);
+  // Not every pixel is drawn over (the gaps between panes): what an earlier
+  // frame left there must go.
+  SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+  SDL_RenderFillRect(renderer, &region);
 
   // True while inside a clip that doesn't overlap this region at all.
   bool clipped_out = false;

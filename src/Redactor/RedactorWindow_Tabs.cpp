@@ -185,6 +185,8 @@ std::string GetProjectRoot(RedactorWindow &window)
   if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
     return window.file_tree->GetRoot()->path.string();
   }
+  // A desktop window has a folder without having opened it.
+  if (window.app->desktop_mode && !window.app->terminal_dir.empty()) return window.app->terminal_dir;
   return ".";
 }
 

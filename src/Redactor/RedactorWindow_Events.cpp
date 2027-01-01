@@ -228,7 +228,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
-  if (event.type == SDL_EVENT_WINDOW_RESIZED) {
+  // (On Wayland a display's scale can arrive, or change, with no resize.)
+  if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
     this->pixel_ratio = SDL_GetWindowPixelDensity(this->sdl_window);
     if (this->pixel_ratio <= 0.0f) this->pixel_ratio = 1.0f;
     this->scale = this->app->config.ui_scale * this->pixel_ratio;

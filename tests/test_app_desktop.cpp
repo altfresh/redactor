@@ -172,6 +172,8 @@ void test_app_desktop_mode()
   RedactorWindow &w = t.Window();
   t.Frames(3);
   assert(t.app->desktop_mode);
+  // The folder is where shells start; its tree isn't read until it's opened.
+  assert(!w.file_tree.has_value() && GetProjectRoot(w) == t.workspace.string());
   assert(SDL_GetWindowFlags(w.sdl_window) & SDL_WINDOW_FULLSCREEN);
   // One shell, in a pane filling the window; no panel, no sidebar, no title bar.
   TerminalUI *term = w.PaneTerminal();
@@ -198,6 +200,10 @@ void test_app_desktop_mode()
   assert(!t.ActiveEditor());
   t.Key(SDLK_RETURN, CTRL_ALT);
   assert(w.PaneTerminal() && w.dock.LeafCount() == 1);
+
+  std::string dir = t.workspace.string();
+  w.open_file_que.Send({(U8 *)dir.data(), dir.size()});
+  assert(t.FramesUntil([&] { return w.file_tree.has_value(); }) && GetProjectRoot(w) == dir);
 
   t.Command("workbench.action.closeWindow", 2);
   assert(t.app->windows.empty() || w.pending_close);
