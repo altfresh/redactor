@@ -1,6 +1,7 @@
 #include "HomeView.hpp"
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
+#include "TerminalTab.hpp"
 #include "Button.hpp"
 #include "Basics/FS.hpp"
 #include <span>
@@ -21,6 +22,10 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.InsertGap(0, 10);
 
     ui.BeginRow();
+      if (window.app->desktop_mode) {
+        if (Button(ui, "New Terminal")) OpenTerminalTab(window);
+        ui.InsertGap(10, 0);
+      }
       if (Button(ui, "New File")) {
         OpenEmptyFile(window);
       }
@@ -32,7 +37,14 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (Button(ui, "Open Folder...")) {
         OpenFolderDialog(window);
       }
-      ui.InsertGap(10, 0);
+      if (window.app->desktop_mode) {
+        // With one more button, a single row doesn't fit a scaled display.
+        ui.End();
+        ui.InsertGap(0, 10);
+        ui.BeginRow();
+      } else {
+        ui.InsertGap(10, 0);
+      }
       if (Button(ui, "Settings")) {
         window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::SETTINGS);
         for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {

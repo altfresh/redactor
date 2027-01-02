@@ -175,11 +175,19 @@ void test_app_desktop_mode()
   // The folder is where shells start; its tree isn't read until it's opened.
   assert(!w.file_tree.has_value() && GetProjectRoot(w) == t.workspace.string());
   assert(SDL_GetWindowFlags(w.sdl_window) & SDL_WINDOW_FULLSCREEN);
-  // One shell, in a pane filling the window; no panel, no sidebar, no title bar.
-  TerminalUI *term = w.PaneTerminal();
-  assert(term && w.terminals.empty() && !w.layout.show_term && !w.layout.show_sidebar);
+  // Home fills the window: no shell, no panel, no sidebar, no title bar.
+  assert(!t.ActiveEditor() && w.AllTerminals().empty() && !w.layout.show_term && !w.layout.show_sidebar);
   assert(w.titlebar_hash == 0);
-  assert(w.PaneTerminalHasKeys());
+  // Its button opens a shell in the same pane, ready to type in.
+  Rect button = {};
+  for (const GfxCmd &cmd : w.gfx_buffer.commands) {
+    if (cmd.type == GfxCmd::Type::TEXT && cmd.text == "New Terminal") button = cmd.rect;
+  }
+  assert(button.h > 0);
+  t.Click(button.x + 4, button.y + button.h / 2);
+  t.Frames(2);
+  TerminalUI *term = w.PaneTerminal();
+  assert(term && w.terminals.empty() && w.dock.LeafCount() == 1 && w.PaneTerminalHasKeys());
   _Run(t, "pwd; echo up-$((40+2))");
   assert(_Shows(t, *term, "up-42"));
   assert(_Screen(*term).find(t.workspace.filename().string()) != std::string::npos);

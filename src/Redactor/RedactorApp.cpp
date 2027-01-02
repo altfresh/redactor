@@ -593,7 +593,6 @@ RedactorApp::RedactorApp(std::span<char*> args)
     SDL_SetWindowTitle(first_window->sdl_window, "Redactor Desktop");
     SDL_SetWindowFullscreen(first_window->sdl_window, true);
     first_window->layout.show_sidebar = false;
-    OpenTerminalTab(*first_window);
   }
 
   if (this->terminal_only) {

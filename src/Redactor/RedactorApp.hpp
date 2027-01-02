@@ -118,7 +118,7 @@ struct RedactorApp
   std::string terminal_dir;
 
   // Set by "--desktop [dir]": a fullscreen window without a title bar that
-  // starts on a shell in a pane, to be split into more shells and files. For
+  // starts on Home, its panes to be filled with shells and files. For
   // running as the home screen on top of a window manager.
   bool desktop_mode = false;
   std::vector<std::string> startup_commands;
