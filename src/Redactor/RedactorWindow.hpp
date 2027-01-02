@@ -157,7 +157,7 @@ struct RedactorWindow
 
   // The app-wide UI scale: the Settings value, saved like a Settings edit.
   void SetUiScale(F32 ui_scale);
-  F32 GetTargetZoom(std::string_view target) const;
+  F32 GetTargetZoom(std::string_view target);
   bool SetTargetZoom(std::string_view target, F32 factor);
   bool ZoomInTarget(std::string_view target);
   bool ZoomOutTarget(std::string_view target);
@@ -594,6 +594,23 @@ struct RedactorWindow
   TerminalUI* GetRightTerminal();
   // A new terminal tab, in `cwd` (empty: the project folder).
   TerminalUI* CreateTerminal(const std::string &cwd = "");
+  // The same terminal, not in the panel: for a tab of the editor area.
+  Box<TerminalUI> MakeTerminal(const std::string &cwd = "");
+  // Every terminal of the window: the panel's, then those in editor tabs.
+  std::vector<Box<TerminalUI> *> AllTerminals();
+  // The terminal in the active pane's tab, or null if it shows something else.
+  TerminalUI* PaneTerminal();
+  // Whether the keyboard is the panel's terminal's, or the active pane's.
+  bool PanelTerminalHasKeys() const;
+  bool PaneTerminalHasKeys();
+  // The terminal with the keyboard, else the panel's current one (or null).
+  TerminalUI* FocusedTerminal();
+  // Tells the terminals in panes which of them, if any, has the keyboard.
+  void SyncPaneTerminals();
+  // Gives the keyboard to the active pane: the terminal panel and every text
+  // field let go.
+  void FocusPane();
+  void BlurTextFields();
   void PumpTerminals();
   static std::string TerminalCwd(const TerminalUI &term);
   void OpenTerminalsInFolder(const std::string &dir);
@@ -649,7 +666,7 @@ struct RedactorWindow
   // Runs the command a key press is the shortcut for, if one will. True:
   // the key was used (also for the start of a sequence like Ctrl+K Ctrl+W).
   bool DispatchKey(const SDL_KeyboardEvent &key);
-  bool TerminalHasKeys() const;
+  bool TerminalHasKeys();
   // A text field (a search box, the agent prompt, a popup's input...) has the keyboard.
   bool TextFieldHasKeys();
   bool KeybindingsFilterHasKeys();

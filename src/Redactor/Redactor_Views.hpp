@@ -10,6 +10,9 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui);
 struct DockNode;
 void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node);
 void PutTerminalArea(RedactorWindow &window, UiBuilder &ui);
+// Once a frame, before the tab bars: starts a tab drag once the pointer has
+// moved far enough, and forgets the last frame's drop zones.
+void UpdateTabDrag(RedactorWindow &window);
 void PutAccessoryBar(RedactorWindow &window, UiBuilder &ui);
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui);
 

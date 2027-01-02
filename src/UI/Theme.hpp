@@ -7,6 +7,8 @@
 // itself in the dark one; in the light one, grays and gray tints inverted
 // along a tuned ramp, and the pastel accents (made to read on dark) darker.
 // Saturated fills (a green button) stay, and so does what's drawn on them.
+// The hacker theme is a green phosphor screen: everything becomes a shade of
+// green as light as it was, but for the reds and oranges that warn.
 //
 // The editor's and terminal's colors come from the color scheme instead
 // (Config::SetTheme), which has a palette per theme.
@@ -14,6 +16,7 @@ enum class UiTheme
 {
   DARK,
   LIGHT,
+  HACKER,
 };
 
 // A color already right for the current theme, for UiBuilder to use as it

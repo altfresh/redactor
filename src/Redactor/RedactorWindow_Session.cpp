@@ -1,3 +1,5 @@
+#include "TerminalTab.hpp"
+#include <algorithm>
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Basics/Math.hpp"
@@ -78,7 +80,7 @@ void RedactorWindow::SetUiScale(F32 ui_scale)
   this->app->SaveConfig();
 }
 
-F32 RedactorWindow::GetTargetZoom(std::string_view target) const
+F32 RedactorWindow::GetTargetZoom(std::string_view target)
 {
   if (target == "editor") return this->font_scale;
   if (target == "terminal") return this->terminal_font_scale;
@@ -94,7 +96,7 @@ F32 RedactorWindow::GetTargetZoom(std::string_view target) const
   if (target == "sidebar") return this->GetSidebarZoom(this->sidebar_view);
   if (target == "global" || target == "window") return this->app->config.ui_scale;
   if (target.empty() || target == "active") {
-    if (this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) return this->terminal_font_scale;
+    if (this->TerminalHasKeys()) return this->terminal_font_scale;
     return this->font_scale;
   }
   return 1.0f;
@@ -156,7 +158,7 @@ bool RedactorWindow::SetTargetZoom(std::string_view target, F32 factor)
     return true;
   }
   if (target.empty() || target == "active") {
-    if (this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) {
+    if (this->TerminalHasKeys()) {
       this->terminal_font_scale = clamped;
     } else {
       this->font_scale = clamped;
@@ -367,6 +369,15 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
     new_editor_indices.push_back(ed_index);
   }
 
+  // Shells in panes aren't part of a session: the ones running now move to
+  // the restored layout, rather than run on with no tab.
+  std::vector<int> running;
+  for (DockNode *leaf : window.dock.GetAllLeaves()) {
+    for (int tab : leaf->tabs) {
+      if (TerminalViewOf(window.app->editor_controller.GetEditorAt(tab))) running.push_back(tab);
+    }
+  }
+
   // 3. Rebuild DockTree
   uint64_t max_id = 1;
   if (!session.dock_root.children.empty() || !session.dock_root.tabs.empty()) {
@@ -379,6 +390,17 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
       if (idx >= 0) {
         window.dock.AddTab(window.dock.root->id, idx);
       }
+    }
+  }
+
+  DockNode *kept_in = window.dock.GetActiveLeaf();
+  if (!kept_in) kept_in = window.dock.GetAllLeaves().front();
+  for (int tab : running) {
+    if (std::find(kept_in->tabs.begin(), kept_in->tabs.end(), tab) != kept_in->tabs.end()) continue;  // layout unchanged
+    kept_in->tabs.push_back(tab);
+    if (kept_in->editor_index < 0) {
+      kept_in->editor_index = tab;
+      kept_in->active_tab_index = kept_in->tabs.size() - 1;
     }
   }
 

@@ -63,9 +63,24 @@ static const _ThAccent _TH_ACCENTS[] = {
   {0xFF77FF, 0x990099},
 };
 
+// A color on the green phosphor screen of the hacker theme.
+static auto _ThHacker(Rgba dark) -> Rgba
+{
+  int r = (dark >> 24) & 0xFF, g = (dark >> 16) & 0xFF, b = (dark >> 8) & 0xFF;
+  int lightness = (r * 299 + g * 587 + b * 114) / 1000;
+  // Errors and warnings keep their red or orange.
+  if (r - b > 0x50 && r - g > 0x28) return dark;
+  // Panels (dark) sink towards black, text (light) is a full green with a
+  // little white in it, the more the lighter it was.
+  int green = lightness < 0x60 ? lightness * 3 / 4 : 0x48 + (lightness - 0x60) * (0xFF - 0x48) / (0xFF - 0x60);
+  int rest = lightness < 0x60 ? lightness / 4 : 0x18 + (lightness - 0x60) * (0x99 - 0x18) / (0xFF - 0x60);
+  return ((Rgba)rest << 24) | ((Rgba)green << 16) | ((Rgba)rest << 8) | (dark & 0xFF);
+}
+
 auto Th(Rgba dark) -> Rgba
 {
   if (_current_theme == UiTheme::DARK) return dark;
+  if (_current_theme == UiTheme::HACKER) return _ThHacker(dark);
 
   Rgba rgb = dark >> 8;
   Rgba alpha = dark & 0xFF;

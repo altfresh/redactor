@@ -1,3 +1,4 @@
+#include "TerminalTab.hpp"
 #include "RedactorWindow.hpp"
 #include "Gfx/FontFallback.hpp"
 #include "UI/PixelScale.hpp"
@@ -362,14 +363,14 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
   F32 px = (F32)area->x * window->pixel_ratio;
   F32 py = (F32)area->y * window->pixel_ratio;
 
-  if (window->focus.GetImmediateHoverHash({px, py}) == window->titlebar_hash) {
+  if (window->titlebar_hash != 0 && window->focus.GetImmediateHoverHash({px, py}) == window->titlebar_hash) {
     result = SDL_HITTEST_DRAGGABLE;
   }
 
   int window_w, window_h;
   SDL_GetWindowSize(win, &window_w, &window_h);
 
-  if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
+  if (!(SDL_GetWindowFlags(win) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN))) {
     SDL_HitTestResult _result = WithinHittableArea(area, window_w, window_h, 10);
     if (_result != SDL_HITTEST_NORMAL) {
       // Only the top edge/corners sit under real titlebar buttons (file
@@ -720,6 +721,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
     }
   };
 
+  window.SyncPaneTerminals();
+
   for (UZ i = 0; i < layout_result.count; i++) {
     LayoutResultObj *obj = &layout_result.results[i];
     draw_scrollbars_due(i);
@@ -763,7 +766,10 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       if (editor && !editor->IsSpecialTab()) {
         editor->is_hovered = window.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
-        window.RegisterContextZone({.zone = RedactorWindow::ContextZone::EDITOR, .rect = editor->rect, .leaf_id = leaf_id});
+        TerminalView *terminal = TerminalViewOf(editor);
+        if (terminal) _ApplyTerminalSettings(*terminal->term, window.app->config);
+        // (A terminal has no text to cut or lines to act on: no menu, as in the panel.)
+        if (!terminal) window.RegisterContextZone({.zone = RedactorWindow::ContextZone::EDITOR, .rect = editor->rect, .leaf_id = leaf_id});
         editor->vim_mode = window.app->config.vim_mode;
         // The minimap is its scrollbar (tables have none: see PutDockNode).
         editor->show_vscrollbar = (!window.minimap.show || editor->CanShowTable()) && editor->HasTextContent();
@@ -1132,7 +1138,8 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
     term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
 
-  this->CreateTerminal();
+  // A desktop window's shells are in its panes (see RedactorApp).
+  if (!this->app->desktop_mode) this->CreateTerminal();
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
@@ -1305,11 +1312,16 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
   
+  CloseExitedTerminalTabs(*this);
   if (!this->pending_close_leaves.empty()) {
+    uint64_t active = this->dock.active_leaf_id;
     for (uint64_t leaf_id : this->pending_close_leaves) {
       this->dock.CloseLeaf(leaf_id);
     }
     this->pending_close_leaves.clear();
+    // CloseLeaf makes the first pane the active one: not when it was another
+    // pane that closed (a shell that exited in the background).
+    if (DockNode *node = this->dock.FindNode(active); node && node->IsLeaf()) this->dock.active_leaf_id = active;
   }
 
   // Terminal mode closes a tab when its shell exits (instead of offering a
@@ -1479,6 +1491,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     }
   }
 
+  UpdateTabDrag(*this);
+
   UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale, &this->ui_arena);
     ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
@@ -1519,7 +1533,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
           ui.End();
         ui.End();
       } else {
-        PutTitleBar(*this, ui);
+        if (!this->app->desktop_mode) PutTitleBar(*this, ui);
 
         // The sidebar goes left of the editor, or right of it when the setting says so.
         auto put_editor = [&]() {

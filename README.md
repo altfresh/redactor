@@ -51,6 +51,7 @@ For a debug build (no optimizations, useful when stepping in a debugger), pass
 
 - `redactor [file-or-dir]` opens the editor, with the given file or folder.
 - `redactor --terminal [dir]` opens only the terminal, without the editor. Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes one, Ctrl+PageUp/PageDown switch between them, and every other key goes to the shell. The window closes when its last shell exits.
+- `redactor --desktop [dir]` opens a fullscreen window without a title bar, starting on the Home screen, with panes for terminals and files. See [Desktop mode](docs/user/features.md#desktop-mode).
 - `redactor --agent [dir]` opens only the agent panel.
 - `redactor --sqlite [db-file-or-dir]` opens directly into the SQLite database explorer and query editor.
 

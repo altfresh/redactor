@@ -1,6 +1,7 @@
 #include "RedactorWindow.hpp"
 #include "AutoSave.hpp"
 #include "RedactorApp.hpp"
+#include "TerminalTab.hpp"
 #include "Redactor_Views.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
@@ -184,6 +185,8 @@ std::string GetProjectRoot(RedactorWindow &window)
   if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
     return window.file_tree->GetRoot()->path.string();
   }
+  // A desktop window has a folder without having opened it.
+  if (window.app->desktop_mode && !window.app->terminal_dir.empty()) return window.app->terminal_dir;
   return ".";
 }
 
@@ -350,6 +353,7 @@ void OpenEmptyFile(RedactorWindow &window)
 void SaveFileDialog(RedactorWindow &window)
 {
 #ifndef REDACTOR_WEB
+  if (window.PaneTerminal()) return;  // saving as a file would replace the shell
   DockNode *leaf = window.dock.GetActiveLeaf();
   IZ tab_id = (leaf && leaf->editor_index >= 0) ? leaf->editor_index : -1;
   SaveFileContext *ctx = Box<SaveFileContext>::Make(tab_id, window.cmd_buf).Release();
@@ -366,7 +370,7 @@ void AskSaveOverwrite(RedactorWindow &window, Editor &editor)
 void SaveFile(RedactorWindow &window)
 {
   Editor *editor = window.GetEditor();
-  if (editor && editor->IsHex()) return;  // read-only: nothing to save
+  if (editor && (editor->IsHex() || TerminalViewOf(editor))) return;  // read-only: nothing to save
   if (editor && editor->SaveWouldOverwrite()) {
     AskSaveOverwrite(window, *editor);
     return;
@@ -490,8 +494,10 @@ void FlushOpenFileQueue(RedactorWindow &window)
       window.app->dap.cpp_debug_target = window.app->crash_recovery.GetSessionState("dap.cpp_target").value_or("");
       window.dap_target_input.buf = window.app->dap.cpp_debug_target;
       window.dap_target_input.cursor = window.dap_target_input.buf.size();
-      window.layout.show_sidebar = true;
-      window.layout.show_sidebar_panel = true;
+      if (!window.app->desktop_mode) {
+        window.layout.show_sidebar = true;
+        window.layout.show_sidebar_panel = true;
+      }
       if (!window.app->sqlite_mode) {
         window.sidebar_view = SidebarViewKind::FILE_TREE;
       }

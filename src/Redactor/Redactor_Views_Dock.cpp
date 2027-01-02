@@ -1,4 +1,5 @@
 #pragma once
+#include "TerminalTab.hpp"
 #include "Button.hpp"
 #include "Redactor_Views.hpp"
 #include "Ext/UmkaHostApi.hpp"
@@ -27,6 +28,23 @@ void RefreshMenuBar(RedactorWindow &window)
   Keymap &keys = window.Keys();
   window.menu_bar.UpdateSections(BuildDefaultMenuBar(window.app->commands, keys, ctx, window.app->windows.size()));
   window.menu_bar.keymap_generation = keys.generation;
+}
+
+void UpdateTabDrag(RedactorWindow &window)
+{
+  window.tab_drag.drop_zones.clear();
+  if (!window.tab_drag.pending) return;
+  if (!window.focus.mouse_held) {
+    window.tab_drag = {};
+    return;
+  }
+  F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
+  F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
+  if (dx*dx + dy*dy > 25.0f) {
+    window.tab_drag.dragging = true;
+    window.tab_drag.pending = false;
+    SDL_CaptureMouse(true);
+  }
 }
 
 void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
@@ -93,25 +111,8 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           ui.End();
         }
 
-        window.tab_drag.drop_zones.clear();
-
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-          
-          // Tab drag threshold check
-          if (window.tab_drag.pending) {
-            if (window.focus.mouse_held) {
-              F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
-              F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
-              if (dx*dx + dy*dy > 25.0f) {
-                window.tab_drag.dragging = true;
-                window.tab_drag.pending = false;
-                SDL_CaptureMouse(true);
-              }
-            } else {
-              window.tab_drag = {};
-            }
-          }
         ui.End();
 
 #ifndef REDACTOR_WEB
@@ -281,7 +282,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
               PutDockNode(window, ui, window.dock.root.get());
             ui.End();
             // Not over a web page: the buttons zoom the editor's text, and would cover the page.
-            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->IsSpecialTab() && !window.GetEditor()->Web()) {
+            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->IsSpecialTab() && !window.GetEditor()->Web() && !window.PaneTerminal()) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -767,6 +768,8 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               status_bar.Add("Hex");
             } else if (WebPageView *web = editor->Web()) {
               status_bar.Add(web->loading ? "Loading..." : "Web");
+            } else if (TerminalViewOf(editor)) {
+              status_bar.Add("Terminal");
             } else {
               // Dirty status
               if (editor->is_dirty) {
@@ -940,6 +943,9 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
         title = web->TabTitle();
         if (title.size() > 40) title = title.substr(0, 37) + "...";
         icon_info = {"img.icons.search", 0x7AA2F7FF};
+      } else if (TerminalView *terminal = TerminalViewOf(editor.get())) {
+        title = TerminalTabTitle(*terminal);
+        icon_info = {"img.icons.term", 0xFFFFFFFF};
       } else if (editor->review) {
         title = FS::GetFileName(editor->review->target_path) + " (review)";
         icon_info = {"img.icons.git", 0x28A745FF};

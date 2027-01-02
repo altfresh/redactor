@@ -3,6 +3,7 @@
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 #include "Redactor_Views.hpp"
+#include "TerminalTab.hpp"
 
 // Opens the file switcher with `prefill` in its box, or closes it if it is open.
 static void ToggleFileSwitcher(RedactorWindow &window, const std::string &prefill)
@@ -48,6 +49,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+`",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_term = !ctx.window->layout.show_term;
+      if (ctx.window->layout.show_term && ctx.window->terminals.empty()) ctx.window->CreateTerminal();
       return true;
     },
     .in_terminal = true,
@@ -59,11 +61,70 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Terminal",
     .default_shortcut = "Ctrl+Shift+T",
     .execute = [](CommandContext &ctx) {
-      ctx.window->FocusTerminal(ctx.window->CreateTerminal());
+      // Next to the one being typed in: a pane's in that pane.
+      if (ctx.window->PaneTerminalHasKeys() || (ctx.window->app->desktop_mode && !ctx.window->PanelTerminalHasKeys())) {
+        OpenTerminalTab(*ctx.window);
+      } else {
+        ctx.window->FocusTerminal(ctx.window->CreateTerminal());
+      }
       return true;
     },
     .in_terminal = true,
   });
+
+  reg.Register({
+    .id = "terminal.action.openInEditorArea",
+    .title = "Terminal: Open in Editor Area",
+    .category = "Terminal",
+    .execute = [](CommandContext &ctx) {
+      OpenTerminalTab(*ctx.window);
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "terminal.action.splitPaneRight",
+    .title = "Terminal: Open in New Pane Right",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+Alt+Enter",
+    .execute = [](CommandContext &ctx) {
+      OpenTerminalSplit(*ctx.window, DockSplitDirection::HORIZONTAL);
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "terminal.action.splitPaneDown",
+    .title = "Terminal: Open in New Pane Down",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+Shift+Alt+Enter",
+    .execute = [](CommandContext &ctx) {
+      OpenTerminalSplit(*ctx.window, DockSplitDirection::VERTICAL);
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  // Out of a pane's terminal, where Ctrl+K (Focus Next Split Pane) is the
+  // shell's. In a text editor these keys select words.
+  for (bool next : {true, false}) {
+    reg.Register({
+      .id = next ? "terminal.action.focusNextPane" : "terminal.action.focusPreviousPane",
+      .title = next ? "Terminal: Focus Next Pane" : "Terminal: Focus Previous Pane",
+      .category = "Terminal",
+      .default_shortcut = next ? "Ctrl+Shift+Right" : "Ctrl+Shift+Left",
+      .execute = [next](CommandContext &ctx) {
+        return ctx.window->app->commands.Execute(
+          next ? "workbench.action.focusNextSplit" : "workbench.action.focusPrevSplit", ctx);
+      },
+      .when = [](const CommandContext &ctx) {
+        return ctx.window->PaneTerminalHasKeys() && ctx.window->dock.LeafCount() > 1;
+      },
+      .in_terminal = true,
+    });
+  }
 
   reg.Register({
     .id = "workbench.action.closeTerminal",
@@ -71,7 +132,12 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Terminal",
     .default_shortcut = "Ctrl+Shift+W",
     .execute = [](CommandContext &ctx) {
-      ctx.window->CloseTerminal(ctx.window->active_terminal_idx);
+      if (ctx.window->PaneTerminalHasKeys()) {
+        DockNode *leaf = ctx.window->dock.GetActiveLeaf();
+        CloseTab(*ctx.window, leaf->id, leaf->active_tab_index);
+      } else {
+        ctx.window->CloseTerminal(ctx.window->active_terminal_idx);
+      }
       return true;
     },
     .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
@@ -84,7 +150,11 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Terminal",
     .default_shortcut = "Ctrl+Shift+5",
     .execute = [](CommandContext &ctx) {
-      ctx.window->ToggleSplitTerminal();
+      if (ctx.window->PaneTerminalHasKeys()) {
+        OpenTerminalSplit(*ctx.window, DockSplitDirection::HORIZONTAL);
+      } else {
+        ctx.window->ToggleSplitTerminal();
+      }
       return true;
     },
     .in_terminal = true,
@@ -189,7 +259,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .title = "Open Application Menu",
     .category = "View",
     .execute = [](CommandContext &ctx) {
-      if (!ctx.window) return false;
+      if (!ctx.window || ctx.window->app->desktop_mode) return false;  // it has no menu bar
       RefreshMenuBar(*ctx.window);
       ctx.window->menu_bar.OpenMenu(0, true);
       return true;
@@ -281,7 +351,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Terminal",
     .default_shortcut = "Ctrl+Shift+Up",
     .execute = [](CommandContext &ctx) {
-      return ctx.window->terminal_ui && ctx.window->terminal_ui->JumpToPrompt(-1);
+      return ctx.window->FocusedTerminal() && ctx.window->FocusedTerminal()->JumpToPrompt(-1);
     },
     .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
     .in_terminal = true,
@@ -293,7 +363,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Terminal",
     .default_shortcut = "Ctrl+Shift+Down",
     .execute = [](CommandContext &ctx) {
-      return ctx.window->terminal_ui && ctx.window->terminal_ui->JumpToPrompt(1);
+      return ctx.window->FocusedTerminal() && ctx.window->FocusedTerminal()->JumpToPrompt(1);
     },
     .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
     .in_terminal = true,
@@ -305,7 +375,7 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Terminal",
     .default_shortcut = "Ctrl+Shift+Alt+Up",
     .execute = [](CommandContext &ctx) {
-      return ctx.window->terminal_ui && ctx.window->terminal_ui->SelectCommandOutput();
+      return ctx.window->FocusedTerminal() && ctx.window->FocusedTerminal()->SelectCommandOutput();
     },
     .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
     .in_terminal = true,
@@ -567,7 +637,16 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "Ctrl+K Ctrl+W",
     .execute = [](CommandContext &ctx) {
-      return ctx.window->dock.CloseLeaf(ctx.window->dock.active_leaf_id);
+      RedactorWindow &window = *ctx.window;
+      DockNode *leaf = window.dock.GetActiveLeaf();
+      if (!leaf || window.dock.LeafCount() <= 1) return false;
+      // Files stay open without the pane; a shell would run on unseen.
+      for (size_t i = leaf->tabs.size(); i-- > 0;) {
+        if (!TerminalViewOf(window.app->editor_controller.GetEditorAt(leaf->tabs[i]))) continue;
+        ForceCloseTabInstance(window, leaf->id, i);
+        if (leaf->tabs.empty()) return true;  // and the pane goes with its last tab
+      }
+      return window.dock.CloseLeaf(leaf->id);
     }
   });
 
@@ -599,6 +678,7 @@ void RegisterLayoutCommands(RedactorApp &app)
         if (leaves[i]->id == ctx.window->dock.active_leaf_id) {
           size_t next_idx = (i + 1) % leaves.size();
           ctx.window->dock.active_leaf_id = leaves[next_idx]->id;
+          ctx.window->FocusPane();
           return true;
         }
       }
@@ -618,6 +698,7 @@ void RegisterLayoutCommands(RedactorApp &app)
         if (leaves[i]->id == ctx.window->dock.active_leaf_id) {
           size_t prev_idx = (i + leaves.size() - 1) % leaves.size();
           ctx.window->dock.active_leaf_id = leaves[prev_idx]->id;
+          ctx.window->FocusPane();
           return true;
         }
       }

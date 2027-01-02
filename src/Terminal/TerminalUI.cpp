@@ -1056,6 +1056,14 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
   // Focus reports (?1004): the program is told when this terminal gains or
   // loses the keyboard, the window's included. Off, it's kept in step, so
   // turning it on doesn't send a report of its own.
+  auto draw_hollow_cursor = [&](Rect r) {
+    F32 bw = 1.0f;
+    gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
+    gfx.AddRect(colorscheme.default_text, {r.x, r.y + r.h - bw, r.w, bw});
+    gfx.AddRect(colorscheme.default_text, {r.x, r.y, bw, r.h});
+    gfx.AddRect(colorscheme.default_text, {r.x + r.w - bw, r.y, bw, r.h});
+  };
+
   bool focused_now = is_focused && window_focused;
   if (m_vt.focus_reporting && focused_now != focus_reported) {
     Send(focused_now ? "\x1b[I" : "\x1b[O");
@@ -1214,6 +1222,13 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         if (show_cursor) {
           switch (cursor_style) {
           case VtWindow::CursorStyle::Block:
+            // An outline without the keyboard: with several terminals on
+            // screen, the filled one is the one being typed in.
+            if (!is_focused) {
+              if (has_bg) gfx.AddRect(bg_color, r);
+              draw_hollow_cursor(r);
+              break;
+            }
             gfx.AddRect(colorscheme.default_text, r);
             text_color = colorscheme.background;
             break;
@@ -1240,11 +1255,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           if (has_bg) {
             gfx.AddRect(bg_color, r);
           }
-          F32 bw = 1.0f;
-          gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
-          gfx.AddRect(colorscheme.default_text, {r.x, r.y + r.h - bw, r.w, bw});
-          gfx.AddRect(colorscheme.default_text, {r.x, r.y, bw, r.h});
-          gfx.AddRect(colorscheme.default_text, {r.x + r.w - bw, r.y, bw, r.h});
+          draw_hollow_cursor(r);
         }
       } else {
         bool in_search_match = false;

@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Terminals in split panes**: a terminal can be a tab of the editor area, in any pane (`Ctrl+Alt+Enter` to the right, `Ctrl+Shift+Alt+Enter` below). See `docs/user/features.md`.
+- **`redactor --desktop [dir]`**: a fullscreen window without a title bar, starting on Home with a **New Terminal** button, to use as a home screen on top of a window manager. It doesn't read the folder's tree, so it starts at once in a home folder, and it runs natively on Wayland.
+- **An unfocused terminal's block cursor is an outline**, so the filled one shows where typing goes.
+- **Hacker theme**: green phosphor on black (`theme = "hacker"`).
 - **Redactor for a team on one server**: `cloud/team/team-ide` gives each person a Linux account, a `redactor --serve` with memory and CPU limits, and a password-protected HTTPS address through Caddy. See `cloud/team/README.md`.
 
 ### Security
